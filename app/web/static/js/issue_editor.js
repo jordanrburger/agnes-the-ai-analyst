@@ -4,21 +4,29 @@
  * markdown. The text in the box IS the string that gets sent: bold renders
  * bold and the `**` are hidden while the cursor is elsewhere, but they are
  * still there, still in the document, and still what `POST /comments`
- * receives. There is no second schema, no serialiser, and nothing to keep
- * in step with the dialect the other half of the thread renders (see
- * docs/superpowers/specs/2026-09-21-issue-comment-formatting-design.md) —
- * which is what makes this compatible with the one-dialect rule rather
- * than an exception to it.
+ * receives. There is no second schema and no serialiser, which is what
+ * makes this compatible with the one-dialect rule rather than an exception
+ * to it.
+ *
+ * THE DIALECT IS js/issue_markdown.js's, and its header is the authority.
+ * This file has to agree with it about two things and nothing else: which
+ * markers to hide (HIDDEN_MARKS), and which buttons to offer (ACTIONS). A
+ * button for a construct that file does not render would show the writer a
+ * quote and the reader a line beginning with `>`, which is the two surfaces
+ * disagreeing about their own words.
  *
  * Decisions worth knowing before you extend it:
  *
  *  • THE TEXTAREA IS STILL THE MODEL. CodeMirror mounts NEXT to it and
  *    mirrors every change back into `textarea.value`, so the submit path
- *    in issue_pages.js reads the same property it always did. Two small
- *    helpers there (`commentValue` / `setCommentValue`) consult this file
- *    only to know whether an editor is live; everything else — the
- *    pinning of the report id, the generation guard, the reply-count bump
- *    — is untouched.
+ *    in issue_pages.js READS the same property it always did. Two helpers
+ *    there — `setCommentValue` and `focusCommentBox` — consult this file
+ *    only to know whether an editor is live; everything else (the pinning
+ *    of the report id, the generation guard, the reply-count bump) is
+ *    untouched. The invariant, stated so the next reader is told the rule
+ *    rather than the symptom: NOTHING outside those two helpers may assign
+ *    to `#iss-comment-body`.value, because the editor is what is on screen
+ *    and a write it does not see leaves the two showing different text.
  *
  *  • THE BUNDLE IS LAZY. 490 KB of vendored CodeMirror is not loaded by
  *    two pages whose list view needs none of it; the script is injected
@@ -62,27 +70,49 @@
   // The toolbar, in order. `icon` is a symbol id in the vendored Lucide
   // sprite (src/chat_icons.py is the canonical name list); `key` is the
   // lowercase letter of its Cmd/Ctrl shortcut, where it has one.
+  // `edit` is named on the row rather than inferred from which property is
+  // set, so the table states what each button does and a ninth one cannot
+  // become a link by forgetting a flag.
+  //
+  // EVERY construct here is one js/issue_markdown.js renders. Adding a
+  // button for one it does not is how a support agent sends a quote and a
+  // reporter receives a line that starts with a greater-than sign.
   var ACTIONS = [
-    { id: "bold", icon: "bold", label: "Bold", wrap: "**", key: "b", sample: "bold text" },
-    { id: "italic", icon: "italic", label: "Italic", wrap: "*", key: "i", sample: "italic text" },
-    { id: "code", icon: "code", label: "Inline code", wrap: "`", sample: "code" },
-    { id: "link", icon: "link", label: "Link", key: "k", sample: "link text" },
-    { id: "bullet", icon: "list", label: "Bullet list", prefix: "- ", sample: "list item" },
-    { id: "number", icon: "list-ordered", label: "Numbered list", prefix: "1. ", sample: "list item" },
-    { id: "quote", icon: "text-quote", label: "Quote", prefix: "> ", sample: "quoted text" },
-    { id: "fence", icon: "square-code", label: "Code block", fence: true, sample: "code" },
+    { id: "bold", icon: "bold", label: "Bold", edit: editWrap, wrap: "**", key: "b", sample: "bold text" },
+    { id: "italic", icon: "italic", label: "Italic", edit: editWrap, wrap: "*", key: "i", sample: "italic text" },
+    { id: "code", icon: "code", label: "Inline code", edit: editWrap, wrap: "`", sample: "code" },
+    { id: "link", icon: "link", label: "Link", edit: editLink, key: "k", sample: "link text" },
+    { id: "bullet", icon: "list", label: "Bullet list", edit: editPrefix, prefix: "- ", sample: "list item" },
+    {
+      id: "number",
+      icon: "list-ordered",
+      label: "Numbered list",
+      edit: editPrefix,
+      prefix: "1. ",
+      ordered: true,
+      sample: "list item",
+    },
+    { id: "quote", icon: "text-quote", label: "Quote", edit: editPrefix, prefix: "> ", sample: "quoted text" },
+    { id: "fence", icon: "square-code", label: "Code block", edit: editFence, sample: "code" },
   ];
 
+  // The page has exactly one reply box (`#iss-comment-body`, in the drawer
+  // both /me/issues and /admin/issues include once), so this state is a
+  // singleton by the same right the box is. The EDITING RULES below hold
+  // none of it — they are pure over a string, which is what makes them
+  // testable with no DOM.
+  var announcer = null; // the one live region, written only by a refusal
+  var editorExtensions = null; // kept, so a new state can be given the same
   var CM = null; // the vendored bundle's exports, once it has loaded
   var loading = null; // the in-flight load, so two opens share one request
   var view = null; // the live EditorView, or null while degraded
-  var host = null; // the element the view is mounted into
+  var mounted = false; // an editor has been put up, whether or not it lives
   var textarea = null;
   var counter = null;
+  // 0 means "no editor-side cap". The number is the textarea's own
+  // `maxlength` and nothing else — a default here would be a second copy of
+  // a limit the server also enforces, free to drift from both.
   var maxLength = 0;
-  // Only ever used when the textarea has lost its own attribute — the
-  // template carries maxlength="8000" and that is the one number.
-  var DEFAULT_MAX_LENGTH = 8000;
 
   // ── Loading ───────────────────────────────────────────────────────────
 
@@ -159,12 +189,26 @@
   }
 
   function lineBounds(doc, from, to) {
-    var start = doc.lastIndexOf("\n", from - 1) + 1;
+    // `from === 0` has to be special-cased: `lastIndexOf(ch, -1)` clamps its
+    // start to 0 rather than searching nothing, so on a document whose first
+    // character is a newline it FINDS that newline and reports the line as
+    // starting at 1 — while `end` is 0. `editPrefix` then returned a range
+    // running backwards and `view.dispatch` threw `Invalid change range 1 to
+    // 0` out of the click handler, so Bullet, Numbered list and Quote all
+    // looked dead after the reporter pressed Enter first and went back to
+    // the top.
+    var start = from === 0 ? 0 : doc.lastIndexOf("\n", from - 1) + 1;
     var end = doc.indexOf("\n", to);
     return { start: start, end: end < 0 ? doc.length : end };
   }
 
   var ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+
+  /** The marker for the `index`-th line of a prefixed block. An ordered list
+   *  renumbers, which is the whole difference between the two. */
+  function markFor(action, index) {
+    return action.ordered ? index + 1 + ". " : action.prefix;
+  }
 
   /** Put `action.prefix` on every line the selection touches — or take it
    *  off every line that already has it, because a reporter who clicks
@@ -172,15 +216,26 @@
   function editPrefix(doc, from, to, action) {
     var bounds = lineBounds(doc, from, to);
     var lines = doc.slice(bounds.start, bounds.end).split("\n");
-    var ordered = /^\d/.test(action.prefix);
-    var pattern = ordered ? /^\d{1,9}[.)] / : new RegExp("^" + action.prefix.replace(ESCAPE_RE, "\\$&"));
-    var stripping = lines.every(function (line) {
-      return pattern.test(line);
+    var pattern = action.ordered
+      ? /^\d{1,9}[.)] /
+      : new RegExp("^" + action.prefix.replace(ESCAPE_RE, "\\$&"));
+    // A blank line can carry no marker, so it must not be the reason the
+    // toggle refuses to strip: selecting a list the reporter ended with
+    // Enter used to add a SECOND bullet to every row instead of removing
+    // the first. Blank lines are then left alone by the map below, too — a
+    // bullet on an empty line is a bullet with nothing after it.
+    var marked = lines.filter(function (line) {
+      return line.trim();
     });
+    var stripping =
+      marked.length > 0 &&
+      marked.every(function (line) {
+        return pattern.test(line);
+      });
 
     // An empty box would otherwise gain a marker and nothing to read.
     if (!stripping && lines.length === 1 && !lines[0]) {
-      var mark = ordered ? "1. " : action.prefix;
+      var mark = markFor(action, 0);
       return {
         from: bounds.start,
         to: bounds.end,
@@ -190,10 +245,12 @@
       };
     }
 
+    var numbered = 0;
     var insert = lines
-      .map(function (line, index) {
+      .map(function (line) {
+        if (!line.trim()) return line;
         if (stripping) return line.slice(pattern.exec(line)[0].length);
-        return (ordered ? index + 1 + ". " : action.prefix) + line;
+        return markFor(action, numbered++) + line;
       })
       .join("\n");
     var at = bounds.start + insert.length;
@@ -201,10 +258,7 @@
   }
 
   function editFor(doc, from, to, action) {
-    if (action.wrap) return editWrap(doc, from, to, action);
-    if (action.prefix) return editPrefix(doc, from, to, action);
-    if (action.fence) return editFence(doc, from, to, action);
-    return editLink(doc, from, to, action);
+    return action.edit(doc, from, to, action);
   }
 
   // ── The markdown view ─────────────────────────────────────────────────
@@ -228,6 +282,14 @@
     CodeInfo: true,
   };
 
+  /** A fence's markers are the only content on their lines, so replacing
+   *  them with nothing leaves two blank lines around the code and no cue
+   *  that it is a block at all. Inline code's backticks sit inside a line
+   *  and can go. */
+  function marksOwnLine(parentName) {
+    return parentName === "FencedCode";
+  }
+
   /** Does any cursor or selection touch [from, to]?
    *
    *  The CONSTRUCT is what the caret has to be outside of, not the marker:
@@ -241,16 +303,25 @@
     return false;
   }
 
+  // Built once, not per rebuild — but lazily, because `CM` is null until the
+  // bundle lands. One `Decoration.replace({})` is cheap; a rebuild happens on
+  // every keystroke AND every caret move, so "cheap per rebuild" is the unit
+  // that matters here.
+  var hiddenMark = null;
+
   function buildMarkerDecorations(v) {
-    var hidden = CM.Decoration.replace({});
+    if (!hiddenMark) hiddenMark = CM.Decoration.replace({});
+    var hidden = hiddenMark;
+    var tree = CM.syntaxTree(v.state);
     var ranges = [];
     v.visibleRanges.forEach(function (visible) {
-      CM.syntaxTree(v.state).iterate({
+      tree.iterate({
         from: visible.from,
         to: visible.to,
         enter: function (node) {
           if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
           var owner = node.node.parent;
+          if (owner && marksOwnLine(owner.name)) return;
           var from = owner ? owner.from : node.from;
           var to = owner ? owner.to : node.to;
           if (selectionTouches(v.state, from, to)) return;
@@ -315,15 +386,25 @@
    *  broken box, so the counter is what the refusal is spent on. */
   function flashCounter() {
     if (!counter) return;
-    counter.setAttribute("class", "iss-editor-count is-full");
+    counter.classList.add("is-full");
+    // The announcement rides the REFUSAL, not the counter. The counter is
+    // rewritten on every keystroke, so a live region on it would read
+    // "1 / 8000", "2 / 8000", "3 / 8000" … aloud continuously — thousands of
+    // announcements for the one event, at the far end of a comment, that the
+    // live region was added for.
+    if (announcer) announcer.textContent = "Comment is at the " + maxLength + " character limit.";
     if (flashTimer) clearTimeout(flashTimer);
     flashTimer = setTimeout(function () {
-      if (counter) counter.setAttribute("class", "iss-editor-count");
+      if (counter) counter.classList.remove("is-full");
+      if (announcer) announcer.textContent = "";
     }, FLASH_MS);
   }
 
   function updateCounter(length) {
-    if (counter) counter.textContent = length + " / " + maxLength;
+    if (!counter) return;
+    // Without a cap there is no denominator to count towards, so the counter
+    // says how much has been written and stops there.
+    counter.textContent = maxLength ? length + " / " + maxLength : String(length);
   }
 
   // ── Toolbar ───────────────────────────────────────────────────────────
@@ -364,11 +445,18 @@
     ACTIONS.forEach(function (action) {
       var btn = document.createElement("button");
       btn.setAttribute("type", "button");
-      // Its own class rather than the shared `.icon-btn`: that component
-      // lives in its own stylesheet, and neither issue page links it.
-      btn.setAttribute("class", "iss-editor-btn");
+      // The canonical ghost icon button (style-custom.css, which base_ds.html
+      // links on every page), not a ninth private button vocabulary. The
+      // OTHER shared icon button, `.icon-btn`, lives in its own stylesheet
+      // that neither issue page links — that is the one this cannot use.
+      btn.setAttribute("class", "btn btn-ghost btn--icon btn-sm iss-editor-btn");
       var hint = action.key ? action.label + " (" + modKeyLabel() + "+" + action.key.toUpperCase() + ")" : action.label;
-      btn.setAttribute("title", hint);
+      // `data-tip`, never `title`: the native bubble's show delay is
+      // OS-controlled at 600 ms+, and js/components/tooltip.js (loaded on
+      // every page) exists precisely because that is far too slow when the
+      // tooltip is the ONLY explanation of an icon-only button. Setting both
+      // would put the slow one on top of the fast one.
+      btn.setAttribute("data-tip", hint);
       btn.setAttribute("aria-label", hint);
       btn.appendChild(icon(action.icon));
       // The press must not take the selection with it — what the button
@@ -381,12 +469,15 @@
       });
       bar.appendChild(btn);
     });
-    counter = document.createElement("span");
-    counter.setAttribute("class", "iss-editor-count");
-    // A live region, so the cap is announced when it bites and not only seen.
-    counter.setAttribute("aria-live", "polite");
-    bar.appendChild(counter);
-    return bar;
+    var count = document.createElement("span");
+    count.setAttribute("class", "iss-editor-count");
+    bar.appendChild(count);
+    // Off-screen, and silent until the cap actually bites — see flashCounter.
+    var says = document.createElement("span");
+    says.setAttribute("class", "iss-editor-announce");
+    says.setAttribute("role", "status");
+    bar.appendChild(says);
+    return { bar: bar, counter: count, announcer: says };
   }
 
   // ── Mount ─────────────────────────────────────────────────────────────
@@ -406,7 +497,12 @@
     return [
       CM.history(),
       CM.keymap.of(keys.concat(CM.historyKeymap, CM.defaultKeymap)),
-      CM.markdown(),
+      // GFM, not plain CommonMark. `markdown()` defaults to the CommonMark
+      // base, under which `~~struck~~` parses as ordinary text — so the box
+      // showed tildes for a construct the thread renders as strikethrough,
+      // and the StrikethroughMark entry above was dead. The extensions are
+      // in the package either way; only the base has to say so.
+      CM.markdown({ base: CM.markdownLanguage }),
       CM.syntaxHighlighting(highlightStyle()),
       markerPlugin(),
       CM.EditorView.lineWrapping,
@@ -417,11 +513,19 @@
       // transaction rather than clamping the insert is what makes a pasted
       // wall of text a refusal the reporter can see and act on, instead of
       // a paste that silently loses its tail.
-      CM.EditorState.transactionFilter.of(function (tr) {
-        if (!tr.docChanged || tr.newDoc.length <= maxLength) return tr;
-        flashCounter();
-        return [];
-      }),
+      //
+      // Installed only when the textarea named a cap. A default here would
+      // be a second copy of a number the server also enforces — and a
+      // `maxLength` that came out NaN would compare false against every
+      // length and refuse every keystroke, which is a far worse failure
+      // than having no editor-side cap at all.
+      maxLength
+        ? CM.EditorState.transactionFilter.of(function (tr) {
+            if (!tr.docChanged || tr.newDoc.length <= maxLength) return tr;
+            flashCounter();
+            return [];
+          })
+        : [],
       CM.EditorView.updateListener.of(function (update) {
         if (!update.docChanged) return;
         // The textarea stays the model: issue_pages.js reads `.value` on
@@ -434,27 +538,47 @@
   }
 
   function attach(target) {
+    // Set FIRST, so a throw below cannot leave a half-built toolbar on
+    // screen and a later `mount` cheerfully build a second one.
+    mounted = true;
     textarea = target;
-    maxLength = parseInt(target.getAttribute("maxlength"), 10) || DEFAULT_MAX_LENGTH;
+    var declared = parseInt(target.getAttribute("maxlength"), 10);
+    maxLength = declared > 0 ? declared : 0;
     var label = document.querySelector('label[for="' + target.id + '"]');
 
-    host = document.createElement("div");
+    var host = document.createElement("div");
     host.setAttribute("class", "iss-editor");
-    host.appendChild(buildToolbar());
+    var toolbar = buildToolbar();
+    counter = toolbar.counter;
+    announcer = toolbar.announcer;
+    host.appendChild(toolbar.bar);
     var mountPoint = document.createElement("div");
     host.appendChild(mountPoint);
-    target.parentNode.insertBefore(host, target);
-    // Hidden only NOW — the plain textarea is what is on screen until there
-    // is something to put in its place.
-    target.hidden = true;
 
-    view = new CM.EditorView({
-      state: CM.EditorState.create({
-        doc: target.value || "",
-        extensions: extensions(target.getAttribute("placeholder"), label && label.textContent),
-      }),
-      parent: mountPoint,
-    });
+    // The view is built BEFORE anything reaches the page, and the textarea is
+    // hidden only once it exists. Built the other way round, a constructor
+    // that threw left the reporter with no reply box at all — a hidden
+    // textarea under a toolbar with nothing beneath it — which is the exact
+    // opposite of what the degraded path promises.
+    var built;
+    try {
+      editorExtensions = extensions(target.getAttribute("placeholder"), label && label.textContent);
+      built = new CM.EditorView({
+        state: CM.EditorState.create({ doc: target.value || "", extensions: editorExtensions }),
+        parent: mountPoint,
+      });
+    } catch (e) {
+      if (global.console) {
+        console.warn("the comment editor could not be built — the reply box stays a plain textarea.", e);
+      }
+      counter = null;
+      announcer = null;
+      return;
+    }
+
+    view = built;
+    target.parentNode.insertBefore(host, target);
+    target.hidden = true;
     updateCounter((target.value || "").length);
 
     // The <label> still points at a hidden textarea, so clicking it would
@@ -477,10 +601,25 @@
    *  the plain textarea exactly as it is, which is this page as it shipped
    *  before this file existed. A reply is never blocked by a decoration. */
   function mount(target) {
-    if (!target || view || host) return;
+    if (!target || mounted) return;
     loadBundle()
       .then(function (mod) {
-        if (!mod || view || host) return;
+        if (!mod || mounted) return;
+        // The bundle can land seconds after the drawer opened, and by then
+        // the reporter may already be typing in the plain textarea. Swapping
+        // under them keeps the text (the editor is seeded from `.value`) but
+        // loses the focus and the caret, which reads as the box vanishing
+        // mid-sentence. Wait for them to leave it.
+        if (document.activeElement === target) {
+          target.addEventListener(
+            "blur",
+            function () {
+              if (!mounted) attach(target);
+            },
+            { once: true }
+          );
+          return;
+        }
         attach(target);
       })
       .catch(function () {
@@ -501,7 +640,19 @@
     /** Replace the document — the clear after a comment posts. */
     setValue: function (text) {
       if (!view) return;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text || "" } });
+      // `renderDetail` clears the box on every drawer open, and after a
+      // comment posts it is already empty — a no-op there still pays for a
+      // filter, an update listener, a decoration rebuild and a DOM update.
+      var next = text || "";
+      if (!next && view.state.doc.length === 0) return;
+      // A whole new STATE, not a transaction, because the undo history has
+      // to go with the document. The view outlives the drawer and the
+      // drawer is reopened for a different report, so a plain `changes`
+      // transaction left A's draft one Cmd+Z away inside B's reply box —
+      // and one more click from being posted to B. It also restored a
+      // just-sent comment, inviting a duplicate.
+      view.setState(CM.EditorState.create({ doc: next, extensions: editorExtensions }));
+      updateCounter(next.length);
     },
     focus: function () {
       if (view) view.focus();

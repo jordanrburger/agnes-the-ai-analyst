@@ -10,5 +10,11 @@ export { EditorState, EditorSelection } from "@codemirror/state";
 export { EditorView, keymap, Decoration, ViewPlugin, placeholder } from "@codemirror/view";
 export { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 export { syntaxTree, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
-export { markdown } from "@codemirror/lang-markdown";
+// `markdownLanguage` as well as `markdown`, because `markdown()` defaults to
+// plain CommonMark and the dialect the thread renders is GFM: without it
+// `~~struck~~` parses as ordinary text in the box while it renders as
+// strikethrough in the thread, which is the two surfaces disagreeing about
+// their own words. Costs nothing — the GFM extensions are in the package
+// either way.
+export { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 export { tags } from "@lezer/highlight";

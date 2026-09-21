@@ -18,5 +18,8 @@
   install on deploy, nothing in CI, and nothing an on-prem host runs; it is
   lazy-loaded on first drawer open, so the report list costs nothing. A test
   pins its checksum always and re-runs the recipe byte-for-byte under
-  `AGNES_VERIFY_VENDOR_BUNDLE=1`. If the asset is missing the plain textarea
-  and its hint stay exactly as they were and no toolbar is built.
+  `AGNES_VERIFY_VENDOR_BUNDLE=1` — every package in the install closure is
+  pinned exactly, not just the six the bundle imports, because `npm install`
+  resolves the rest through a range otherwise. If the asset is missing, or
+  answers with nothing, or the editor cannot be built, the plain textarea and
+  its hint stay exactly as they were and no toolbar appears.

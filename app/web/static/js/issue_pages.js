@@ -582,11 +582,11 @@
     }
     renderComments(row.comments || []);
 
+    var commentBox = document.getElementById("iss-comment-body");
     setCommentValue("");
     // The drawer being open is the first moment 490 KB of editor is worth
     // fetching. `mount` is idempotent, never throws at us, and does nothing
     // at all if its bundle cannot be had.
-    var commentBox = document.getElementById("iss-comment-body");
     if (commentBox && window.AgnesIssueEditor) window.AgnesIssueEditor.mount(commentBox);
 
     rescanTableCues();

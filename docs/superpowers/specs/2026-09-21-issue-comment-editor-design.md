@@ -3,10 +3,17 @@
 What a reporter (and a support agent, on the admin queue) is given to write a
 formatted reply with, on `/me/issues` and `/admin/issues`.
 
-**Scope.** The read side — which constructs render, and how — is
-[`2026-09-21-issue-comment-formatting-design.md`](2026-09-21-issue-comment-formatting-design.md),
-and this document does not widen that table by a single row. Attachments are
-a separate piece again: there is no path to upload one from this box today.
+**Scope.** The read side — which constructs render, and how — is the dialect
+`app/web/static/js/issue_markdown.js` implements, and this document does not
+widen it by a single row. Attachments are a separate piece again: there is no
+path to upload one from this box today.
+
+**Merge order.** The toolbar offers Quote, and the editor hides a heading's
+`#` and a quote's `>` while the caret is elsewhere. Those constructs become
+renderer tier 1 only when the renderer change lands — before it, a reply
+typed with the Quote button reads correctly to the writer and arrives at the
+reporter as a line beginning with a greater-than sign. **The renderer change
+merges first.**
 
 ## The shape
 
@@ -33,8 +40,11 @@ anything.
 
 ## CodeMirror 6, committed as a prebuilt artifact
 
-`@codemirror/lang-markdown` plus a decoration plugin that hides the markers
-when the caret leaves the span. CodeMirror 5 was the alternative and was
+`@codemirror/lang-markdown` — on its **GFM** base, not plain CommonMark;
+`markdown()` defaults to the latter, under which `~~struck~~` is ordinary
+text, so the box would show tildes for a construct the thread renders as
+strikethrough — plus a decoration plugin that hides the markers when the
+caret leaves the span. CodeMirror 5 was the alternative and was
 rejected: its markdown mode can style the delimiters but not remove them,
 and it is a feature-frozen 2021 library to put a new customer-facing surface
 on.
@@ -100,5 +110,21 @@ The textarea stays the model. CodeMirror mounts next to it and mirrors every
 keystroke back into `textarea.value`, so the submit path READS the same
 property it always did — the report-id pinning, the generation guard and the
 reply-count bump are untouched. Only WRITING the box needs a bridge
-(`setCommentValue`), because clearing a textarea the editor is covering
-would leave the posted comment still on screen.
+(`setCommentValue` / `focusCommentBox`), because clearing a textarea the
+editor is covering would leave the posted comment still on screen. The
+invariant worth stating is the rule rather than the symptom: nothing outside
+those two assigns to that element's `.value`.
+
+Clearing the box on a drawer open replaces the whole editor **state**, not
+just the document. The view outlives the drawer and the drawer is reopened
+for a different report, so a plain change transaction left the previous
+report's draft one `Cmd/Ctrl+Z` away inside the next report's reply box — and
+one click from being posted to it. Resetting the state resets the undo
+history with it, which makes "a new report is a new editing session"
+structural rather than remembered.
+
+The mount is built the same way round, and for the same reason: the
+`EditorView` is constructed into a detached node and the textarea is hidden
+only once it exists. Hidden first, a constructor that threw would leave a
+toolbar of dead buttons over a reply box that was no longer there — the exact
+opposite of what the degraded path promises.

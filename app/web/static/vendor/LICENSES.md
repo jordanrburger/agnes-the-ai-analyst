@@ -102,11 +102,18 @@ Then update the version numbers above in the same commit.
 ## codemirror.min.js
 
 - **Project:** [CodeMirror 6](https://codemirror.net/) — code editor component
-- **Version:** `@codemirror/state` 6.7.5, `@codemirror/view` 6.43.12,
-  `@codemirror/commands` 6.11.1, `@codemirror/language` 6.12.4,
-  `@codemirror/lang-markdown` 6.5.2, `@lezer/highlight` 1.2.3, and their
-  transitive dependencies (`@lezer/*`, `@marijn/find-cluster-break`, `crelt`,
-  `style-mod`, `w3c-keyname`).
+- **Version:** pinned exactly, all 21 packages in the closure — the six the
+  bundle entry imports (`@codemirror/state` 6.7.5, `@codemirror/view`
+  6.43.12, `@codemirror/commands` 6.11.1, `@codemirror/language` 6.12.4,
+  `@codemirror/lang-markdown` 6.5.2, `@lezer/highlight` 1.2.3) **and every
+  transitive one** (`@codemirror/autocomplete`, `lang-css`, `lang-html`,
+  `lang-javascript`, `lint`; `@lezer/common`, `css`, `html`, `javascript`,
+  `lr`, `markdown`; `@marijn/find-cluster-break`, `crelt`, `style-mod`,
+  `w3c-keyname`). The transitive ones are pinned because `npm install` with
+  no lockfile resolves anything it is not given exactly through a `^` range,
+  which would leave the bundle free to change under a recipe that claims to
+  reproduce it. `build.sh` fails if npm installs a package the list does not
+  name.
 - **License:** MIT (every package above)
 - **Source:** **built, not downloaded** — `scripts/vendor/codemirror/build.sh`,
   which pins every version exactly, bundles

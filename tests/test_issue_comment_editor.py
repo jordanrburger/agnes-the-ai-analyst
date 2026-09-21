@@ -62,36 +62,34 @@ def _node_run(script: str) -> str:
     return out.stdout
 
 
-def _code_only(source: str) -> str:
-    """`source` with its comments removed — the same stripper
-    tests/test_issue_markdown_rendering.py uses, and for the same claim."""
-    without_blocks = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
-    return "\n".join(line for line in without_blocks.splitlines() if not line.lstrip().startswith("//"))
+# The comment stripper is IMPORTED, not copied. It is the harder half of the
+# no-innerHTML guard (a plain substring check fails on the prose explaining
+# why there is none), `test_issue_markdown_rendering.py` carries the meta-test
+# proving it is not so eager that it swallows a real assignment, and a second
+# copy is how one of the two ends up handling a case the other does not.
+from tests.test_issue_markdown_rendering import _code_only  # noqa: E402
 
 
 # ── The editing rules ─────────────────────────────────────────────────────
 
 
-def _edit(action_id: str, doc: str, start: int, end: int) -> dict:
-    """What the shipped file would change, for one toolbar button.
+def _eval(expr: str):
+    """Evaluate `expr` with the SHIPPED module loaded, and nothing else.
 
-    No DOM is defined at all: the module must not touch one at load time,
-    and these rules must not need one to answer."""
-    script = (
-        EDITOR_JS.read_text(encoding="utf-8")
-        + "\nvar api = globalThis.AgnesIssueEditor._edits;\n"
-        + "var action = api.ACTIONS.filter(function (a) { return a.id === "
-        + json.dumps(action_id)
-        + "; })[0];\n"
-        + "process.stdout.write(JSON.stringify(api.editFor("
-        + json.dumps(doc)
-        + ", "
-        + str(start)
-        + ", "
-        + str(end)
-        + ", action)));\n"
-    )
+    No DOM is defined at all — which is itself part of what is asserted: the
+    module must not touch one at load time, and the editing rules must not
+    need one to answer."""
+    script = EDITOR_JS.read_text(encoding="utf-8") + f"\nprocess.stdout.write(JSON.stringify({expr}));\n"
     return json.loads(_node_run(script))
+
+
+_API = "globalThis.AgnesIssueEditor._edits"
+
+
+def _edit(action_id: str, doc: str, start: int, end: int) -> dict:
+    """What the shipped file would change, for one toolbar button."""
+    action = f"{_API}.ACTIONS.filter(function (a) {{ return a.id === {json.dumps(action_id)}; }})[0]"
+    return _eval(f"{_API}.editFor({json.dumps(doc)}, {start}, {end}, {action})")
 
 
 def _applied(action_id: str, doc: str, start: int, end: int) -> tuple[str, str]:
@@ -161,6 +159,39 @@ def test_a_line_only_partly_selected_is_still_prefixed_whole():
     assert after == "- one\ntwo"
 
 
+@pytest.mark.parametrize("action_id", ["bullet", "number", "quote"])
+def test_a_prefix_button_at_the_very_start_of_a_document_opening_with_a_newline(action_id: str):
+    """`lastIndexOf(ch, -1)` does not search nothing — it clamps its start to
+    0 — so a document whose FIRST character is a newline reported its first
+    line as starting at 1 while ending at 0. The button then dispatched a
+    range running backwards, CodeMirror threw out of the click handler, and
+    Bullet, Numbered list and Quote all looked dead. Reached by pressing
+    Enter first and putting the caret back at the top."""
+    e = _edit(action_id, "\nsecond line", 0, 0)
+    assert e["from"] <= e["to"], f"{action_id} built a range running backwards"
+    assert e["selFrom"] <= e["selTo"]
+
+
+def test_a_list_the_reporter_ended_with_enter_still_toggles_off():
+    """A blank line can carry no marker, so it must not be the reason the
+    toggle refuses: the whole selection used to gain a SECOND bullet on
+    every row instead of losing the first."""
+    after, _ = _applied("bullet", "- one\n- two\n", 0, 12)
+    assert after == "one\ntwo\n"
+
+
+def test_a_blank_line_inside_the_selection_gets_no_marker():
+    """A bullet on an empty line is a bullet with nothing after it."""
+    after, _ = _applied("bullet", "one\n\ntwo", 0, 8)
+    assert after == "- one\n\n- two"
+
+
+def test_a_numbered_list_numbers_only_the_lines_that_get_a_marker():
+    """The blank line must not consume a number, or the list counts 1, 3."""
+    after, _ = _applied("number", "one\n\ntwo", 0, 8)
+    assert after == "1. one\n\n2. two"
+
+
 def test_the_code_block_button_gives_the_fence_its_own_line():
     """A fence that shares a line with prose is not a fence at all."""
     after, selected = _applied("fence", "run this", 8, 8)
@@ -177,14 +208,14 @@ def test_the_toolbar_is_the_eight_buttons_the_design_names():
     """No heading button and no table button: the renderer accepting a
     construct is not a reason to offer it, and a reporter writing a support
     reply needs neither."""
-    script = (
-        EDITOR_JS.read_text(encoding="utf-8")
-        + "\nprocess.stdout.write(JSON.stringify(globalThis.AgnesIssueEditor._edits.ACTIONS.map("
-        + "function (a) { return [a.id, a.icon, a.key || null]; })));\n"
-    )
-    actions = json.loads(_node_run(script))
+    actions = _eval(f"{_API}.ACTIONS.map(function (a) {{ return [a.id, a.icon, a.key || null]; }})")
     assert [a[0] for a in actions] == ["bold", "italic", "code", "link", "bullet", "number", "quote", "fence"]
     assert [a[2] for a in actions if a[2]] == ["b", "i", "k"], "Cmd/Ctrl+B, I and K, and nothing else"
+    # Every row names the function that edits for it. Inferring it from which
+    # property happens to be set is how a ninth button becomes a link by
+    # forgetting a flag.
+    named = _eval(f"{_API}.ACTIONS.map(function (a) {{ return typeof a.edit; }})")
+    assert named == ["function"] * len(actions)
 
 
 def test_every_toolbar_icon_is_in_the_vendored_sprite():
@@ -193,12 +224,7 @@ def test_every_toolbar_icon_is_in_the_vendored_sprite():
     carry renders as an empty box, and nothing else would say so."""
     from src.chat_icons import ALL_ICON_NAMES
 
-    script = (
-        EDITOR_JS.read_text(encoding="utf-8")
-        + "\nprocess.stdout.write(JSON.stringify(globalThis.AgnesIssueEditor._edits.ACTIONS.map("
-        + "function (a) { return a.icon; })));\n"
-    )
-    for name in json.loads(_node_run(script)):
+    for name in _eval(f"{_API}.ACTIONS.map(function (a) {{ return a.icon; }})"):
         assert name in ALL_ICON_NAMES, name
 
 
@@ -346,12 +372,23 @@ def test_the_committed_bundle_matches_its_recorded_checksum():
 def test_the_recipe_pins_every_version_exactly():
     """A floating range would make the reproduce test below fail the day any
     dependency published, and a committed artifact nobody can reproduce is
-    an artifact nobody upgrades."""
+    an artifact nobody upgrades.
+
+    Note what is asserted: EVERY package in the install closure, not just
+    the handful the entry file imports. `npm install` with no lockfile
+    resolves anything unnamed through a `^` range, so pinning only the
+    direct dependencies left the output free to change under the recipe —
+    which is the state this test used to pass in, because it only looked at
+    shell variables. build.sh also fails itself if npm pulls in a package
+    the list does not name."""
     recipe = BUILD_SH.read_text(encoding="utf-8")
-    pins = re.findall(r"^[A-Z_]+=(\S+)$", recipe, flags=re.MULTILINE)
-    assert pins, "no version pins found in build.sh"
-    for pin in pins:
-        assert re.fullmatch(r"\d+\.\d+\.\d+", pin), pin
+    pins = re.findall(r'^\s*"(@?[\w./@-]+)@([^"]+)"$', recipe, flags=re.MULTILINE)
+    assert len(pins) >= 20, f"the closure is ~21 packages; build.sh pins {len(pins)}"
+    for name, version in pins:
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{name}@{version} is not an exact version"
+    assert "node_modules" in recipe, "build.sh must check for packages it did not pin"
+    for floating in ("^", "~", "latest", "*"):
+        assert f'@{floating}' not in recipe, floating
 
 
 def test_the_licenses_entry_records_the_recipe_rather_than_a_url():
@@ -391,9 +428,8 @@ def test_the_recipe_does_not_add_a_build_step_to_the_repo():
     bundler runs once, on the machine of whoever upgrades CodeMirror."""
     assert not (ROOT / "package.json").exists()
     assert not (RECIPE_DIR / "package.json").exists()
-    workflows = (ROOT / ".github" / "workflows").rglob("*.yml")
-    for wf in workflows:
-        assert "build.sh" not in wf.read_text(encoding="utf-8") or "codemirror" not in wf.read_text(encoding="utf-8")
+    for wf in (ROOT / ".github" / "workflows").rglob("*.yml"):
+        assert "scripts/vendor/codemirror" not in wf.read_text(encoding="utf-8"), wf
 
 
 @pytest.mark.skipif(
