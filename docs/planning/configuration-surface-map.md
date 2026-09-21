@@ -505,7 +505,7 @@ the day-1 name and passes review.
 | F14 | Low | Managed prompts pick editor vs git per key, but the `base_sha` divergence check is written and never read. | `src/db.py`, `app/api/prompts.py` |
 | F15 | Low | Three client-side sync-state files, two schemas. | `cli/config.py`, `cli/lib/pull_sync.py` |
 | F16 | Low | Four places express "when does this run": `extraction.schedule`, per-connection crawl schedule, `table_registry.sync_schedule`, `agent_schedules`. | — |
-| F17 | High | An unparseable overlay at first load fails open. An *unreadable* overlay makes the process refuse to start; an *unparseable* one only degrades — with no last-good config yet, the process continues on the static base (built-in defaults on a Terraform VM) and stores that as its last-good config. The defaults leave `auth.allowed_domain` empty; the Google provider then skips its domain check, so any Google account can sign in and self-provision, and the Microsoft provider admits the tenant's B2B guests the same way. | `app/instance_config.py` (`load_instance_config`), `app/auth/providers/google.py`, `app/auth/providers/microsoft.py` |
+| F17 | High | An unparseable overlay at first load fails open. An *unreadable* overlay makes the process refuse to start; an *unparseable* one only degrades — with no last-good config yet, the process continues on the static base (built-in defaults on a Terraform VM) and stores that as its last-good config. The defaults leave `auth.allowed_domain` empty; the Google provider then skips its domain check, so any Google account can sign in and self-provision, and the Microsoft provider admits the tenant's B2B guests the same way. | `app/instance_config.py` (`load_instance_config`), `app/auth/providers/google.py`, `app/auth/providers/microsoft.py` — tracked in TEAG-134 |
 
 **Secrets (S)**
 
@@ -566,5 +566,6 @@ estimate.
 - [Single-source configuration proposal](../superpowers/specs/2026-09-21-single-source-config-design.md) — what this map argues for.
 - TEAG-52 — narrow what `instance.yaml` contains (related; see the proposal for the recommended order).
 - TEAG-63 — update `instance.yaml` on running instances from Terraform.
+- TEAG-134 — refuse to start on an unparseable `instance.yaml` overlay (finding F17).
 - #193 — `instance.yaml` long-term direction: consolidate, shrink, or kill?
 - #2532 — dropped the `instance.yaml` keys nothing reads (merged).

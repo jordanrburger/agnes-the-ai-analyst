@@ -946,7 +946,7 @@ footer{
   <div class="finding hi">
     <div class="top"><span class="chip hi">high</span><b>F17 · An unparseable overlay at first load fails open</b></div>
     <p>An <em>unreadable</em> overlay makes the process refuse to start. An <em>unparseable</em> one only degrades: with no last-good config yet, the process continues on the static base — built-in defaults on a Terraform VM — and stores that as its last-good config. The defaults leave <code>auth.allowed_domain</code> empty. The Google provider then skips its domain check, so <strong>any Google account can sign in and self-provision</strong>; the Microsoft provider admits the tenant's B2B guests the same way.</p>
-    <p class="src">app/instance_config.py (load_instance_config) · app/auth/providers/google.py · app/auth/providers/microsoft.py</p>
+    <p class="src">app/instance_config.py (load_instance_config) · app/auth/providers/google.py · app/auth/providers/microsoft.py — tracked in TEAG-134</p>
   </div>
 
   <h3>Secrets</h3>
