@@ -128,7 +128,7 @@ def list_sessions(
     category: str | None = typer.Option(
         None,
         "--category",
-        help="Analysed task category (see `/admin/session-analysis`). Needs Postgres.",
+        help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres.",
     ),
     q: str | None = typer.Option(
         None,
@@ -235,6 +235,114 @@ def list_sessions(
         f"Showing {shown_lo}–{shown_hi} of {total}."
         + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
     )
+
+
+@sessions_app.command("search")
+def search_sessions(
+    term: str = typer.Argument(..., help="Text to look for in the transcripts, summaries and ids"),
+    since: str = typer.Option("7d", "--since", help="How far back to look (e.g. 1h, 24h, 7d, 30d)"),
+    anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: 'uploaded' (default) or 'started'"),
+    user: str | None = typer.Option(None, "--user", "-u", help="Filter to a single user (exact e-mail)"),
+    model: str | None = typer.Option(None, "--model", help="Filter by primary model name"),
+    source: str | None = typer.Option(None, "--source", help="'chat' (exported web chat) or 'cli' (Claude Code)"),
+    outcome: str | None = typer.Option(
+        None,
+        "--outcome",
+        help="Session-analysis verdict: 'succeeded', 'failed' or 'unknown'. Needs Postgres.",
+    ),
+    category: str | None = typer.Option(
+        None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
+    ),
+    errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
+    limit: int = typer.Option(50, "--limit", help="Rows to print (1–200)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Find sessions by what they were ABOUT.
+
+    `list --q` matches session ids and filenames. This reads the transcripts
+    too — on demand, never indexed — for the sessions the other filters
+    select, plus the analysis pipeline's own task summaries where they exist.
+
+    The read budget is finite, and the coverage line says what it did NOT
+    read: a window too large to search looks exactly like a window with
+    nothing in it otherwise.
+    """
+    params: dict = {
+        "q": term,
+        "since_minutes": _parse_since(since),
+        "anchor": anchor,
+        "limit": limit,
+    }
+    for key, value in (
+        ("username", user),
+        ("model", model),
+        ("source", source),
+        ("outcome", outcome),
+        ("category", category),
+    ):
+        if value:
+            params[key] = value
+    if errors_only:
+        params["only_errors"] = "true"
+
+    resp = api_get("/api/admin/sessions/search", params=params)
+    _handle_error(resp, "sessions search")
+    data = resp.json()
+
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+
+    info = data.get("search") or {}
+    rows = data.get("rows", [])
+    if not rows:
+        # `!r` rather than hand-quoting: the repo's SQL-identifier guard reads
+        # a quoted `{…}` in a literal as a hand-escaped identifier, and it is
+        # right to — this is the one place in the file where it isn't one.
+        typer.echo(f"No session in this window mentions {term!r}.")
+        typer.echo(_coverage_line(info))
+        typer.echo("Widen the window with --since, or drop a filter, to search more sessions.")
+        return
+
+    header = f"{'When':<17} {'User':<20} {'Match':<11} {'File':<24} Evidence"
+    typer.echo(header)
+    typer.echo("-" * min(len(header) + 40, 120))
+    for r in rows:
+        when = _fmt_ts(r.get("started_at"))
+        uname = (r.get("username") or "—")[:20]
+        # WHERE it matched travels with the row: a hit in a filename and a
+        # hit in what someone actually asked are not the same evidence.
+        kind = {"name": "id", "summary": "summary", "transcript": "transcript"}.get(r.get("match"), "—")
+        fname = (r.get("session_file") or "").split("/")[-1][:24]
+        snippet = (r.get("snippet") or "").replace("\n", " ")[:60]
+        typer.echo(f"{when:<17} {uname:<20} {kind:<11} {fname:<24} {snippet}")
+
+    typer.echo("")
+    typer.echo(f"{info.get('matched', len(rows))} match(es). {_coverage_line(info)}")
+
+
+def _coverage_line(info: dict) -> str:
+    """What the search read, and what it did not.
+
+    Printed on every search, hit or miss, because the honest answer to "is it
+    in there?" depends on how much of "there" was actually read.
+    """
+    candidates = info.get("candidates", 0)
+    if info.get("complete"):
+        return f"Searched every session in this window ({candidates})."
+    parts = []
+    if info.get("unsearched"):
+        why = {
+            "candidate_cap": "too many sessions in this window",
+            "file_cap": "the per-search file budget ran out",
+            "byte_cap": "the per-search read budget ran out",
+            "deadline": "the search ran out of time",
+        }.get(info.get("stopped"), "the search stopped early")
+        parts.append(f"{info['unsearched']} of {candidates} session(s) NOT searched — {why}")
+    if info.get("unreadable"):
+        parts.append(f"{info['unreadable']} transcript(s) could not be read")
+    parts.append(f"{info.get('scanned', 0)} transcript(s) read")
+    return "Partial: " + "; ".join(parts) + "."
 
 
 def _handle_transcript_error(resp) -> None:

@@ -35237,6 +35237,214 @@
         ]
       }
     },
+    "/api/admin/sessions/search": {
+      "get": {
+        "description": "Find sessions by what they were ABOUT, not just who ran them.\n\nThe listing's own `q` matches ids and filenames, which nobody knows by\nheart. This one also reads the transcripts \u2014 on demand, never indexed,\nso no conversation text is copied into app-state \u2014 for the sessions the\noperator has already narrowed to with the filters they can see.\n\nThe budget is finite and the answer says so. `search.complete` is false\nwhenever a cap stopped the scan, `search.scanned` and `search.candidates`\nsay how much of the window was actually read, and `search.stopped` names\nthe cap that bit. Without that, a window too large to read looks exactly\nlike a window with nothing in it.",
+        "operationId": "search_sessions_api_admin_sessions_search_get",
+        "parameters": [
+          {
+            "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+              "maxLength": 200,
+              "minLength": 2,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_minutes",
+            "required": false,
+            "schema": {
+              "default": 10080,
+              "maximum": 525600,
+              "minimum": 1,
+              "title": "Since Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Username"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_errors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Errors",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(chat|cli)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "uploaded",
+              "pattern": "^(started|uploaded)$",
+              "title": "Anchor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "started_at:desc",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Sessions",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
     "/api/admin/sessions/{username}/{session_file}/download": {
       "get": {
         "description": "Stream a single JSONL straight from disk. Path-safety guarded the\nsame way as ``/transcript``. Audit-logged.",

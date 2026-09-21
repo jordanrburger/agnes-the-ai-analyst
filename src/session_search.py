@@ -1,0 +1,207 @@
+"""Bounded, on-demand text search over session transcripts.
+
+The sessions browser could filter by *who*, *when* and *how it went*, but
+never by *what it was about*: its `q` matched session ids and filenames,
+which nobody knows by heart. The content lives in the JSONL transcripts on
+disk, and this module is the only thing that reads them for search.
+
+**On-demand, not indexed.** The alternative was a digest table keyed by
+session, which would put raw conversation text into app-state — a privacy
+decision this feature should not make on its own, and a second copy to keep
+current. Scanning the files the operator has already narrowed to costs
+nothing when nobody searches, and stays honest about what it did not read.
+
+**Bounded, and it says so.** A window can hold more transcripts than anyone
+should read in one request, so the scan stops at a file count, a byte budget
+or a deadline — whichever comes first — and reports which. The caller turns
+that into "searched 120 of 340", because a search that quietly stopped early
+is indistinguishable from one that found nothing, and the second is a lie.
+
+Pure: no DB, no HTTP, no config. It takes paths and a needle, and returns
+what it found and what it did not get to.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: Read budget for one search. Deliberately modest: this runs inside a web
+#: request an operator is waiting on, and the marker makes a partial scan
+#: legible rather than silent.
+DEFAULT_MAX_FILES = 400
+DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+DEFAULT_DEADLINE_SECONDS = 3.0
+
+#: How much of the matched line to hand back, and how much sits either side
+#: of the match inside it.
+_SNIPPET_CONTEXT = 70
+_SNIPPET_MAX = 220
+
+
+@dataclass(frozen=True)
+class SearchLimits:
+    max_files: int = DEFAULT_MAX_FILES
+    max_bytes: int = DEFAULT_MAX_BYTES
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS
+
+
+@dataclass(frozen=True)
+class Hit:
+    """The first match in one transcript. One is enough to justify the row."""
+
+    key: str
+    snippet: str
+    role: str | None
+    line_no: int
+
+
+@dataclass
+class ScanReport:
+    """What the scan found, and what it never looked at.
+
+    `stopped` is the honesty marker: ``None`` means every candidate was read,
+    so "no match" really means no match.
+    """
+
+    hits: dict[str, Hit] = field(default_factory=dict)
+    scanned_files: int = 0
+    scanned_bytes: int = 0
+    unreadable: int = 0
+    stopped: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.stopped is None
+
+
+def _snippet(text: str, at: int, needle_len: int) -> str:
+    """One readable line around the match, whitespace collapsed."""
+    start = max(0, at - _SNIPPET_CONTEXT)
+    end = min(len(text), at + needle_len + _SNIPPET_CONTEXT)
+    body = " ".join(text[start:end].split())
+    if start > 0:
+        body = "…" + body
+    if end < len(text):
+        body = body + "…"
+    return body[:_SNIPPET_MAX]
+
+
+def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
+    """`(role, text)` pairs a human would call the conversation.
+
+    Deliberately narrow: message content and tool-result text. Matching the
+    raw JSON instead would let a search for "user" hit every line's own
+    `"type":"user"`, and a search for "error" hit half the tool plumbing.
+    """
+    if not isinstance(obj, dict):
+        return
+    message = obj.get("message")
+    if isinstance(message, dict):
+        role = message.get("role") or obj.get("type")
+        content = message.get("content")
+        if isinstance(content, str):
+            yield role, content
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, str):
+                    yield role, block
+                elif isinstance(block, dict):
+                    if isinstance(block.get("text"), str):
+                        yield role, block["text"]
+                    # A tool result carries its own nested content.
+                    inner = block.get("content")
+                    if isinstance(inner, str):
+                        yield role, inner
+                    elif isinstance(inner, list):
+                        for sub in inner:
+                            if isinstance(sub, dict) and isinstance(sub.get("text"), str):
+                                yield role, sub["text"]
+    for key in ("summary", "text"):
+        value = obj.get(key)
+        if isinstance(value, str):
+            yield obj.get("type"), value
+
+
+def _raw_prefilter_is_safe(needle: str) -> bool:
+    """True when a miss on the RAW line proves a miss on the decoded text.
+
+    JSON escapes `"`, `\\` and the control characters; every other ASCII
+    character survives verbatim, and so does any run of them. A needle made
+    only of such characters therefore cannot hide inside an escape, which is
+    what makes skipping the parse on a raw miss correct rather than merely
+    fast. Anything else (a quote, a newline, an accent that may arrive as
+    `\\u00e9`) falls back to parsing every line.
+    """
+    return all(32 <= ord(c) < 127 and c not in '"\\' for c in needle)
+
+
+def scan_file(path: Path, needle: str, *, key: str) -> tuple[Hit | None, int]:
+    """Search one transcript. Returns `(first hit or None, bytes read)`.
+
+    Never raises for content: a truncated or non-JSON line is skipped, on the
+    grounds that one bad line in a transcript is not a reason to refuse the
+    other ten thousand.
+    """
+    folded = needle.casefold()
+    prefilter = _raw_prefilter_is_safe(needle)
+    read = 0
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        for line_no, line in enumerate(fh, start=1):
+            read += len(line)
+            if prefilter and folded not in line.casefold():
+                continue
+            try:
+                obj = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            for role, text in _texts(obj):
+                at = text.casefold().find(folded)
+                if at >= 0:
+                    return Hit(key=key, snippet=_snippet(text, at, len(needle)), role=role, line_no=line_no), read
+    return None, read
+
+
+def scan(
+    items: Sequence[tuple[str, Path]],
+    needle: str,
+    limits: SearchLimits | None = None,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> ScanReport:
+    """Search `items` in order until a match is found in each, or a limit hits.
+
+    `items` is `(key, path)` in the caller's own ranking — the scan spends its
+    budget from the top, so what goes unread is what the caller ranked last.
+    """
+    limits = limits or SearchLimits()
+    report = ScanReport()
+    if not needle:
+        return report
+    started = clock()
+    for key, path in items:
+        if report.scanned_files >= limits.max_files:
+            report.stopped = "file_cap"
+            break
+        if report.scanned_bytes >= limits.max_bytes:
+            report.stopped = "byte_cap"
+            break
+        if clock() - started >= limits.deadline_seconds:
+            report.stopped = "deadline"
+            break
+        try:
+            hit, read = scan_file(path, needle, key=key)
+        except OSError:
+            # A missing or unreadable file is not "no match" — it is an
+            # answer nobody gave, and the count says so.
+            report.unreadable += 1
+            continue
+        report.scanned_files += 1
+        report.scanned_bytes += read
+        if hit is not None:
+            report.hits[key] = hit
+    return report

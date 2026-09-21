@@ -1539,6 +1539,7 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/list",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/sessions/facets",
+        "GET /api/admin/sessions/search",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1551,6 +1552,12 @@ class TestAdminSessionsSmoke:
 
     def test_sessions_facets(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/sessions/facets", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+
+    def test_sessions_search(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/sessions/search", params={"q": "anything"}, headers=_admin_headers(seeded_app_both)
+        )
         assert r.status_code == 200
 
 

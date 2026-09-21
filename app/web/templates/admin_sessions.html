@@ -86,6 +86,18 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+/* The search's honesty line: what was read, and what was not. */
+.sx-search-note { padding: 8px 12px; margin: 0 0 8px; border-radius: 6px; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); background: var(--ds-surface-subtle, #f9fafb);
+  border: 1px solid var(--ds-border, #e5e7eb); }
+.sx-search-note.is-partial { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  border-color: var(--ds-accent-warn-line); }
+.sx-snippet td { padding: 0 12px 10px 12px; border-top: 0; }
+.sx-snippet-body { display: flex; gap: 8px; align-items: baseline; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); }
+.sx-snippet-body q { font-style: normal; }
+.sx-match { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 /* The stat tile's trend: a recessive 12-point line with the current period
    accented, per the dataviz stat-tile contract (value + trend). The line is
    a MARK, so it carries the colour; the tile's number and label stay in text
@@ -251,8 +263,8 @@ remain in the table above either way.">Failing tools in this window</h3>
       </label>
     </div>
     <div class="obs-filter obs-filter-grow">
-      <label for="sx-q">Search (session id / filename)</label>
-      <input id="sx-q" type="search" placeholder="abc-123…" />
+      <label for="sx-q">Search (id, summary or transcript)</label>
+      <input id="sx-q" type="search" placeholder="revenue reconciliation…" />
     </div>
     <div class="obs-filter-actions">
       {{ ds.button('Reset', variant='secondary', size='sm',
@@ -261,6 +273,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   </section>
 
   <section class="obs-table-wrap">
+    <div id="sx-search-note" class="sx-search-note" hidden></div>
     <table class="obs-table" id="sx-table">
       <thead id="sx-thead"></thead>
       <tbody id="sx-rows">
@@ -525,7 +538,13 @@ remain in the table above either way.">Failing tools in this window</h3>
     const seq = nextSeq('kpis');
     let d;
     try {
-      d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+      // The tiles describe the WINDOW, never the text match: their counters
+      // are SQL aggregates and cannot see inside a transcript, so narrowing
+      // them by a term the SQL matches differently would make the tiles and
+      // the rows beneath them describe two different populations.
+      const kp = buildBase();
+      kp.delete('q');
+      d = await get('/api/admin/sessions/kpis?' + kp.toString());
     } catch (e) {
       // Only the newest request may paint — an ERROR included. An older
       // request failing after a newer one succeeded would otherwise wipe
@@ -699,12 +718,17 @@ remain in the table above either way.">Failing tools in this window</h3>
   async function loadTable() {
     const seq = nextSeq('table');
     tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">Loading…</td></tr>';
+    // A search term routes to /search, which reads the transcripts as well as
+    // the ids — /list's own `q` is an id/filename predicate in SQL and would
+    // answer without ever opening a file.
+    const searching = !!state.q;
     const p = buildBase();
     p.set('sort', state.sort);
-    p.set('limit', '50'); p.set('offset', state.offset);
+    p.set('limit', '50');
+    if (!searching) p.set('offset', state.offset);
     let d;
     try {
-      d = await get('/api/admin/sessions/list?' + p.toString());
+      d = await get('/api/admin/sessions/' + (searching ? 'search' : 'list') + '?' + p.toString());
     } catch (e) {
       if (isStale('table', seq)) return;
       if (recoverFromUnsupportedOutcome(e)) return;
@@ -712,7 +736,50 @@ remain in the table above either way.">Failing tools in this window</h3>
       return;
     }
     if (isStale('table', seq)) return;
+    // The search returns everything it matched in one page, so the listing's
+    // offset/next cursor do not apply to it.
+    if (searching) {
+      d = Object.assign({}, d, { total: d.search.matched, next_offset: null });
+    }
+    renderSearchNote(searching ? d.search : null);
     renderTable(d);
+  }
+
+  // What was read, and what was not. A window too large to scan looks exactly
+  // like a window with nothing in it unless the page says which one it is.
+  function renderSearchNote(info) {
+    const el = $('sx-search-note');
+    if (!info) { el.hidden = true; el.className = 'sx-search-note'; el.textContent = ''; return; }
+    const bits = [];
+    bits.push(fmtN(info.matched) + (info.matched === 1 ? ' session matches ' : ' sessions match ')
+              + '“' + escapeHtml(info.q) + '”');
+    if (info.complete) {
+      bits.push('every session in this window was searched (' + fmtN(info.candidates) + ')');
+    } else {
+      // Say the number that is missing, not a reassuring one. Each cause is
+      // separate: a cap that bit, and files that would not open.
+      if (info.unsearched) {
+        const why = {
+          candidate_cap: 'too many sessions in this window',
+          file_cap: 'the per-search file budget ran out',
+          byte_cap: 'the per-search read budget ran out',
+          deadline: 'the search ran out of time',
+        }[info.stopped] || 'the search stopped early';
+        bits.push(fmtN(info.unsearched) + ' of ' + fmtN(info.candidates)
+                  + ' session(s) were NOT searched — ' + why
+                  + '. Narrow the window or the filters to search the rest');
+      }
+      if (info.unreadable) {
+        bits.push(fmtN(info.unreadable) + ' transcript(s) could not be read — those sessions are unanswered, not empty');
+      }
+      bits.push(fmtN(info.scanned) + ' transcript(s) read');
+    }
+    // Tiles above describe the window, never the text match: the counters
+    // behind them are SQL aggregates and cannot see inside a transcript.
+    bits.push('the tiles above cover the whole window');
+    el.innerHTML = bits.join(' · ');
+    el.className = 'sx-search-note' + (info.complete ? '' : ' is-partial');
+    el.hidden = false;
   }
   // Declared by the server: `session_facets` is Postgres-only, so on the
   // frozen DuckDB app-state backend there is nothing to show and the column
@@ -772,9 +839,12 @@ remain in the table above either way.">Failing tools in this window</h3>
     wireSort();
 
     if (!d.rows.length) {
-      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">No sessions match these filters.</td></tr>';
+      const empty = state.q
+        ? 'No session in this window mentions “' + escapeHtml(state.q) + '”.'
+        : 'No sessions match these filters.';
+      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">' + empty + '</td></tr>';
       rowCount.textContent = '0 of 0';
-      prevBtn.hidden = state.offset === 0;
+      prevBtn.hidden = !!state.q || state.offset === 0;
       nextBtn.hidden = true;
       return;
     }
@@ -867,12 +937,31 @@ remain in the table above either way.">Failing tools in this window</h3>
         window.location.href = viewerHref;
       });
       tbody.appendChild(tr);
+      // The evidence, under the row it justifies. A hit in a filename and a
+      // hit in what someone actually asked are not the same finding, so the
+      // row says which of the two it was.
+      if (r.match) {
+        const label = { name: 'id', summary: 'summary', transcript: 'transcript' }[r.match] || r.match;
+        const ev = document.createElement('tr');
+        ev.className = 'sx-snippet';
+        ev.innerHTML = '<td colspan="' + colSpan() + '">'
+          + '<div class="sx-snippet-body"><span class="sx-match">matched in ' + escapeHtml(label) + '</span>'
+          + (r.snippet ? '<q>' + escapeHtml(r.snippet) + '</q>' : '')
+          + (r.match_role ? '<span class="sx-match">' + escapeHtml(r.match_role) + '</span>' : '')
+          + '</div></td>';
+        ev.addEventListener('click', () => { window.location.href = viewerHref; });
+        tbody.appendChild(ev);
+      }
     });
 
-    rowCount.textContent = 'Showing ' + (state.offset + 1) + '–' +
-      (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
-    prevBtn.hidden = state.offset === 0;
-    nextBtn.hidden = d.next_offset == null;
+    // A search answers in one page: its own note carries the totals, and a
+    // pager over a set the server did not page would lie about both ends.
+    const searching = !!state.q;
+    rowCount.textContent = searching
+      ? 'Showing ' + fmtN(d.rows.length) + ' of ' + fmtN(d.total) + ' matched'
+      : 'Showing ' + (state.offset + 1) + '–' + (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
+    prevBtn.hidden = searching || state.offset === 0;
+    nextBtn.hidden = searching || d.next_offset == null;
   }
 
   // Each area owns its own failure. One shared handler had a successful KPI

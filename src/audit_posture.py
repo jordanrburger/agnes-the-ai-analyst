@@ -928,6 +928,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
+    "GET /api/admin/sessions/search": "admin.sessions_search",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
