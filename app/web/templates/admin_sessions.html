@@ -1356,6 +1356,12 @@ remain in the table above either way.">Failing tools in this window</h3>
     const rating = readRadio('sx-annot-rating');
     if (rating !== (before.rating || '')) body.rating = rating || null;
     if (!Object.keys(body).length) { annotDlg.close(); return; }
+    // Say which version this edit was made against, so the server can
+    // refuse a write onto a newer one. Opening on a session with NO
+    // annotation asserts exactly that — otherwise the first write races
+    // unchecked, which is the common case rather than the exotic one.
+    if (before.updated_at) body.expected_updated_at = before.updated_at;
+    else body.expect_absent = true;
 
     try {
       const resp = await fetch(annotationUrl(row), {
@@ -1364,6 +1370,22 @@ remain in the table above either way.">Failing tools in this window</h3>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      if (resp.status === 409) {
+        // Somebody else got there first. Show what is stored NOW and keep
+        // what was typed: discarding either would be the silent overwrite
+        // this check exists to prevent.
+        const conflict = await resp.json().catch(() => null);
+        const now = (conflict && conflict.detail && conflict.detail.current) || null;
+        annotEditing = { row: row, before: now || {} };
+        $('sx-annot-sig').textContent = now && now.updated_by_email
+          ? 'Changed by ' + now.updated_by_email + ' ' + fmtWhen(now.updated_at)
+          : 'This annotation was removed while you had it open';
+        const err = $('sx-annot-error');
+        err.textContent = 'Somebody changed this while you had it open — the stored values are shown above. '
+          + 'Save again to apply your edit on top.';
+        err.hidden = false;
+        return;
+      }
       if (!resp.ok) throw new Error('save failed: ' + resp.status);
       annotDlg.close();
       annotEditing = null;

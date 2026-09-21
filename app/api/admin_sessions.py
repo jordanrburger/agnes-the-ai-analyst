@@ -983,6 +983,33 @@ def facets(
 # ---------------------------------------------------------------------------
 
 
+def _annotation_for_response(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    return {**row, "updated_at": _iso(row.get("updated_at")), "created_at": _iso(row.get("created_at"))}
+
+
+def _matches_version(current: dict | None, expected: str) -> bool:
+    """Is `expected` the version of the annotation that is stored now?
+
+    A caller that expected a row where there is none — somebody deleted it
+    while the dialog was open — is as much in conflict as one whose value
+    moved on, so both answer False.
+    """
+    if not current:
+        return False
+    stored = current.get("updated_at")
+    if not isinstance(stored, datetime):
+        return False
+    try:
+        wanted = datetime.fromisoformat(str(expected))
+    except ValueError:
+        return False
+    if wanted.tzinfo is None:
+        wanted = wanted.replace(tzinfo=UTC)
+    return stored == wanted
+
+
 def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
     """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
 
@@ -1060,6 +1087,47 @@ def put_annotation(
     """
     store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
     key = _annotation_key(username, session_file, store=store)
+
+    # Optimistic concurrency, opt-in: a caller that read the row first may
+    # say which version it edited, and a write onto a NEWER one is refused
+    # rather than applied.
+    #
+    # Partial writes already keep two reviewers editing DIFFERENT fields out
+    # of each other's way. What they cannot help with is the same field
+    # twice — and "the reviewer's note is gone, check the audit log" is a
+    # poor answer for the one surface on this page whose entire content is
+    # somebody's considered opinion. A client that did not read first sends
+    # nothing and keeps last-write-wins, which is the right default for a
+    # one-shot `agnes admin sessions annotate`.
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked: two
+    # reviewers open an unannotated session, both have no version to
+    # assert, and the later save silently replaces the earlier one — which
+    # is precisely the case the dialog hits most often, since most sessions
+    # have no annotation yet.
+    expected = body.get("expected_updated_at")
+    if body.get("expect_absent"):
+        existing = store.get(key)
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "annotation_changed",
+                    "message": "Somebody annotated this session while you had the editor open.",
+                    "current": _annotation_for_response(existing),
+                },
+            )
+    elif expected:
+        current = store.get(key)
+        if not _matches_version(current, expected):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "annotation_changed",
+                    "message": "Somebody else changed this annotation while you had it open.",
+                    "current": _annotation_for_response(current),
+                },
+            )
 
     fields: dict[str, Any] = {}
     if "tags" in body:

@@ -384,3 +384,114 @@ class TestTheTagFilterFindsWhatTheWriteStored:
 
         assert [r["session_file"] for r in _rows(c, token, tag="Billing")] == ["t5/s.jsonl"]
         assert [r["session_file"] for r in _rows(c, token, tag=" billing ")] == ["t5/s.jsonl"]
+
+
+class TestTwoReviewersEditingAtOnce:
+    """Review of #2688. Partial writes keep two reviewers editing DIFFERENT
+    fields out of each other's way; the same field twice is what needs an
+    answer, because "your note is gone, check the audit log" is a poor one
+    for the single surface on this page whose content IS somebody's
+    considered opinion.
+
+    Opt-in: a caller that read the row first may say which version it
+    edited. One that did not — a one-shot `agnes admin sessions annotate` —
+    sends nothing and keeps last-write-wins, deliberately."""
+
+    def test_a_write_onto_a_newer_version_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/one.jsonl", "cc-one")
+
+        opened = _put(c, token, "cc", "one.jsonl", note="first reviewer").json()
+        _put(c, token, "cc", "one.jsonl", note="second reviewer")  # somebody else, meanwhile
+
+        late = c.put(
+            "/api/admin/sessions/cc/one.jsonl/annotation",
+            headers=_h(token),
+            json={"note": "stale edit", "expected_updated_at": opened["updated_at"]},
+        )
+        assert late.status_code == 409, late.text
+        detail = late.json()["detail"]
+        assert detail["error"] == "annotation_changed"
+        # The conflict carries what IS stored, so the editor can show it.
+        assert detail["current"]["note"] == "second reviewer"
+
+        # And nothing was written.
+        row = next(x for x in _rows(c, token) if x["session_file"] == "cc/one.jsonl")
+        assert row["annotation"]["note"] == "second reviewer"
+
+    def test_the_matching_version_goes_through(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/two.jsonl", "cc-two")
+        first = _put(c, token, "cc", "two.jsonl", note="mine").json()
+
+        second = c.put(
+            "/api/admin/sessions/cc/two.jsonl/annotation",
+            headers=_h(token),
+            json={"rating": "good", "expected_updated_at": first["updated_at"]},
+        )
+        assert second.status_code == 200, second.text
+        assert second.json()["note"] == "mine"
+
+    def test_expecting_a_row_that_was_deleted_is_also_a_conflict(self, seeded_app_both):
+        """Deleted while the dialog was open is as much a surprise as
+        changed, and answering 200 would resurrect a row somebody removed
+        on purpose."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/three.jsonl", "cc-three")
+        opened = _put(c, token, "cc", "three.jsonl", note="doomed").json()
+        c.delete("/api/admin/sessions/cc/three.jsonl/annotation", headers=_h(token))
+
+        late = c.put(
+            "/api/admin/sessions/cc/three.jsonl/annotation",
+            headers=_h(token),
+            json={"note": "after the delete", "expected_updated_at": opened["updated_at"]},
+        )
+        assert late.status_code == 409
+        assert late.json()["detail"]["current"] is None
+
+    def test_a_caller_that_asserts_nothing_still_writes(self, seeded_app_both):
+        """The CLI's one-shot write is a deliberate act, not a stale form."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/four.jsonl", "cc-four")
+        _put(c, token, "cc", "four.jsonl", note="whatever was there")
+        assert _put(c, token, "cc", "four.jsonl", note="overwritten on purpose").status_code == 200
+
+    def test_the_first_write_races_too(self, seeded_app_both):
+        """Most sessions have NO annotation, so two reviewers opening one
+        both have no version to assert — without a way to say "expect
+        nothing", the commonest case is the one that races unchecked."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/five.jsonl", "cc-five")
+
+        # Two reviewers open it while it is empty; one of them saves first.
+        _put(c, token, "cc", "five.jsonl", note="got here first")
+
+        late = c.put(
+            "/api/admin/sessions/cc/five.jsonl/annotation",
+            headers=_h(token),
+            json={"note": "opened when it was empty", "expect_absent": True},
+        )
+        assert late.status_code == 409, late.text
+        assert late.json()["detail"]["current"]["note"] == "got here first"
+
+    def test_expecting_nothing_on_an_empty_session_writes(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("cc/six.jsonl", "cc-six")
+        r = c.put(
+            "/api/admin/sessions/cc/six.jsonl/annotation",
+            headers=_h(token),
+            json={"note": "nobody was here", "expect_absent": True},
+        )
+        assert r.status_code == 200, r.text

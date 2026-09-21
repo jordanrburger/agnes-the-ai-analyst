@@ -345,6 +345,14 @@ sessions annotate`, and the Review cell on the page) writes only the fields
 it is given — `null` clears one, absent leaves it alone — so rating a
 session cannot drop somebody else's tags.
 
+Two reviewers at once: the write is partial, so editing *different* fields
+never collides. For the same field, a caller that read the row first may
+assert which version it edited — `expected_updated_at`, or `expect_absent`
+when there was no annotation yet — and a write onto a newer one answers
+`409 annotation_changed` with the stored values, which the editor shows
+while keeping what you typed. Asserting nothing keeps last-write-wins, the
+right default for a one-shot CLI write.
+
 `rating` is deliberately not called a verdict. A session already has one,
 from the facet pipeline, and "the model said it succeeded, the reviewer said
 it was bad" is a finding worth being able to state rather than a

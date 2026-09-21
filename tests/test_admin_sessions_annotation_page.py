@@ -119,3 +119,36 @@ class TestTheAnnotationWritesSitBehindTheAppWideCsrfGate:
             },
         )
         assert resp.status_code == 403, resp.text
+
+
+class TestTheEditorAssertsTheVersionItOpened:
+    """Review of #2688: two reviewers editing the same field. The dialog
+    says which version its edit was made against, and shows what is stored
+    now rather than overwriting it."""
+
+    def test_the_save_sends_the_version_it_opened_with(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "body.expected_updated_at = before.updated_at" in body
+
+    def test_a_conflict_keeps_both_the_typed_edit_and_the_stored_values(self, seeded_app):
+        """Discarding either would be the silent overwrite the check exists
+        to prevent."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        conflict = body[body.index("resp.status === 409") :]
+        # The dialog stays open (no close) and re-bases on what is stored…
+        assert "annotDlg.close()" not in conflict.split("if (!resp.ok)")[0]
+        assert "annotEditing = { row: row, before: now || {} }" in conflict
+        # …and says who moved it.
+        assert "Changed by" in conflict
+
+    def test_opening_an_empty_annotation_asserts_that_too(self, seeded_app):
+        """Most sessions have none, so without this the commonest case is
+        the one that races unchecked."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "else body.expect_absent = true;" in body
