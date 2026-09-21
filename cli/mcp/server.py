@@ -1338,8 +1338,8 @@ def _live_preview_url(slug: str) -> str | dict | None:
     a SECOND call carrying a ``url`` — that one hits the grant endpoint and
     surfaces the refusal. The one-call flow this lookup exists to enable
     removes that second chance, so absorbing the 404 here would leave the pane
-    spinning on "Setting up your app…" with nothing to recover from (Devin
-    Review on this PR).
+    spinning on "Setting up your app…" with nothing to recover from — caught
+    in review on this PR.
 
     Everything else fails soft: a slug this caller cannot read, any other HTTP
     error, or a body with no usable ``state`` returns ``None`` — i.e. the

@@ -483,7 +483,7 @@ def test_preview_no_url_is_friendly_when_disabled(preview_env, monkeypatch):
     call carried a `url`, hit the grant endpoint and surfaced it. The
     one-call flow removes that call, so a swallowed 404 would leave the pane
     spinning on "Setting up your app..." with nothing to recover from
-    (Devin Review on the PR that introduced the lookup).
+    (caught in review on the PR that introduced the lookup).
     """
     import app.api.data_apps as data_apps_api
 
