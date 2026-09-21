@@ -19,4 +19,7 @@
   that expires while a reconnecting conversation is still checking on a sent
   message keeps that message too. A message the chat engine did not take in
   time is marked the same way, and these answers reach the tab even while
-  the server's coordination backend is down.
+  the server's coordination backend is down. Messages still waiting to be
+  sent survive a page refresh of that conversation, and a resend while the
+  server is still saving the original is waited out rather than mistaken for
+  a duplicate.

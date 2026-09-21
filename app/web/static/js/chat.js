@@ -4616,6 +4616,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // reader switched chats is settled when they come back. The failure, if
   // any, goes in the transcript, not the status bar — the new socket's own
   // `ready` clears that bar.
+  _rehydratePendingSubmits(chatId);
   void _reconcilePendingSubmitsAfterReload(chatId);
   // The restore got its transcript — nothing about the load is worth a line
   // any more, so make sure none is left over from before it.
@@ -6151,6 +6152,55 @@ let _localSubmitPending = false;
  *  duplicate the id was meant to prevent. */
 const _pendingUndeliveredSubmits = new Map();
 
+/** The tracker's entries for one conversation, kept in `sessionStorage` so a
+ *  page refresh does not lose them (Devin Review on #2701, round 10): the
+ *  next open of that conversation rehydrates them
+ *  (`_rehydratePendingSubmits`) and the reconciliation that follows settles
+ *  the ones whose rows landed and marks the rest "Not sent" again — under
+ *  their original ids, so a Resend after the refresh still cannot land a
+ *  second row. Per tab (sessionStorage), so two tabs never trade submits.
+ *  Bubbles are not stored; a rehydrated entry is drawn afresh. */
+const _PENDING_SUBMITS_KEY = "agnes-chat-pending:";
+
+function _persistPendingSubmits(chatId) {
+  if (!chatId) return;
+  try {
+    const key = `${_PENDING_SUBMITS_KEY}${chatId}`;
+    const rows = _pendingSubmitsFor(chatId).map(([id, p]) => ({
+      id,
+      text: p.text || "",
+      afterMessageId: p.afterMessageId || null,
+      unsent: !!p.unsent,
+    }));
+    if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
+    else sessionStorage.removeItem(key);
+  } catch (_) {
+    /* storage unavailable (private browsing, quota) — the tracker still works for this page's life */
+  }
+}
+
+function _rehydratePendingSubmits(chatId) {
+  if (!chatId) return;
+  let rows = null;
+  try {
+    const raw = sessionStorage.getItem(`${_PENDING_SUBMITS_KEY}${chatId}`);
+    rows = raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    rows = null;
+  }
+  if (!Array.isArray(rows)) return;
+  for (const r of rows) {
+    if (!r || !r.id || _pendingUndeliveredSubmits.has(r.id)) continue;
+    _pendingUndeliveredSubmits.set(r.id, {
+      chatId,
+      text: String(r.text || ""),
+      el: null,
+      afterMessageId: r.afterMessageId || null,
+      unsent: !!r.unsent,
+    });
+  }
+}
+
 /** Keep drafts across the sign-in a 401 is about to force: merged into the
  *  per-conversation stash the boot block reads back once for the same
  *  `?session=` id `/login`'s `next=` round-trips to (`agnes-chat-draft:<id>`).
@@ -6199,12 +6249,14 @@ function _markUnsent(id, p) {
   if (!(p.el && p.el.isConnected)) {
     if (!p.text) {
       _pendingUndeliveredSubmits.delete(id);
+      _persistPendingSubmits(p.chatId);
       return;
     }
     renderMessage({ role: "user", content: p.text });
     p.el = [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null;
   }
   p.unsent = true;
+  _persistPendingSubmits(p.chatId);
   const el = p.el;
   if (!el || el.querySelector(".msg-unsent")) return;
   el.classList.add("is-unsent");
@@ -6234,6 +6286,7 @@ function _markUnsent(id, p) {
 
 function _unmarkUnsent(p) {
   p.unsent = false;
+  _persistPendingSubmits(p.chatId);
   if (!p.el) return;
   p.el.classList.remove("is-unsent");
   const row = p.el.querySelector(".msg-unsent");
@@ -6278,6 +6331,7 @@ function _settleSubmitsAgainstRows(entries, rows) {
     }
     if (!row) continue;
     _pendingUndeliveredSubmits.delete(id);
+    _persistPendingSubmits(p.chatId);
     _showLandedRow(p, row);
   }
 }
@@ -6325,8 +6379,8 @@ async function _redrawUnsentSubmits(chatId) {
   } catch (_) {
     rows = null;
   }
-  if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
   if (chatId !== currentChatId) return;
+  if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
   for (const [id, p] of entries) if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
 }
 
@@ -6349,6 +6403,7 @@ function _discardUnsentSubmit(id) {
   const p = _pendingUndeliveredSubmits.get(id);
   if (!p || !p.unsent) return;
   _pendingUndeliveredSubmits.delete(id);
+  _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
 }
 
@@ -6377,10 +6432,13 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
  *  waiting on the reader, not on the server. */
 function _settlePendingSubmit(chatId, clientMsgId) {
   if (clientMsgId) {
+    const p = _pendingUndeliveredSubmits.get(clientMsgId);
     _pendingUndeliveredSubmits.delete(clientMsgId);
+    _persistPendingSubmits(p ? p.chatId : chatId);
     return;
   }
   for (const [id, p] of _pendingSubmitsFor(chatId)) if (!p.unsent) _pendingUndeliveredSubmits.delete(id);
+  _persistPendingSubmits(chatId);
 }
 
 /** Gap A (TEAG-126): after a reconnect — or any open of a chat with
@@ -6412,6 +6470,11 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
       handleExpiredSession(err);
     }
   }
+  // The reader may have opened another conversation while the lookup was
+  // out: settling draws into the transcript on screen, so it must be THIS
+  // chat's — the entries keep waiting for this chat's next open otherwise
+  // (Devin Review on #2701, round 10).
+  if (chatId !== currentChatId) return;
   if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
   // Only the entries this run snapshotted: a submit sent while the lookup
   // was in flight is the new socket's business, and its ack is still coming.
@@ -9484,6 +9547,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // client — there is no delivery ack on this wire. See
   // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
   _pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });
+  _persistPendingSubmits(currentChatId);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

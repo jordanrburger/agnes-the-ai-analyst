@@ -402,17 +402,32 @@ class TestUserMessageIdempotency:
 
         monkeypatch.setattr(mgr, "_enforce_sender_limits", _yielding_limits)
 
+        from app.chat.manager import UserMessageClaimBusy
+
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             ws = MagicMock()
             ws.send_json = AsyncMock()
             _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await asyncio.gather(
+            results = await asyncio.gather(
                 mgr.send_user_message(s.id, "same question", client_msg_id="submit-1"),
                 mgr.send_user_message(s.id, "same question", client_msg_id="submit-1"),
+                return_exceptions=True,
             )
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
+            # One send persisted the row; the other found the claim taken.
+            # Round 10: a taken claim whose row is not confirmed yet is NOT a
+            # duplicate to acknowledge — it is reported as busy so the caller
+            # waits and asks again (or, had the winner already finished, the
+            # process cache answers None: a confirmed duplicate).
+            landed = [r for r in results if isinstance(r, str)]
+            assert landed == [msgs[0].id]
+            (other,) = [r for r in results if not isinstance(r, str)]
+            assert other is None or isinstance(other, UserMessageClaimBusy), other
+            # Asked again once the winner is done: a confirmed duplicate.
+            assert await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1") is None
+            assert len([m for m in mgr._repo.list_messages(s.id) if m.role == "user"]) == 1
 
         asyncio.run(_run())
 
@@ -483,14 +498,25 @@ class TestUserMessageIdempotency:
     def test_the_thin_producer_claims_through_the_same_helper(self, tmp_path):
         """The forwarded path is where a role-split deployment persists, so a
         guard that lived only in the manager's process would not cover it."""
-        from app.chat.manager import produce_inbound_user_message
+        from types import SimpleNamespace
+
+        from app.chat.manager import UserMessageClaimBusy, produce_inbound_user_message
 
         mgr = _make_manager(tmp_path)
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            for _ in range(2):
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
+            # Round 10: the thin producer has no process cache, so a refused
+            # claim is judged by the row alone. The frozen DuckDB backend
+            # cannot look a submit id up (no column) — not confirmed, so the
+            # second call reports the claim as busy rather than swallowing
+            # the submit as a duplicate…
+            with pytest.raises(UserMessageClaimBusy):
                 await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
+            # …and where the row IS found (Postgres), it is dropped quietly.
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
 

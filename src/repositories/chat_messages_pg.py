@@ -287,6 +287,49 @@ class ChatMessagePgRepository:
             for r in rows
         ]
 
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+        """The user row a web submit landed as, or ``None`` while it has not
+        (migration 0133). What tells a CONFIRMED duplicate — the row exists —
+        from a claim merely held by a producer still mid-insert (Devin Review
+        on #2701, round 10)."""
+        with self._engine.connect() as conn:
+            r = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
+                        "tokens_out, cache_read_tokens, cache_creation_tokens, "
+                        "llm_calls, llm_duration_ms, llm_ttfb_ms, "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "WHERE session_id = :session_id AND client_msg_id = :client_msg_id LIMIT 1"
+                    ),
+                    {"session_id": session_id, "client_msg_id": client_msg_id},
+                )
+                .mappings()
+                .first()
+            )
+        if r is None:
+            return None
+        return ChatMessage(
+            id=r["id"],
+            session_id=r["session_id"],
+            role=r["role"],
+            content=r["content"],
+            tool_calls=_decode_json_column(r["tool_calls"]),
+            parts=_decode_json_column(r["parts"]),
+            tokens_in=r["tokens_in"],
+            tokens_out=r["tokens_out"],
+            cache_read_tokens=r["cache_read_tokens"],
+            cache_creation_tokens=r["cache_creation_tokens"],
+            llm_calls=r["llm_calls"],
+            llm_duration_ms=r["llm_duration_ms"],
+            llm_ttfb_ms=r["llm_ttfb_ms"],
+            model=r["model"],
+            sender_email=r["sender_email"],
+            turn_id=r["turn_id"],
+            client_msg_id=r["client_msg_id"],
+            created_at=r["created_at"],
+        )
+
     def get_first_user_message(self, chat_id: str) -> Optional[str]:
         with self._engine.connect() as conn:
             row = conn.execute(

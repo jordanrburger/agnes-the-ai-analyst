@@ -273,8 +273,7 @@ class ChatRepository:
             a_pinned, a_last, a_started, a_id = after
             params += [sentinel, sentinel, a_pinned, sentinel, a_last, sentinel, a_started, a_id]
         order = (
-            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC,"
-            " s.started_at DESC, s.id DESC"
+            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC, s.started_at DESC, s.id DESC"
         )
         params += [sentinel, sentinel]
         q = _SESSION_SELECT + where + _SESSION_GROUP + having + order
@@ -671,6 +670,15 @@ class ChatRepository:
         return [
             {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
         ]
+
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+        """The user row a web submit landed as, or ``None`` (migration 0133,
+        Postgres-only). The frozen DuckDB backend has no column to look up:
+        ``None`` there means "not known", which the manager reads as "not
+        confirmed" — the conservative answer."""
+        if self._messages_pg is not None:
+            return self._messages_pg.get_message_by_client_msg_id(session_id, client_msg_id)
+        return None
 
     def get_first_user_message(self, chat_id: str) -> Optional[str]:
         """First user-role message content in a session (oldest by

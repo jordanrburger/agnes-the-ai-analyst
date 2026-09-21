@@ -96,3 +96,27 @@ def test_pg_a_second_row_with_the_same_submit_id_in_one_session_is_refused(pg_re
     pg_repo.append_message(session_id=s1.id, role="user", content="no id either")
     assert [m.content for m in pg_repo.list_messages(s1.id)] == ["hi", "no id", "no id either"]
     assert sessions.get_session(s1.id).message_count == 3, "the refused insert did not bump the rollup"
+
+
+def test_pg_lookup_by_submit_id_returns_the_row_or_none(pg_repo):
+    """Round 10: what tells a confirmed duplicate (the row exists) from a
+    claim merely held by a producer still mid-insert (no row yet)."""
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    sessions = ChatSessionPgRepository(pg_repo._engine)
+    session = sessions.create_session(user_email="a@test.com", surface=Surface.WEB)
+    assert pg_repo.get_message_by_client_msg_id(session.id, "tab-a-1") is None
+    msg = pg_repo.append_message(session_id=session.id, role="user", content="hi", client_msg_id="tab-a-1")
+    found = pg_repo.get_message_by_client_msg_id(session.id, "tab-a-1")
+    assert found is not None and (found.id, found.client_msg_id, found.content) == (msg.id, "tab-a-1", "hi")
+    other = sessions.create_session(user_email="a@test.com", surface=Surface.WEB)
+    assert pg_repo.get_message_by_client_msg_id(other.id, "tab-a-1") is None
+
+
+def test_duckdb_backend_cannot_look_a_submit_id_up():
+    conn = _open_duckdb(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    session = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    repo.append_message(session_id=session.id, role="user", content="hi", client_msg_id="tab-a-1")
+    assert repo.get_message_by_client_msg_id(session.id, "tab-a-1") is None, "no column: not confirmed, never a guess"

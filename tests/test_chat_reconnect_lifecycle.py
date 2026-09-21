@@ -1126,6 +1126,111 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
     ]
 
 
+def test_a_lookup_that_returns_after_a_chat_switch_settles_nothing_on_screen():
+    """Devin Review on #2701, round 10: settling draws into the transcript on
+    screen, and the reader may have opened another conversation while the
+    lookup was out. A stale answer changes nothing — the entries keep
+    waiting for their own chat's next open — in the reconciliation and in
+    the post-wipe redraw alike."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    for script in (
+        "(async () => { await _reconcilePendingSubmitsAfterReload('c1'); "
+        f"process.stdout.write(JSON.stringify({_REPORT})); }})();\n",
+        "_restoreUndeliveredSubmits('c1', { only: 's1', note: false });\n"
+        "messages.children.slice().forEach((c) => c.remove());\n"
+        "(async () => { await _redrawUnsentSubmits('c1'); "
+        f"process.stdout.write(JSON.stringify({_REPORT})); }})();\n",
+    ):
+        harness = (
+            '"use strict";\n'
+            "let currentChatId = 'c1';\n"
+            "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
+            "async function api(url) {\n"
+            "  fetched.push(url);\n"
+            "  currentChatId = 'c2';\n"  # the reader switched while the lookup was out
+            "  return [{ id: 'm10', role: 'user', content: 'lost one', sender_email: 'alice@x', client_msg_id: 's1' }];\n"
+            "}\n"
+            + _undelivered_submit_block()
+            + "_pendingUndeliveredSubmits.set('s1', { chatId: 'c1', text: 'lost one', afterMessageId: 'm9' });\n"
+            + script
+        )
+        out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        res = json.loads(out.stdout)
+        assert res["pending"] == ["s1"], script
+        assert res["screen"] == [], "nothing of chat A is drawn into chat B"
+        assert res["notes"] == []
+
+
+def test_the_tracker_survives_a_page_refresh():
+    """Devin Review on #2701, round 10: the tracker was memory-only, so a
+    manual refresh lost every unresolved submit. Entries are mirrored per
+    conversation into sessionStorage on every change and rehydrated on the
+    next open of that conversation, ahead of the reconciliation — which then
+    settles the ones that landed and marks the rest "Not sent" again under
+    their original ids."""
+    stored = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1', { only: 'sB' });\n"
+        "const afterMark = storage.get('agnes-chat-pending:c1');\n"
+        "_discardUnsentSubmit('sB');\n"
+        "const afterDiscard = storage.get('agnes-chat-pending:c1');\n"
+        "_settlePendingSubmit('c1', 'sA');\n"
+        "process.stdout.write(JSON.stringify({ afterMark, afterDiscard, afterSettle: storage.get('agnes-chat-pending:c1') || null }));\n",
+        initial_pending={
+            "sA": {"chatId": "c1", "text": "A", "afterMessageId": "m9"},
+            "sB": {"chatId": "c1", "text": "B", "afterMessageId": "m9"},
+        },
+        bubbles=True,
+    )
+    assert json.loads(stored["afterMark"]) == [
+        {"id": "sA", "text": "A", "afterMessageId": "m9", "unsent": False},
+        {"id": "sB", "text": "B", "afterMessageId": "m9", "unsent": True},
+    ]
+    assert json.loads(stored["afterDiscard"]) == [{"id": "sA", "text": "A", "afterMessageId": "m9", "unsent": False}]
+    assert stored["afterSettle"] is None, "nothing left: the key goes"
+    # The refresh: a fresh page, an empty tracker, the same sessionStorage.
+    refreshed = _run_undelivered(
+        "storage.set('agnes-chat-pending:c1', JSON.stringify(["
+        " { id: 'sA', text: 'A', afterMessageId: 'm9', unsent: false },"
+        " { id: 'sB', text: 'B', afterMessageId: 'm9', unsent: true },"
+        " { id: 'sC', text: 'C', afterMessageId: 'm9', unsent: false } ]));\n"
+        "_rehydratePendingSubmits('c1');\n"
+        "const rehydrated = [..._pendingUndeliveredSubmits.entries()].map(([id, p]) => [id, p.chatId, p.text, p.afterMessageId, !!p.unsent, p.el]);\n"
+        "(async () => {\n"
+        "  await _reconcilePendingSubmitsAfterReload('c1');\n"
+        f"  process.stdout.write(JSON.stringify({{ ...{_REPORT}, rehydrated, stored: storage.get('agnes-chat-pending:c1') }}));\n"
+        "})();\n",
+        initial_pending=None,
+        fetch_rows=[{"id": "m10", "role": "user", "content": "A", "sender_email": "alice@x", "client_msg_id": "sA"}],
+    )
+    assert refreshed["rehydrated"] == [
+        ["sA", "c1", "A", "m9", False, None],
+        ["sB", "c1", "B", "m9", True, None],
+        ["sC", "c1", "C", "m9", False, None],
+    ]
+    assert refreshed["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m9"]
+    assert refreshed["pending"] == ["sB", "sC"], "sA landed while the page was away"
+    assert refreshed["screen"] == [
+        {"text": "A", "unsent": False, "row": False, "id": "m10"},
+        {"text": "B", "unsent": True, "row": True, "id": None},
+        {"text": "C", "unsent": True, "row": True, "id": None},
+    ]
+    # One note, for sC (in flight when the page went away); sB was already
+    # not sent and is redrawn silently.
+    assert refreshed["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert json.loads(refreshed["stored"]) == [
+        {"id": "sB", "text": "B", "afterMessageId": "m9", "unsent": True},
+        {"id": "sC", "text": "C", "afterMessageId": "m9", "unsent": True},
+    ]
+    js = _read()
+    assert "  _rehydratePendingSubmits(chatId);\n  void _reconcilePendingSubmitsAfterReload(chatId);\n" in js
+    submit = js[js.index("async function submitUserMessage(") :]
+    after_set = submit[submit.index("_pendingUndeliveredSubmits.set(submitId, {") :]
+    assert "_persistPendingSubmits(currentChatId);" in after_set[:300]
+
+
 def _resend_harness_script(submit_stub: str, after: str) -> str:
     return (
         "const sent = [];\n" + submit_stub + "composer.value = 'the next question';\n"

@@ -27,6 +27,7 @@ from app.chat.manager import (
     ChatShuttingDown,
     ConcurrencyCapHit,
     SessionNotFound,
+    UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
 )
 from app.chat.message_parts import parts_to_tool_results
@@ -2014,6 +2015,13 @@ async def _answer_delivery_failed(
     await _send_answer_frame(ws, chat_id, frame)
 
 
+#: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
+#: (``SessionNotFound``) or a submit id another producer is still saving under
+#: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
+_DELIVER_RETRY_ATTEMPTS = 60
+_DELIVER_RETRY_SLEEP_S = 0.5
+
+
 async def _deliver_user_msg(
     ws: WebSocket,
     mgr: Any,
@@ -2032,19 +2040,32 @@ async def _deliver_user_msg(
     after the persist says so (``persisted: true``); anything else is a
     ``delivery_failed`` the client can retry; sixty misses of the sandbox
     answer ``runner_not_ready`` naming the submit, which was never persisted
-    either. A success is acknowledged with ``user_message_ack`` carrying the
+    either; a claim held by another producer is waited out the same way and,
+    unresolved, answered as ``delivery_failed`` too (never as a duplicate:
+    only an existing row is one). A success is acknowledged with ``user_message_ack`` carrying the
     submit's ``client_msg_id`` — the ONE frame the client may take as proof
     this submit was persisted (a later ``runner_ready`` or another turn's
     frames are not). Every one of these answers is private to this socket and
     goes out unsequenced (``_send_answer_frame``).
     """
-    for _ in range(60):  # up to 30 s total at 0.5 s ticks
+    waiting_on = "runner"
+    for _ in range(_DELIVER_RETRY_ATTEMPTS):  # up to 30 s total at 0.5 s ticks
         try:
             message_id = await mgr.send_user_message(
                 chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
             )
         except SessionNotFound:
-            await asyncio.sleep(0.5)
+            waiting_on = "runner"
+            await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+            continue
+        except UserMessageClaimBusy:
+            # Another producer holds this submit's claim and its row is not
+            # committed yet — NOT a duplicate to acknowledge (Devin Review on
+            # #2701, round 10): the next attempt finds the row (a real
+            # duplicate, acknowledged as such) or a released claim (the
+            # send goes through).
+            waiting_on = "claim"
+            await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
             continue
         except ChatShuttingDown:
             # Handled by the route's outer try (closes with the dedicated
@@ -2111,11 +2132,18 @@ async def _deliver_user_msg(
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
         return
+    if waiting_on == "claim":
+        # The claim never resolved either way within the wait: the submit is
+        # not confirmed persisted, so it is answered as undelivered — the
+        # client marks it "Not sent", and a later Resend under the same id is
+        # judged afresh (the row's unique index keeps it from landing twice).
+        await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+        return
     # Sent directly on the WS before any LiveSession exists (so it can't go
-    # through ChatManager._broadcast) — stamped here (wave-2F task 2). The
-    # submit was never persisted, and the frame says which submit: without
-    # the id the client kept waiting on an answer that had already come, the
-    # composer empty and the text gone (Devin Review on #2701, round 5).
+    # through ChatManager._broadcast). The submit was never persisted, and
+    # the frame says which submit: without the id the client kept waiting on
+    # an answer that had already come, the composer empty and the text gone
+    # (Devin Review on #2701, round 5).
     not_ready: dict[str, Any] = {
         "type": "error",
         "kind": "runner_not_ready",

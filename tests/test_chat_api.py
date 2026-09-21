@@ -800,6 +800,108 @@ def test_ws_stream_acks_a_row_the_unique_index_refused_as_a_duplicate(fake_provi
     assert [m.content for m in mgr._repo.list_messages(chat_id) if m.role == "user"] == []
 
 
+def test_a_busy_claim_is_waited_out_and_never_acknowledged_as_a_duplicate(monkeypatch):
+    """Devin Review on #2701, round 10: a claim held by another producer
+    only says that producer is AT the submit, not that its row committed.
+    `_deliver_user_msg` keeps asking: the claim resolves into a row (a real
+    duplicate, acknowledged as such), or into a released claim (the send
+    goes through) — and if it resolves into neither within the wait, the
+    submit is answered as not delivered, never as persisted."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from app.chat.manager import UserMessageClaimBusy
+
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_SLEEP_S", 0)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 4)
+
+    class _Mgr:
+        def __init__(self, answers):
+            self.answers = list(answers)
+            self.calls = 0
+
+        async def send_user_message(self, chat_id, text, *, sender_email, client_msg_id):
+            self.calls += 1
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    def _run(answers):
+        ws = _RecordingWs()
+        mgr = _Mgr(answers)
+        asyncio.run(
+            chat_mod._deliver_user_msg(ws, mgr, "chat-x", "hello", sender_email="a@example.com", client_msg_id="s1")
+        )
+        return ws.sent, mgr.calls
+
+    busy = UserMessageClaimBusy("chat-x", "s1")
+    sent, calls = _run([busy, busy, "msg-9"])
+    assert calls == 3
+    assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "message_id": "msg-9"}]
+    sent, _ = _run([busy, None])
+    assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "duplicate": True}]
+    sent, calls = _run([busy, busy, busy, busy, "never reached"])
+    assert calls == 4
+    (frame,) = sent
+    assert (frame["type"], frame["kind"], frame["persisted"], frame["client_msg_id"]) == (
+        "error",
+        "delivery_failed",
+        False,
+        "s1",
+    )
+
+
+def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Through the real manager: with the claim refused, a row found by
+    `client_msg_id` is a duplicate (`duplicate: true`), no row is a producer
+    still in flight — waited out and, unresolved, answered as not delivered."""
+    from types import SimpleNamespace
+
+    from app.api import chat as chat_mod
+    from app.chat import manager as manager_mod
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(chat_id, client_msg_id):
+        return False
+
+    monkeypatch.setattr(manager_mod, "claim_user_message", _refused)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_SLEEP_S", 0)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 3)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        # The frozen DuckDB test backend has no column to look up: no row
+        # is ever confirmed, so this is a claim still in flight.
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "in-flight"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            assert frame["type"] != "user_message_ack", "a busy claim must never be acknowledged"
+            frame = ws.receive_json()
+        assert (frame["kind"], frame["persisted"], frame["client_msg_id"]) == ("delivery_failed", False, "in-flight")
+
+        monkeypatch.setattr(
+            mgr._repo,
+            "get_message_by_client_msg_id",
+            lambda session_id, client_msg_id: SimpleNamespace(id="msg-existing"),
+        )
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "landed"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "error", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "landed"
+        assert frame.get("duplicate") is True
+    assert [m.content for m in mgr._repo.list_messages(chat_id) if m.role == "user"] == []
+
+
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
     """The lifespan's session drain (#2480) refuses to make a session live
     from the moment it arms. A dedicated close code rather than letting this

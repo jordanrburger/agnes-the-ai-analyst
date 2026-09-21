@@ -381,6 +381,22 @@ class SessionNotFound(Exception):
     pass
 
 
+class UserMessageClaimBusy(Exception):
+    """``send_user_message`` found the submit's ``client_msg_id`` claimed by
+    another producer whose row is NOT confirmed yet — a replica (or this
+    process) mid-insert. Not a duplicate: the other insert can still fail
+    and release the claim, so acknowledging ``duplicate: true`` here would
+    make the client drop a submit that never landed (Devin Review on #2701,
+    round 10). The caller waits and asks again: the row appears (a real
+    duplicate), or the claim is released (the retry proceeds).
+    """
+
+    def __init__(self, chat_id: str, client_msg_id: str | None) -> None:
+        super().__init__(f"user message {client_msg_id} for {chat_id} is claimed by a producer still in flight")
+        self.chat_id = chat_id
+        self.client_msg_id = client_msg_id
+
+
 class UserMessagePersistedButUndelivered(Exception):
     """``send_user_message`` wrote the user row but could not hand it to the
     runner (a stdin write, the inbound publish, an audit write failed).
@@ -6143,11 +6159,22 @@ class ChatManager:
         # every path that can still raise, immediately before the row is
         # written — so it is never burned by a send that did not persist.
         if not await claim_user_message(chat_id, client_msg_id):
+            # Claimed elsewhere — but a claim only says a producer is AT it,
+            # not that its row committed. Only a row makes this a duplicate;
+            # otherwise the caller must wait it out (round 10). The frozen
+            # DuckDB backend has no column to look up and answers None: there
+            # the process cache above already vouches for a finished submit,
+            # so a refused claim without it really is one still in flight.
+            existing = self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
+            if existing is None:
+                raise UserMessageClaimBusy(chat_id, client_msg_id)
             logger.info(
-                "dropping duplicate user_msg for %s (client_msg_id=%s claimed elsewhere)",
+                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted as %s)",
                 chat_id,
                 client_msg_id,
+                existing.id,
             )
+            self._note_accepted(chat_id, client_msg_id)
             return
         # Minted HERE, before the user row is persisted, so the row, the
         # turn span, the frames, the assistant row and usage_turns all agree
@@ -7786,10 +7813,16 @@ async def produce_inbound_user_message(
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     if not await claim_user_message(chat_id, client_msg_id):
+        # Same rule as the local path: only an existing row is a duplicate;
+        # a claim held by a producer still mid-insert is waited out.
+        existing = repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
+        if existing is None:
+            raise UserMessageClaimBusy(chat_id, client_msg_id)
         logger.info(
-            "dropping duplicate inbound user_msg for %s (client_msg_id=%s claimed elsewhere)",
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted as %s)",
             chat_id,
             client_msg_id,
+            existing.id,
         )
         return
     turn_id = str(uuid4())
