@@ -5068,7 +5068,13 @@ function handleFrame(frame) {
       // reconnect must start fresh (last_seq omitted) rather than ask for
       // a replay window we have no way to reason about anymore.
       lastSeenSeqByChat.delete(currentChatId);
-      if (currentChatId) loadAndRenderHistory(currentChatId);
+      if (currentChatId) {
+        const refreshed = currentChatId;
+        Promise.resolve(loadAndRenderHistory(refreshed))
+          // The reload wiped the transcript, not-sent bubbles included.
+          .then(() => _redrawUnsentSubmits(refreshed))
+          .catch(() => {});
+      }
       break;
   }
   // Every state the indicator derives from changes on a frame, so re-deriving
@@ -6122,56 +6128,28 @@ let _localSubmitPending = false;
 
 /** Every `user_msg` this client has put on the wire and not yet heard back
  *  about, keyed by the submit's own `client_msg_id` (insertion order = send
- *  order): `{ chatId, text, el, afterMessageId }` — the optimistic bubble
- *  and the id of the last persisted message this tab had on screen when it
- *  sent.
+ *  order): `{ chatId, text, el, afterMessageId, unsent }` — the bubble that
+ *  stands for it, the id of the last persisted message this tab had on
+ *  screen when it sent, and whether it is currently shown as NOT SENT.
  *
  *  TEAG-126 ("submitted prompts silently disappear"): the server answers
  *  every submit — `user_message_ack` once the row is persisted,
- *  `user_message_nack` for a refusal, `delivery_failed` for a failure — and
- *  ONLY those answers, matched by id, take an entry out (Devin Review on
- *  #2701: a late `runner_ready`, another turn's tokens or a co-driver's
- *  frames say nothing about THIS submit, and clearing on them lost the
- *  draft when the failure came later). An entry still here when the socket
- *  is lost is settled by `_reconcilePendingSubmitsAfterReload` (asks the
- *  server what it persisted after `afterMessageId`) or, once the reconnect
- *  budget is spent, by `_restoreUndeliveredSubmits`; a restored draft that
- *  is sent again keeps its id (`_restoredSubmits`), so a late landing of
- *  the original cannot become a second row. */
+ *  `user_message_nack` for a refusal, an `error` frame naming it for a
+ *  failure — and ONLY those answers, matched by id, take an entry out
+ *  (Devin Review on #2701: a late `runner_ready`, another turn's tokens or a
+ *  co-driver's frames say nothing about THIS submit, and clearing on them
+ *  lost the draft when the failure came later). An entry still here when
+ *  the socket is lost is settled by `_reconcilePendingSubmitsAfterReload`
+ *  (asks the server what it persisted after `afterMessageId`) or, once the
+ *  reconnect budget is spent, shown as not sent by
+ *  `_restoreUndeliveredSubmits`: the bubble stays where the reader put it,
+ *  with a Resend that keeps the ORIGINAL id — so a late landing of the
+ *  original makes the resend a dropped duplicate, never a second row — and
+ *  a Discard. The composer is never touched (round 6): text put back there
+ *  merged with whatever the reader had typed since, and the merged send
+ *  matched no restored unit, so it went out under a NEW id — the very
+ *  duplicate the id was meant to prevent. */
 const _pendingUndeliveredSubmits = new Map();
-
-/** Restored drafts that may be sent again under their original id — one
- *  entry per restored submit, `{ chatId, text, id }`, valid only while that
- *  text sits UNEDITED in this conversation's composer. A resend of a
- *  restored draft, unchanged, reuses its id: if the original submit was
- *  still in flight on the server when the client gave up on it (the
- *  reconnect's lookup only proves the row was absent at that instant), the
- *  server's claim drops the resend as a duplicate instead of landing a
- *  second row and a second turn (Devin Review on #2701). The binding is to
- *  the restored draft itself, never to its words alone: an entry whose text
- *  was edited away or cleared, or that belongs to another conversation, is
- *  dropped by `_pruneRestoredSubmitIds`, so a later genuine message that
- *  happens to read the same is not sent under a spent id and swallowed as
- *  its duplicate (round 5). */
-let _restoredSubmits = [];
-
-/** The original id for a resend of a restored draft, or null for a new
- *  message. Spends the entry either way. */
-function _takeRestoredSubmitId(text) {
-  const at = _restoredSubmits.findIndex((r) => r.chatId === currentChatId && r.text === text);
-  if (at < 0) return null;
-  return _restoredSubmits.splice(at, 1)[0].id;
-}
-
-/** Drop every restored-draft id whose text is no longer in the composer as
- *  it was restored, or that was restored into another conversation. Runs
- *  on every composer edit and after every submit (which empties it). */
-function _pruneRestoredSubmitIds() {
-  if (!_restoredSubmits.length) return;
-  const ta = $("chat-input");
-  const value = (ta && ta.value) || "";
-  _restoredSubmits = _restoredSubmits.filter((r) => r.chatId === currentChatId && value.includes(r.text));
-}
 
 /** Keep drafts across the sign-in a 401 is about to force: merged into the
  *  per-conversation stash the boot block reads back once for the same
@@ -6210,48 +6188,117 @@ function _pendingSubmitsFor(chatId) {
   return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
 }
 
-/** Put undelivered submits' text back in the composer — in FRONT of
- *  whatever the reader has typed since, never over it (Devin Review on
- *  #2701) — take their optimistic bubbles out of the transcript and, by
- *  default, say so once. `only` narrows it to one submit (a
- *  `delivery_failed` that names it, or the ids a reconciliation snapshotted);
- *  `note: false` is for the caller that
- *  renders the server's own sentence instead. Restores only into the
- *  conversation on screen: entries for another chat keep waiting for that
- *  chat's next open, which reconciles them. */
+/** Show one tracked submit as NOT SENT: its bubble (the optimistic echo, or
+ *  a fresh one when a reload wiped the transcript) gets a "Not sent" row
+ *  with Resend and Discard. Idempotent — a bubble already marked is left
+ *  alone. The entry stays in the tracker, flagged, so a later
+ *  reconciliation can still find that its row landed after all. A submit
+ *  with neither text nor a bubble (an attachment-only prompt whose chips
+ *  died with the transcript) has nothing left to resend and is dropped. */
+function _markUnsent(id, p) {
+  if (!(p.el && p.el.isConnected)) {
+    if (!p.text) {
+      _pendingUndeliveredSubmits.delete(id);
+      return;
+    }
+    renderMessage({ role: "user", content: p.text });
+    p.el = [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null;
+  }
+  p.unsent = true;
+  const el = p.el;
+  if (!el || el.querySelector(".msg-unsent")) return;
+  el.classList.add("is-unsent");
+  const row = document.createElement("div");
+  row.className = "msg-unsent";
+  const label = document.createElement("span");
+  label.className = "msg-unsent__label";
+  label.textContent = "Not sent";
+  const resend = document.createElement("button");
+  resend.type = "button";
+  resend.className = "btn btn-primary btn-sm msg-unsent__resend";
+  resend.textContent = "Resend";
+  resend.addEventListener("click", () => {
+    // Disabled at once: the send takes an await or two, and a double-click
+    // is faster than that.
+    resend.disabled = true;
+    void _resendUnsentSubmit(id);
+  });
+  const discard = document.createElement("button");
+  discard.type = "button";
+  discard.className = "btn btn-sm msg-unsent__discard";
+  discard.textContent = "Discard";
+  discard.addEventListener("click", () => _discardUnsentSubmit(id));
+  row.append(label, resend, discard);
+  (el.querySelector(".msg-bubble") || el).appendChild(row);
+}
+
+function _unmarkUnsent(p) {
+  p.unsent = false;
+  if (!p.el) return;
+  p.el.classList.remove("is-unsent");
+  const row = p.el.querySelector(".msg-unsent");
+  if (row) row.remove();
+}
+
+/** Draw the not-sent rows again after something wiped the transcript (a
+ *  `full_refresh` reload) — only for the submits already waiting on the
+ *  reader, never for one still in flight. */
+function _redrawUnsentSubmits(chatId) {
+  if (chatId !== currentChatId) return;
+  for (const [id, p] of _pendingSubmitsFor(chatId)) if (p.unsent) _markUnsent(id, p);
+}
+
+/** Send a not-sent submit again under its ORIGINAL id, so a server that
+ *  persisted the original after this tab gave up on it drops the resend as
+ *  the duplicate it is. The bubble is handed to the send as its echo; the
+ *  composer, and whatever the reader has typed into it, is left alone. A
+ *  send that never left (no socket, a refused ticket) goes back to not
+ *  sent: `submitUserMessage` replaces the entry only after `ws.send`, so
+ *  the same object still in the tracker means nothing went out. */
+async function _resendUnsentSubmit(id) {
+  const p = _pendingUndeliveredSubmits.get(id);
+  if (!p || !p.unsent || p.chatId !== currentChatId) return;
+  _unmarkUnsent(p);
+  await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
+  if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
+}
+
+function _discardUnsentSubmit(id) {
+  const p = _pendingUndeliveredSubmits.get(id);
+  if (!p || !p.unsent) return;
+  _pendingUndeliveredSubmits.delete(id);
+  if (p.el && p.el.isConnected) p.el.remove();
+}
+
+/** Give up waiting on submits and show them as not sent, saying so once
+ *  (for the ones not already shown that way). `only` narrows it to one
+ *  submit (an error frame that names it) or to the ids a reconciliation
+ *  snapshotted; `note: false` is for the caller that renders the server's
+ *  own sentence instead. Only into the conversation on screen: entries for
+ *  another chat keep waiting for that chat's next open, which reconciles
+ *  them. */
 function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   if (chatId !== currentChatId) return;
   const wanted = only == null ? null : new Set(Array.isArray(only) ? only : [only]);
   const entries = _pendingSubmitsFor(chatId).filter(([id]) => !wanted || wanted.has(id));
   if (!entries.length) return;
-  for (const [id, p] of entries) {
-    _pendingUndeliveredSubmits.delete(id);
-    if (p.text) _restoredSubmits.push({ chatId, text: p.text, id });
-    if (p.el && p.el.isConnected) p.el.remove();
-  }
-  const ta = $("chat-input");
-  const lost = entries
-    .map(([, p]) => p.text)
-    .filter(Boolean)
-    .join("\n\n");
-  if (ta && lost) {
-    _setComposerText(ta, ta.value ? `${lost}\n\n${ta.value}` : lost);
-    autosizeComposer();
-  }
-  if (note) renderSystemNote(SAY.undeliveredSubmit, "warn");
+  const fresh = entries.filter(([, p]) => !p.unsent).length;
+  for (const [id, p] of entries) _markUnsent(id, p);
+  if (note && fresh) renderSystemNote(SAY.undeliveredSubmit, "warn");
 }
 
 /** Forget a submit the server answered without a resend being wanted: an
  *  ack (persisted), a nack (refused — its note is already on screen), a
  *  persisted-but-undelivered failure (the bubble stays; a resend would land
- *  a second copy). Without an id — an older server — every entry of the
- *  chat is taken as answered. */
+ *  a second copy). Without an id — an older server — every submit of the
+ *  chat still IN FLIGHT is taken as answered; one shown as not sent is
+ *  waiting on the reader, not on the server. */
 function _settlePendingSubmit(chatId, clientMsgId) {
   if (clientMsgId) {
     _pendingUndeliveredSubmits.delete(clientMsgId);
     return;
   }
-  for (const [id] of _pendingSubmitsFor(chatId)) _pendingUndeliveredSubmits.delete(id);
+  for (const [id, p] of _pendingSubmitsFor(chatId)) if (!p.unsent) _pendingUndeliveredSubmits.delete(id);
 }
 
 /** Gap A (TEAG-126): after a reconnect — or any open of a chat with
@@ -6290,13 +6337,29 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
     // identical prompt must not settle them (Devin Review on #2701). A row
     // with no sender (an older server) is taken at face value.
     const mine = (m) => !m.sender_email || !currentUserEmail || m.sender_email === currentUserEmail;
-    const persisted = rows.filter((m) => m && m.role === "user" && mine(m)).map((m) => m.content || "");
+    const own = rows.filter((m) => m && m.role === "user" && mine(m));
+    // Exact where the server kept the submit id (`client_msg_id`, migration
+    // 0133): a row naming THIS id is this submit whatever its text, and a
+    // row naming another id is another tab's whatever its text — two tabs
+    // of one reader sending the same words used to settle each other's
+    // loss (round 6). Text, in send order, judges only the rows that carry
+    // no id: an older server's, or the frozen DuckDB backend's.
+    const landedIds = new Set(own.map((m) => m.client_msg_id).filter(Boolean));
+    const unnamed = own.filter((m) => !m.client_msg_id).map((m) => m.content || "");
     let cursor = 0;
     for (const [id, p] of entries) {
-      const at = persisted.indexOf(p.text, cursor);
-      if (at < 0) continue;
-      cursor = at + 1;
+      let landed = landedIds.has(id);
+      if (!landed) {
+        const at = unnamed.indexOf(p.text, cursor);
+        if (at >= 0) {
+          cursor = at + 1;
+          landed = true;
+        }
+      }
+      if (!landed) continue;
       _pendingUndeliveredSubmits.delete(id);
+      // A not-sent bubble whose row turns out to be on screen after all.
+      if (p.unsent && p.el && p.el.isConnected) p.el.remove();
     }
   }
   // Only the entries this run snapshotted: a submit sent while the lookup
@@ -9061,17 +9124,20 @@ function _recordNextActionAccept(seed, sentText) {
   }).catch(() => {});
 }
 
-async function submitUserMessage(text, { echo = true } = {}) {
-  // A restored draft sent again unchanged keeps its original id, so a
-  // server that persisted the original after the client gave up drops this
-  // one as the duplicate it is (see `_restoredSubmits`).
-  const submitId = _takeRestoredSubmitId(text) || _newSubmitId();
+/** `submitId` / `el` / `keepComposer` are the Resend of a not-sent submit
+ *  (`_resendUnsentSubmit`): the ORIGINAL id, so a server that persisted the
+ *  original after this tab gave up on it drops the resend as the duplicate
+ *  it is; the bubble already on screen as the echo; and the composer, with
+ *  whatever the reader has typed into it, left alone. Everything else is a
+ *  new message from the composer. */
+async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
+  const submitId = givenId || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
   // so the composer empties as one thing — and settled further down, once the
   // socket is up, because by then a paste from a few seconds ago has almost
   // always finished uploading and the wait costs nothing.
-  const pendingAttachments = ChatAttachments.count() ? ChatAttachments.take() : [];
+  const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];
   // A screenshot with no words is a complete message ("what is this?" is
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
@@ -9079,7 +9145,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // The sentence may have come from a suggestion chip — take the seed before
   // the composer is cleared below; it is recorded only once `user_msg` has
   // actually gone out (see `_takeComposerSeed`).
-  const nextActionSeed = _takeComposerSeed();
+  const nextActionSeed = keepComposer ? null : _takeComposerSeed();
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -9106,13 +9172,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // what keeps an empty "+ New chat" showing its selector.
   _markConversationStarted();
   const ta = $("chat-input");
-  if (ta) {
+  if (ta && !keepComposer) {
     ta.value = "";
     autosizeComposer();
   }
-  // The composer is empty, so no restored draft is in it any more: whatever
-  // is typed next is a new message under a new id.
-  _pruneRestoredSubmitIds();
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
   //    wait deliberately — a runner that boots slowly, or fails outright,
@@ -9186,7 +9249,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // backend that is down must cost a retry, not the message — otherwise
     // the only record of a long prompt is the user's memory of it.
     const taFailed = $("chat-input");
-    if (taFailed && !taFailed.value) {
+    if (taFailed && !keepComposer && !taFailed.value) {
       taFailed.value = text;
       autosizeComposer();
     }
@@ -9290,7 +9353,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
   // returns to the composer (TEAG-126); delivered submits never read it.
-  const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : null;
+  const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
   // a path to a file this turn already consumed.
@@ -9573,9 +9636,6 @@ $("chat-input").addEventListener("input", () => {
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
   if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
-  // …and a restored draft edited away or cleared is abandoned: its original
-  // submit id must not be reused by a later message that reads the same.
-  _pruneRestoredSubmitIds();
   // A manual edit ends history browsing — it becomes the new draft, so the
   // next ArrowUp starts over from the newest entry rather than resuming
   // mid-history with a value that no longer matches what's stored there.

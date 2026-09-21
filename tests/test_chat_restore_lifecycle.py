@@ -1013,7 +1013,7 @@ class TestSubmitCarriesAnIdempotencyKey:
         js = _chat_js()
         assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
-        assert "const submitId = _takeRestoredSubmitId(text) || _newSubmitId();" in submit
+        assert "const submitId = givenId || _newSubmitId();" in submit
 
     def test_the_generator_degrades_without_crypto_random_uuid(self):
         body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")

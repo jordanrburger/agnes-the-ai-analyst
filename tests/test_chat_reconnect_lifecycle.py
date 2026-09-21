@@ -628,7 +628,7 @@ def _submit_user_message_head() -> str:
     possibly run between them (the connection-failure return, attachment
     settlement, the onboarding await)."""
     js = _read()
-    start = js.index("async function submitUserMessage(text, { echo = true } = {}) {")
+    start = js.index("async function submitUserMessage(text, {")
     end = js.index("onboardingNoteTurnStarted();", start)
     return js[start:end]
 
@@ -712,13 +712,64 @@ def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
 #
 # `submitUserMessage` clears the composer synchronously and draws the user
 # bubble before `ws.send`. The server answers every submit — an ack once the
-# row is persisted, a nack for a refusal, `delivery_failed` for a failure —
-# and only those, matched by the submit's client_msg_id, end its tracking. A
-# submit still outstanding when the socket is lost is settled against the
-# server's own tail after the reload, or restored once the reconnect budget
-# is spent. `_pendingUndeliveredSubmits` and its recovery functions are what
-# tell "delivered" from "never arrived" and put the text back when it is the
-# latter.
+# row is persisted, a nack for a refusal, an error frame naming it for a
+# failure — and only those, matched by the submit's client_msg_id, end its
+# tracking. A submit still outstanding when the socket is lost is settled
+# against the server's own rows after the reload, or — once the reconnect
+# budget is spent — shown as NOT SENT: its bubble stays, with a Resend that
+# keeps the original id and a Discard. The composer is never touched (Devin
+# Review on #2701, round 6: text put back there merged with the next draft
+# and lost the id that makes a resend safe). `_pendingUndeliveredSubmits`
+# and its helpers are what tell "delivered" from "never arrived".
+
+# A minimal DOM: enough for `_markUnsent` (createElement, classList, a
+# class-selector querySelector, append/appendChild, remove) and for the
+# `#chat-messages` lookups the echo and the re-render use.
+_DOM_STUB = (
+    "function _mkEl(tag) {\n"
+    "  const el = { tag, className: '', textContent: '', isConnected: true, parent: null, children: [], handlers: {}, disabled: false };\n"
+    "  const has = (n, cls) => String(n.className || '').split(' ').includes(cls);\n"
+    "  el.classList = {\n"
+    "    add(c) { if (!has(el, c)) el.className = (el.className + ' ' + c).trim(); },\n"
+    "    remove(c) { el.className = el.className.split(' ').filter((x) => x !== c).join(' '); },\n"
+    "    contains(c) { return has(el, c); },\n"
+    "  };\n"
+    "  el.appendChild = (c) => { el.children.push(c); c.parent = el; return c; };\n"
+    "  el.append = (...cs) => cs.forEach((c) => el.appendChild(c));\n"
+    "  const walk = (n, cls, out) => { for (const c of n.children) { if (has(c, cls)) out.push(c); walk(c, cls, out); } return out; };\n"
+    "  el.querySelector = (sel) => walk(el, sel.replace(/^\\./, ''), [])[0] || null;\n"
+    "  el.querySelectorAll = (sel) => { const classes = sel.split('.').filter(Boolean); return el.children.filter((c) => classes.every((k) => has(c, k))); };\n"
+    "  el.addEventListener = (evt, fn) => { el.handlers[evt] = fn; };\n"
+    "  el.click = () => el.handlers.click && el.handlers.click();\n"
+    "  el.remove = () => { el.isConnected = false; if (el.parent) el.parent.children = el.parent.children.filter((c) => c !== el); };\n"
+    "  return el;\n"
+    "}\n"
+    "const document = { createElement: _mkEl };\n"
+    "const messages = _mkEl('div');\n"
+    "const composer = { value: '' };\n"
+    "const $ = (id) => (id === 'chat-input' ? composer : id === 'chat-messages' ? messages : null);\n"
+    "function _bubble(text) {\n"
+    "  const el = _mkEl('article'); el.className = 'msg msg-user'; el.text = text;\n"
+    "  const b = _mkEl('div'); b.className = 'msg-bubble'; el.appendChild(b);\n"
+    "  messages.appendChild(el); return el;\n"
+    "}\n"
+    "function renderMessage(m) { _bubble(m.content); }\n"
+    "function _setComposerText(ta, value) { ta.value = value; }\n"
+    "function autosizeComposer() {}\n"
+    "const notes = [];\n"
+    "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+    "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+    # What a test reads back: the transcript in order (text, marked not sent,
+    # carrying the Resend/Discard row) and which submits are flagged unsent.
+    "const screen = () => messages.children.map((c) => ({ text: c.text, unsent: c.classList.contains('is-unsent'), row: !!c.querySelector('.msg-unsent') }));\n"
+    "const unsent = () => [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.unsent).map(([id]) => id);\n"
+    "const button = (i, which) => messages.children[i].querySelector(`.msg-unsent__${which}`);\n"
+)
+
+_REPORT = (
+    "{ composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], fetched,"
+    " unsent: unsent(), screen: screen() }"
+)
 
 
 def _run_undelivered(
@@ -728,9 +779,12 @@ def _run_undelivered(
     fetch_rows=None,
     fetch_fails: bool = False,
     fetch_status: int | None = None,
+    bubbles: bool = False,
 ) -> dict:
-    """`initial_pending` maps client_msg_id -> entry. `fetch_rows` is what the
-    stubbed `api("…/messages?after_id=")` answers (a list of rows);
+    """`initial_pending` maps client_msg_id -> entry; with `bubbles` each entry
+    with text also gets its optimistic bubble on screen (without, the entries
+    are what a transcript wipe leaves: tracked, no element). `fetch_rows` is
+    what the stubbed `api("…/messages?after_id=")` answers (a list of rows);
     `fetch_fails` makes it throw, `fetch_status` makes it throw the way
     `api()` does for that HTTP status. The URL of every lookup is recorded in
     `fetched`; `sessionStorage` is an in-memory stub (`storage`), and
@@ -739,7 +793,9 @@ def _run_undelivered(
     if not node:
         pytest.skip("node not available")
     pending_lines = "".join(
-        f"_pendingUndeliveredSubmits.set({json.dumps(k)}, {json.dumps(v)});\n"
+        f"_pendingUndeliveredSubmits.set({json.dumps(k)}, {{ ...{json.dumps(v)}, "
+        + (f"el: _bubble({json.dumps(v.get('text', ''))}) " if bubbles and v.get("text") else "")
+        + "});\n"
         for k, v in (initial_pending or {}).items()
     )
     if fetch_status is not None:
@@ -754,15 +810,7 @@ def _run_undelivered(
     harness = (
         '"use strict";\n'
         "let currentChatId = 'c1';\n"
-        "const currentUserEmail = 'alice@x';\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        "const storage = new Map();\n"
+        "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const storage = new Map();\n"
         "const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null),"
         " setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };\n"
         "const expired = [];\n"
@@ -777,17 +825,17 @@ def _run_undelivered(
 _RECONCILE = (
     "(async () => {\n"
     "  await _reconcilePendingSubmitsAfterReload(CHAT);\n"
-    "  process.stdout.write(JSON.stringify({"
-    " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], fetched"
-    " }));\n"
+    f"  process.stdout.write(JSON.stringify({_REPORT}));\n"
     "})();\n"
 )
 
 
-def test_an_undelivered_submit_survives_a_reconnect_composer_refilled_note_rendered():
+def test_an_undelivered_submit_survives_a_reconnect_shown_as_not_sent_with_a_note():
     """`openSession` calls `_reconcilePendingSubmitsAfterReload` right after
     the history reload; the server's rows after the last message this tab
-    had seen do NOT contain the submit — it never landed."""
+    had seen do NOT contain the submit — it never landed. The reload wiped
+    its bubble, so it is drawn again, marked, with Resend and Discard; the
+    entry stays tracked (flagged) and the composer is untouched."""
     res = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": "m9"}},
@@ -796,21 +844,23 @@ def test_an_undelivered_submit_survives_a_reconnect_composer_refilled_note_rende
             {"role": "assistant", "content": "…"},
         ],
     )
-    assert res["composerValue"] == "did this ever send?"
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True}]
+    assert res["unsent"] == ["s1"]
+    assert res["pending"] == ["s1"]
+    assert res["composerValue"] == ""
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
-    assert res["pending"] == []
     assert res["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m9"]
 
 
-def test_a_delivered_submit_is_not_refilled_after_a_reconnect():
+def test_a_delivered_submit_is_settled_after_a_reconnect():
     """The rows after the tab's last known message DO contain the submit —
-    it landed, and the reload already shows it. Nothing to restore."""
+    it landed, and the reload already shows it. Nothing to show."""
     res = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": "m9"}},
         fetch_rows=[{"role": "user", "content": "did this ever send?"}],
     )
-    assert res["composerValue"] == ""
+    assert res["screen"] == []
     assert res["notes"] == []
     assert res["pending"] == []
 
@@ -825,21 +875,21 @@ def test_a_repeated_prompt_is_judged_by_the_rows_after_the_tabs_last_message():
         initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m500"}},
         fetch_rows=[],  # nothing after m500 — the older "continue" is before it
     )
-    assert lost["composerValue"] == "continue"
+    assert lost["unsent"] == ["s1"]
     assert lost["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m500"]
     landed = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m500"}},
         fetch_rows=[{"role": "user", "content": "continue"}],
     )
-    assert landed["composerValue"] == ""
     assert landed["pending"] == []
+    assert landed["screen"] == []
 
 
 def test_several_outstanding_submits_are_settled_in_send_order():
     """Devin Review on #2701: a single variable could only ever restore the
     newest submit. Two on the wire, one landed: the landed one is done, the
-    other comes back."""
+    other is shown as not sent."""
     res = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={
@@ -848,24 +898,25 @@ def test_several_outstanding_submits_are_settled_in_send_order():
         },
         fetch_rows=[{"role": "user", "content": "A"}, {"role": "assistant", "content": "…"}],
     )
-    assert res["composerValue"] == "B"
-    assert res["pending"] == []
+    assert res["unsent"] == ["sB"]
+    assert res["pending"] == ["sB"]
+    assert res["screen"] == [{"text": "B", "unsent": True, "row": True}]
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
 
 
-def test_a_failed_lookup_restores_everything_rather_than_losing_it():
+def test_a_failed_lookup_shows_everything_as_not_sent_rather_than_losing_it():
     res = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": None}},
         fetch_fails=True,
     )
-    assert res["composerValue"] == "did this ever send?"
+    assert res["unsent"] == ["s1"]
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True}]
     assert res["fetched"] == ["/api/chat/sessions/c1/messages"]
-    assert res["pending"] == []
 
 
 def test_recover_after_reload_ignores_a_pending_submit_for_another_chat():
-    """A reconnect for chat B must not resurrect chat A's stale draft — the
+    """A reconnect for chat B must not resurrect chat A's stale submit — the
     reader may already be looking at a different conversation. The entry
     stays for chat A's next open."""
     res = _run_undelivered(
@@ -873,31 +924,47 @@ def test_recover_after_reload_ignores_a_pending_submit_for_another_chat():
         initial_pending={"s1": {"chatId": "c1", "text": "chat A's own draft", "afterMessageId": None}},
         fetch_rows=[],
     )
-    assert res["composerValue"] == ""
+    assert res["screen"] == []
     assert res["notes"] == []
     assert res["pending"] == ["s1"]
+    assert res["unsent"] == []
     assert res["fetched"] == []
 
 
-def test_a_restored_submit_goes_in_front_of_a_newer_draft_never_over_it():
-    """Devin Review on #2701 (the one marked critical): the reader had
-    started typing the next message while the first was still on the wire.
-    Both survive — the lost prompt first, the newer draft after it."""
+def test_a_not_sent_submit_leaves_the_composer_and_the_newer_draft_alone():
+    """Devin Review on #2701, round 6: the reader had started typing the next
+    message while the first was still on the wire. Putting the lost text
+    back in FRONT of that draft (round 3's answer) merged the two into one
+    send that matched no restored unit — a new id, so a late landing of the
+    original made a second row. The lost submit now stays where it was, as
+    a not-sent bubble with its own Resend; the draft is never touched."""
     res = _run_undelivered(
         "composer.value = 'also compare regions';\n"
         "_restoreUndeliveredSubmits('c1');\n"
-        "process.stdout.write(JSON.stringify({ composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()] }));\n",
+        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
         initial_pending={"s1": {"chatId": "c1", "text": "summarize the quarterly report", "afterMessageId": None}},
+        bubbles=True,
     )
-    assert res["composerValue"] == "summarize the quarterly report\n\nalso compare regions"
+    assert res["composerValue"] == "also compare regions"
+    assert res["screen"] == [{"text": "summarize the quarterly report", "unsent": True, "row": True}]
+    assert res["unsent"] == ["s1"]
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
-    assert res["pending"] == []
+    # Said once: a second give-up on the same submits (a further reconnect
+    # that fails again) re-marks silently.
+    again = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "_restoreUndeliveredSubmits('c1');\n"
+        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+        bubbles=True,
+    )
+    assert again["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert again["screen"] == [{"text": "hello", "unsent": True, "row": True}]
 
 
 def test_settling_by_id_leaves_other_outstanding_submits_alone():
     res = _run_undelivered(
-        "_settlePendingSubmit('c1', 'sA');\n"
-        "process.stdout.write(JSON.stringify({ pending: [..._pendingUndeliveredSubmits.keys()], composerValue: composer.value, notes }));\n",
+        f"_settlePendingSubmit('c1', 'sA');\nprocess.stdout.write(JSON.stringify({_REPORT}));\n",
         initial_pending={
             "sA": {"chatId": "c1", "text": "A", "afterMessageId": None},
             "sB": {"chatId": "c1", "text": "B", "afterMessageId": None},
@@ -908,6 +975,24 @@ def test_settling_by_id_leaves_other_outstanding_submits_alone():
     assert res["notes"] == []
 
 
+def test_settling_without_an_id_spares_a_submit_waiting_on_the_reader():
+    """An unnamed answer (an older server) takes every submit still in
+    flight as answered — but one already shown as not sent is waiting on
+    the reader's Resend, not on the server, and keeps its bubble."""
+    res = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1', { only: 'sA' });\n"
+        "_settlePendingSubmit('c1');\n"
+        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
+        initial_pending={
+            "sA": {"chatId": "c1", "text": "A", "afterMessageId": None},
+            "sB": {"chatId": "c1", "text": "B", "afterMessageId": None},
+        },
+        bubbles=True,
+    )
+    assert res["pending"] == ["sA"]
+    assert res["unsent"] == ["sA"]
+
+
 def test_a_collaborators_identical_prompt_does_not_settle_this_tabs_submit():
     """Devin Review on #2701, round 4: shared-session rows carry
     sender_email; only this reader's own rows can be this tab's submits."""
@@ -916,18 +1001,51 @@ def test_a_collaborators_identical_prompt_does_not_settle_this_tabs_submit():
         initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m9"}},
         fetch_rows=[{"role": "user", "content": "continue", "sender_email": "bob@x"}],
     )
-    assert bobs["composerValue"] == "continue", "Bob's row is not Alice's submit"
+    assert bobs["unsent"] == ["s1"], "Bob's row is not Alice's submit"
     mine = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m9"}},
         fetch_rows=[{"role": "user", "content": "continue", "sender_email": "alice@x"}],
     )
-    assert mine["composerValue"] == ""
     assert mine["pending"] == []
 
 
+def test_a_row_is_matched_by_its_submit_id_first_and_by_text_only_without_one():
+    """Devin Review on #2701, round 6: two tabs of one reader, same
+    conversation, same words after the same last row — tab A's row settled
+    tab B's lost submit, which was never shown as not sent. The server now
+    keeps the submit id on the row (`client_msg_id`, migration 0133): a row
+    naming another id is another tab's whatever its text; a row naming THIS
+    id is this submit; a row with no id (an older server, the frozen DuckDB
+    backend) is judged by text as before."""
+    other_tab = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"sB": {"chatId": "c1", "text": "continue", "afterMessageId": "m9"}},
+        fetch_rows=[{"role": "user", "content": "continue", "sender_email": "alice@x", "client_msg_id": "sA"}],
+    )
+    assert other_tab["unsent"] == ["sB"], "tab A's identical prompt is not tab B's submit"
+    by_id = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"sB": {"chatId": "c1", "text": "continue", "afterMessageId": "m9"}},
+        fetch_rows=[{"role": "user", "content": "continue", "sender_email": "alice@x", "client_msg_id": "sB"}],
+    )
+    assert by_id["pending"] == []
+    unnamed_row = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"sB": {"chatId": "c1", "text": "continue", "afterMessageId": "m9"}},
+        fetch_rows=[
+            {"role": "user", "content": "continue", "sender_email": "alice@x", "client_msg_id": "sA"},
+            {"role": "user", "content": "continue", "sender_email": "alice@x", "client_msg_id": None},
+        ],
+    )
+    assert unnamed_row["pending"] == [], "the row without an id still counts by text"
+    # The server hands the id out for the caller's own rows only.
+    api_src = Path("app/api/chat.py").read_text(encoding="utf-8")
+    assert '"client_msg_id": _own_client_msg_id(m, user),' in api_src
+
+
 def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
-    """Devin Review on #2701, round 4: the restore after the lookup must
+    """Devin Review on #2701, round 4: the give-up after the lookup must
     cover only the entries the lookup snapshotted — a submit sent on the
     new socket meanwhile is live, its ack still coming."""
     node = shutil.which("node")
@@ -936,120 +1054,145 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
     harness = (
         '"use strict";\n'
         "let currentChatId = 'c1';\n"
-        "const currentUserEmail = 'alice@x';\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        "const fetched = [];\n"
-        "const liveBubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
+        "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
         "async function api(url) {\n"
         "  fetched.push(url);\n"
-        "  _pendingUndeliveredSubmits.set('sNew', { chatId: 'c1', text: 'sent meanwhile', el: liveBubble, afterMessageId: 'm9' });\n"
+        "  _pendingUndeliveredSubmits.set('sNew', { chatId: 'c1', text: 'sent meanwhile', el: _bubble('sent meanwhile'), afterMessageId: 'm9' });\n"
         "  return [];\n"
         "}\n"
         + _undelivered_submit_block()
         + "_pendingUndeliveredSubmits.set('sOld', { chatId: 'c1', text: 'lost one', afterMessageId: 'm9' });\n"
-        + _RECONCILE.replace("CHAT", "'c1'").replace(
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched",
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched, liveBubbleRemoved: liveBubble.removed",
-        )
+        + _RECONCILE.replace("CHAT", "'c1'")
     )
     out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
-    assert res["composerValue"] == "lost one"
-    assert res["pending"] == ["sNew"]
-    assert res["liveBubbleRemoved"] is False
+    assert res["unsent"] == ["sOld"]
+    assert res["pending"] == ["sOld", "sNew"]
+    assert res["screen"] == [
+        {"text": "sent meanwhile", "unsent": False, "row": False},
+        {"text": "lost one", "unsent": True, "row": True},
+    ]
 
 
-def test_a_restored_draft_remembers_its_original_submit_id():
-    """Devin Review on #2701, round 4: the lookup only proves the row was
-    absent at that instant. A resend of the restored draft reuses the
-    original client_msg_id, so a late landing of the original makes the
-    resend a dropped duplicate instead of a second row."""
+def _resend_harness_script(submit_stub: str, after: str) -> str:
+    return (
+        "const sent = [];\n" + submit_stub + "composer.value = 'the next question';\n"
+        "_restoreUndeliveredSubmits('c1');\n"
+        "(async () => {\n"
+        "  button(0, 'resend').click();\n"
+        "  await new Promise((r) => setImmediate(r));\n"
+        + after
+        + f"  process.stdout.write(JSON.stringify({{ ...{_REPORT}, sent }}));\n"
+        "})();\n"
+    )
+
+
+def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
+    """Devin Review on #2701, rounds 4-6: the lookup only proves the row was
+    absent at that instant. The Resend on a not-sent bubble sends the same
+    text under the ORIGINAL client_msg_id, so a late landing of the
+    original makes it a dropped duplicate instead of a second row — and it
+    hands the bubble over as the echo and leaves the composer, with whatever
+    the reader typed since, alone."""
+    stub = (
+        # What the real one does after `ws.send`: a fresh entry under the id.
+        "async function submitUserMessage(text, opts) {\n"
+        "  sent.push({ text, submitId: opts.submitId, echo: opts.echo, keepComposer: opts.keepComposer, elIsBubble: opts.el === messages.children[0] });\n"
+        "  _pendingUndeliveredSubmits.set(opts.submitId, { chatId: currentChatId, text, el: opts.el, afterMessageId: null });\n"
+        "}\n"
+    )
+    res = _run_undelivered(
+        _resend_harness_script(stub, ""),
+        initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": None}},
+        bubbles=True,
+    )
+    assert res["sent"] == [
+        {"text": "did this ever send?", "submitId": "s1", "echo": False, "keepComposer": True, "elIsBubble": True}
+    ]
+    assert res["composerValue"] == "the next question"
+    assert res["pending"] == ["s1"]
+    assert res["unsent"] == [], "in flight again, not waiting on the reader"
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": False, "row": False}]
+    # The real submit path honours the three options: the given id is the
+    # one sent, and neither the composer nor its attachments are taken.
+    js = _read()
+    submit = js[js.index("async function submitUserMessage(") :]
+    assert submit.index("const submitId = givenId || _newSubmitId();") < submit.index(
+        'ws.send(JSON.stringify({ type: "user_msg"'
+    )
+    assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
+    assert (
+        "const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];" in submit
+    )
+    assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
+    assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
+    assert 'querySelectorAll(".msg.msg-user")].pop() || null : givenEl;' in submit
+
+
+def test_a_resend_that_never_left_goes_back_to_not_sent():
+    """No socket, a refused ticket: `submitUserMessage` returns without
+    replacing the entry, and the bubble is marked again rather than left
+    looking sent."""
+    stub = "async function submitUserMessage(text, opts) { sent.push(opts.submitId); }\n"
+    res = _run_undelivered(
+        _resend_harness_script(stub, ""),
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+        bubbles=True,
+    )
+    assert res["sent"] == ["s1"]
+    assert res["unsent"] == ["s1"]
+    assert res["screen"] == [{"text": "hello", "unsent": True, "row": True}]
+    assert res["composerValue"] == "the next question"
+
+
+def test_discard_forgets_the_submit_and_takes_its_bubble_down():
     res = _run_undelivered(
         "_restoreUndeliveredSubmits('c1');\n"
-        "const first = _takeRestoredSubmitId('did this ever send?');\n"
-        "process.stdout.write(JSON.stringify({ composerValue: composer.value, remembered: first,"
-        " again: _takeRestoredSubmitId('did this ever send?') }));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": None}},
+        "button(0, 'discard').click();\n"
+        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "never mind", "afterMessageId": None}},
+        bubbles=True,
     )
-    assert res["composerValue"] == "did this ever send?"
-    assert res["remembered"] == "s1"
-    assert res["again"] is None, "an id is spent by the resend that used it"
-    js = _read()
-    submit = js[js.index("async function submitUserMessage(") :]
-    reuse = submit.index("const submitId = _takeRestoredSubmitId(text) || _newSubmitId();")
-    assert reuse < submit.index('ws.send(JSON.stringify({ type: "user_msg"')
+    assert res["pending"] == []
+    assert res["screen"] == []
 
 
-def test_a_restored_draft_edited_away_or_abandoned_gives_its_id_up():
-    """Devin Review on #2701, round 5: the id was remembered by TEXT, page-wide,
-    so a restored draft the reader deleted left its id behind for the next
-    genuine message that happened to read the same — which the server then
-    swallowed as a duplicate of a message that had landed. The binding is to
-    the restored draft in the composer: cleared or edited past recognition,
-    the id is gone; a resend of the draft as restored still reuses it."""
-    cleared = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1');\n"
-        "composer.value = '';\n"  # the reader deleted the restored draft…
-        "_pruneRestoredSubmitIds();\n"  # …(the composer's input listener runs this)
-        "process.stdout.write(JSON.stringify({ later: _takeRestoredSubmitId('hello') }));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+def test_a_transcript_wipe_redraws_only_the_submits_already_not_sent():
+    """`full_refresh` reloads the history, which wipes the not-sent bubbles;
+    `_redrawUnsentSubmits` draws them again — and only them: a submit still
+    in flight is not given up on by a refresh."""
+    res = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1', { only: 'sA' });\n"
+        "messages.children.slice().forEach((c) => c.remove());\n"  # the reload's innerHTML = ''
+        "_redrawUnsentSubmits('c1');\n"
+        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
+        initial_pending={
+            "sA": {"chatId": "c1", "text": "A", "afterMessageId": None},
+            "sB": {"chatId": "c1", "text": "B", "afterMessageId": None},
+        },
+        bubbles=True,
     )
-    assert cleared["later"] is None, "a later 'hello' is a new message, not the old submit"
-    edited = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1');\n"
-        "composer.value = 'hell';\n"
-        "_pruneRestoredSubmitIds();\n"
-        "process.stdout.write(JSON.stringify({ later: _takeRestoredSubmitId('hello') }));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
-    )
-    assert edited["later"] is None
-    appended = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1');\n"
-        "composer.value = 'hello there';\n"  # still holds the draft as restored
-        "_pruneRestoredSubmitIds();\n"
-        "process.stdout.write(JSON.stringify({ edited: _takeRestoredSubmitId('hello there'), asRestored: _takeRestoredSubmitId('hello') }));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
-    )
-    assert appended["edited"] is None, "the edited message is a new one"
-    assert appended["asRestored"] == "s1"
-    other_chat = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1');\n"
-        "currentChatId = 'c2';\n"
-        "process.stdout.write(JSON.stringify({ elsewhere: _takeRestoredSubmitId('hello') }));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
-    )
-    assert other_chat["elsewhere"] is None, "the same words in another conversation are a new message"
-    # Wired where the draft can change under the id: every composer edit, and
-    # the submit path right after it empties the composer.
+    assert res["screen"] == [{"text": "A", "unsent": True, "row": True}]
+    assert res["unsent"] == ["sA"]
+    assert res["pending"] == ["sA", "sB"]
     js = _read()
-    listener = js[js.index('$("chat-input").addEventListener("input", () => {') :]
-    assert "_pruneRestoredSubmitIds();" in listener[: listener.index("});")]
-    submit = js[js.index("async function submitUserMessage(") :]
-    take = submit.index("const submitId = _takeRestoredSubmitId(text) || _newSubmitId();")
-    clear = submit.index('ta.value = "";')
-    prune = submit.index("_pruneRestoredSubmitIds();")
-    assert take < clear < prune < submit.index('ws.send(JSON.stringify({ type: "user_msg"')
+    refresh = js[js.index('case "full_refresh":') :]
+    refresh = refresh[: refresh.index("break;")]
+    assert ".then(() => _redrawUnsentSubmits(refreshed))" in refresh
 
 
 def test_a_401_during_the_reconciliation_stashes_the_lost_text_for_after_sign_in():
     """Devin Review on #2701, round 5: the lookup's 401 used to put the text
     back in memory only, while the ticket fetch beside it answered the same
-    401 with a navigation to /login — the composer, and the text, died with
-    the page. Now the texts go into the per-conversation stash the boot block
-    recovers, the 401 is handled here too (in case this lookup was the one
-    to see it), and the restore is silent: the expiry sentence is the note."""
+    401 with a navigation to /login — the page, and the text, died. Now the
+    texts go into the per-conversation stash the boot block recovers, the
+    401 is handled here too (in case this lookup was the one to see it),
+    and the give-up is silent: the expiry sentence is the note."""
     res = _run_undelivered(
-        _RECONCILE.replace("CHAT", "'c1'").replace(
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched",
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null",
-        ),
+        _RECONCILE.replace(
+            " fetched,", " fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null,"
+        ).replace("CHAT", "'c1'"),
         initial_pending={
             "sA": {"chatId": "c1", "text": "first lost", "afterMessageId": "m9"},
             "sB": {"chatId": "c1", "text": "second lost", "afterMessageId": "m9"},
@@ -1058,22 +1201,20 @@ def test_a_401_during_the_reconciliation_stashes_the_lost_text_for_after_sign_in
     )
     assert json.loads(res["stash"]) == {"text": "first lost\n\nsecond lost", "attachments": []}
     assert res["expired"] == [401]
-    assert res["composerValue"] == "first lost\n\nsecond lost"
-    assert res["pending"] == []
+    assert res["unsent"] == ["sA", "sB"]
     assert res["notes"] == [], "no second note beside the expiry sentence"
     # Not for a 403 (the reader IS signed in; chat access was revoked): the
-    # page stays, and an in-memory restore is all that is wanted.
+    # page stays, and the not-sent bubbles are all that is wanted.
     revoked = _run_undelivered(
-        _RECONCILE.replace("CHAT", "'c1'").replace(
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched",
-            "pending: [..._pendingUndeliveredSubmits.keys()], fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null",
-        ),
+        _RECONCILE.replace(
+            " fetched,", " fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null,"
+        ).replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "lost", "afterMessageId": "m9"}},
         fetch_status=403,
     )
     assert revoked["stash"] is None
     assert revoked["expired"] == []
-    assert revoked["composerValue"] == "lost"
+    assert revoked["unsent"] == ["s1"]
     assert revoked["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
 
 
@@ -1097,9 +1238,9 @@ def test_the_sign_in_stash_merges_in_send_order_and_keeps_attachments():
     assert json.loads(res["c2"]) == {"text": "lost\n\nplain text from an older build", "attachments": []}
 
 
-def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
+def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
     """The OTHER exit from `_scheduleWsReconnect` — no more attempts left, so
-    there will be no reload to check a tail against. Restore unconditionally."""
+    there will be no reload to check a tail against. Give up unconditionally."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -1121,16 +1262,10 @@ def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
         "const api = (path, init) => mint(path, init);\n"
         "const openSession = async (...args) => { opened.push(args); };\n"
         "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _DOM_STUB
         + _reconnect_block()
         + _undelivered_submit_block()
-        + "_pendingUndeliveredSubmits.set('s1', { chatId: 'c1', text: 'hello there' });\n"
+        + "_pendingUndeliveredSubmits.set('s1', { chatId: 'c1', text: 'hello there', el: _bubble('hello there') });\n"
         + (
             "(async () => {\n"
             "  _scheduleWsReconnect('c1');\n"
@@ -1138,7 +1273,7 @@ def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
             "  await fire(1);\n"
             "  await fire(2);\n"
             "  process.stdout.write(JSON.stringify({\n"
-            "    composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], turnFlags,\n"
+            "    composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], turnFlags, unsent: unsent(), screen: screen(),\n"
             "  }));\n"
             "})();\n"
         )
@@ -1146,9 +1281,10 @@ def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
     out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
-    assert res["composerValue"] == "hello there"
+    assert res["unsent"] == ["s1"]
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["composerValue"] == ""
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
-    assert res["pending"] == []
     # #2156's own guard, unaffected by the new call: still taken down.
     assert res["turnFlags"] == [False]
 
@@ -1164,120 +1300,81 @@ def _error_case_block() -> str:
     return frames[start:end]
 
 
-def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect():
+def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "let currentChatId = 'c1';\n"
+        + _DOM_STUB
+        + _undelivered_submit_block()
+        + "const bubble = _bubble('hello there');\n"
+        + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
+        + (
+            "function _flushStreamingTail() {}\n"
+            + (copy_stub or "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n")
+            + "function chatErrorTone() { return 'warn'; }\n"
+            "const statuses = [];\n"
+            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
+            "function setTurnInFlight() {}\n"
+            "function onboardingNoteTurnEnded() {}\n"
+            "function _collapseFinishedToolCalls() {}\n"
+            "function submitUserMessage() {}\n"
+            f"const frame = {frame_literal};\n"
+            "switch (frame.type) {\n" + _error_case_block() + "\n}\n"
+            "process.stdout.write(JSON.stringify({"
+            " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], statuses,"
+            " unsent: unsent(), screen: screen(), bubbleRemoved: !bubble.isConnected"
+            " }));\n"
+        )
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_delivery_failed_frame_notes_and_marks_not_sent_without_scheduling_a_reconnect():
     """The server's own answer for gap B (app/api/chat.py's `ws_stream`): an
     exception between receiving this submit and persisting it, sent as a
     frame on the SAME socket instead of just closing it. One note (the
     server's copy via `chatErrorCopy`, not a second one from chat.js's own
-    restore), the composer back, and nothing here ever touches the socket —
-    unlike a reconnect, there is no "give up and reconnect" path to trigger."""
+    give-up), the bubble marked not sent, and nothing here ever touches the
+    socket — unlike a reconnect, there is no "give up and reconnect" path."""
     block = _error_case_block()
     assert "_scheduleWsReconnect(" not in block, "delivery_failed must never itself schedule a reconnect"
     assert "ws.close(" not in block, "delivery_failed must leave the socket open"
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    harness = (
-        '"use strict";\n'
-        "let currentChatId = 'c1';\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        + _undelivered_submit_block()
-        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
-        + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
-        + (
-            "function _flushStreamingTail() {}\n"
-            "function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n"
-            "function chatErrorTone() { return 'warn'; }\n"
-            "const statuses = [];\n"
-            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
-            "function setTurnInFlight() {}\n"
-            "function onboardingNoteTurnEnded() {}\n"
-            "function _collapseFinishedToolCalls() {}\n"
-            "function submitUserMessage() {}\n"
-            "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom', client_msg_id: 'this-submit' };\n"
-            "switch (frame.type) {\n" + block + "\n}\n"
-            "process.stdout.write(JSON.stringify({"
-            " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], statuses, bubbleRemoved: bubble.removed"
-            " }));\n"
-        )
+    res = _run_error_case(
+        "{ type: 'error', kind: 'delivery_failed', message: 'boom', client_msg_id: 'this-submit' }",
+        copy_stub="function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n",
     )
-    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    res = json.loads(out.stdout)
-    assert res["composerValue"] == "hello there"
-    # Exactly one note — proof `_restoreUndeliveredSubmit({ note: false })`
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["unsent"] == ["this-submit"]
+    assert res["composerValue"] == ""
+    # Exactly one note — proof `_restoreUndeliveredSubmits({ note: false })`
     # did not render a second one alongside chatErrorCopy's.
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
-    assert res["pending"] == []
     # No raw `Error: delivery_failed (…)` pill: `done` never clears the status
     # line, so it would outlive the resend and every later turn (seen live).
     assert res["statuses"] == [], res["statuses"]
-    # The optimistic bubble leaves with the text: a transcript showing the
-    # message as sent beside a note saying it never arrived contradicts itself.
-    assert res["bubbleRemoved"] is True
 
 
-def test_a_persisted_delivery_failure_keeps_the_bubble_and_does_not_refill():
+def test_a_persisted_delivery_failure_keeps_the_bubble_as_sent():
     """Devin Review on #2701: when the row was persisted and only the
-    hand-off to the runner failed, a refill invites a resend that lands a
-    second copy. `persisted: true` keeps the bubble, drops the tracker and
+    hand-off to the runner failed, a resend lands a second copy.
+    `persisted: true` keeps the bubble as it is, drops the tracker and
     renders the persisted sentence instead."""
-    block = _error_case_block()
-    assert "_scheduleWsReconnect(" not in block, "delivery_failed must never itself schedule a reconnect"
-    assert "ws.close(" not in block, "delivery_failed must leave the socket open"
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    harness = (
-        '"use strict";\n'
-        "let currentChatId = 'c1';\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        + _undelivered_submit_block()
-        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
-        + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
-        + (
-            "function _flushStreamingTail() {}\n"
-            "function chatErrorCopy(msg, kind, opts) { return opts && opts.persisted ? 'PERSISTED_SENTINEL' : SAY.undeliveredSubmit; }\n"
-            "function chatErrorTone() { return 'warn'; }\n"
-            "const statuses = [];\n"
-            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
-            "function setTurnInFlight() {}\n"
-            "function onboardingNoteTurnEnded() {}\n"
-            "function _collapseFinishedToolCalls() {}\n"
-            "function submitUserMessage() {}\n"
-            "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom', persisted: true, client_msg_id: 'this-submit' };\n"
-            "switch (frame.type) {\n" + block + "\n}\n"
-            "process.stdout.write(JSON.stringify({"
-            " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], statuses, bubbleRemoved: bubble.removed"
-            " }));\n"
-        )
+    res = _run_error_case(
+        "{ type: 'error', kind: 'delivery_failed', message: 'boom', persisted: true, client_msg_id: 'this-submit' }",
+        copy_stub="function chatErrorCopy(msg, kind, opts) { return opts && opts.persisted ? 'PERSISTED_SENTINEL' : SAY.undeliveredSubmit; }\n",
     )
-    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    res = json.loads(out.stdout)
-    assert res["composerValue"] == "", "a persisted submit must not come back for a resend"
-    # Exactly one note — proof `_restoreUndeliveredSubmit({ note: false })`
-    # did not render a second one alongside chatErrorCopy's.
+    assert res["screen"] == [{"text": "hello there", "unsent": False, "row": False}], (
+        "the persisted row is on screen for good"
+    )
     assert res["notes"] == [{"text": "PERSISTED_SENTINEL", "tone": "warn"}]
     assert res["pending"] == []
-    # No raw `Error: delivery_failed (…)` pill: `done` never clears the status
-    # line, so it would outlive the resend and every later turn (seen live).
     assert res["statuses"] == [], res["statuses"]
-    # The optimistic bubble leaves with the text: a transcript showing the
-    # message as sent beside a note saying it never arrived contradicts itself.
-    assert res["bubbleRemoved"] is False, "the persisted row is on screen for good"
+    assert res["bubbleRemoved"] is False
 
 
 def test_handle_frame_settles_a_submit_only_on_its_own_answer():
@@ -1285,7 +1382,7 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
     co-driver's frame or a broadcast runner error used to clear the tracker
     on sight, so a failure that came later could not restore the draft. Only
     the server's `user_message_ack` / `user_message_nack` carrying THIS
-    submit's client_msg_id — or a `delivery_failed` naming it — settle it."""
+    submit's client_msg_id — or an error frame naming it — settle it."""
     js = _read()
     top = js[js.index("function handleFrame(frame) {") : js.index("switch (frame.type) {")]
     assert "_pendingUndeliveredSubmit" not in top, "no frame may touch the tracker before the switch"
@@ -1306,28 +1403,23 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
         harness = (
             '"use strict";\n'
             "let currentChatId = 'c1';\n"
-            "const composer = { value: '' };\n"
-            "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-            "function _setComposerText(ta, value) { ta.value = value; }\n"
-            "function autosizeComposer() {}\n"
-            "const notes = [];\n"
-            "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-            "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+            + _DOM_STUB
             + _undelivered_submit_block()
-            + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
+            + "const bubble = _bubble('hello');\n"
             + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello', el: bubble });\n"
             + f"const frame = {frame};\n"
             + "switch (frame.type) {\n"
             + ack_cases
             + "\n}\n"
-            "process.stdout.write(JSON.stringify({ pending: [..._pendingUndeliveredSubmits.keys()], composerValue: composer.value, bubbleRemoved: bubble.removed }));\n"
+            "process.stdout.write(JSON.stringify({ pending: [..._pendingUndeliveredSubmits.keys()], composerValue: composer.value, bubbleRemoved: !bubble.isConnected, screen: screen() }));\n"
         )
         out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
         assert out.returncode == 0, out.stderr
         res = json.loads(out.stdout)
         assert res["pending"] == expect_left, (frame, res)
-        assert res["composerValue"] == "", "settling never puts text back"
+        assert res["composerValue"] == "", "settling never touches the composer"
         assert res["bubbleRemoved"] is expect_bubble_removed, (frame, res)
+        assert res["screen"] == [{"text": "hello", "unsent": False, "row": False}], (frame, res)
     # A broadcast runner error is not an answer to a submit: the error case
     # touches the tracker only for an answer that names one (or an older
     # server's unnamed `delivery_failed`), through the helpers.
@@ -1337,59 +1429,20 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
     assert 'frame.kind === "delivery_failed"' in error_case
 
 
-def _run_error_case(frame_literal: str) -> dict:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    harness = (
-        '"use strict";\n'
-        "let currentChatId = 'c1';\n"
-        "const composer = { value: '' };\n"
-        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
-        "function _setComposerText(ta, value) { ta.value = value; }\n"
-        "function autosizeComposer() {}\n"
-        "const notes = [];\n"
-        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
-        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        + _undelivered_submit_block()
-        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
-        + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
-        + (
-            "function _flushStreamingTail() {}\n"
-            "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n"
-            "function chatErrorTone() { return 'warn'; }\n"
-            "const statuses = [];\n"
-            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
-            "function setTurnInFlight() {}\n"
-            "function onboardingNoteTurnEnded() {}\n"
-            "function _collapseFinishedToolCalls() {}\n"
-            "function submitUserMessage() {}\n"
-            f"const frame = {frame_literal};\n"
-            "switch (frame.type) {\n" + _error_case_block() + "\n}\n"
-            "process.stdout.write(JSON.stringify({"
-            " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], statuses, bubbleRemoved: bubble.removed"
-            " }));\n"
-        )
-    )
-    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
-
-
-def test_runner_not_ready_naming_the_submit_puts_its_text_back():
+def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
     """Devin Review on #2701, round 5: sixty misses waiting for the sandbox
     answered with a `runner_not_ready` that named no submit, so the tracker
-    kept waiting for an answer that had already come — the composer empty,
-    the text gone. Named (the server now sends `client_msg_id`), it is the
-    same answer as an unpersisted `delivery_failed`: text back, one note (the
+    kept waiting for an answer that had already come — the text gone. Named
+    (the server now sends `client_msg_id`), it is the same answer as an
+    unpersisted `delivery_failed`: the bubble marked not sent, one note (the
     server's copy), no raw pill to outlive the resend."""
     res = _run_error_case(
         "{ type: 'error', kind: 'runner_not_ready', message: 'Runner did not become ready within 30 s.',"
         " persisted: false, client_msg_id: 'this-submit' }"
     )
-    assert res["composerValue"] == "hello there"
-    assert res["pending"] == []
-    assert res["bubbleRemoved"] is True
+    assert res["unsent"] == ["this-submit"]
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["composerValue"] == ""
     assert res["notes"] == [{"text": "copy:runner_not_ready", "tone": "warn"}]
     assert res["statuses"] == [], res["statuses"]
     # An older server's unnamed one is still just a broadcast about the turn:
@@ -1398,9 +1451,9 @@ def test_runner_not_ready_naming_the_submit_puts_its_text_back():
     unnamed = _run_error_case(
         "{ type: 'error', kind: 'runner_not_ready', message: 'Runner did not become ready within 30 s.' }"
     )
-    assert unnamed["composerValue"] == ""
     assert unnamed["pending"] == ["this-submit"]
-    assert unnamed["bubbleRemoved"] is False
+    assert unnamed["unsent"] == []
+    assert unnamed["screen"] == [{"text": "hello there", "unsent": False, "row": False}]
     assert len(unnamed["statuses"]) == 1
 
 
@@ -1409,7 +1462,7 @@ def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
     function (onboarding takeover, runner not ready, socket dropped) must
     leave nothing pending, since nothing left this tab."""
     js = _read()
-    submit = js[js.index("async function submitUserMessage(text, { echo = true } = {}) {") :]
+    submit = js[js.index("async function submitUserMessage(text, {") :]
     send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
     pending_idx = submit.index(
         "_pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });"

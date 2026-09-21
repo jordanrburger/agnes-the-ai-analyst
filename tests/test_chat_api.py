@@ -200,6 +200,43 @@ def test_get_messages_exposes_sender_email(api_client: TestClient, logged_in_use
     assert [r["sender_email"] for r in rows] == [None, "peer@example.com"]
 
 
+def test_get_messages_exposes_the_submit_id_for_the_callers_own_user_rows_only(api_client: TestClient, logged_in_user):
+    """Devin Review on #2701, round 6: `chat.js` reconciles a submit that was
+    on the wire when the socket dropped against the rows persisted after
+    the last one it had seen — and by text alone another tab of the SAME
+    reader sending the same words settled it. The row now carries the
+    submit's `client_msg_id` (migration 0133, Postgres; the frozen DuckDB
+    backend drops it and the field reads null), handed out for the caller's
+    own user rows only: a peer's id is a peer's business, and an
+    assistant row has none."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(session_id=c["id"], role="user", content="mine", sender_email=None, client_msg_id="s-mine")
+    repo.append_message(
+        session_id=c["id"], role="user", content="theirs", sender_email="peer@example.com", client_msg_id="s-peer"
+    )
+    repo.append_message(session_id=c["id"], role="assistant", content="answer", client_msg_id="s-bogus")
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert [r["role"] for r in rows] == ["user", "user", "assistant"]
+    assert all("client_msg_id" in r for r in rows), "chat.js reads m.client_msg_id on every row"
+    assert rows[1]["client_msg_id"] is None, "a peer's submit id is never handed out"
+    assert rows[2]["client_msg_id"] is None, "an assistant row carries none"
+    # The DuckDB test backend drops the value (PG-only column); on Postgres
+    # the same row would read "s-mine". Either way the key is present and
+    # never a peer's.
+    assert rows[0]["client_msg_id"] in (None, "s-mine")
+    from app.api.chat import _own_client_msg_id
+
+    class _Row:
+        role = "user"
+        sender_email = "me@example.com"
+        client_msg_id = "s-1"
+
+    assert _own_client_msg_id(_Row(), {"email": "me@example.com"}) == "s-1"
+    assert _own_client_msg_id(_Row(), {"email": "other@example.com"}) is None
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 

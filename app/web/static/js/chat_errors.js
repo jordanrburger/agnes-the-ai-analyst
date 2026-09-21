@@ -63,11 +63,12 @@ export const SAY = {
   // TEAG-126: the server told us this exact submit never made it into the
   // conversation — an exception between receiving it and persisting it,
   // answered as a frame instead of just dropping the socket (chat.js's
-  // `_restoreUndeliveredSubmit` is what actually puts the text back; this
-  // is only the sentence). Said the same way whether a reconnect or this
-  // frame is what caught it, so the reader sees one sentence for "I don't
-  // know if that went through" everywhere it can happen.
-  undeliveredSubmit: "Your last message did not reach Agnes. It is back in the box — send it again.",
+  // `_restoreUndeliveredSubmits` is what marks the bubble as not sent, with
+  // its Resend and Discard; this is only the sentence). Said the same way
+  // whether a reconnect or this frame is what caught it, so the reader sees
+  // one sentence for "I don't know if that went through" everywhere it can
+  // happen.
+  undeliveredSubmit: "Your last message did not reach Agnes. It is marked as not sent — use Resend to try again, or Discard it.",
   // The row was saved but the hand-off to the agent failed: no refill, a
   // resend would be a second copy of a message that is already on screen.
   undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",

@@ -1733,6 +1733,22 @@ MESSAGES_DEFAULT_PAGE_SIZE = 200
 MESSAGES_MAX_PAGE_SIZE = 500
 
 
+def _own_client_msg_id(m: Any, user: dict) -> str | None:
+    """The submit id the web client sent this user row under (migration
+    0133) — for the caller's OWN rows only. It is what lets a tab that lost
+    its socket mid-submit tell ITS submit from another tab's identical
+    prompt when it asks what landed (chat.js's
+    ``_reconcilePendingSubmitsAfterReload``), and no other reader has a use
+    for it. None on a row from a surface without one, on a row written
+    before the migration, and on the frozen DuckDB backend."""
+    if getattr(m, "role", None) != "user":
+        return None
+    sender = getattr(m, "sender_email", None)
+    if sender and sender != user.get("email"):
+        return None
+    return getattr(m, "client_msg_id", None)
+
+
 def _message_row(m: Any, user: dict) -> dict:
     return {
         "id": m.id,
@@ -1767,6 +1783,7 @@ def _message_row(m: Any, user: dict) -> dict:
         # (POST .../feedback) know which turn a reload's answer belongs
         # to, same as the live frame already carries (§3.2).
         "turn_id": getattr(m, "turn_id", None),
+        "client_msg_id": _own_client_msg_id(m, user),
         # Recomputed on read rather than stored (see app/chat/sources.py):
         # the pair it needs is already here, so this costs no column, no
         # migration step and no DuckDB/Postgres parity surface — and a

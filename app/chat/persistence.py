@@ -799,6 +799,7 @@ class ChatRepository:
         model: Optional[str] = None,
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -817,10 +818,12 @@ class ChatRepository:
                 model=model,
                 sender_email=sender_email,
                 turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
         # DuckDB app-state path: the two prompt-cache columns (migration
-        # 0092), the three completion-timing columns (migration 0117) and
-        # `turn_id` (migration 0117) exist only on Postgres — the DuckDB
+        # 0092), the three completion-timing columns (migration 0117),
+        # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)
+        # exist only on Postgres — the DuckDB
         # ladder is frozen at FROZEN_DUCKDB_SCHEMA_VERSION and takes no new
         # step, A3. The figures are accepted and dropped rather than
         # refused: recording a turn is the caller's actual job here, and

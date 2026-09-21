@@ -6163,6 +6163,7 @@ class ChatManager:
                 content=text,
                 sender_email=sender_email or live.user_email,
                 turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
         except Exception:
             # Hand the claim back: the row does not exist, so the client's
@@ -7790,6 +7791,7 @@ async def produce_inbound_user_message(
             content=text,
             sender_email=sender,
             turn_id=turn_id,
+            client_msg_id=client_msg_id,
         )
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)

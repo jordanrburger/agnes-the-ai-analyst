@@ -34,7 +34,7 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         assert 'if (echo) renderMessage({ role: "user", content: text });' in body
 
     def test_the_parameter_defaults_to_echoing(self):
-        assert "async function submitUserMessage(text, { echo = true } = {}) {" in _js(), (
+        assert "async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {" in _js(), (
             "every ordinary send must still draw the user's bubble; only the "
             "resubmit opts out"
         )

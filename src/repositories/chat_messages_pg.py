@@ -62,6 +62,7 @@ class ChatMessagePgRepository:
         model: Optional[str] = None,
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
@@ -72,12 +73,12 @@ class ChatMessagePgRepository:
                     "(id, session_id, role, content, tool_calls, parts, tokens_in, "
                     "tokens_out, cache_read_tokens, cache_creation_tokens, "
                     "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                    "model, sender_email, turn_id, created_at) "
+                    "model, sender_email, turn_id, client_msg_id, created_at) "
                     "VALUES (:id, :session_id, :role, :content, "
                     "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
                     ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
                     ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
-                    ":model, :sender_email, :turn_id, :created_at)"
+                    ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
                 ),
                 {
                     "id": msg_id,
@@ -96,6 +97,7 @@ class ChatMessagePgRepository:
                     "model": model,
                     "sender_email": sender_email,
                     "turn_id": turn_id,
+                    "client_msg_id": client_msg_id,
                     "created_at": now,
                 },
             )
@@ -125,6 +127,7 @@ class ChatMessagePgRepository:
             model=model,
             sender_email=sender_email,
             turn_id=turn_id,
+            client_msg_id=client_msg_id,
             created_at=now,
         )
 
@@ -146,7 +149,7 @@ class ChatMessagePgRepository:
                 "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                 "tokens_out, cache_read_tokens, cache_creation_tokens, "
                 "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                "model, sender_email, turn_id, created_at FROM chat_messages "
+                "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
@@ -180,6 +183,7 @@ class ChatMessagePgRepository:
                 model=r["model"],
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
+                client_msg_id=r["client_msg_id"],
                 created_at=r["created_at"],
             )
             for r in rows
@@ -200,7 +204,7 @@ class ChatMessagePgRepository:
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
                         "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id ORDER BY created_at DESC LIMIT :limit"
                     ),
                     {"session_id": session_id, "limit": limit},
@@ -226,6 +230,7 @@ class ChatMessagePgRepository:
                 model=r["model"],
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
+                client_msg_id=r["client_msg_id"],
                 created_at=r["created_at"],
             )
             for r in rows
@@ -425,7 +430,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
                         "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id AND turn_id = :turn_id AND role = 'assistant' "
                         "ORDER BY created_at DESC, id DESC LIMIT 1"
                     ),
@@ -453,6 +458,7 @@ class ChatMessagePgRepository:
             model=r["model"],
             sender_email=r["sender_email"],
             turn_id=r["turn_id"],
+            client_msg_id=r["client_msg_id"],
             created_at=r["created_at"],
         )
 
@@ -505,7 +511,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = ANY(:session_ids) ORDER BY session_id ASC, created_at ASC"
                     ),
                     {"session_ids": list(session_ids)},
@@ -530,6 +536,7 @@ class ChatMessagePgRepository:
                     model=r["model"],
                     sender_email=r["sender_email"],
                     turn_id=r["turn_id"],
+                    client_msg_id=r["client_msg_id"],
                     created_at=r["created_at"],
                 )
             )

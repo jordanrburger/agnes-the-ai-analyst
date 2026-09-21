@@ -152,7 +152,7 @@ def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
     kind fallback's "could not finish that answer"."""
     (copy,) = _run_copy([["delivery_failed", "boom"]])
     assert copy == _say()["undeliveredSubmit"]
-    assert "send it again" in copy.lower(), copy
+    assert "resend" in copy.lower(), copy
     assert "could not finish" not in copy.lower(), copy
     (tone,) = _run_tone([["delivery_failed", "boom"]])
     assert tone == "warn"
