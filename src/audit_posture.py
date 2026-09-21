@@ -322,6 +322,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
     "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
+    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------

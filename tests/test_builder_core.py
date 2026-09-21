@@ -181,3 +181,45 @@ class TestTheStubGate:
         monkeypatch.delenv("TESTING", raising=False)
         monkeypatch.setenv("AGNES_BUILDER_STUB", "1")
         assert stub_enabled()
+
+
+class TestFencedTrailers:
+    """The engine path's patch channel: a fenced block in model output."""
+
+    def test_extracts_the_patch_and_strips_the_block(self):
+        from app.api.builder_core import extract_fenced_json
+
+        text = 'Set the name.\n\n```builder_patch\n{"name": "Finance helper"}\n```\n'
+        patch, rest = extract_fenced_json(text, "builder_patch")
+        assert patch == {"name": "Finance helper"}
+        assert rest.strip() == "Set the name."
+
+    def test_no_block_is_none_and_the_text_untouched(self):
+        from app.api.builder_core import extract_fenced_json
+
+        assert extract_fenced_json("Just prose.", "builder_patch") == (None, "Just prose.")
+
+    def test_a_malformed_block_is_dropped_not_raised(self):
+        from app.api.builder_core import extract_fenced_json
+
+        patch, rest = extract_fenced_json("Hi\n```builder_patch\n{not json\n```", "builder_patch")
+        assert patch is None
+        assert rest.strip() == "Hi"
+
+    def test_a_non_object_block_is_dropped(self):
+        from app.api.builder_core import extract_fenced_json
+
+        assert extract_fenced_json("```builder_patch\n[1,2]\n```", "builder_patch")[0] is None
+
+    def test_only_the_first_block_counts(self):
+        from app.api.builder_core import extract_fenced_json
+
+        text = '```builder_patch\n{"name": "A"}\n```\nmore\n```builder_patch\n{"name": "B"}\n```'
+        patch, rest = extract_fenced_json(text, "builder_patch")
+        assert patch == {"name": "A"}
+        assert "more" in rest
+
+    def test_strip_removes_a_next_actions_block(self):
+        from app.api.builder_core import strip_fenced
+
+        assert strip_fenced("Prose\n```next_actions\n- a\n- b\n```\n", "next_actions").strip() == "Prose"

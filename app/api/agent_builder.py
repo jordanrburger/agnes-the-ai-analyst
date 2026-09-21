@@ -18,9 +18,17 @@ table until drafts need to survive a reload).
 **One LLM call per turn**, through the existing ``connectors.llm`` structured
 extractor — the same seam corporate memory and knowledge digests use. There
 is no sandbox and no tool loop: what the agent may be grounded in is handed
-to the model as a candidate list, and it picks ids from that list. A
-sandbox-backed engine with real catalog tools can replace ``_llm_turn`` later
-without the wire contract changing.
+to the model as a candidate list, and it picks ids from that list.
+
+**The engine path.** The page prefers a real chat session on the turn engine
+(profile ``agent-builder``, ``app/chat/profiles.py``): ``engine_context``
+renders this same candidate list, the draft and the open slots into the
+session's ``CLAUDE.md`` under the OWNER's rights, the reply streams over the
+ordinary WebSocket, and ``POST /api/agents/{agent_id}/builder/engine-reply``
+parses the fenced ``builder_patch`` trailer through the same sanitizer into
+the same envelope — without writing. The one-shot turn above is what the page
+falls back to when no session can be opened (chat disabled, no chat grant).
+Design: ``docs/superpowers/specs/2026-09-21-agent-builder-on-engine-design.md``.
 
 **The model's output is untrusted.** ``_sanitize_patch`` is the trust
 boundary: unknown keys are dropped, ids not present in the candidate lists
@@ -62,16 +70,19 @@ from pydantic import BaseModel, Field
 # owner-checked load -> `_load_agent(..., require_owner=True)`.
 from app.api.agents_admin import UpdateAgentRequest, _load_agent, update_agent
 from app.api.builder_core import (
+    ENGINE_ENGINE,
     ENGINE_MODEL,
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
     BuilderMessage,
     Slot,
+    extract_fenced_json,
     history_prompt_section,
     is_opening_turn,
     merged_draft,
     slots_prompt_section,
+    strip_fenced,
     stub_enabled,
     turn_failure,
     turn_response,
@@ -79,6 +90,7 @@ from app.api.builder_core import (
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.services.agent_ingredients import knowledge_sources_for
+from src.next_actions import extract_next_actions
 
 logger = logging.getLogger(__name__)
 
@@ -627,4 +639,65 @@ async def builder_turn(
         draft=merged_draft(config, patch),
         fallback_reply="Updated the configuration.",
         extra={"agent": agent},
+    )
+
+
+class EngineReplyRequest(BaseModel):
+    """One final reply from the engine session, raw, for parsing.
+
+    The page owns the transcript (the session's frames are its), so the page
+    sends the reply and the SERVER does the parsing: the trailer is model
+    output and the sanitizer is the trust boundary, exactly as on the
+    one-shot path. ``config`` and ``plugin_candidates`` mean what they mean
+    on :class:`BuilderTurnRequest`.
+    """
+
+    text: str = Field(max_length=60000)
+    config: dict[str, Any] | None = None
+    plugin_candidates: list[PluginCandidate] = Field(default_factory=list)
+
+
+@router.post("/{agent_id}/builder/engine-reply")
+async def builder_engine_reply(
+    agent_id: str,
+    payload: EngineReplyRequest,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Parse one engine reply into the builder's turn envelope. Never writes.
+
+    The engine-backed conversation (the ``agent-builder`` chat profile, see
+    ``engine_context``) ends a configuring reply with a fenced
+    ``builder_patch`` block. This turns that reply into the same envelope
+    ``builder_turn`` answers with — ``reply`` stripped of its trailers,
+    ``patch`` reduced by ``_sanitize_patch`` to what the owner may set,
+    ``slots`` over the merged draft — so the page merges it into its unsaved
+    working copy exactly as it merges a one-shot turn's. ``agent`` is always
+    ``None``: there is no ``apply`` on this path, Save is the only write.
+    """
+    row = _load_agent(agent_id, user, conn, require_owner=True)
+    knowledge = knowledge_sources_for(user)
+    knowledge_ids = {str(k["id"]) for k in knowledge}
+    plugin_ids = {p.id for p in payload.plugin_candidates}
+    config = _current_config(row)
+    if payload.config is not None:
+        config.update({k: v for k, v in payload.config.items() if k in PATCHABLE})
+
+    raw_patch, prose = extract_fenced_json(payload.text, "builder_patch")
+    suggestions = extract_next_actions(prose)
+    prose = strip_fenced(prose, "next_actions")
+    patch = _sanitize_patch(
+        raw_patch,
+        knowledge_ids=knowledge_ids,
+        plugin_ids=plugin_ids,
+        current_surfaces=config.get("surfaces") if isinstance(config.get("surfaces"), dict) else None,
+    )
+    return turn_response(
+        {"reply": prose, "suggestions": suggestions},
+        patch=patch,
+        engine=ENGINE_ENGINE,
+        slots=_SLOTS,
+        draft=merged_draft(config, patch),
+        fallback_reply="Updated the configuration." if patch else "",
+        extra={"agent": None},
     )

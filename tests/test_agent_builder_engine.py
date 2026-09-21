@@ -103,3 +103,59 @@ class TestProfileContextRegistry:
 
         with pytest.raises(ValueError):
             render_profile_context("data-package-builder", {}, {"id": "u", "email": "u@x"})
+
+
+def _reply(builder, text: str, token: str | None = None, **kw):
+    return builder["client"].post(
+        f"/api/agents/{builder['agent_id']}/builder/engine-reply",
+        json={"text": text, **kw},
+        headers=_auth(token or builder["owner"]),
+    )
+
+
+class TestEngineReply:
+    def test_a_trailer_becomes_a_sanitized_patch_and_is_stripped_from_the_reply(self, builder):
+        text = (
+            "I set the name and a concise tone.\n\n"
+            '```builder_patch\n{"name": "Finance helper", "tone": "concise", "status": "ready", '
+            '"knowledge": ["not-yours"]}\n```\n'
+            "```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"
+        )
+        r = _reply(builder, text)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["reply"] == "I set the name and a concise tone."
+        # `status` is dropped (never patchable); the foreign knowledge id is dropped
+        # and the now-empty list stays — a cleared list is a legitimate patch,
+        # exactly as on the one-shot path.
+        assert body["patch"] == {"name": "Finance helper", "tone": "concise", "knowledge": []}
+        assert body["engine"] == "engine"
+        assert body["agent"] is None  # nothing was written
+        assert body["suggestions"] == ["Make it stricter about numbers", "Add the HR handbook"]
+        assert any(s["key"] == "name" and s["known"] for s in body["slots"])
+
+    def test_nothing_is_written(self, builder):
+        _reply(builder, '```builder_patch\n{"name": "Written?"}\n```')
+        r = builder["client"].get(f"/api/v1/agents/{builder['agent_id']}", headers=_auth(builder["owner"]))
+        assert r.status_code == 200
+        assert r.json()["name"] == "Untitled"
+
+    def test_a_reply_without_a_trailer_is_a_plain_reply(self, builder):
+        r = _reply(builder, "Tell me who will use it.")
+        assert r.status_code == 200
+        assert r.json()["patch"] == {}
+        assert r.json()["reply"] == "Tell me who will use it."
+
+    def test_plugin_ids_are_gated_by_the_pages_candidates(self, builder):
+        text = '```builder_patch\n{"plugins": ["p-1", "p-9"]}\n```'
+        r = _reply(builder, text, plugin_candidates=[{"id": "p-1", "name": "One"}])
+        assert r.json()["patch"] == {"plugins": ["p-1"]}
+
+    def test_the_draft_the_page_sent_is_what_the_slots_are_computed_over(self, builder):
+        r = _reply(builder, "ok", config={"role": "Answers finance questions in detail"})
+        slots = {s["key"]: s["known"] for s in r.json()["slots"]}
+        assert slots["role"] is True
+
+    def test_a_non_owner_is_refused(self, builder):
+        r = _reply(builder, "x", token=builder["other"])
+        assert r.status_code in (403, 404)
