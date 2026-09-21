@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import contextlib
 import inspect
 import json
@@ -10,11 +11,11 @@ import logging
 import os
 import time
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
@@ -872,6 +873,13 @@ class ChatManager:
         #: draft belongs to the author's browser, and a preview that outlived
         #: the tab would be a copy of unfinished work nobody asked us to keep.
         self._session_preview_skills: dict[str, dict] = {}
+        #: Rendered per-session context for a profiled session, appended to
+        #: the profile's CLAUDE.md at spawn. Same lifetime as
+        #: `_session_profiles`: set at create, read once at spawn, dropped on
+        #: kill. Text only — the API layer rendered it under the caller's
+        #: identity (app/chat/profile_context.py), so nothing here has to
+        #: know what it says or whose agent it names.
+        self._session_profile_contexts: dict[str, str] = {}
         #: When this process last STARTED a speculative pre-warm per chat id
         #: (monotonic seconds), and which ones are still running. The trigger
         #: is the composer getting focus — something a user produces many
@@ -1564,6 +1572,7 @@ class ChatManager:
         profile: str | None = None,
         agent_id: str | None = None,
         preview_skill: dict | None = None,
+        profile_context: str | None = None,
     ) -> ChatSession:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
@@ -1620,6 +1629,8 @@ class ChatManager:
         )
         if profile is not None:
             self._session_profiles[created.id] = profile
+            if profile_context:
+                self._session_profile_contexts[created.id] = profile_context
         if preview_skill:
             self._session_preview_skills[created.id] = preview_skill
         # Garbage-collect orphan empty sessions for this user on every
@@ -2381,8 +2392,18 @@ class ChatManager:
             self._workdir_mgr.ensure_user_workdir(session.user_email)
             prof_slug = self._session_profiles.get(session.id)
             prof = get_profile(prof_slug) if prof_slug else None
+            ctx = self._session_profile_contexts.get(session.id)
+            if prof is not None and ctx:
+                # The session's own context rides under the persona. A copy,
+                # not a mutation: profiles are shared module constants.
+                prof = dataclasses.replace(prof, claude_md=prof.claude_md.rstrip() + "\n\n" + ctx.strip() + "\n")
             dynamic_prof = None
-            if agent_row:
+            if agent_row and not prof_slug:
+                # An explicitly requested profile wins. Web sessions open on
+                # the caller's DEFAULT agent, and a default agent its owner
+                # gave instructions to would otherwise hijack every Studio
+                # and builder session with that persona. A session that names
+                # no profile keeps the agent's persona exactly as before.
                 try:
                     dynamic_prof = agent_profile.build_profile(agent_row, user_email=session.user_email)
                 except Exception:
@@ -6472,6 +6493,7 @@ class ChatManager:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
+        self._session_profile_contexts.pop(chat_id, None)
         self._session_preview_skills.pop(chat_id, None)
         self._known_protocol_sessions.discard(chat_id)
         # Revoke any broker tickets for this session so the rows don't linger

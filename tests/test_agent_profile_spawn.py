@@ -984,3 +984,64 @@ def test_the_visible_hint_stays_compact():
     hint = picker_hint("image", "document")
     assert "JPG" in hint and "JPEG" not in hint
     assert "MD" in hint and "MARKDOWN" not in hint
+
+
+def test_spawn_live_explicit_profile_wins_over_the_default_agents_persona(spawn_env):
+    """A default agent whose owner gave it instructions must not hijack a
+    Studio or builder session that asked for a static profile by name."""
+    import asyncio
+
+    from src.repositories import agents_repo
+
+    mgr, repo = spawn_env
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="u1",
+        name="Persona Agent",
+        slug="persona-agent",
+        system_prompt="# Persona\nYou are a specialized persona.",
+    )
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
+        mgr._session_profiles[s.id] = "agent-builder"
+        mgr._session_profile_contexts[s.id] = "## Session context\n- id: agent-xyz"
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md.startswith("# Agent builder")
+            assert "You are a specialized persona." not in claude_md
+            assert claude_md.rstrip().endswith("- id: agent-xyz")
+            skill = live.session_dir / ".claude" / "skills" / "agnes-agent-builder" / "SKILL.md"
+            assert skill.exists()
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_spawn_live_profile_without_context_is_unchanged(spawn_env):
+    import asyncio
+
+    from app.chat.profiles import get_profile
+
+    mgr, repo = spawn_env
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = repo.create_session(user_email="u1@x.com", surface=_surface_web())
+        mgr._session_profiles[s.id] = "data-package-builder"
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md == get_profile("data-package-builder").claude_md
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
