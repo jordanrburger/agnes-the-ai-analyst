@@ -475,6 +475,29 @@ def test_preview_live_url_friendly_when_disabled(preview_env, monkeypatch):
     }
 
 
+def test_preview_no_url_is_friendly_when_disabled(preview_env, monkeypatch):
+    """The one-call flow has no second chance to report a refusal.
+
+    While the contract was placeholder-then-live, absorbing the
+    `data_apps_disabled` 404 in the lookup was harmless: the caller's SECOND
+    call carried a `url`, hit the grant endpoint and surfaced it. The
+    one-call flow removes that call, so a swallowed 404 would leave the pane
+    spinning on "Setting up your app..." with nothing to recover from
+    (Devin Review on the PR that introduced the lookup).
+    """
+    import app.api.data_apps as data_apps_api
+
+    monkeypatch.setattr(data_apps_api, "feature_enabled", lambda *a, **k: False)
+    _client, call_tool = preview_env
+
+    r = call_tool("agnes_data_app_preview", slug="dash")
+
+    assert r == {
+        "error": "data_apps_disabled",
+        "message": "Data apps are disabled on this instance.",
+    }
+
+
 def test_credentials_friendly_when_disabled(preview_env, monkeypatch):
     import app.api.data_apps as data_apps_api
 

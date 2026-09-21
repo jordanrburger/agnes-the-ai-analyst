@@ -5926,9 +5926,10 @@ def register_foundation_tools(
         except Exception:
             return False
 
-    async def _live_preview_url(slug: str) -> str | None:
-        """``/apps/<slug>/`` when the proxy would already serve this app,
-        else ``None`` (open the placeholder instead).
+    async def _live_preview_url(slug: str) -> str | dict | None:
+        """``/apps/<slug>/`` when the proxy would already serve this app, the
+        ``data_apps_disabled`` payload when the feature is off, else ``None``
+        (open the placeholder instead).
 
         Keyed on ``REACHABLE_STATES`` — the proxy's OWN branch table, pinned
         to it by ``tests/test_data_apps_proxy.py::test_reachable_states_
@@ -5940,17 +5941,26 @@ def register_foundation_tools(
         origin. An instance with no ``subdomain_base`` previews fine, and
         reading ``reachable`` here would wrongly refuse it.
 
-        Fails soft, always: a slug this caller cannot read, a disabled
-        instance, any HTTP error or a body with no usable ``state`` returns
-        ``None`` — i.e. the placeholder pane this call opened before the
-        lookup existed. The lookup can make the preview better, never worse,
-        and ``data_apps_disabled`` is still reported by the grant call.
+        ``data_apps_disabled`` is reported, not swallowed. It used to fall
+        into the soft-fail below, which was only harmless while the caller
+        always made a SECOND call carrying a ``url`` — that one hits the
+        grant endpoint and surfaces the refusal. The one-call flow this
+        lookup exists to enable removes that second chance, so absorbing the
+        404 here would leave the pane spinning on "Setting up your app…"
+        with nothing to recover from (Devin Review on this PR).
+
+        Everything else fails soft: a slug this caller cannot read, any other
+        HTTP error, or a body with no usable ``state`` returns ``None`` — i.e.
+        the placeholder pane this call opened before the lookup existed. The
+        lookup can make the preview better, never worse.
         """
         from app.api.data_apps import REACHABLE_STATES
 
         try:
             async with httpx.AsyncClient() as c:
                 r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
             if r.status_code != 200:
                 return None
             state = str((r.json() or {}).get("state") or "")
@@ -6009,7 +6019,10 @@ def register_foundation_tools(
             # and waiting for one DEADLOCKS on a sleeping app — see
             # `_live_preview_url`. Resolve it here so the fix holds whatever
             # cadence the caller was told; failing soft keeps the placeholder.
-            url = (await _live_preview_url(slug)) or ""
+            resolved = await _live_preview_url(slug)
+            if isinstance(resolved, dict):
+                return resolved  # data_apps_disabled — say so, don't spin
+            url = resolved or ""
         if not url:
             return {"render": "data_app_preview", "slug": slug, "url": None}
         async with httpx.AsyncClient() as c:

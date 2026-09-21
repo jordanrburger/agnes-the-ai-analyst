@@ -1323,23 +1323,33 @@ def data_app_table_delete(slug: str, table: str) -> dict:
 _PREVIEW_SERVED_STATES = frozenset({"running", "sleeping", "deploying"})
 
 
-def _live_preview_url(slug: str) -> str | None:
-    """``/apps/<slug>/`` when the proxy would already serve this app, else
-    ``None`` (open the placeholder instead).
+def _live_preview_url(slug: str) -> str | dict | None:
+    """``/apps/<slug>/`` when the proxy would already serve this app, the
+    ``data_apps_disabled`` payload when the feature is off, else ``None``
+    (open the placeholder instead).
 
     Keyed on the app's STATE, not on the serialized ``reachable`` flag: that
     one also requires ``hosted_serving_possible()``, a gate the preview iframe
     is exempt from because it carries a per-app ``data-app-preview:<slug>``
     token. An instance with no ``subdomain_base`` previews fine.
 
-    Fails soft, always: a slug this caller cannot read, a disabled instance,
-    any HTTP error or a body with no usable ``state`` returns ``None`` — i.e.
-    the placeholder pane this call opened before the lookup existed. The
-    lookup can make the preview better, never worse, and ``data_apps_disabled``
-    is still reported by the grant call.
+    ``data_apps_disabled`` is reported, not swallowed. It used to fall into
+    the soft-fail below, which was only harmless while the caller always made
+    a SECOND call carrying a ``url`` — that one hits the grant endpoint and
+    surfaces the refusal. The one-call flow this lookup exists to enable
+    removes that second chance, so absorbing the 404 here would leave the pane
+    spinning on "Setting up your app…" with nothing to recover from (Devin
+    Review on this PR).
+
+    Everything else fails soft: a slug this caller cannot read, any other HTTP
+    error, or a body with no usable ``state`` returns ``None`` — i.e. the
+    placeholder pane this call opened before the lookup existed. The lookup
+    can make the preview better, never worse.
     """
     try:
         row = api_get_json(f"/api/data-apps/{slug}")
+    except V2ClientError as exc:
+        return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
     except Exception:
         return None
     if not isinstance(row, dict):
@@ -1397,7 +1407,10 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
         # waiting for one DEADLOCKS on a sleeping app — see `_live_preview_url`.
         # Resolved here so the fix holds whatever cadence the caller was told;
         # failing soft keeps the placeholder.
-        url = _live_preview_url(slug) or ""
+        resolved = _live_preview_url(slug)
+        if isinstance(resolved, dict):
+            return resolved  # data_apps_disabled — say so, don't spin
+        url = resolved or ""
     if not url:
         return {"render": "data_app_preview", "slug": slug, "url": None}
     try:
