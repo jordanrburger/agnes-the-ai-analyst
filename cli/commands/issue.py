@@ -24,6 +24,7 @@ from pathlib import Path
 
 import typer
 
+from cli import issue_status_filter
 from cli.client import api_get, api_post, api_put
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
@@ -213,15 +214,12 @@ def report(
 
 @issue_app.command("list")
 def list_issues(
-    status: str = typer.Option("open", "--status", help="open | resolved | all"),
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Your own issue reports, most recently active first."""
-    params: dict = {"limit": limit}
-    if status != "all":
-        params["status"] = status
-    resp = api_get(_MINE_PATH, params=params)
+    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -243,7 +241,7 @@ def list_issues(
     for r in rows:
         typer.echo(
             f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{r.get('status', ''):<10}"
+            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
             f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")

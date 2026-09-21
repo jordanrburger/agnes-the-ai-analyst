@@ -401,3 +401,26 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
         finally:
             client.cookies.clear()
         assert "AGNES_SUPPORT_" not in html
+
+
+class TestBothPagesOpenOnEveryUnresolvedReport:
+    """The filter tab is `active`, not the literal status `open`.
+
+    The list narrows on exact equality server-side, so a tab sending `open`
+    would hide a report the support tracker moved to `awaiting_customer` on
+    the one screen its reporter opens to find out whether anyone has answered.
+
+    The template is what a CLICK sends, which is why it is asserted here;
+    `tests/test_issue_deeplink.py` drives the shipped JS and pins what the
+    FIRST load asks for, and the badge each status renders.
+    """
+
+    def test_the_open_tab_does_not_filter_on_the_literal_status(self):
+        from pathlib import Path
+
+        for page in ("me_issues.html", "admin_issues.html"):
+            tabs = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / page).read_text(
+                encoding="utf-8"
+            )
+            assert 'data-status="active"' in tabs, page
+            assert 'data-status="open"' not in tabs, page

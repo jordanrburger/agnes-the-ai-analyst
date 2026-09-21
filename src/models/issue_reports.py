@@ -18,7 +18,19 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.db_pg import Base
 
 ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "other")
-ISSUE_STATUSES: tuple[str, ...] = ("open", "resolved")
+#: ``awaiting_customer`` is written by ONE caller, the inbound tracker push
+#: (``apply_external_change``): support moved the ticket to a state that says
+#: the ball is the reporter's. Nothing in Agnes sets it, and a reporter cannot
+#: reach it by commenting. It is deliberately vendor-neutral rather than the
+#: tracker's own workflow name, or every rename over there becomes a migration
+#: here.
+ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
+#: A LIST FILTER, never a stored value: no row ever holds it. The list filter
+#: is exact equality (``issue_reports_pg._list``), so filtering on ``open``
+#: alone would drop a report the tracker moved to ``awaiting_customer`` out of
+#: the Open tab, hiding the one state that asks the reporter to act. Every
+#: default that used to be ``open`` sends this instead.
+ISSUE_STATUS_ACTIVE: str = "active"
 ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
 COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
 
