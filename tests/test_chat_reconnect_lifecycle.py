@@ -888,7 +888,8 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
             "function _flushStreamingTail() {}\n"
             "function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n"
             "function chatErrorTone() { return 'warn'; }\n"
-            "function setStatus() {}\n"
+            "const statuses = [];\n"
+            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
             "function setTurnInFlight() {}\n"
             "function onboardingNoteTurnEnded() {}\n"
             "function _collapseFinishedToolCalls() {}\n"
@@ -896,7 +897,7 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
             "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom' };\n"
             "switch (frame.type) {\n" + block + "\n}\n"
             "process.stdout.write(JSON.stringify({"
-            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit, statuses"
             " }));\n"
         )
     )
@@ -908,6 +909,9 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
     # did not render a second one alongside chatErrorCopy's.
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
     assert res["pending"] is None
+    # No raw `Error: delivery_failed (…)` pill: `done` never clears the status
+    # line, so it would outlive the resend and every later turn (seen live).
+    assert res["statuses"] == [], res["statuses"]
 
 
 def test_handle_frame_top_guard_exempts_delivery_failed_before_clearing():

@@ -4976,8 +4976,14 @@ function handleFrame(frame) {
       );
       // The status line keeps the raw pair: it is the one place a developer
       // or an admin reading over a shoulder can still see `frame.kind`, and
-      // it is not the sentence the user is being asked to act on.
-      setStatus(`Error: ${frame.kind} (${frame.message || ""})`, "error");
+      // it is not the sentence the user is being asked to act on — except
+      // for `delivery_failed`, whose whole answer is the note above: the
+      // status line is not cleared by `done`, so the raw pair would sit
+      // there through the resend and every turn after it, reading as a
+      // live error long after the reader has moved on.
+      if (frame.kind !== "delivery_failed") {
+        setStatus(`Error: ${frame.kind} (${frame.message || ""})`, "error");
+      }
       setTurnInFlight(false);
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
