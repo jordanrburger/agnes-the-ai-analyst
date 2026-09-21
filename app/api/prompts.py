@@ -772,14 +772,17 @@ async def list_agent_prompt_bindings(user: dict = Depends(require_admin)):
     ``iwt_configured`` lets the page disable binding controls wholesale
     rather than letting every row fail its own 409.
     """
-    from src.repositories import RequiresPostgresBackend, agents_repo, users_repo
+    from src.repositories import agents_repo, users_repo
 
     agents = agents_repo().list_for_admin()
 
-    try:
-        bound = {r["agent_id"]: r for r in _agent_bindings().list_bound()}
-    except RequiresPostgresBackend:
-        bound = {}
+    # `RequiresPostgresBackend` is deliberately NOT caught: on DuckDB this
+    # feature does not exist, and swallowing it would answer 200 with every
+    # agent in editor mode — a card full of Bind buttons for something that
+    # cannot work. Letting it reach the app-wide handler gives the typed 501
+    # the card already explains ("requires the Postgres app-state backend"),
+    # and keeps this route's contract identical to its three siblings.
+    bound = {r["agent_id"]: r for r in _agent_bindings().list_bound()}
 
     # ONE query for every owner email (`get_by_ids` -> {id: email}), not one
     # per agent — same N+1 discipline the listing's binding read follows.
@@ -849,6 +852,25 @@ async def bind_agent_prompt(
         base_sha=_blob_sha(payload.git_path),
         updated_by=user["email"],
     )
+
+    # The existence check above and this write are separate transactions, and
+    # `instance_templates.key` has no foreign key to `agents`, so a delete
+    # landing in between would run its cleanup BEFORE this row existed and
+    # leave a pointer no live agent can resolve or reap. Same compensating
+    # re-check as the owner-update race rather than row locking: an orphan
+    # here is inert (nothing resolves a binding except a live agent's render
+    # path, and the admin listing only shows live agents), so the cost of
+    # serialising two rare admin actions is not worth paying.
+    if not _agent_exists(agent_id):
+        _agent_bindings().delete(agent_id)
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "agent_not_found",
+                "message": f"agent {agent_id!r} was deleted while the binding was being written",
+            },
+        )
+
     _audit_prompt_binding(user, "agent_prompt.bind", agent_id, {"git_path": payload.git_path})
     return _binding_response(agent_id, _agent_bindings().get(agent_id))
 

@@ -596,3 +596,76 @@ class TestBindingRaceIsCompensated:
             f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
         ).json()
         assert got["instructions"] == "owner edit"
+
+
+class TestDeleteRacingTheBind:
+    """The existence check and the binding write are separate transactions,
+    and the key has no FK to `agents` — a delete in between would run its
+    cleanup before the row existed."""
+
+    def test_an_agent_deleted_mid_bind_leaves_no_orphan(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        calls = {"bind": 0, "delete": []}
+
+        class _Bindings:
+            def bind(self, agent_id, **kw):
+                calls["bind"] += 1
+
+            def delete(self, agent_id):
+                calls["delete"].append(agent_id)
+
+            def get(self, agent_id):
+                return {"source_mode": "editor", "git_path": None, "base_sha": None}
+
+        # Alive at the pre-write check, gone by the post-write re-check.
+        seen = {"n": 0}
+
+        def _exists(aid):
+            seen["n"] += 1
+            return seen["n"] == 1
+
+        monkeypatch.setattr(prompts, "_agent_exists", _exists)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(prompts, "_agent_bindings", lambda: _Bindings())
+
+        resp = seeded_app["client"].put(
+            "/api/admin/agents/doomed/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["code"] == "agent_not_found"
+        assert calls["bind"] == 1
+        assert calls["delete"] == ["doomed"], "the orphaned pointer must be removed"
+
+    def test_a_live_agent_is_not_deleted_by_the_recheck(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        calls = {"delete": []}
+
+        class _Bindings:
+            def bind(self, agent_id, **kw):
+                pass
+
+            def delete(self, agent_id):
+                calls["delete"].append(agent_id)
+
+            def get(self, agent_id):
+                return {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"}
+
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(prompts, "_agent_bindings", lambda: _Bindings())
+
+        resp = seeded_app["client"].put(
+            "/api/admin/agents/alive/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert calls["delete"] == []

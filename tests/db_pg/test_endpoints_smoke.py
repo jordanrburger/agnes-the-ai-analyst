@@ -4792,6 +4792,20 @@ class TestAgentPromptBindingSmoke:
         r = seeded_app_both["client"].get(self._URL, headers=_analyst_headers(seeded_app_both))
         assert r.status_code == 403, r.text
 
+    def test_inventory_listing(self, seeded_app_both):
+        """On DuckDB this must 501 rather than answer 200 with every agent in
+        editor mode — a card full of Bind buttons for a feature that cannot
+        work is worse than one that says why it is unavailable."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert "agents" in r.json()
+
 
 def _collect_covered_routes() -> set:
     """Aggregate COVERED_ROUTES from every test class in both smoke and behavioral files."""

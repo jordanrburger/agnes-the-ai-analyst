@@ -668,6 +668,8 @@ async function iwSync() {
     btn.textContent = "Sync now";
     iwLoad();
     loadPromptBindings();
+    // A new commit moves bound files: drift and resolvability are both stale.
+    loadAgentPromptBindings();
   }
 }
 
@@ -687,6 +689,8 @@ async function iwDelete() {
     showBanner("Initial Workspace Template removed.", "success");
     iwLoad();
     loadPromptBindings();
+    // Every binding just became unresolvable — the clone is gone.
+    loadAgentPromptBindings();
   } catch (e) {
     showBanner("Delete failed: " + e.message, "error");
   }
@@ -740,7 +744,6 @@ async function loadPromptBindings() {
 
 // ── Agent prompt bindings (2026-09-21 git-bound-agent-prompts design) ──
 let _agRows = [];
-let _agIwtFiles = null;
 let _agBindingAgentId = null;
 
 function _agRowHtml(a) {
@@ -810,12 +813,14 @@ async function loadAgentPromptBindings() {
   }
 }
 
-async function _agEnsureIwtFiles() {
-  if (_agIwtFiles) return _agIwtFiles;
+async function _agFetchIwtFiles() {
+  // Deliberately NOT cached for the page's lifetime: Sync now and Remove
+  // both change the clone without navigation, so a cache would offer files
+  // that no longer exist and hide ones just added. One small request on an
+  // explicit admin action is cheaper than that being wrong.
   const r = await fetch("/api/admin/prompts/iwt-files", { credentials: "include" });
   const d = r.ok ? await r.json() : { files: [] };
-  _agIwtFiles = (d && d.files) || [];
-  return _agIwtFiles;
+  return (d && d.files) || [];
 }
 
 async function openAgentBindModal(agentId) {
@@ -826,7 +831,7 @@ async function openAgentBindModal(agentId) {
   const sel = document.getElementById("ag-bind-path");
   sel.innerHTML = '<option value="">Loading…</option>';
   openModal("ag-bind-modal", sel);
-  const files = await _agEnsureIwtFiles();
+  const files = await _agFetchIwtFiles();
   if (!files.length) {
     sel.innerHTML = '<option value="">No files — sync a template repository first</option>';
     return;
