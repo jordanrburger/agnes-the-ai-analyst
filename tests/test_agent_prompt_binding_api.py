@@ -80,3 +80,61 @@ class TestBindValidation:
         )
         assert resp.status_code == 400
         assert resp.json()["detail"]["code"] == "git_path_not_in_iwt"
+
+
+class TestLockout:
+    """A git-bound prompt is repo-owned: the owner's own update route refuses
+    to write it, while every other field stays editable."""
+
+    def _bind(self, monkeypatch, agent_id, git_path="agents/a.md"):
+        import app.api.agents_admin as admin
+
+        monkeypatch.setattr(
+            admin,
+            "_prompt_binding_git_path",
+            lambda aid: git_path if aid == agent_id else None,
+        )
+
+    def test_prompt_write_on_bound_agent_409s(self, seeded_app, monkeypatch):
+        agent = _create_agent(seeded_app, "lockout-1")
+        self._bind(monkeypatch, agent["id"])
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "rewritten"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "source_owned"
+        assert "agents/a.md" in resp.json()["detail"]["message"]
+
+    def test_system_prompt_field_is_refused_too(self, seeded_app, monkeypatch):
+        """``instructions`` and ``system_prompt`` are two names for one column
+        — the lockout must not be bypassable by choosing the other name."""
+        agent = _create_agent(seeded_app, "lockout-2")
+        self._bind(monkeypatch, agent["id"])
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"system_prompt": "rewritten"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 409, resp.text
+
+    def test_other_fields_stay_editable_on_a_bound_agent(self, seeded_app, monkeypatch):
+        agent = _create_agent(seeded_app, "lockout-3")
+        self._bind(monkeypatch, agent["id"])
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"description": "still editable"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_prompt_write_on_an_unbound_agent_succeeds(self, seeded_app, monkeypatch):
+        agent = _create_agent(seeded_app, "lockout-4")
+        self._bind(monkeypatch, "some-other-agent")
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "rewritten"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text

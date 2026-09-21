@@ -211,6 +211,26 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _prompt_binding_git_path(agent_id: str) -> str | None:
+    """Repo path this agent's prompt is bound to, or None when unbound.
+
+    Swallows ``RequiresPostgresBackend``: a DuckDB-backed instance has no
+    bindings at all, so nothing is ever locked there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        meta = agent_prompt_bindings_repo().get(agent_id)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.exception("agent %s: prompt-binding lookup failed", agent_id)
+        return None
+    if (meta.get("source_mode") or "editor") != "git":
+        return None
+    return meta.get("git_path")
+
+
 def _audit(actor: str, action: str, target: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor, action=action, resource=f"agent:{target}", params=params)
@@ -659,6 +679,20 @@ async def update_agent(
     updates: dict[str, Any] = {k: v for k, v in supplied.items() if k != "instructions"}
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
+
+    # A git-bound prompt is owned by the template repo (2026-09-21
+    # git-bound-agent-prompts design). Checked AFTER the `instructions` alias
+    # is folded in, so both spellings of the field are covered by one guard.
+    # Only the prompt is locked — every other field stays editable.
+    if "system_prompt" in updates:
+        bound_path = _prompt_binding_git_path(agent_id)
+        if bound_path:
+            raise _err(
+                409,
+                "source_owned",
+                f"this agent's prompt is bound to {bound_path} in the template repo; "
+                "edit it there, or ask an admin to unbind it",
+            )
     for key in ("knowledge", "plugins", "surfaces"):
         if key in updates:
             updates[key] = json.dumps(updates[key])
