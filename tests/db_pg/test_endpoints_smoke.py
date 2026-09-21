@@ -4743,6 +4743,55 @@ class TestAgentRunsSmoke:
         assert r.json()["detail"]["code"] == "run_not_found"
 
 
+class TestAgentPromptBindingSmoke:
+    """Admin binding of an agent's system prompt to an IWT repo file
+    (2026-09-21 git-bound-agent-prompts design).
+
+    Backed by a PG-only repository, so this is also the fail-clean check: on
+    DuckDB the two routes that touch it must answer a TYPED 501, never a raw
+    500. The PUT's 404 precedes any repo touch (`agents` is a full pair), so
+    it is deterministic on both backends.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/admin/agents/{agent_id}/prompt-binding",
+        "PUT /api/admin/agents/{agent_id}/prompt-binding",
+        "DELETE /api/admin/agents/{agent_id}/prompt-binding",
+    }
+
+    _URL = "/api/admin/agents/smoke-agent/prompt-binding"
+
+    def test_get_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].get(self._URL, headers=_admin_headers(seeded_app_both))
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["source_mode"] == "editor"
+
+    def test_put_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            self._URL,
+            json={"git_path": "agents/nobody.md"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_delete_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(self._URL, headers=_admin_headers(seeded_app_both))
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 204, r.text
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(self._URL, headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+
+
 def _collect_covered_routes() -> set:
     """Aggregate COVERED_ROUTES from every test class in both smoke and behavioral files."""
     import importlib

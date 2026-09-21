@@ -1516,6 +1516,11 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/preview": _PROMPTS_REASON,
     "/api/admin/prompts/iwt-files": _PROMPTS_REASON,
+    # Same surface, same reason: binding an agent's prompt to a template-repo
+    # file is admin-only instance configuration driven from /admin/prompts.
+    # The agent's OWNER never touches it — they see it only as the 409 on
+    # their own PUT /api/v1/agents/{id}, which is already a CLI/MCP surface.
+    "/api/admin/agents/{agent_id}/prompt-binding": _PROMPTS_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,
