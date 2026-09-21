@@ -389,9 +389,9 @@ footer{margin-top:58px;padding-top:20px;border-top:1px solid var(--line);font-si
         <tr><td class="k"><b>${VAR} interpolation</b></td><td>Secrets are referenced by key; there is nothing to substitute from the environment.</td><td class="k">AGNES_CONFIG_OVERLAY_ENV_REFS</td></tr>
         <tr><td class="k"><b>6 <code>*_env</code> allowlists</b></td><td>The whole class of "a field holds the name of an env variable" disappears.</td><td class="k">S3</td></tr>
         <tr><td class="k"><b>endpoint locks</b></td><td>There is no env tier left to pin against. A lock is a flag on the row.</td><td class="k">F6</td></tr>
-        <tr><td class="k"><b>static base + overlay</b></td><td>Collapses into "default in code + value in the store".</td><td class="k">deep-merge, fingerprint</td></tr>
+        <tr><td class="k"><b>static base + overlay</b></td><td>Collapses into "default in code + value in the store"; writes are validated before they land.</td><td class="k">deep-merge, fingerprint, F2, F17</td></tr>
         <tr><td class="k"><b>.env_overlay, keyless mode</b></td><td>One secret store; the state of the key at write time no longer matters.</td><td class="k">F7</td></tr>
-        <tr><td class="k"><b>first-boot seed</b></td><td>Terraform no longer supplies application configuration.</td><td class="k">F10, half of F2</td></tr>
+        <tr><td class="k"><b>first-boot seed</b></td><td>Terraform no longer supplies application configuration.</td><td class="k">F10</td></tr>
         <tr><td class="k"><b>restart_required</b></td><td>Rebuild hooks end the split into two classes of behavior.</td><td class="k">F3, F9</td></tr>
         <tr><td class="k"><b>~290 hand-written env reads</b></td><td>Replaced by a single typed access point; docs derived from the registry.</td><td class="k">F1, F4, F5</td></tr>
       </tbody>

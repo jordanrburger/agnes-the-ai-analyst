@@ -37,7 +37,7 @@ these files moved by hundreds of lines within a week.
 | Layer | What lives there | Written by | Takes effect |
 |---|---|---|---|
 | **Environment variables** | ~440 names (§4) | startup script, compose, Dockerfile, vault sweep, chat manager (§3) | process start; vault-applied ones also on a coordination event |
-| **`instance.yaml` static base** | `config/instance.yaml`, 49 documented sections | the deployment (read-only mount) | restart |
+| **`instance.yaml` static base** | `config/instance.yaml`, 49 documented sections — absent on a Terraform-provisioned VM (F2) | the deployment (read-only mount) | restart |
 | **`instance.yaml` admin overlay** | `${STATE_DIR}/instance.yaml`, 24 editable sections + `database.*` | `/admin/server-config`, `/api/admin/configure`, `agnes admin config`, Terraform first-boot seed, hand edit | within seconds for most sections; some need a restart (§5) |
 | **Terraform** | `infra/modules/customer-instance` (51 vars), `infra/modules/cloud-pg` (15) | operator or fleet | apply, then boot |
 | **Runtime / DB stores** | ~35 tables: table registry, connections, RBAC, agents, marketplaces, templates, vault | admin UI, API, CLI, scheduler, connectors | live |
@@ -181,6 +181,8 @@ through the admin API but absent from the example file.
 inconsistent multi-process topology (`DeploymentConfigError` in
 `app/startup_guards.py`), a typo in `analytics.backend`, `switch_value()` on a
 runtime-view switch.
+
+**Fails open:** an unparseable overlay at first load (F17).
 
 **Warns only, and keeps going:** missing or unsupported `config_version`;
 missing `instance.name` / `auth.allowed_domain`; an unset `${VAR}` (→ empty
@@ -488,7 +490,7 @@ the day-1 name and passes review.
 | # | Severity | Finding | Where |
 |---|---|---|---|
 | F1 | High | `DATA_DIR` has three different silent defaults across ~44 call sites (`./data` 22×, `/data` 21×, `data` 1×). Inside a container `DATA_DIR=/data` is always set, so it is invisible; outside one, `src/db.py` resolves `./data` while `src/db_state_machine.py` resolves `/data` in the same process and the state directory splits. | `src/db.py`, `src/db_state_machine.py`, `app/utils.py`, `src/profiler.py` |
-| F2 | High | Any failure loading the static base is caught and logged; the instance then serves built-in defaults for every section the overlay does not cover. `get_static_config_error()` exists to surface this in the admin UI but has no caller. | `app/instance_config.py` |
+| F2 | High | On a Terraform-provisioned VM there is no static base at all: `config/instance.yaml` is gitignored, so it is not in the image, and nothing mounts it. The overlay is the only `instance.yaml`, built-in defaults fill every other section, and each process logs "serving BUILT-IN DEFAULTS" at ERROR at boot as normal operation. A genuinely failed static load looks the same, and `get_static_config_error()`, meant to surface it in the admin UI, has no caller. | `app/instance_config.py`, `config/loader.py` |
 | F3 | High | `chat.*` is loaded from the overlay alone. A chat setting in `config/instance.yaml` is invisible to the runtime while `switch_value()` reports it; only four switches carry `runtime_view`, and non-switch leaves (concurrency, timeouts, spend caps) are silently static-blind. | `app/main.py`, `app/chat/config.py`, `app/switches.py` |
 | F4 | High | 240 of 291 env names read in production code are not in the template, including security-relevant ones: `AGNES_INSECURE_SKIP_TLS_VERIFY`, `AGNES_DEBUG_AUTH`, `AGNES_BOOTSTRAP_TOKEN`, `AGNES_ADMIN_TOKEN`, `AGNES_CSRF_ORIGIN_ENFORCE`, `LOCAL_DEV_MODE`. | `config/.env.template` |
 | F5 | Medium | The idiom `os.environ.get(X, "1").lower() not in {"0","false","no"}` makes every typo fall to the permissive side (`AGNES_CSRF_ORIGIN_ENFORCE`, `AGNES_DB_SELF_HEAL`, `AGNES_APPROVALS`). `app/switches.py` has the correct coercion and documents the trap. | `src/db.py`, `app/main.py`, `app/chat/runner.py` |
@@ -503,6 +505,7 @@ the day-1 name and passes review.
 | F14 | Low | Managed prompts pick editor vs git per key, but the `base_sha` divergence check is written and never read. | `src/db.py`, `app/api/prompts.py` |
 | F15 | Low | Three client-side sync-state files, two schemas. | `cli/config.py`, `cli/lib/pull_sync.py` |
 | F16 | Low | Four places express "when does this run": `extraction.schedule`, per-connection crawl schedule, `table_registry.sync_schedule`, `agent_schedules`. | — |
+| F17 | High | An unparseable overlay at first load fails open. An *unreadable* overlay makes the process refuse to start; an *unparseable* one only degrades — with no last-good config yet, the process continues on the static base (built-in defaults on a Terraform VM) and stores that as its last-good config. The defaults leave `auth.allowed_domain` empty; the Google provider then skips its domain check, so any Google account can sign in and self-provision, and the Microsoft provider admits the tenant's B2B guests the same way. | `app/instance_config.py` (`load_instance_config`), `app/auth/providers/google.py`, `app/auth/providers/microsoft.py` |
 
 **Secrets (S)**
 

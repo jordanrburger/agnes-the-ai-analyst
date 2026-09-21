@@ -18,7 +18,7 @@ shadow a YAML key — which drift independently. The
 fleet ships plain configuration through Secret Manager because the module
 offers no other channel into the app environment, and values such as the
 instance brand have two writers, one of which silently stops working after
-day 1. The map lists the 29 findings this produces.
+day 1. The map lists the 30 findings this produces.
 
 The problem is not that there are two places. It is that **both places can say
 the same thing, and one silently wins.**
@@ -198,7 +198,7 @@ fleet without re-applying every instance.
 | `${VAR}` interpolation, `AGNES_CONFIG_OVERLAY_ENV_REFS` | secrets are referenced by vault key | — |
 | six `*_env` allowlists | the "field holds an env var name" class disappears | S3 |
 | `AGNES_CONFIG_ENDPOINT_LOCKS` | no env tier to pin against; a lock is a row flag | F6 |
-| static base + admin overlay files, deep-merge, file fingerprint | default in code + override in the store | F2, F3, F8 |
+| static base + admin overlay files, deep-merge, file fingerprint | default in code + override in the store; writes validated before they land | F2, F3, F8, F17 |
 | `.env_overlay` and keyless mode | one secret store; the key state at write time no longer matters | F7 |
 | first-boot seed | Terraform does not state application configuration | F10, L2 |
 | `restart_required`, `_SECTION_BASELINE_EFFECT` | rebuild hooks remove the second class of behaviour | — |

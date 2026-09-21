@@ -853,7 +853,7 @@ footer{
 <!-- ============ 09 ============ -->
 <section id="findings">
   <h2><span class="num">09</span>Findings</h2>
-  <p class="sub">Twenty-nine things that fell out of this map — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
+  <p class="sub">Thirty things that fell out of this map — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
 
   <div class="finding hi">
     <div class="top"><span class="chip hi">high</span><b>F1 · DATA_DIR has three different silent defaults</b></div>
@@ -862,9 +862,9 @@ footer{
   </div>
 
   <div class="finding hi">
-    <div class="top"><span class="chip hi">high</span><b>F2 · A static configuration failure is silent</b></div>
-    <p>Any error while loading <code>config/instance.yaml</code> is caught by a broad <code>except</code>, logged at ERROR, and the instance then serves <strong>built-in defaults for every section the overlay does not cover</strong> — that is, it runs under a different name, a different data source and a different auth domain than the operator intended. <code>get_static_config_error()</code> exists precisely so the admin UI can show this, but by its own docstring it is “not wired up there yet”. On <code>/admin/server-config</code> such an instance looks healthy.</p>
-    <p class="src">app/instance_config.py (get_static_config_error)</p>
+    <div class="top"><span class="chip hi">high</span><b>F2 · Built-in defaults are the normal mode, and nothing shows it</b></div>
+    <p>On a Terraform-provisioned VM there is no static base at all: <code>config/instance.yaml</code> is gitignored, so it is not in the image, and nothing mounts it. The overlay is the only <code>instance.yaml</code>, <strong>built-in defaults fill every other section</strong>, and each process logs “serving BUILT-IN DEFAULTS” at ERROR at boot as normal operation — which teaches operators to ignore exactly the line that would flag a real misconfiguration. A genuinely failed static load looks the same, and <code>get_static_config_error()</code>, meant to surface it in the admin UI, has no caller. On <code>/admin/server-config</code> such an instance looks healthy.</p>
+    <p class="src">app/instance_config.py (get_static_config_error) · config/loader.py</p>
   </div>
 
   <div class="finding hi">
@@ -941,6 +941,12 @@ footer{
   <div class="finding lo">
     <div class="top"><span class="chip lo">low</span><b>F16 · Four places that express “when does this run”</b></div>
     <p><code>extraction.schedule</code> (instance-wide), per-connection <code>resolve_crawl_schedule</code>, <code>table_registry.sync_schedule</code> and <code>agent_schedules</code>. Each has its own domain, but when debugging “why isn't this running” that is four places to check.</p>
+  </div>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F17 · An unparseable overlay at first load fails open</b></div>
+    <p>An <em>unreadable</em> overlay makes the process refuse to start. An <em>unparseable</em> one only degrades: with no last-good config yet, the process continues on the static base — built-in defaults on a Terraform VM — and stores that as its last-good config. The defaults leave <code>auth.allowed_domain</code> empty. The Google provider then skips its domain check, so <strong>any Google account can sign in and self-provision</strong>; the Microsoft provider admits the tenant's B2B guests the same way.</p>
+    <p class="src">app/instance_config.py (load_instance_config) · app/auth/providers/google.py · app/auth/providers/microsoft.py</p>
   </div>
 
   <h3>Secrets</h3>
