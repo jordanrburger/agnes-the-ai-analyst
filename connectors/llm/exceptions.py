@@ -31,6 +31,27 @@ class LLMTimeoutError(LLMError):
     """
 
 
+class LLMUpstreamError(LLMTimeoutError):
+    """Provider-side 5xx (internal server error) after our own retry budget
+    took over the SDK's.
+
+    A caller-imposed ``timeout_s`` (see :class:`connectors.llm.base.
+    StructuredExtractor`) forces every provider request through
+    ``max_retries=0`` so OUR retry loop owns the whole call's wall clock
+    instead of racing the SDK's own hidden retry cushion against it. That
+    cushion is what quietly absorbed a transient 5xx before; removing it
+    means a raw 5xx now reaches the caller on the very first attempt. This
+    subclasses :class:`LLMTimeoutError` (not :class:`LLMError` directly) so
+    it is retried exactly where a timeout already is — the worker's
+    transient-failure set (``_TRANSIENT_LLM_ERRORS`` in
+    ``app/worker/kinds_session_facets.py``) and each provider's own
+    ``except (LLMRateLimitError, LLMTimeoutError)`` backoff branch keep
+    matching it without their own edit. Applied on every request, not just
+    the ``timeout_s`` path, so a provider 5xx is never a bare, unclassified
+    SDK exception regardless of which call site raised it.
+    """
+
+
 class LLMFormatError(LLMError):
     """Invalid JSON or unexpected response structure.
 

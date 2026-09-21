@@ -49,6 +49,15 @@ _LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
 
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
+#: Whole-call wall-clock budget passed to ``extract_facets`` as
+#: ``timeout_s``. Unlike the chat driver, this processor has no live tick
+#: deadline to derive a remaining budget from (the session-pipeline runner's
+#: own per-tick budget bounds how many sessions it visits, not how long one
+#: LLM call may run) — so a fixed cap is the only lever. Matches
+#: ``src.anonymization_ner.DEFAULT_TIMEOUT_S``, the existing convention for
+#: an LLM call with no caller-side deadline of its own.
+_LLM_CALL_TIMEOUT_S = 120.0
+
 
 def _content_text(content: Any) -> str:
     """Flatten Claude Code's content shapes to text.
@@ -280,7 +289,7 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(record, self._extractor, model=self._model)
+        facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_LLM_CALL_TIMEOUT_S)
         if not repo.upsert(facets.to_row()):
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row

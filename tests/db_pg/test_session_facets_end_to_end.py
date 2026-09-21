@@ -57,7 +57,7 @@ class ScriptedExtractor:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls.append(prompt)
         return dict(_LLM_REPLY)
 

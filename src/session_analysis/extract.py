@@ -174,12 +174,17 @@ def extract_facets(
     extractor: StructuredExtractor,
     *,
     model: str,
+    timeout_s: float | None = None,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
     Raises :class:`FacetExtractionError` when the LLM call fails or returns a
     non-dict. Deterministic facets are computed first so a future caller can
     choose to store them alone when the LLM is unavailable.
+
+    ``timeout_s`` is forwarded to the extractor unchanged (see
+    :class:`connectors.llm.base.StructuredExtractor`) — this module makes no
+    decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
     prompt = build_prompt(record, deterministic)
@@ -201,6 +206,7 @@ def extract_facets(
                 json_schema=FACET_SCHEMA,
                 schema_name="conversation_facets",
                 system=SYSTEM_PROMPT,
+                timeout_s=timeout_s,
             )
     except LLMError as exc:
         raise FacetExtractionError(f"facet extraction failed for {record.source}/{record.thread_id}") from exc

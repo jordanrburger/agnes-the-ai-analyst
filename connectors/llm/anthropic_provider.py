@@ -19,6 +19,7 @@ from .exceptions import (
     LLMRefusalError,
     LLMTimeoutError,
     LLMUnsupportedError,
+    LLMUpstreamError,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,8 @@ class AnthropicExtractor:
         json_schema: dict,
         schema_name: str,
         system: str | None = None,
+        *,
+        timeout_s: float | None = None,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -143,6 +146,11 @@ class AnthropicExtractor:
                 a system prompt here, the prompt-injection threat model
                 relies on the SDK's separate ``system=`` parameter so a
                 crafted user payload can't override the rules.
+            timeout_s: Optional whole-call wall-clock budget in seconds,
+                spent across every attempt AND retry/backoff below — never
+                just the first. ``None`` (the default) leaves the retry loop
+                byte-for-byte unchanged: no per-attempt timeout is set and
+                the SDK's own default timeout/retry cushion applies.
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.
@@ -154,7 +162,8 @@ class AnthropicExtractor:
             LLMQuotaExhaustedError: The account/workspace budget is spent
                 (permanent until a billing boundary — never retried here).
             LLMRateLimitError: Rate limited after all retries.
-            LLMTimeoutError: Timeout/connection error after all retries.
+            LLMTimeoutError: Timeout/connection error after all retries, or
+                ``timeout_s`` elapsed before a(nother) attempt could start.
             LLMFormatError: Response is not valid JSON.
             LLMRefusalError: Model refused to respond.
         """
@@ -164,8 +173,20 @@ class AnthropicExtractor:
         # rate-limit doesn't burn both budgets at once.
         truncation_retries = 0
         current_max_tokens = max_tokens
+        # Computed once, spent by every attempt below — a whole-CALL budget,
+        # not a per-attempt one. ``None`` when the caller passed no
+        # timeout_s, so `remaining` stays `None` on every attempt and
+        # `_attempt_extraction` takes today's no-timeout path unchanged.
+        deadline = time.monotonic() + timeout_s if timeout_s is not None else None
 
         for attempt in range(1, MAX_RETRIES + 1):
+            remaining: float | None = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LLMTimeoutError(
+                        f"timeout_s budget exhausted before attempt {attempt}/{MAX_RETRIES} for model {self._model}"
+                    )
             try:
                 return self._attempt_extraction(
                     prompt,
@@ -174,6 +195,7 @@ class AnthropicExtractor:
                     schema_name,
                     attempt,
                     system=system,
+                    timeout_s=remaining,
                 )
             except LLMAuthError:
                 raise
@@ -205,6 +227,13 @@ class AnthropicExtractor:
                 last_exception = e
                 if attempt < MAX_RETRIES:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
+                    if deadline is not None:
+                        remaining_for_sleep = deadline - time.monotonic()
+                        if delay >= remaining_for_sleep:
+                            # The backoff itself would blow the caller's
+                            # budget — stop now rather than sleep past it and
+                            # fail the deadline check on the next attempt.
+                            raise last_exception
                     logger.warning(
                         "Transient error on attempt %d/%d for model %s, retrying in %ds: %s",
                         attempt,
@@ -225,8 +254,22 @@ class AnthropicExtractor:
         schema_name: str,
         attempt: int,
         system: str | None = None,
+        *,
+        timeout_s: float | None = None,
     ) -> dict:
-        """Single extraction attempt against the Anthropic API."""
+        """Single extraction attempt against the Anthropic API.
+
+        ``timeout_s``, when given, is the REMAINING budget for this one
+        attempt (computed by the caller from its whole-call deadline) —
+        applied via ``with_options(timeout=..., max_retries=0)`` so the SDK
+        cuts an in-flight request at our own deadline instead of its
+        default. ``max_retries=0`` is deliberate: the caller's retry loop
+        already owns the whole call's wall clock, so the SDK's own hidden
+        retry cushion would otherwise spend part of that budget invisibly.
+        ``None`` (no caller-imposed budget) never touches ``with_options`` at
+        all, leaving the client's own configured timeout/retries in effect —
+        byte-for-byte the pre-existing behavior.
+        """
         logger.info(
             "Anthropic extraction attempt %d/%d, model=%s, schema=%s",
             attempt,
@@ -255,7 +298,10 @@ class AnthropicExtractor:
                 }
                 if system:
                     create_kwargs["system"] = system
-                response = self._client.messages.create(**create_kwargs)
+                client = self._client
+                if timeout_s is not None:
+                    client = client.with_options(timeout=timeout_s, max_retries=0)
+                response = client.messages.create(**create_kwargs)
                 _trace.set_output_from_anthropic(response)
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
@@ -263,6 +309,13 @@ class AnthropicExtractor:
             # 403: key lacks access, or (on Vertex) the API/model isn't
             # enabled for the project — an auth-shaped, non-retryable error.
             raise LLMAuthError("Anthropic permission denied (check credentials / model access)") from e
+        except anthropic.InternalServerError as e:
+            # 5xx. With no caller timeout_s this would previously have been
+            # absorbed by the SDK's own internal retry cushion; forcing
+            # max_retries=0 above (only on the timeout_s path) removes that
+            # cushion, so a bare 5xx must be typed rather than escape as a
+            # raw SDK exception no caller catches.
+            raise LLMUpstreamError(f"Anthropic upstream error ({type(e).__name__})") from e
         except anthropic.RateLimitError as e:
             raise LLMRateLimitError("Anthropic rate limited") from e
         except (anthropic.APITimeoutError, anthropic.APIConnectionError) as e:

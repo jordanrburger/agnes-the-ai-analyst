@@ -30,9 +30,11 @@ _LLM_PAYLOAD = {
 class FakeExtractor:
     def __init__(self):
         self.calls = 0
+        self.timeouts = []
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
+        self.timeouts.append(timeout_s)
         return dict(_LLM_PAYLOAD)
 
 
@@ -202,6 +204,21 @@ def test_processes_a_session_and_upserts(tmp_path):
     row = repo.rows[("analyst", "s1")]
     assert row["task_category"] == "data-analysis"
     assert row["task_succeeded"] is True
+
+
+def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
+    """The analyst driver has no live tick deadline to derive a remaining
+    budget from, so it passes a fixed per-call cap instead — matching
+    src.anonymization_ner.DEFAULT_TIMEOUT_S, the existing convention for an
+    LLM call with no caller-side deadline of its own."""
+    from services.session_processors.facets import _LLM_CALL_TIMEOUT_S
+
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    assert extractor.timeouts == [_LLM_CALL_TIMEOUT_S]
+    assert _LLM_CALL_TIMEOUT_S == 120.0
 
 
 def test_skips_when_conversation_end_is_unchanged(tmp_path):

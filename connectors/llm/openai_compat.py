@@ -20,6 +20,7 @@ from .exceptions import (
     LLMRefusalError,
     LLMTimeoutError,
     LLMUnsupportedError,
+    LLMUpstreamError,
 )
 
 logger = logging.getLogger(__name__)
@@ -148,6 +149,8 @@ class OpenAICompatExtractor:
         json_schema: dict,
         schema_name: str,
         system: str | None = None,
+        *,
+        timeout_s: float | None = None,
     ) -> dict:
         """Extract structured JSON using an OpenAI-compatible API.
 
@@ -159,6 +162,10 @@ class OpenAICompatExtractor:
             max_tokens: Maximum tokens in the response.
             json_schema: JSON Schema that the response must conform to.
             schema_name: Human-readable name for the schema.
+            timeout_s: Optional whole-call wall-clock budget in seconds,
+                spent across every strategy fallback AND retry/backoff below
+                — never just the first attempt. ``None`` (the default)
+                leaves the retry loop byte-for-byte unchanged.
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.
@@ -166,12 +173,16 @@ class OpenAICompatExtractor:
         Raises:
             LLMAuthError: Invalid API key.
             LLMRateLimitError: Rate limited after all retries.
-            LLMTimeoutError: Timeout/connection error after all retries.
+            LLMTimeoutError: Timeout/connection error after all retries, or
+                ``timeout_s`` elapsed before a(nother) attempt could start.
             LLMFormatError: Response is not valid JSON.
             LLMRefusalError: Model refused to respond.
             LLMUnsupportedError: Required feature not supported and no fallback allowed.
         """
         strategies = self._get_strategies()
+        # Computed once, shared by every strategy fallback below — a
+        # whole-CALL budget, not one per strategy attempt.
+        deadline = time.monotonic() + timeout_s if timeout_s is not None else None
 
         for strategy in strategies:
             try:
@@ -189,6 +200,7 @@ class OpenAICompatExtractor:
                     schema_name,
                     strategy,
                     system,
+                    deadline=deadline,
                 )
             except LLMUnsupportedError:
                 logger.info(
@@ -220,11 +232,28 @@ class OpenAICompatExtractor:
         schema_name: str,
         strategy: str,
         system: str | None = None,
+        *,
+        deadline: float | None = None,
     ) -> dict:
-        """Execute extraction with a specific structured output strategy."""
+        """Execute extraction with a specific structured output strategy.
+
+        ``deadline`` (a ``time.monotonic()`` instant, not a duration) is the
+        whole-call budget computed once by ``extract_json`` and shared across
+        every strategy fallback — ``None`` when the caller passed no
+        ``timeout_s``, in which case every attempt below takes today's
+        no-timeout path unchanged.
+        """
         last_exception: Exception | None = None
 
         for attempt in range(1, MAX_RETRIES + 1):
+            remaining: float | None = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LLMTimeoutError(
+                        f"timeout_s budget exhausted before attempt {attempt}/{MAX_RETRIES} "
+                        f"at {self._safe_url} (strategy={strategy})"
+                    )
             try:
                 return self._attempt_extraction(
                     prompt,
@@ -234,6 +263,7 @@ class OpenAICompatExtractor:
                     strategy,
                     attempt,
                     system,
+                    timeout_s=remaining,
                 )
             except LLMAuthError:
                 raise
@@ -245,6 +275,10 @@ class OpenAICompatExtractor:
                 last_exception = e
                 if attempt < MAX_RETRIES:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
+                    if deadline is not None:
+                        remaining_for_sleep = deadline - time.monotonic()
+                        if delay >= remaining_for_sleep:
+                            raise last_exception
                     logger.warning(
                         "Transient error on attempt %d/%d for %s model %s, retrying in %ds: %s",
                         attempt,
@@ -267,8 +301,16 @@ class OpenAICompatExtractor:
         strategy: str,
         attempt: int,
         system: str | None = None,
+        *,
+        timeout_s: float | None = None,
     ) -> dict:
-        """Single extraction attempt with a specific strategy."""
+        """Single extraction attempt with a specific strategy.
+
+        ``timeout_s``, when given, is the REMAINING budget for this one
+        attempt — applied via ``with_options(timeout=..., max_retries=0)``
+        so the SDK cuts an in-flight request at our own deadline instead of
+        its default. ``None`` never touches ``with_options`` at all.
+        """
         logger.info(
             "OpenAI-compat attempt %d/%d, url=%s, model=%s, strategy=%s",
             attempt,
@@ -317,10 +359,20 @@ class OpenAICompatExtractor:
         try:
             with trace_generation(provider="openai_compat", model=self._model) as _trace:
                 _trace.set_input(prompt)
-                response = self._client.chat.completions.create(**kwargs)
+                client = self._client
+                if timeout_s is not None:
+                    client = client.with_options(timeout=timeout_s, max_retries=0)
+                response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e
+        except openai.InternalServerError as e:
+            # 5xx. With no caller timeout_s this would previously have been
+            # absorbed by the SDK's own internal retry cushion; forcing
+            # max_retries=0 above (only on the timeout_s path) removes that
+            # cushion, so a bare 5xx must be typed rather than escape as a
+            # raw SDK exception no caller catches.
+            raise LLMUpstreamError(f"OpenAI-compat upstream error at {self._safe_url} ({type(e).__name__})") from e
         except openai.RateLimitError as e:
             raise LLMRateLimitError(f"OpenAI-compat rate limited at {self._safe_url}") from e
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
