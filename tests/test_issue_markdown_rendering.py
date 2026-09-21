@@ -469,6 +469,25 @@ def test_alignment_colons_are_recognised_but_not_acted_on():
         assert "style" not in (cell.get("attrs") or {})
 
 
+def test_an_indented_delimiter_row_is_prose_and_not_a_table():
+    """Past three spaces GFM stops reading a line as table syntax, and that
+    holds for the delimiter row as much as the header. Checking only the
+    header let an indented line of dashes under a line with a pipe in it
+    build an empty table — and this renderer keeps indentation verbatim, so
+    what disappeared was the reader's own text."""
+    source = "| a | b |\n    | --- | --- |\nafter"
+    tree_ = render(source)
+    assert "table" not in tags(tree_)
+    assert "| --- | --- |" in text_of(tree_)
+    assert "after" in text_of(tree_)
+
+
+def test_a_delimiter_row_indented_three_spaces_is_still_a_table():
+    """Three is the limit, not two — the boundary is asserted from both
+    sides so the fix is a rule rather than an off-by-one."""
+    assert tags(render("| a |\n   | --- |\n| 1 |"))[:2] == ["div", "table"]
+
+
 def test_a_rule_is_not_read_as_a_one_column_table():
     """"---" over "---" splits into one matching cell on each row, so without
     requiring a pipe in the header the thematic break below a rule would have

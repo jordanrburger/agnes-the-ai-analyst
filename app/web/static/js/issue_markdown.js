@@ -569,7 +569,14 @@
   function tableAt(lines, i) {
     var head = lines[i];
     if (leadingSpaces(head) > 3 || head.indexOf("|") < 0) return null;
-    var delim = lines[i + 1] == null ? null : delimiterCells(lines[i + 1]);
+    // The delimiter row's own indentation counts too, and for the same
+    // reason the header's does: past three spaces GFM stops reading it as
+    // table syntax. Checking only the header let a four-space-indented line
+    // of dashes under a line with a pipe in it become a delimiter row, so
+    // an empty table appeared and the reader's indented prose vanished into
+    // its syntax.
+    var next = lines[i + 1];
+    var delim = next == null || leadingSpaces(next) > 3 ? null : delimiterCells(next);
     if (!delim) return null;
     var header = tableCells(head);
     // GFM: the two rows have to agree on how many columns there are, or it
