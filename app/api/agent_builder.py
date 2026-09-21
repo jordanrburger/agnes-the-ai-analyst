@@ -89,6 +89,7 @@ from app.api.builder_core import (
 )
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
+from app.chat.session_principal_guard import deny_principal
 from app.services.agent_ingredients import knowledge_sources_for
 from src.next_actions import extract_next_actions
 
@@ -543,6 +544,9 @@ def engine_context(raw: dict[str, Any], user: dict[str, Any]) -> str:
     ``HTTPException`` of the owner check; the session route translates both.
     """
     ctx = EngineContext(**raw)
+    # The session route refuses restricted principals before rendering any
+    # context; this is the same refusal for any other caller of the renderer.
+    deny_principal(user)
     row = _load_agent(ctx.agent_id, user, None, require_owner=True)
     knowledge = knowledge_sources_for(user)
     config = _current_config(row)
@@ -571,6 +575,11 @@ async def builder_turn(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Run one builder turn against an agent the caller owns."""
+    # A restricted principal (an agent session's own PAT, a co-session) is a
+    # frozen dataclass, not a dict: `_load_agent`'s owner check would raise
+    # TypeError and answer 500 where 403 is the answer. It has no builder
+    # meaning anyway — an agent must never reconfigure its owner's agents.
+    deny_principal(user)
     row = _load_agent(agent_id, user, conn, require_owner=True)
     message = (payload.message or "").strip()
     # An empty message on the FIRST turn is the builder opening the
@@ -675,6 +684,7 @@ async def builder_engine_reply(
     working copy exactly as it merges a one-shot turn's. ``agent`` is always
     ``None``: there is no ``apply`` on this path, Save is the only write.
     """
+    deny_principal(user)  # same reason as on builder_turn: 403, never a 500
     row = _load_agent(agent_id, user, conn, require_owner=True)
     knowledge = knowledge_sources_for(user)
     knowledge_ids = {str(k["id"]) for k in knowledge}

@@ -159,3 +159,44 @@ class TestEngineReply:
     def test_a_non_owner_is_refused(self, builder):
         r = _reply(builder, "x", token=builder["other"])
         assert r.status_code in (403, 404)
+
+
+class TestRestrictedPrincipals:
+    """An agent session's own PAT (a frozen `AgentPrincipal`, not a dict) must
+    be refused with 403 — never crash `_load_agent`'s owner check into a 500.
+    The same guard the session route uses (`deny_principal`), on both builder
+    routes and on the context renderer."""
+
+    @staticmethod
+    def _principal(agent_id: str):
+        from app.auth.session_principal import AgentPrincipal
+
+        return AgentPrincipal(
+            session_id="sess-1",
+            agent_id=agent_id,
+            owner_user_id="owner1",
+            owner_email="owner@test.com",
+            intersection={},
+        )
+
+    def test_both_routes_answer_403(self, builder, shared_app):
+        from app.auth.dependencies import get_current_user
+
+        principal = self._principal(builder["agent_id"])
+        shared_app.dependency_overrides[get_current_user] = lambda: principal
+        try:
+            r = builder["client"].post(
+                f"/api/agents/{builder['agent_id']}/builder/engine-reply", json={"text": "x"}
+            )
+            assert r.status_code == 403, r.text
+            r2 = builder["client"].post(f"/api/agents/{builder['agent_id']}/builder/turn", json={"message": "x"})
+            assert r2.status_code == 403, r2.text
+        finally:
+            shared_app.dependency_overrides.pop(get_current_user, None)
+
+    def test_the_context_renderer_refuses_too(self, builder):
+        from app.api.agent_builder import engine_context
+
+        with pytest.raises(HTTPException) as exc:
+            engine_context({"agent_id": builder["agent_id"]}, self._principal(builder["agent_id"]))
+        assert exc.value.status_code == 403
