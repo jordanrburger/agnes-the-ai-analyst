@@ -10,11 +10,11 @@ import logging
 import os
 import time
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
@@ -36,7 +36,7 @@ from app.chat.session_status import build_status, derive_state, publish_session_
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, SessionState, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -239,6 +239,22 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
         return True
 
 
+async def is_user_message_claimed(chat_id: str, client_msg_id: str | None) -> bool:
+    """Whether some producer currently holds the claim on this submit id — a
+    READ (``lease_owner``), never an acquire, so asking does not take the
+    claim from the send that will follow. An unreachable backend answers
+    ``False``: the caller then re-attempts the send, whose own claim (which
+    fails open the same way) decides."""
+    if not client_msg_id:
+        return False
+    try:
+        owner = await asyncio.to_thread(coordination().lease_owner, _msg_claim_key(chat_id, client_msg_id))
+    except Exception:
+        logger.warning("could not read the claim on %s/%s; treating it as released", chat_id, client_msg_id)
+        return False
+    return owner is not None
+
+
 async def release_user_message_claim(chat_id: str, client_msg_id: str | None) -> None:
     """Give a won claim back, for a persist that then failed.
 
@@ -379,6 +395,39 @@ class ConcurrencyCapHit(Exception):
 
 class SessionNotFound(Exception):
     pass
+
+
+class UserMessageClaimBusy(Exception):
+    """``send_user_message`` found the submit's ``client_msg_id`` claimed by
+    another producer whose row is NOT confirmed yet — a replica (or this
+    process) mid-insert. Not a duplicate: the other insert can still fail
+    and release the claim, so acknowledging ``duplicate: true`` here would
+    make the client drop a submit that never landed (review on #2701,
+    round 10). The caller waits and asks again: the row appears (a real
+    duplicate), or the claim is released (the retry proceeds).
+    """
+
+    def __init__(self, chat_id: str, client_msg_id: str | None) -> None:
+        super().__init__(f"user message {client_msg_id} for {chat_id} is claimed by a producer still in flight")
+        self.chat_id = chat_id
+        self.client_msg_id = client_msg_id
+
+
+class UserMessagePersistedButUndelivered(Exception):
+    """``send_user_message`` wrote the user row but could not hand it to the
+    runner (a stdin write, the inbound publish, an audit write failed).
+
+    Distinct from a failure BEFORE the persist on purpose (Devin Review on
+    #2701): the client must not put the text back for a retry — a retry is
+    a new ``client_msg_id`` and lands a second copy of the row — but must
+    keep the bubble and say the agent never received it. ``message_id`` is
+    the row that exists; ``client_msg_id`` names the submit for the client.
+    """
+
+    def __init__(self, message_id: str | None, client_msg_id: str | None) -> None:
+        super().__init__(f"user message {message_id} persisted but not delivered")
+        self.message_id = message_id
+        self.client_msg_id = client_msg_id
 
 
 class ChatShuttingDown(Exception):
@@ -5691,7 +5740,7 @@ class ChatManager:
         so an api-role process with NO ChatManager can run the identical
         thin-producer path (wave-2F final review F1).
         """
-        await produce_inbound_user_message(
+        return await produce_inbound_user_message(
             self._repo,
             self._config,
             chat_id,
@@ -5969,6 +6018,12 @@ class ChatManager:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
 
+        Returns the persisted user row's id — from the local persist or the
+        forwarded producer alike — or ``None`` when this call persisted
+        nothing (a duplicate ``client_msg_id`` dropped by the claim). A
+        failure AFTER the row exists raises
+        :class:`UserMessagePersistedButUndelivered` on both paths.
+
         ``client_msg_id`` (#1973) makes one submit idempotent at this single
         ingress: whoever wins the ATOMIC claim immediately before the persist
         (``claim_user_message`` — a set-if-absent in the coordination backend,
@@ -6084,15 +6139,18 @@ class ChatManager:
                         # claim — pass the id rather than claiming here, or the
                         # two would fight over the same key and the message
                         # would be dropped by its own forward.
-                        await self._forward_inbound_message(
+                        message_id = await self._forward_inbound_message(
                             chat_id,
                             text,
                             sender_email=sender_email,
                             slack_origin=slack_origin,
                             client_msg_id=client_msg_id,
                         )
+                        # The same-process dedup fallback the claim fails
+                        # open to (review on #2701): recorded after a
+                        # successful forward exactly as after a local persist.
                         self._note_accepted(chat_id, client_msg_id)
-                        return
+                        return message_id
                     # Post-restart: no LiveSession in memory, but repo row may have sandbox refs.
                     session = self._repo.get_session(chat_id)
                     if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
@@ -6117,11 +6175,22 @@ class ChatManager:
         # every path that can still raise, immediately before the row is
         # written — so it is never burned by a send that did not persist.
         if not await claim_user_message(chat_id, client_msg_id):
+            # Claimed elsewhere — but a claim only says a producer is AT it,
+            # not that its row committed. Only a row makes this a duplicate;
+            # otherwise the caller must wait it out (round 10). The frozen
+            # DuckDB backend has no column to look up and answers None: there
+            # the process cache above already vouches for a finished submit,
+            # so a refused claim without it really is one still in flight.
+            existing = self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
+            if existing is None:
+                raise UserMessageClaimBusy(chat_id, client_msg_id)
             logger.info(
-                "dropping duplicate user_msg for %s (client_msg_id=%s claimed elsewhere)",
+                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted as %s)",
                 chat_id,
                 client_msg_id,
+                existing.id,
             )
+            self._note_accepted(chat_id, client_msg_id)
             return
         # Minted HERE, before the user row is persisted, so the row, the
         # turn span, the frames, the assistant row and usage_turns all agree
@@ -6137,32 +6206,83 @@ class ChatManager:
                 content=text,
                 sender_email=sender_email or live.user_email,
                 turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
+        except DuplicateClientMessage:
+            # The row's own unique index (migration 0133) says this submit
+            # was persisted already — the claim above had forgotten it (its
+            # hour-long lease, or a restart of the process cache), which a
+            # Resend of a long-standing "Not sent" bubble can outlive. Dropped
+            # like a claim-refused duplicate: the client is acknowledged with
+            # ``duplicate: true`` and keeps its bubble (review on #2701,
+            # round 9). The claim stays taken — it now tells the truth.
+            logger.info(
+                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted)",
+                chat_id,
+                client_msg_id,
+            )
+            self._note_accepted(chat_id, client_msg_id)
+            return None
         except Exception:
             # Hand the claim back: the row does not exist, so the client's
             # retry must not be mistaken for a duplicate of it.
             await release_user_message_claim(chat_id, client_msg_id)
             raise
-        _unarchive_after_user_message(self._repo, chat_id)
-        self._note_accepted(chat_id, client_msg_id)
-        # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
-        # ingress point — every surface (web WS, Slack, agent runtime, headless)
-        # funnels through send_user_message, so one write here covers them all.
-        # Metadata only, per the plan's content-never-metadata-always rule: the
-        # message length, never the text itself.
-        write_audit(
-            user_email=sender,
-            action="chat.user_message",
-            details={"session_id": chat_id, "chars": len(text)},
-        )
-        self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
-        # The persisted user row's id goes onto the turn record (spec 3.2);
-        # the forwarded (produce_inbound_user_message) path threads the
-        # same id through its own persisted row via the chat-in entry's
-        # message_id (#2365 review).
-        await self._deliver_local_user_message(
-            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id, sender_email=sender
-        )
+        message_id = getattr(user_message, "id", None)
+        # From here on the row EXISTS: anything that fails below is reported
+        # as persisted-but-undelivered, never as a plain delivery failure the
+        # client would answer by resending (review on #2701).
+        try:
+            _unarchive_after_user_message(self._repo, chat_id)
+            self._note_accepted(chat_id, client_msg_id)
+            # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
+            # ingress point — every surface (web WS, Slack, agent runtime, headless)
+            # funnels through send_user_message, so one write here covers them all.
+            # Metadata only, per the plan's content-never-metadata-always rule: the
+            # message length, never the text itself.
+            write_audit(
+                user_email=sender,
+                action="chat.user_message",
+                details={"session_id": chat_id, "chars": len(text)},
+            )
+            self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
+            # The persisted user row's id goes onto the turn record (spec 3.2);
+            # the forwarded (produce_inbound_user_message) path threads the
+            # same id through its own persisted row via the chat-in entry's
+            # message_id (#2365 review).
+            await self._deliver_local_user_message(
+                live, text, message_id=message_id, turn_id=turn_id, sender_email=sender
+            )
+        except ChatShuttingDown:
+            raise
+        except inbound.InboundPublishFailed as e:
+            e.persisted_message_id = message_id  # type: ignore[attr-defined]
+            e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
+            raise
+        except Exception as e:
+            raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
+        return message_id
+
+    async def poll_busy_claim(self, chat_id: str, client_msg_id: str | None) -> str:
+        """How a submit id another producer held (``UserMessageClaimBusy``)
+        stands now — WITHOUT a fresh ``send_user_message``: every attempt of
+        that re-runs the sender-limit accounting, so waiting by re-sending
+        let one submit eat its sender's hourly quota and end in a false
+        refusal (review on #2701, round 11).
+
+        ``"landed"``: its row exists (or this process accepted it) — a
+        confirmed duplicate. ``"released"``: nobody holds the claim any more
+        (the other producer failed and let go) — a fresh attempt is due.
+        ``"busy"``: still held, keep waiting.
+        """
+        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+            return "landed"
+        if client_msg_id and self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+            self._note_accepted(chat_id, client_msg_id)
+            return "landed"
+        if not await is_user_message_claimed(chat_id, client_msg_id):
+            return "released"
+        return "busy"
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
         """SR-9: atomically stamp left_at, remove+close the leaver's sink,
@@ -7730,10 +7850,16 @@ async def produce_inbound_user_message(
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     if not await claim_user_message(chat_id, client_msg_id):
+        # Same rule as the local path: only an existing row is a duplicate;
+        # a claim held by a producer still mid-insert is waited out.
+        existing = repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
+        if existing is None:
+            raise UserMessageClaimBusy(chat_id, client_msg_id)
         logger.info(
-            "dropping duplicate inbound user_msg for %s (client_msg_id=%s claimed elsewhere)",
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted as %s)",
             chat_id,
             client_msg_id,
+            existing.id,
         )
         return
     turn_id = str(uuid4())
@@ -7750,7 +7876,18 @@ async def produce_inbound_user_message(
             content=text,
             sender_email=sender,
             turn_id=turn_id,
+            client_msg_id=client_msg_id,
         )
+    except DuplicateClientMessage:
+        # Same as the local path: the row exists (the claim had forgotten
+        # it), so nothing is published and the caller acknowledges a
+        # duplicate.
+        logger.info(
+            "dropping duplicate forwarded user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return None
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)
         raise
@@ -7761,28 +7898,44 @@ async def produce_inbound_user_message(
     # exactly the forwarded / role-split delivery this path serves (Devin
     # review on this PR). `restore_session_if_archived` reads before it writes,
     # so the normal case costs one indexed lookup and no write.
-    _unarchive_after_user_message(repo, chat_id)
-    # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
-    # ChatManager.send_user_message's ingress write below — an api-role
-    # replica with no local ChatManager (or a cross-gateway forward) reaches
-    # here instead, never both for the same message.
-    write_audit(
-        user_email=sender,
-        action="chat.user_message",
-        details={"session_id": chat_id, "chars": len(text)},
-    )
-    emit_chat_message_event(
-        chat_id=chat_id,
-        surface=getattr(session.surface, "value", str(session.surface)),
-        sender=sender,
-    )
-    await inbound.publish_inbound(
-        chat_id,
-        text,
-        slack=slack_origin,
-        turn_id=turn_id,
-        message_id=getattr(user_message, "id", None),
-        # The owning gateway cannot recover this: `live.user_email` there is
-        # the session's owner, not whoever typed on this replica.
-        sender=sender,
-    )
+    message_id = getattr(user_message, "id", None)
+    # From here on the row EXISTS: a failed publish (or audit write) must
+    # reach the caller as persisted-but-undelivered, never as a plain
+    # failure a client would answer by resending — the resend is a new
+    # client_msg_id and a second copy of the row (review on #2701).
+    try:
+        _unarchive_after_user_message(repo, chat_id)
+        # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
+        # ChatManager.send_user_message's ingress write below — an api-role
+        # replica with no local ChatManager (or a cross-gateway forward) reaches
+        # here instead, never both for the same message.
+        write_audit(
+            user_email=sender,
+            action="chat.user_message",
+            details={"session_id": chat_id, "chars": len(text)},
+        )
+        emit_chat_message_event(
+            chat_id=chat_id,
+            surface=getattr(session.surface, "value", str(session.surface)),
+            sender=sender,
+        )
+        await inbound.publish_inbound(
+            chat_id,
+            text,
+            slack=slack_origin,
+            turn_id=turn_id,
+            message_id=message_id,
+            # The owning gateway cannot recover this: `live.user_email` there is
+            # the session's owner, not whoever typed on this replica.
+            sender=sender,
+        )
+    except inbound.InboundPublishFailed as e:
+        # Callers (the Slack bot) catch this type specifically, so it keeps
+        # its identity; the marks let the WS route tell "the row exists"
+        # from a failure before the persist.
+        e.persisted_message_id = message_id  # type: ignore[attr-defined]
+        e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
+        raise
+    except Exception as e:
+        raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
+    return message_id

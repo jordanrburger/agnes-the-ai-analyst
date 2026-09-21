@@ -47,3 +47,69 @@ def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
     assert "showSuggestionFailure(" in body, "the failure is not surfaced at all"
     assert "_submitFailureNotice(err)" in body, "the failure is surfaced with a sentence nobody chose"
     assert "_markConversationNotStarted();" in body
+
+
+# ---------------------------------------------------------------------------
+# Gap C (TEAG-126, minimal): a 401 mid-submit navigates the whole page away
+# ---------------------------------------------------------------------------
+#
+# `handleExpiredSession` answers a 401 by scheduling `location.href =
+# /login?next=...` — a full page navigation, so the composer refill above
+# (`taFailed.value = text`) dies with the page a beat later. The draft is
+# stashed in sessionStorage, keyed by the conversation it belongs to, and
+# read back once at boot for the same id `/login`'s `next=` round-trips to
+# (`_initialSessionId`). The server-side "startup window answers 401 instead
+# of 503" change this papers over is a separate, out-of-scope fix.
+
+
+def test_a_401_mid_submit_stashes_the_draft_before_the_page_navigates():
+    body = _submit_body()
+    stash_idx = body.index("_stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles });")
+    # Gated on the auth-redirect case specifically — an ordinary connection
+    # failure already gets its retry via the composer refill alone, and
+    # stashing for every failure would leak an old draft into a LATER,
+    # unrelated session that happens to reuse the storage key.
+    assert "err.status === 401" in body[: stash_idx + 1]
+    assert "handleExpiredSession(err)" in body[: stash_idx + 1]
+    assert body.index("handleExpiredSession(err)") < stash_idx
+
+
+def test_the_stashed_draft_is_recovered_once_at_boot_for_the_same_session():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("let _initialSessionId = ")
+    end = js.index("/** The in-flight deep-link restore,", start)
+    boot = js[start:end]
+    assert "const key = `agnes-chat-draft:${_initialSessionId}`;" in boot
+    assert "sessionStorage.getItem(key);" in boot
+    # Read-once: cleared right after reading, so a later boot on the same
+    # deep link (a reload, not a recovery) does not keep replaying it.
+    assert "sessionStorage.removeItem(key);" in boot
+    # Never overwrites a composer the page has already put something else
+    # into (a `?q=` seeded prompt, in particular).
+    assert "!_draftTa.value" in boot
+
+
+def test_the_stash_carries_the_uploaded_attachments_and_boot_rebuilds_their_chips():
+    """Devin Review on #2701: a 401 mid-submit used to stash only the text;
+    the attachments the submit had already taken from the composer died
+    with the page. Uploaded ones are files in the workspace, so their
+    references ride along and come back as ready chips after sign-in —
+    once `ChatAttachments` exists, which is after the boot-time block."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    submit = js[js.index("async function submitUserMessage(") :]
+    stash = submit[: submit.index("_stashDraftForSignIn(currentChatId, {")]
+    # The shared stash helper (also used by the reconciliation's 401 branch)
+    # is what writes the key the boot block reads.
+    helper = js[js.index("function _stashDraftForSignIn(") :]
+    helper = helper[: helper.index("\n}\n")]
+    assert "const key = `agnes-chat-draft:${chatId}`;" in helper
+    assert "sessionStorage.setItem(key, JSON.stringify({ text, attachments:" in helper
+    assert 'a.status === "ready" && a.path' in stash
+    boot = js[js.index("let _recoveredDraftAttachments = [];") : js.index("/** The in-flight deep-link restore")]
+    assert "JSON.parse(_recoveredDraft)" in boot
+    assert "_recoveredDraftAttachments = _draft.attachments;" in boot
+    assert "!_draftTa.value && _draft.text" in boot
+    rebuild = js[js.index("if (_recoveredDraftAttachments.length) {") :]
+    assert js.index("const ChatAttachments = (() => {") < js.index("if (_recoveredDraftAttachments.length) {")
+    assert "ChatAttachments.restore(" in rebuild[:800]
+    assert 'status: "ready"' in rebuild[:800]
