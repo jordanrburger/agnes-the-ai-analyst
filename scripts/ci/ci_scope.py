@@ -15,6 +15,8 @@ _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
 _MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
+_RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
+_SELF = "scripts/ci/ci_scope.py"
 
 ALWAYS_RUN = (
     "tests/test_changelog_integrity.py",
@@ -87,6 +89,37 @@ def tracked_test_files(repo_dir: Path) -> list[str]:
     return [path for path in listing.stdout.splitlines() if _TEST_FILE.match(path)]
 
 
+def _names_file(relative: str) -> Matcher:
+    if "/" in relative:
+        return lambda literal: relative in literal
+    return lambda literal: literal == relative or literal.endswith(f"/{relative}")
+
+
+def _relative_to_tree(path: str) -> str:
+    return path.split("/", 1)[1] if "/" in path else path
+
+
+def tracked_runtime_files(repo_dir: Path) -> list[str]:
+    listing = _run_git(repo_dir, "ls-files", "--", *_RUNTIME_ROOTS)
+    if listing.returncode != 0:
+        raise RuntimeError(f"git ls-files failed: {listing.stderr.strip()}")
+    return [
+        path
+        for path in listing.stdout.splitlines()
+        if path.endswith(".py") and path != _SELF and not _TEST_FILE.match(path) and "/tests/" not in path
+    ]
+
+
+def runtime_consumer(repo_dir: Path, changed: Iterable[str]) -> tuple[str, str] | None:
+    matchers = [(path, _names_file(_relative_to_tree(path))) for path in changed]
+    for source in tracked_runtime_files(repo_dir):
+        literals = string_literals((repo_dir / source).read_text(encoding="utf-8"))
+        for path, matcher in matchers:
+            if any(matcher(literal) for literal in literals):
+                return path, source
+    return None
+
+
 def select_tests(repo_dir: Path, changed: Iterable[str]) -> list[str]:
     matchers = matchers_for(changed)
     selected = {path for path in ALWAYS_RUN if (repo_dir / path).is_file()}
@@ -121,9 +154,12 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str]
     if code:
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
+        consumer = runtime_consumer(repo_dir, changed)
         tests = select_tests(repo_dir, changed)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
+    if consumer:
+        return FULL, [], f"{consumer[0]} is read at runtime by {consumer[1]}"
     return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
 
 

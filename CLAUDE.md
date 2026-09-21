@@ -261,9 +261,11 @@ uvicorn app.main:app --reload
 # a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
 # `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
 # runs only the `docs-tests` job: the test files whose string literals name the
-# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else,
-# including a non-markdown file under `docs/` or `.claude/`, runs the full
-# suite, and so does every push to `main`. `release.yml` keeps its own, older
+# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
+# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
+# markdown file that non-test Python code names (`docs/api-reference.md` is
+# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
+# and every push to `main`. `release.yml` keeps its own, older
 # rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000

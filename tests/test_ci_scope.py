@@ -49,6 +49,9 @@ def base(repo: Path) -> str:
             "connectors/jira/tests/test_jira_docs.py": 'PATH = "docs/jira.md"\n',
             "tests/helpers.py": 'SKILLS = ".claude/skills"\n',
             ALWAYS_RUN[0]: "",
+            "app/web/router.py": 'GUIDE = ROOT / "docs" / "api-reference.md"\n',
+            "app/chat/workdir.py": 'SKILL = f"{root}/.claude/skills/{name}/SKILL.md"\n',
+            "app/tests/test_app_local.py": 'README = "README.md"\n',
         },
         "init",
     )
@@ -168,3 +171,23 @@ def test_main_prints_outputs(
 
 def test_main_requires_two_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 2
+
+
+def test_markdown_read_by_runtime_code_runs_full_suite(repo: Path, base: str) -> None:
+    head = _commit(repo, {"docs/api-reference.md": "# API\n"}, "api guide")
+    scope, tests, reason = decide(repo, base, head)
+    assert (scope, tests) == (FULL, [])
+    assert reason == "docs/api-reference.md is read at runtime by app/web/router.py"
+
+
+def test_generic_basename_in_runtime_code_does_not_escalate_nested_skill(repo: Path, base: str) -> None:
+    head = _commit(repo, {".claude/skills/x/SKILL.md": "# x\n"}, "skill")
+    assert decide(repo, base, head)[0] == DOCS
+
+
+def test_root_markdown_named_by_runtime_code_runs_full_suite(repo: Path, base: str) -> None:
+    _commit(repo, {"cli/init.py": 'NAME = "README.md"\n'}, "cli")
+    head = _commit(repo, {"README.md": "# r\n"}, "readme")
+    scope, _, reason = decide(repo, base, head)
+    assert scope == FULL
+    assert "cli/init.py" in reason
