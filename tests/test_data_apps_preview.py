@@ -359,6 +359,91 @@ def test_preview_placeholder_then_live(preview_env):
     assert "preview_cookie" not in live
 
 
+def _set_app_state(slug: str, state: str) -> None:
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    conn = get_system_db()
+    try:
+        repo = DataAppsRepository(conn)
+        row = repo.get_by_slug(slug)
+        assert row is not None, f"no such app: {slug}"
+        repo.set_state(row["id"], state)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("state", ["running", "sleeping", "deploying"])
+def test_preview_goes_live_in_one_call_when_the_proxy_already_serves_the_app(preview_env, state):
+    """One call, no `url`, must resolve the live URL for an app that is up.
+
+    The bug this pins: a `sleeping` app — the normal state of anything idle
+    for 30 minutes — is woken ONLY by an inbound request to the proxy. An
+    agent that opened the placeholder and then polled `data_app_get` for
+    `running` (what both tool docstrings and the authoring skill used to
+    prescribe) waited on a state change that only the iframe it was
+    withholding could cause, and the pane spun on "Setting up your app…"
+    forever. Resolving the URL in the tool is what makes the fix independent
+    of the cadence the model happens to follow.
+    """
+    _client, call_tool = preview_env
+    _set_app_state("dash", state)
+
+    r = call_tool("agnes_data_app_preview", slug="dash")
+
+    assert r["render"] == "data_app_preview"
+    assert r["slug"] == "dash"
+    assert r["url"] == "/apps/dash/", f"state={state!r} must open live, not a placeholder"
+    # Same invariant as the placeholder/live test above: the scoped cookie is
+    # a live bearer credential and is never returned in a tool result.
+    assert "preview_cookie" not in r
+
+
+@pytest.mark.parametrize("state", ["created", "stopped", "error"])
+def test_preview_keeps_the_placeholder_when_the_proxy_would_not_serve_the_app(preview_env, state):
+    """The authoring path is untouched: for a state the proxy refuses, the
+    iframe would render that refusal, so the placeholder pane stays and the
+    caller swaps it with an explicit `url` once the dev deploy is healthy."""
+    _client, call_tool = preview_env
+    _set_app_state("dash", state)
+
+    r = call_tool("agnes_data_app_preview", slug="dash")
+
+    assert r == {"render": "data_app_preview", "slug": "dash", "url": None}
+
+
+def test_preview_falls_back_to_the_placeholder_for_an_unknown_slug(preview_env):
+    """The lookup fails soft. A slug this caller cannot read must not turn a
+    call that used to open a placeholder into an error."""
+    _client, call_tool = preview_env
+
+    r = call_tool("agnes_data_app_preview", slug="no-such-app")
+
+    assert r == {"render": "data_app_preview", "slug": "no-such-app", "url": None}
+
+
+def test_explicit_url_still_wins_over_the_lookup(preview_env):
+    """An explicit `url` is never second-guessed — the authoring flow passes
+    the draft's own path, which need not be `/apps/<slug>/`."""
+    _client, call_tool = preview_env
+    _set_app_state("dash", "running")
+
+    r = call_tool("agnes_data_app_preview", slug="dash", url="/apps/dash--init/")
+
+    assert r["url"] == "/apps/dash--init/"
+
+
+def test_cli_preview_served_states_match_the_proxys_own_table():
+    """`cli/mcp/server.py` keeps a COPY of `REACHABLE_STATES` (it must not
+    import the server side), so the two are pinned here — the same treatment
+    `_dynamic_passthrough.passthrough_annotations` gets."""
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api.data_apps import REACHABLE_STATES
+    from cli.mcp.server import _PREVIEW_SERVED_STATES
+
+    assert _PREVIEW_SERVED_STATES == REACHABLE_STATES
+
+
 def test_preview_refresh_render_directive(preview_env):
     client, call_tool = preview_env
     r = call_tool("agnes_data_app_refresh", slug="dash")
@@ -384,6 +469,29 @@ def test_preview_live_url_friendly_when_disabled(preview_env, monkeypatch):
     monkeypatch.setattr(data_apps_api, "feature_enabled", lambda *a, **k: False)
     client, call_tool = preview_env
     r = call_tool("agnes_data_app_preview", slug="dash", url="/apps/dash/")
+    assert r == {
+        "error": "data_apps_disabled",
+        "message": "Data apps are disabled on this instance.",
+    }
+
+
+def test_preview_no_url_is_friendly_when_disabled(preview_env, monkeypatch):
+    """The one-call flow has no second chance to report a refusal.
+
+    While the contract was placeholder-then-live, absorbing the
+    `data_apps_disabled` 404 in the lookup was harmless: the caller's SECOND
+    call carried a `url`, hit the grant endpoint and surfaced it. The
+    one-call flow removes that call, so a swallowed 404 would leave the pane
+    spinning on "Setting up your app..." with nothing to recover from
+    (caught in review on the PR that introduced the lookup).
+    """
+    import app.api.data_apps as data_apps_api
+
+    monkeypatch.setattr(data_apps_api, "feature_enabled", lambda *a, **k: False)
+    _client, call_tool = preview_env
+
+    r = call_tool("agnes_data_app_preview", slug="dash")
+
     assert r == {
         "error": "data_apps_disabled",
         "message": "Data apps are disabled on this instance.",

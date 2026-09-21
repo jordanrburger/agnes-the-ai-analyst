@@ -6096,6 +6096,48 @@ def register_foundation_tools(
         except Exception:
             return False
 
+    async def _live_preview_url(slug: str) -> str | dict | None:
+        """``/apps/<slug>/`` when the proxy would already serve this app, the
+        ``data_apps_disabled`` payload when the feature is off, else ``None``
+        (open the placeholder instead).
+
+        Keyed on ``REACHABLE_STATES`` — the proxy's OWN branch table, pinned
+        to it by ``tests/test_data_apps_proxy.py::test_reachable_states_
+        matches_what_the_proxy_actually_serves`` — and deliberately not on
+        ``_serialize``'s ``reachable``, which additionally requires
+        ``hosted_serving_possible()``. The preview iframe is exempt from that
+        gate: it carries a per-app ``data-app-preview:<slug>`` token, which
+        ``data_apps_proxy::_same_origin_serving_refused`` accepts on the main
+        origin. An instance with no ``subdomain_base`` previews fine, and
+        reading ``reachable`` here would wrongly refuse it.
+
+        ``data_apps_disabled`` is reported, not swallowed. It used to fall
+        into the soft-fail below, which was only harmless while the caller
+        always made a SECOND call carrying a ``url`` — that one hits the
+        grant endpoint and surfaces the refusal. The one-call flow this
+        lookup exists to enable removes that second chance, so absorbing the
+        404 here would leave the pane spinning on "Setting up your app…"
+        with nothing to recover from (caught in review on this PR).
+
+        Everything else fails soft: a slug this caller cannot read, any other
+        HTTP error, or a body with no usable ``state`` returns ``None`` — i.e.
+        the placeholder pane this call opened before the lookup existed. The
+        lookup can make the preview better, never worse.
+        """
+        from app.api.data_apps import REACHABLE_STATES
+
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            if r.status_code != 200:
+                return None
+            state = str((r.json() or {}).get("state") or "")
+        except Exception:
+            return None
+        return f"/apps/{slug}/" if state in REACHABLE_STATES else None
+
     @tool(read_only=False)
     async def agnes_data_app_preview(slug: str, url: str = "") -> dict:
         """Open or refresh the in-chat split-pane preview of a hosted data app.
@@ -6104,20 +6146,34 @@ def register_foundation_tools(
         forwards this tool's return value verbatim into a render directive
         the web chat frontend switches on.
 
-        Call this TWICE per preview cycle: first with an empty ``url`` (the
-        default) the moment a scaffold/dev deploy is kicked off — this opens
-        a placeholder pane immediately (spec §7 mandate), before the app is
-        actually reachable. Once the dev deploy is healthy (poll
-        ``data_app_get`` in short steps), call again with the real ``url``
-        (typically ``/apps/<slug>/``) to swap the pane to the live app —
-        this second call mints a short-TTL scoped preview grant
+        To show an app that ALREADY EXISTS, call this ONCE with just the
+        ``slug``. An app the proxy serves (``running``/``sleeping``/
+        ``deploying``) goes straight to the live pane: this resolves
+        ``/apps/<slug>/`` itself and mints the short-TTL scoped preview grant
         (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads
         without a cross-origin login.
 
+        **Never withhold this call while polling ``data_app_get`` for
+        ``running``.** A ``sleeping`` app is woken ONLY by an inbound request
+        to the proxy, so that poll waits on a state change that only the
+        iframe it is gating can cause, and the pane spins forever. The
+        iframe's own load IS the wake: the proxy answers a sleeping app with
+        the holding page, whose JS polls ``/readiness`` and reloads.
+
+        Two calls are for AUTHORING, where the app does not exist yet. There
+        the first call (empty ``url``, the moment a scaffold/dev deploy is
+        kicked off) opens a placeholder pane immediately (spec §7 mandate);
+        once the dev deploy is healthy, call again with the real ``url`` to
+        swap the pane to the live app. An app that is not up yet
+        (``created``/``stopped``/``error``, or a slug this caller cannot
+        read) opens that same placeholder.
+
         Args:
             slug: The (draft or prod) app's slug.
-            url:  Empty (default) for the placeholder call; the app's URL
-                  (e.g. ``/apps/<slug>/``) to swap to the live pane.
+            url:  Leave empty (default) and this resolves it — the live URL
+                  for an app the proxy already serves, else a placeholder.
+                  Pass it explicitly to force one; an explicit ``url`` always
+                  wins over the lookup.
 
         Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
         ``null`` on the placeholder call. The live-URL call mints the scoped
@@ -6128,6 +6184,15 @@ def register_foundation_tools(
         friendly ``data_apps_disabled`` payload (not an error) if data apps are
         disabled on this instance.
         """
+        if not url:
+            # An app the proxy already serves needs no placeholder handshake,
+            # and waiting for one DEADLOCKS on a sleeping app — see
+            # `_live_preview_url`. Resolve it here so the fix holds whatever
+            # cadence the caller was told; failing soft keeps the placeholder.
+            resolved = await _live_preview_url(slug)
+            if isinstance(resolved, dict):
+                return resolved  # data_apps_disabled — say so, don't spin
+            url = resolved or ""
         if not url:
             return {"render": "data_app_preview", "slug": slug, "url": None}
         async with httpx.AsyncClient() as c:
