@@ -235,6 +235,43 @@ Both `agnes init` and `agnes update` automatically remove those marked
 blocks when installing the script; users who opted out with
 `agnes init --no-shortcut` are left untouched.
 
+## `agents/` — agent system prompts
+
+An admin can bind an agent profile's system prompt to a file in this repo,
+the same way the `workspace` and `install` prompts bind. Put the prompt in a
+plain markdown file:
+
+```
+agents/
+  revenue-analyst.md
+  support-triage.md
+```
+
+`agents/` sits **outside** `workspace/`, so — like `install-prompt/` — its
+contents never reach an analyst workspace. Only the server reads them.
+
+Bind it from the admin API:
+
+```
+PUT /api/admin/agents/{agent_id}/prompt-binding
+{"git_path": "agents/revenue-analyst.md"}
+```
+
+While an agent is bound, its prompt is read from this repo on every spawn
+and its owner cannot edit the prompt through `/api/v1/agents` — that write
+returns `409 source_owned` naming the bound path. Every other field on the
+agent stays editable. `DELETE` on the same route returns the agent to editor
+mode. Binding is admin-only because the repo is instance-level configuration;
+the agent's owner experiences it only as that `409`.
+
+If the bound file is deleted from the repo, the agent falls back to its last
+stored prompt and the server logs a warning — it is never spawned without a
+persona. After a sync, a bound file whose content changed is reported as
+`agent:<agent_id>` in the sync response's `diverged_prompts`.
+
+Requires the Postgres app-state backend. On a DuckDB-backed instance the
+binding routes answer a typed `501` and agents use their stored prompts.
+
 ## What Agnes stops doing when override is active
 
 Override is an **init-time** contract. When the
