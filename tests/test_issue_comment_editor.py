@@ -199,6 +199,20 @@ def test_the_code_block_button_gives_the_fence_its_own_line():
     assert selected == "code"
 
 
+def test_a_fence_in_the_middle_of_a_line_owns_its_line_at_both_ends():
+    """The closing fence needs a line of its own as much as the opening one:
+    with the rest of the line glued to the backticks it is not a closing
+    fence at all, and every word after it rendered as code."""
+    after, selected = _applied("fence", "before code after", 7, 11)
+    assert after == "before \n```\ncode\n```\n after"
+    assert selected == "code"
+
+
+def test_a_fence_at_the_end_of_a_document_adds_no_trailing_blank_line():
+    after, _ = _applied("fence", "before code", 7, 11)
+    assert after == "before \n```\ncode\n```"
+
+
 def test_a_fence_at_the_start_of_a_line_does_not_add_a_blank_one():
     after, _ = _applied("fence", "", 0, 0)
     assert after == "```\ncode\n```"

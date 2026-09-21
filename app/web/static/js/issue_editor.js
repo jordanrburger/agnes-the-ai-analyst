@@ -176,13 +176,18 @@
 
   function editFence(doc, from, to, action) {
     var text = doc.slice(from, to) || action.sample;
-    // A fence owns its line, so open one when the caret is mid-line.
+    // A fence owns its line at BOTH ends. Opening one was handled from the
+    // start; the closing one was not, so selecting a word out of the middle
+    // of a line left the rest of that line glued to the closing backticks —
+    // and a closing fence with text after it is not a closing fence, so
+    // every remaining word of the comment rendered as code.
     var lead = from === 0 || doc.charAt(from - 1) === "\n" ? "" : "\n";
+    var trail = to >= doc.length || doc.charAt(to) === "\n" ? "" : "\n";
     var at = from + lead.length + 4;
     return {
       from: from,
       to: to,
-      insert: lead + "```\n" + text + "\n```",
+      insert: lead + "```\n" + text + "\n```" + trail,
       selFrom: at,
       selTo: at + text.length,
     };
