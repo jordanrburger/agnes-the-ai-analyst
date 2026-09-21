@@ -456,6 +456,85 @@ def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client:
     assert excinfo.value.code == 4503
 
 
+def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_provider_client: TestClient, monkeypatch):
+    """TEAG-126 ("submitted prompts silently disappear"): an exception
+    between receiving a ``user_msg`` and persisting it — a DB error out of
+    ``append_message``, an ``InboundPublishFailed``, anything reader_loop
+    has no narrower handler for — used to unwind the WS handler and let
+    uvicorn close the socket with no explanation, which the client could not
+    tell apart from its message never having left the tab. It must instead
+    answer on the SAME socket with a typed ``delivery_failed`` frame, never
+    the exception text (security playbook: no internals to the client), and
+    leave the socket open for a retry."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()
+    ws_url = ticket_resp["ws_url"]
+
+    calls = {"n": 0}
+
+    async def _boom(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom: internal db handle exploded at /data/state/system.duckdb")
+
+    monkeypatch.setattr(mgr, "send_user_message", _boom)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello"})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["kind"] == "delivery_failed"
+        # Fixed copy only — nothing from the exception leaks to the client.
+        assert "boom" not in err["message"]
+        assert "RuntimeError" not in err["message"]
+        assert "duckdb" not in err["message"].lower()
+        # The socket is still usable: a second submit reaches the (now
+        # succeeding) manager instead of a closed connection. If the
+        # exception had been left to unwind the handler, the `err =
+        # ws.receive_json()` above would itself have raised
+        # WebSocketDisconnect rather than returning this frame.
+        ws.send_json({"type": "user_msg", "text": "hello again"})
+    assert calls["n"] == 2
+
+
+def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
+    """The lifespan's session drain (#2480) refuses to make a session live
+    from the moment it arms. A dedicated close code rather than letting this
+    unwind into uvicorn's generic 1011: chat.js maps 4512 to "the server is
+    draining, keep the draft, no silent reconnect" instead of the ordinary
+    dropped-connection retry, which would just retry straight into the same
+    drain (TEAG-126 / gap B)."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.manager import ChatShuttingDown
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()
+    ws_url = ticket_resp["ws_url"]
+
+    async def _shutting_down(*args, **kwargs):
+        raise ChatShuttingDown("the chat server is shutting down; cannot deliver a message")
+
+    monkeypatch.setattr(mgr, "send_user_message", _shutting_down)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello"})
+        ws.receive_json()
+    assert excinfo.value.code == 4512
+
+
 def test_sessions_list_exposes_paused(fake_provider_client: TestClient):
     """GET /api/chat/sessions includes 'paused': true for paused sessions."""
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()

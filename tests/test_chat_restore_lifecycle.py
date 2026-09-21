@@ -775,7 +775,14 @@ class TestDeepLinkRestoreIsNotSilent:
             "/** A deep-link restore that could not be completed",
         )
         assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
-        assert "return { ok: true, error: null, count: history.length };" in body
+        # TEAG-126: the success return grew a `lastUserContent` field (the
+        # reload's own persisted tail's last user turn) — assert on the
+        # fields, not one brittle single-line literal, now that the object
+        # spans multiple lines.
+        assert "ok: true," in body
+        assert "error: null," in body
+        assert "count: history.length," in body
+        assert "lastUserContent:" in body
 
     def test_history_load_reports_an_auth_failure_it_already_answered(self):
         """`handleExpiredSession` writes the only sentence a signed-out

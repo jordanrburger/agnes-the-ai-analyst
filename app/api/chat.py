@@ -19,7 +19,14 @@ from app.auth.dependencies import _get_db
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.manager import APPROVAL_DECISIONS, SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
+from app.chat.manager import (
+    APPROVAL_DECISIONS,
+    SENDER_LIMIT_REASONS,
+    ChatManager,
+    ChatShuttingDown,
+    ConcurrencyCapHit,
+    SessionNotFound,
+)
 from app.chat.message_parts import parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
@@ -62,6 +69,17 @@ from src.repositories import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# TEAG-126 ("submitted prompts silently disappear"): what a client sees when
+# an exception between receiving its ``user_msg`` and persisting it (an
+# ``InboundPublishFailed``, a DB error out of ``append_message``, a
+# ``SandboxCapacityError`` at attach — anything ``reader_loop`` below does
+# not already have a narrower answer for) used to unwind the WS handler and
+# let uvicorn close the socket with no explanation. Fixed copy only — never
+# the exception text, per the security playbook's "no internals to the
+# client" rule; the traceback goes to the server log instead.
+_DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+
 
 # Cloud chat is an RBAC resource: denied to everyone by default, granted to a
 # group on /admin/access. Every chat endpoint depends on this gate (the WS
@@ -1917,6 +1935,35 @@ async def _flush_gap_replay(ws: WebSocket, gate: GapReplayGate, mgr: ChatManager
     await gate.release(extra_frames=frames)
 
 
+async def _answer_delivery_failed(ws: WebSocket, chat_id: str) -> None:
+    """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
+    that raised something other than the cases ``reader_loop`` already
+    handles narrowly (a booting sandbox, a sender-limit refusal, the
+    server's own drain) — an ``InboundPublishFailed``, a DB error out of
+    ``append_message``, a ``SandboxCapacityError`` at attach on the docker
+    provider. That used to unwind the WS handler and let uvicorn close the
+    socket, which the client could not tell apart from its message never
+    having reached the tab at all. Answering on the SAME socket instead
+    gives it an explicit "no" it can act on (chat.js's
+    ``_pendingUndeliveredSubmit`` / ``_restoreUndeliveredSubmit`` puts the
+    text back for a retry) instead of silence.
+
+    The traceback goes to the server log; the client gets fixed copy
+    only — never the exception text, per the security playbook's "no
+    internals to the client" rule."""
+    logger.exception("undelivered user_msg for chat %s", chat_id)
+    await ws.send_json(
+        stamp_frame(
+            chat_id,
+            {
+                "type": "error",
+                "kind": "delivery_failed",
+                "message": _DELIVERY_FAILED_MESSAGE,
+            },
+        )
+    )
+
+
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
@@ -1970,19 +2017,51 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             break
                         except SessionNotFound:
                             await asyncio.sleep(0.5)
+                        except ChatShuttingDown:
+                            # Handled by the outer try below (closes with the
+                            # dedicated 4512, not the retry-scheduling here).
+                            raise
                         except RuntimeError as exc:
-                            if str(exc) not in SENDER_LIMIT_REASONS:
-                                raise
-                            # A sender-limit refusal (daily spend, conversation
-                            # token budget, message rate). The manager already
-                            # broadcast the ``error`` frame to this socket
-                            # before raising; letting the exception unwind the
-                            # handler closed the socket right behind it, so the
-                            # reader saw the refusal for an instant and then
-                            # "Disconnected — click the conversation again"
-                            # (TCRD-291). Nothing was sent, nothing is broken:
-                            # stay attached so the copy can be read and a
-                            # rate-limited sender can simply try again.
+                            if str(exc) in SENDER_LIMIT_REASONS:
+                                # A sender-limit refusal (daily spend,
+                                # conversation token budget, message rate).
+                                # The manager already broadcast the
+                                # ``error`` frame to this socket before
+                                # raising; letting the exception unwind the
+                                # handler closed the socket right behind it,
+                                # so the reader saw the refusal for an
+                                # instant and then "Disconnected — click the
+                                # conversation again" (TCRD-291). Nothing
+                                # was sent, nothing is broken: stay attached
+                                # so the copy can be read and a rate-limited
+                                # sender can simply try again.
+                                break
+                            # Any OTHER RuntimeError — including
+                            # SandboxCapacityError at attach on the docker
+                            # provider — was never persisted either, so it
+                            # gets the same answer as the generic case below
+                            # (TEAG-126 / gap B).
+                            await _answer_delivery_failed(ws, chat_id_v)
+                            break
+                        except Exception:  # noqa: BLE001 — deliberately broad, see below
+                            # TEAG-126 / gap B: anything else between
+                            # receiving this submit and persisting it — an
+                            # InboundPublishFailed, a DB error out of
+                            # append_message. This used to unwind
+                            # ``reader_loop`` and let uvicorn close the
+                            # socket, which read on the client exactly like
+                            # the message never having left the tab at all.
+                            # Answer on the SAME socket instead — the client
+                            # still has no ack for THIS submit either way,
+                            # but now it has an explicit "no" instead of
+                            # silence, and can put the text back for a retry
+                            # (chat.js's ``_pendingUndeliveredSubmit`` /
+                            # ``_restoreUndeliveredSubmit``). ``_answer_
+                            # delivery_failed`` logs the traceback
+                            # (``logger.exception``) itself, which ruff's
+                            # static check can't see through the call —
+                            # hence the noqa rather than an unused one.
+                            await _answer_delivery_failed(ws, chat_id_v)
                             break
                     else:
                         # Sent directly on the WS before any LiveSession
@@ -2037,6 +2116,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await reader_loop()
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except ChatShuttingDown:
+        # The lifespan's session drain (#2480) has armed — at attach, or
+        # re-raised from reader_loop's own send retry above. A dedicated
+        # code rather than letting this unwind into uvicorn's generic 1011:
+        # chat.js maps 4512 to "the server is draining, keep the draft, no
+        # silent reconnect" (TEAG-126 / gap B) instead of the ordinary
+        # dropped-connection retry, which would just retry into the same
+        # drain.
+        await ws.close(code=4512, reason="chat_shutting_down")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 

@@ -48,6 +48,18 @@ def _reconnect_block() -> str:
     return js[js.index("const WS_RECONNECT_MAX_ATTEMPTS") : js.index("// --- capability empty-state panel")]
 
 
+def _undelivered_submit_block() -> str:
+    """The undelivered-submit tracker and its two recovery functions —
+    `_pendingUndeliveredSubmit`, `_restoreUndeliveredSubmit`,
+    `_recoverUndeliveredSubmitAfterReload` (TEAG-126: "submitted prompts
+    silently disappear"). Lives far from `_reconnect_block()` in the source,
+    so callers that need both concatenate the two explicitly."""
+    js = _read()
+    start = js.index("let _pendingUndeliveredSubmit = null;")
+    end = js.index("/** The turn's running/stopped state,")
+    return js[start:end]
+
+
 def _onclose_body() -> str:
     """`sock.onclose`'s body, from the active-socket guard to its close."""
     js = _read()
@@ -85,7 +97,22 @@ def _node(script: str) -> dict:
         "let mint = async () => ({ ws_url: '/ws?ticket=t', turn_in_flight: false });\n"
         "const api = (path, init) => mint(path, init);\n"
         "const openSession = async (...args) => { opened.push(args); };\n"
-        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n" + _reconnect_block()
+        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
+        # TEAG-126: `_scheduleWsReconnect`'s exhausted branch now calls the
+        # real `_restoreUndeliveredSubmit` — undefined here would break every
+        # existing test in this module, so the real implementation (not a
+        # stub) rides along. It is a no-op unless a test sets
+        # `_pendingUndeliveredSubmit` itself, which none of the tests above
+        # this one do.
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const _composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? _composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _reconnect_block()
+        + _undelivered_submit_block()
     )
     out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -676,3 +703,229 @@ def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
         "  // `_turnInFlight` now stands in for it on the reconciliation guard above.\n"
         "  _localSubmitPending = false;"
     ) in _submit_user_message_head()
+
+
+# --------------------------------------------------------------------------
+# A submit already on the wire, with no ack of its own (TEAG-126: "submitted
+# prompts silently disappear")
+# --------------------------------------------------------------------------
+#
+# `submitUserMessage` clears the composer synchronously and draws the user
+# bubble before `ws.send` — there is no delivery ack on this wire, so a
+# background reconnect's own history reload (which always wipes and redraws
+# `#chat-messages` from REST), the reconnect budget running out, or the
+# server's own `delivery_failed` error frame could each erase that bubble
+# with no error, no draft kept, and no persisted row. `_pendingUndeliveredSubmit`
+# and its two recovery functions are what tell "delivered" from "never
+# arrived" and put the text back when it is the latter.
+
+
+def _run_undelivered(script: str, *, initial_pending: dict | None) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "let currentChatId = 'c1';\n"
+        "const composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _undelivered_submit_block()
+        + (f"_pendingUndeliveredSubmit = {json.dumps(initial_pending)};\n" if initial_pending is not None else "")
+        + script
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_an_undelivered_submit_survives_a_reconnect_composer_refilled_note_rendered():
+    """`openSession`'s reconnect path calls `_recoverUndeliveredSubmitAfterReload`
+    right after the history reload — a reload whose own tail is NOT this
+    submit's text means the socket dropped before the server ever answered
+    it."""
+    res = _run_undelivered(
+        "_recoverUndeliveredSubmitAfterReload('c1', 'an older, already-answered message');\n"
+        "process.stdout.write(JSON.stringify({"
+        " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+        " }));",
+        initial_pending={"chatId": "c1", "text": "did this ever send?"},
+    )
+    assert res["composerValue"] == "did this ever send?"
+    assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert res["pending"] is None
+
+
+def test_a_delivered_submit_is_not_refilled_after_a_reconnect():
+    """The reload's own tail IS this submit's text — it landed, and a
+    reconnect that redrew the transcript from persisted history already
+    shows it. Nothing to restore, nothing to say."""
+    res = _run_undelivered(
+        "_recoverUndeliveredSubmitAfterReload('c1', 'did this ever send?');\n"
+        "process.stdout.write(JSON.stringify({"
+        " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+        " }));",
+        initial_pending={"chatId": "c1", "text": "did this ever send?"},
+    )
+    assert res["composerValue"] == ""
+    assert res["notes"] == []
+    assert res["pending"] is None
+
+
+def test_recover_after_reload_ignores_a_pending_submit_for_another_chat():
+    """A reconnect for chat B must not resurrect chat A's stale draft — the
+    reader may already be looking at a different conversation."""
+    res = _run_undelivered(
+        "_recoverUndeliveredSubmitAfterReload('c2', 'whatever chat B reloaded to');\n"
+        "process.stdout.write(JSON.stringify({"
+        " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+        " }));",
+        initial_pending={"chatId": "c1", "text": "chat A's own draft"},
+    )
+    assert res["composerValue"] == ""
+    assert res["notes"] == []
+    # Untouched, not cleared — chat A's own reconnect still needs it.
+    assert res["pending"] == {"chatId": "c1", "text": "chat A's own draft"}
+
+
+def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
+    """The OTHER exit from `_scheduleWsReconnect` — no more attempts left, so
+    there will be no reload to check a tail against. Restore unconditionally."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "const scheduled = [];\n"
+        "const setTimeout = (fn, delay) => { scheduled.push({ fn, delay }); return scheduled.length; };\n"
+        "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
+        "const statuses = [];\n"
+        "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
+        "const turnFlags = [];\n"
+        "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
+        "const opened = [];\n"
+        "let currentChatId = 'c1';\n"
+        "let ws = null;\n"
+        "const lastSeenSeqByChat = new Map();\n"
+        "const console = { error: () => {} };\n"
+        "let mint = async () => { const e = new Error('offline'); throw e; };\n"
+        "const api = (path, init) => mint(path, init);\n"
+        "const openSession = async (...args) => { opened.push(args); };\n"
+        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
+        "const composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _reconnect_block()
+        + _undelivered_submit_block()
+        + "_pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello there' };\n"
+        + (
+            "(async () => {\n"
+            "  _scheduleWsReconnect('c1');\n"
+            "  await fire(0);\n"
+            "  await fire(1);\n"
+            "  await fire(2);\n"
+            "  process.stdout.write(JSON.stringify({\n"
+            "    composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit, turnFlags,\n"
+            "  }));\n"
+            "})();\n"
+        )
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["composerValue"] == "hello there"
+    assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert res["pending"] is None
+    # #2156's own guard, unaffected by the new call: still taken down.
+    assert res["turnFlags"] == [False]
+
+
+def _error_case_block() -> str:
+    """The `case "error": { ... }` block alone, real switch-case labels so a
+    caller's own `switch (frame.type) { … }` dispatches into it unmodified —
+    same technique `_ready_case_block()` uses for the `ready` case."""
+    js = _read()
+    frames = js[js.index("function handleFrame(frame)") :]
+    start = frames.index('case "error": {')
+    end = frames.index('case "done":', start)
+    return frames[start:end]
+
+
+def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect():
+    """The server's own answer for gap B (app/api/chat.py's `ws_stream`): an
+    exception between receiving this submit and persisting it, sent as a
+    frame on the SAME socket instead of just closing it. One note (the
+    server's copy via `chatErrorCopy`, not a second one from chat.js's own
+    restore), the composer back, and nothing here ever touches the socket —
+    unlike a reconnect, there is no "give up and reconnect" path to trigger."""
+    block = _error_case_block()
+    assert "_scheduleWsReconnect(" not in block, "delivery_failed must never itself schedule a reconnect"
+    assert "ws.close(" not in block, "delivery_failed must leave the socket open"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "let currentChatId = 'c1';\n"
+        "const composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _undelivered_submit_block()
+        + "_pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello there' };\n"
+        + (
+            "function _flushStreamingTail() {}\n"
+            "function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n"
+            "function chatErrorTone() { return 'warn'; }\n"
+            "function setStatus() {}\n"
+            "function setTurnInFlight() {}\n"
+            "function onboardingNoteTurnEnded() {}\n"
+            "function _collapseFinishedToolCalls() {}\n"
+            "function submitUserMessage() {}\n"
+            "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom' };\n"
+            "switch (frame.type) {\n" + block + "\n}\n"
+            "process.stdout.write(JSON.stringify({"
+            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+            " }));\n"
+        )
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["composerValue"] == "hello there"
+    # Exactly one note — proof `_restoreUndeliveredSubmit({ note: false })`
+    # did not render a second one alongside chatErrorCopy's.
+    assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert res["pending"] is None
+
+
+def test_handle_frame_top_guard_exempts_delivery_failed_before_clearing():
+    """Everything else clears the pending submit on sight (proof the server
+    responded); `delivery_failed` must survive to the case below, which is
+    the one place that clears it — after restoring the composer."""
+    js = _read()
+    top = js[js.index("function handleFrame(frame) {") : js.index("switch (frame.type) {")]
+    assert "_pendingUndeliveredSubmit = null;" in top
+    assert 'frame.type === "error" && frame.kind === "delivery_failed"' in top
+
+
+def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
+    """Set after `ws.send`, never before — every earlier return in this
+    function (onboarding takeover, runner not ready, socket dropped) must
+    leave nothing pending, since nothing left this tab."""
+    js = _read()
+    submit = js[js.index("async function submitUserMessage(text, { echo = true } = {}) {") :]
+    send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
+    pending_idx = submit.index("_pendingUndeliveredSubmit = { chatId: currentChatId, text };")
+    assert send_idx < pending_idx

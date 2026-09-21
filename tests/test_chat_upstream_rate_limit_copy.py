@@ -141,6 +141,23 @@ def test_an_ordinary_engine_failure_still_falls_through():
     assert copy == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
 
 
+def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
+    """TEAG-126: ``ws_stream``'s reader_loop answers this frame — instead of
+    letting an exception between receipt and persist unwind the handler and
+    close the socket silently — specifically to say a submit never landed.
+    The copy has to say the same thing chat.js's own client-detected
+    recoveries (a reconnect, a spent reconnect budget) say, so one shared
+    ``SAY.undeliveredSubmit`` sentence is used everywhere this can happen,
+    and the tone is a warn — retryable, not a crash — never the unrecognised-
+    kind fallback's "could not finish that answer"."""
+    (copy,) = _run_copy([["delivery_failed", "boom"]])
+    assert copy == _say()["undeliveredSubmit"]
+    assert "send it again" in copy.lower(), copy
+    assert "could not finish" not in copy.lower(), copy
+    (tone,) = _run_tone([["delivery_failed", "boom"]])
+    assert tone == "warn"
+
+
 def test_a_number_that_merely_contains_429_is_not_a_rate_limit():
     """Digit-boundary anchoring, not a bare substring: a token count or an id
     that happens to contain 429 must not be read as a rate limit."""
