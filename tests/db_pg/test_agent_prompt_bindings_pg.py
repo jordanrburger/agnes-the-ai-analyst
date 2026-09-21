@@ -116,6 +116,7 @@ def _patch_bind_preconditions(monkeypatch, sha="sha-1"):
     import app.api.prompts as prompts
 
     monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+    monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
     monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
     monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
     monkeypatch.setattr(prompts, "_blob_sha", lambda path: sha)

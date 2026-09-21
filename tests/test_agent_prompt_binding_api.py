@@ -48,6 +48,7 @@ class TestBindValidation:
         import app.api.prompts as prompts
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: False)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: False)
         resp = seeded_app["client"].put(
             BASE.format(aid="nope"),
             json={"git_path": "agents/a.md"},
@@ -60,6 +61,7 @@ class TestBindValidation:
         import app.api.prompts as prompts
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: False)
         resp = seeded_app["client"].put(
             BASE.format(aid="a1"),
@@ -73,6 +75,7 @@ class TestBindValidation:
         import app.api.prompts as prompts
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: False)
         resp = seeded_app["client"].put(
@@ -329,6 +332,7 @@ class TestBrokenBindingIsVisible:
         import app.api.prompts as prompts
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: False)
         monkeypatch.setattr(
@@ -350,6 +354,7 @@ class TestBrokenBindingIsVisible:
         import app.api.prompts as prompts
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(
             prompts,
             "_agent_bindings",
@@ -371,6 +376,7 @@ class TestAuditIdentifiesTheAdmin:
 
         captured = {}
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
@@ -510,6 +516,7 @@ class TestBrokenFileDoesNotBreakStatus:
         (root / "agents" / "bad.md").write_bytes(b"\xff\xfe\x00binary")
         monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
         monkeypatch.setattr(
             prompts,
@@ -637,6 +644,7 @@ class TestDeleteRacingTheBind:
             return seen["n"] == 1
 
         monkeypatch.setattr(prompts, "_agent_exists", _exists)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", _exists)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
@@ -668,6 +676,7 @@ class TestDeleteRacingTheBind:
                 return {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"}
 
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
@@ -710,6 +719,37 @@ class TestNotEveryLiveRowIsBindable:
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"]["code"] == "agent_not_found"
 
+    def test_a_scratch_agent_can_still_be_inspected_and_unbound(self, seeded_app, monkeypatch):
+        """Creation is gated; REPAIR never is. An agent that became scratch
+        while bound must stay reachable, or its binding — which the resolver
+        still applies — could never be removed."""
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {
+                "get": staticmethod(lambda aid: {
+                    "source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"
+                }),
+                "unbind": staticmethod(lambda *a, **k: None),
+            })(),
+        )
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(prompts, "_path_resolves", lambda path: True)
+        agent_id = self._scratch_agent(seeded_app)
+
+        got = seeded_app["client"].get(
+            f"/api/admin/agents/{agent_id}/prompt-binding", headers=_auth(seeded_app["admin_token"])
+        )
+        assert got.status_code == 200, got.text
+        assert got.json()["git_path"] == "agents/a.md"
+
+        gone = seeded_app["client"].delete(
+            f"/api/admin/agents/{agent_id}/prompt-binding", headers=_auth(seeded_app["admin_token"])
+        )
+        assert gone.status_code == 204, gone.text
+
     def test_an_ordinary_live_agent_still_binds(self, seeded_app, monkeypatch):
         import app.api.prompts as prompts
 
@@ -749,6 +789,7 @@ class TestBindingAnUnreadableFileIsRejected:
         (root / "assets" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00binary")
         monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
 
         resp = seeded_app["client"].put(
@@ -768,6 +809,7 @@ class TestBindingAnUnreadableFileIsRejected:
         (root / "agents" / "a.md").write_text("PERSONA", encoding="utf-8")
         monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
         monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_agent_is_bindable", lambda aid: True)
         monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
         monkeypatch.setattr(

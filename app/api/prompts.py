@@ -656,14 +656,31 @@ def _agent_exists(agent_id: str) -> bool:
     from src.repositories import agents_repo
 
     row = agents_repo().get_by_id(agent_id)
+    return row is not None and row.get("deleted_at") is None
+
+
+def _agent_is_bindable(agent_id: str) -> bool:
+    """Whether a NEW binding may be written for this agent.
+
+    Deliberately a different question from :func:`_agent_exists`, and the two
+    must not be collapsed again. An earlier revision folded the scratch rule
+    into `_agent_exists` and used it on all three routes, which made a binding
+    on an agent that LATER became scratch impossible to inspect or remove
+    (both answered 404) while the resolver still applied it — an override
+    nobody could reach. Creation is gated; repair never is.
+
+    `status='scratch'` rows are throwaway identities the Library's template
+    preview writes `system_prompt` into directly (`app/api/entity_builder.py`
+    ::SCRATCH_STATUS). A binding on one would take precedence over the draft
+    body at render time and be invisible in the admin card, whose inventory
+    (`agents_repo().list_for_admin`) excludes them. The literal matches that
+    repository method's own SQL.
+    """
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(agent_id)
     if row is None or row.get("deleted_at") is not None:
         return False
-    # `status='scratch'` rows are throwaway identities the Library's template
-    # preview writes `system_prompt` into directly (app/api/entity_builder.py
-    # ::SCRATCH_STATUS). A binding on one would take precedence over the draft
-    # body at render time AND be invisible to the admin card, whose inventory
-    # (`agents_repo().list_for_admin`) excludes them — an unremovable binding
-    # on a row nobody can see. The literal matches that repo method's own SQL.
     return row.get("status") != "scratch"
 
 
@@ -841,7 +858,7 @@ async def bind_agent_prompt(
     payload: BindAgentPromptRequest,
     user: dict = Depends(require_admin),
 ):
-    if not _agent_exists(agent_id):
+    if not _agent_is_bindable(agent_id):
         raise HTTPException(
             status_code=404,
             detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
