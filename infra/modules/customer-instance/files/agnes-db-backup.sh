@@ -27,7 +27,8 @@
 # postgres:16-alpine entrypoint always writes a "local ... trust" pg_hba.conf
 # line regardless of POSTGRES_HOST_AUTH_METHOD (the same reason
 # agnes-state-applier.sh's `pg_isready -U agnes` needs no password). Same
-# 7-day retention and webhook as the DuckDB path; a FAILED pg canary alerts
+# retention and webhook as the DuckDB path (see RETENTION_DAYS below); a
+# FAILED pg canary alerts
 # the same way a FAILED DuckDB verify does.
 #
 # Forward reference: once the DuckLake catalog lands (a later wave), its
@@ -39,6 +40,17 @@ WEBHOOK_URL="${WEBHOOK_URL:-}"
 # Overridable only for the bash test harness (tests/test_db_backup_pg_canary.sh)
 # — production always uses the defaults below.
 INSTANCE_YAML="${AGNES_DB_BACKUP_INSTANCE_YAML:-/data/state/instance.yaml}"
+# How many days of dailies to keep. Overridable in /etc/agnes-watchdog.env
+# (sourced above, and preserved across reboots by the startup script) because
+# the right number depends on the dump SIZE, which varies by two orders of
+# magnitude across instances and changes under the operator's feet: on one
+# instance a schema migration that added a stored tsvector tripled the dump
+# from 8 GB to 28 GB overnight, and seven of those no longer fit beside the
+# database they came from. The disk filled, and the first thing to break was
+# the canary restore below — it needs scratch space, so the verify failed for
+# two days while the dumps themselves kept being written and nobody could
+# prove any of them was restorable.
+RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"
 POSTGRES_CONTAINER="${AGNES_DB_BACKUP_POSTGRES_CONTAINER:-agnes-postgres-1}"
 HOST=$(hostname)
 STAGE="${ENV_STAGE:-}"
@@ -167,7 +179,7 @@ else
 fi
 echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"
 
-find "$ROOT" -maxdepth 1 -type d -name '20*' -mtime +7 -exec rm -rf {} \;
+find "$ROOT" -maxdepth 1 -type d -name '20*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} \;
 
 if [ -n "$PG_STATUS" ]; then
     MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(du -sh "$DEST" | cut -f1)"

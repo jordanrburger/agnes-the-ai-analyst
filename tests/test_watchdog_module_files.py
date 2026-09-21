@@ -78,8 +78,12 @@ def test_backup_script_verifies_restore():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     assert "agnes-db-verify.py" in sh, "backup must run the canary restore-verify"
     assert "system.duckdb" in sh
-    # Retention must be bounded.
-    assert "-mtime +7" in sh
+    # Retention must be BOUNDED — that is what this guards. It used to pin the
+    # literal `-mtime +7`; the number is now an operator knob (dump sizes vary
+    # by two orders of magnitude across instances), so pin the mechanism and
+    # its default instead.
+    assert '-mtime +"$RETENTION_DAYS"' in sh
+    assert 'RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"' in sh
 
 
 def test_backup_script_pg_dump_restore_canary():
@@ -106,9 +110,9 @@ def test_backup_script_pg_dump_restore_canary():
     # Forward reference to the DuckLake catalog living in the same PG.
     assert "DuckLake" in sh
     # Retention: the pg artifacts land in the same dated $DEST as
-    # system.duckdb, so the existing -mtime +7 sweep covers them for free —
-    # no separate retention block should exist.
-    assert sh.count("-mtime +7") == 1
+    # system.duckdb, so the existing sweep covers them for free — no separate
+    # retention block should exist. One sweep, whatever the configured depth.
+    assert sh.count("-mtime +") == 1
 
 
 def test_webhook_payloads_are_json_escaped():
@@ -311,3 +315,27 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     # The per-container qualifier is stripped: 14 signatures, not 14 x N
     # containers, keeps the marker set inside the check's file-gauge cap.
     assert "crash" in written and not any("agnes-app-1" in name for name in written)
+
+
+def test_backup_retention_is_configurable_and_defaults_to_seven():
+    """Retention has to be a knob, because the right value depends on the dump
+    SIZE and that is not a property of the code.
+
+    A live instance's dump went from 8 GB to 28 GB overnight when a migration
+    added a stored tsvector; seven of those no longer fit beside the database
+    they came from, the disk filled, and the first casualty was the canary
+    restore below — it needs scratch space, so the verify failed for two days
+    while dumps kept being written and none of them was provably restorable.
+
+    Default stays 7 so no existing instance changes behaviour on upgrade.
+    """
+    sh = (FILES / "agnes-db-backup.sh").read_text()
+    assert 'RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"' in sh, (
+        "retention must read an env override with the historical 7-day default"
+    )
+    assert '-mtime +"$RETENTION_DAYS"' in sh, "the sweep must use the variable"
+    assert "-mtime +7" not in sh, "no hard-coded retention may remain"
+    # The override has to reach the script: it is sourced from the same file
+    # the operator already edits for the webhook, and which the startup script
+    # preserves across reboots.
+    assert ". /etc/agnes-watchdog.env" in sh
