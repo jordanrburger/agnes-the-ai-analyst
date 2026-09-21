@@ -1765,13 +1765,14 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The grant is who can see this NOW, so it wins over the
                 # review-state default.
                 #
-                # These rows are read-only in the Library (there is no
-                # access-change endpoint for a store entity yet — see the TODO
-                # on the badge in library.html), and they are exactly why
-                # "cannot change" must NOT be labelled "Shared with you": this
-                # entry is the caller's OWN, so that phrase would be false, and
-                # it would erase "In review" — the one state whose whole value
-                # is being visible at a glance.
+                # What an owner cannot change here is the ACCESS TIER (there is
+                # no private→everyone endpoint for a store entity yet — #1133,
+                # see the TODO on the badge in library.html); sharing to groups
+                # is the badge's live control on exactly these rows. Either way
+                # the row must NOT be labelled "Shared with you": this entry is
+                # the caller's OWN, so that phrase would be false, and it would
+                # erase "In review" — the one state whose whole value is being
+                # visible at a glance.
                 if status != "approved" and _shared_groups:
                     visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
                     visibility_label = VISIBILITY_LABELS[visibility]
