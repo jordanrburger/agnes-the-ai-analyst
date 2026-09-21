@@ -341,7 +341,7 @@ def test_stub_does_not_squat_the_real_engine_service_name():
     the default endpoint still resolves to the real engine's name.
     """
     compose = Path("docker-compose.yml").read_text(encoding="utf-8")
-    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.M))
+    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.MULTILINE))
     assert "kai-agent-stub" in services, "expected the local-dev stub service"
     assert "kai-agent" not in services, (
         "docker-compose.yml defines a service named `kai-agent`, which is the real "
@@ -467,6 +467,24 @@ async def _turn_answering_questions(stub_api, text: str, answers: dict) -> list[
                 return
 
     await asyncio.wait_for(_read(), 15.0)
+    # `question_resolved` is emitted once the provider's answer POST has
+    # RETURNED, and the stub resumes its stream the moment the POST arrives —
+    # so with no step delay the turn's `done` can land before the resolution
+    # frame does. That ordering is the provider's (the page clears the card
+    # itself on answer); the test only needs to see the frame, so read on
+    # briefly past `done` rather than stop at it.
+    if not any(f.get("type") == "question_resolved" for f in frames):
+        try:
+            while True:
+                line = await asyncio.wait_for(handle.stdout.readline(), 3.0)
+                if not line:
+                    break
+                frame = json.loads(line)
+                frames.append(frame)
+                if frame.get("type") == "question_resolved":
+                    break
+        except TimeoutError:
+            pass
     return frames
 
 
@@ -482,7 +500,12 @@ def test_askuser_scenario_raises_a_question_card_and_resumes_on_the_answer(stub_
     assert q["questions"][0]["options"][0]["label"] == "Finance team"
     assert "question_resolved" in types
     assert types.index("question_resolved") > types.index("question_request")
-    assert types[-2:] == ["assistant_message", "done"]
+    # The turn RESUMED after the answer and finished normally. `done` is not
+    # necessarily last (see _turn_answering_questions), so look at what
+    # precedes it rather than at the tail.
+    done_at = types.index("done")
+    assert types[done_at - 1] == "assistant_message", types
+    assert "tool_result" in types[types.index("question_request") :], "the tool's own result must follow the answer"
     assert "approval_request" not in types, "a question must never render as an approval card"
 
 
