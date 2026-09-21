@@ -4770,22 +4770,39 @@
             ],
             "title": "Config"
           },
+          "patch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
           "plugin_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/PluginCandidate"
-            },
-            "title": "Plugin Candidates",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Candidates"
           },
           "text": {
+            "default": "",
             "maxLength": 60000,
             "title": "Text",
             "type": "string"
           }
         },
-        "required": [
-          "text"
-        ],
         "title": "EngineReplyRequest",
         "type": "object"
       },
