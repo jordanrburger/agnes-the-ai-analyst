@@ -123,6 +123,37 @@ class TestInstanceNameFallsBackToBrand:
         assert mod.get_instance_name() == "Acme IQ"
         mod._instance_config = None
 
+    @pytest.mark.parametrize(
+        "yaml_line, expected",
+        [
+            ("  name: 2026\n", "2026"),
+            ("  name: yes\n", "True"),
+            ("  name: 3.5\n", "3.5"),
+        ],
+    )
+    def test_a_non_string_name_renders_instead_of_crashing(self, tmp_path, monkeypatch, yaml_line, expected):
+        """YAML parses an unquoted ``name: 2026`` as an int and ``name: yes``
+        as a bool, nothing type-checks this key on the way in, and the admin
+        panel is not its only writer.
+
+        The fallback added for #2596 calls ``.strip()`` on that value, which
+        raises ``AttributeError`` out of a resolver ~85 templates and all
+        three auth emails go through — one unquoted line in ``instance.yaml``
+        took out ``/login`` and every rendered page. The one-line resolver it
+        replaced never touched string methods and so survived it, which makes
+        this a regression the fix introduced rather than a pre-existing
+        hazard. Both readers of the key normalise through one function, so
+        the config surface cannot disagree with the page titles either.
+        """
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text(f"instance:\n{yaml_line}")
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == expected
+        assert mod._instance_name_is_derived() is False, "a name that IS set did not come from the brand"
+        mod._instance_config = None
+
     def test_explicitly_customized_name_wins_over_brand(self, tmp_path, monkeypatch):
         """A REAL customization always wins — this fix must never override an
         operator's own choice with the brand."""

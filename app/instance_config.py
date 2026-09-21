@@ -1530,12 +1530,33 @@ def get_instance_name() -> str:
     Resolution: ``instance.name`` YAML (no env override) > the instance
     brand, if customized > ``"AI Harness"``.
     """
-    value = (get_value("instance", "name", default="") or "").strip()
+    value = _configured_instance_name()
     if value and value != _GENERIC_INSTANCE_NAME:
         return value
     if _instance_brand_is_configured():
         return get_instance_brand()
     return _GENERIC_INSTANCE_NAME
+
+
+def _configured_instance_name() -> str:
+    """``instance.name`` as a stripped string, or ``""`` when unset.
+
+    One function because :func:`get_instance_name` and
+    :func:`_instance_name_is_derived` must agree byte for byte about what the
+    operator configured — two copies of this normalization is two chances for
+    the admin config surface to disagree with the page titles.
+
+    ``str()`` is not defensive dressing: YAML parses an unquoted ``name:
+    2026`` as an int and ``name: yes`` as a bool, nothing type-checks this
+    key on the way in, and the admin panel is not its only writer. Calling
+    ``.strip()`` on that scalar raised ``AttributeError`` out of a resolver
+    that ~85 templates and all three auth emails call, so a single unquoted
+    line in ``instance.yaml`` took out ``/login`` and every rendered page.
+    The previous one-line resolver never touched string methods and so
+    survived it — this is a regression the fallback introduced, not a
+    pre-existing hazard.
+    """
+    return str(get_value("instance", "name", default="") or "").strip()
 
 
 def _instance_name_is_derived() -> bool:
@@ -1550,10 +1571,11 @@ def _instance_name_is_derived() -> bool:
     for a key that is not there.
 
     Deliberately the same two conditions ``get_instance_name`` itself
-    branches on, in the same order, rather than a second opinion about when
-    the derivation fires.
+    branches on, in the same order, and reading the key through the same
+    :func:`_configured_instance_name` — a second opinion about when the
+    derivation fires is exactly the drift this predicate exists to avoid.
     """
-    value = (get_value("instance", "name", default="") or "").strip()
+    value = _configured_instance_name()
     if value and value != _GENERIC_INSTANCE_NAME:
         return False
     return _instance_brand_is_configured()
