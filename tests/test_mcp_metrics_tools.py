@@ -1,0 +1,141 @@
+"""`metrics_list` / `metric_get` — the metric REGISTRY on the agent surfaces.
+
+Why these tools exist at all: `metric_definitions` had no MCP surface. REST
+(`GET /api/metrics`) and the CLI (`agnes catalog --metrics`) could always read
+a canonical definition, but nothing an agent could call could — and the chat
+sandbox on the `kai-agent` provider ships no `agnes` binary (`app/api/kai.py`
+renders the workspace prompt with `has_cli=False`), so it had no way to obey
+the one rule that prompt states twice: never invent a metric calculation.
+
+The neighbouring semantic tools are not substitutes, which is what the last
+test here pins: `get_semantic_context` resolves against Ossie DOCUMENTS, so a
+metric imported straight into the registry is invisible to it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+
+import httpx
+import pytest
+
+pytest.importorskip("mcp", reason="mcp package not installed")
+
+
+_SQL = "SELECT date_trunc('month', d) AS m, SUM(amount) FROM revenue GROUP BY 1"
+
+
+@pytest.fixture
+def metrics_env(e2e_env, monkeypatch, shared_app):
+    """`call_tool` invoking a registered foundation tool directly, with the
+    tool's internal `httpx.AsyncClient()` self-call routed back into the SAME
+    in-process app (the `tests/test_data_apps_preview.py::preview_env` idiom)."""
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from src.repositories import metric_repo
+    from src.repositories.access_tokens import AccessTokenRepository
+    from src.repositories.users import UserRepository
+
+    conn = get_system_db()
+    try:
+        UserRepository(conn).create(id="u1", email="u1@test.local", name="U1")
+        tid = str(uuid.uuid4())
+        pat = create_access_token("u1", "u1@test.local", token_id=tid, typ="pat")
+        AccessTokenRepository(conn).create(
+            id=tid,
+            user_id="u1",
+            name="u1-pat",
+            token_hash=hashlib.sha256(pat.encode()).hexdigest(),
+            prefix=tid.replace("-", "")[:8],
+            expires_at=None,
+        )
+    finally:
+        conn.close()
+
+    # No `table_name`/`tables`: nothing to gate, so the metric is visible to
+    # any authenticated caller (`_first_inaccessible_table` returns None).
+    # RBAC filtering itself is already covered by tests/test_metrics.py.
+    metric_repo().create(
+        id="revenue/mrr",
+        name="mrr",
+        display_name="MRR",
+        category="revenue",
+        sql=_SQL,
+        description="Monthly recurring revenue",
+        grain="monthly",
+        notes=["Excludes refunds"],
+    )
+
+    app = shared_app
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **k: real_client(transport=httpx.ASGITransport(app=app), base_url="http://t"),
+    )
+
+    import app.api.mcp_http as mcp_mod
+
+    def call_tool(name: str, **kwargs):
+        token = mcp_mod._current_token.set(pat)
+        try:
+            return asyncio.run(getattr(mcp_mod, name)(**kwargs))
+        finally:
+            mcp_mod._current_token.reset(token)
+
+    return call_tool
+
+
+def test_metrics_list_returns_the_registered_metrics(metrics_env):
+    out = metrics_env("metrics_list")
+
+    assert out["count"] == 1
+    ids = [m["id"] for m in out["metrics"]]
+    assert ids == ["revenue/mrr"]
+
+
+def test_metrics_list_filters_by_category(metrics_env):
+    assert metrics_env("metrics_list", category="revenue")["count"] == 1
+    assert metrics_env("metrics_list", category="headcount")["count"] == 0
+
+
+def test_metric_get_returns_the_canonical_sql(metrics_env):
+    """The whole point of the tool: the SQL to ADAPT. `knowledge_search`
+    already surfaced a metric's name and description and never this."""
+    out = metrics_env("metric_get", metric_id="revenue/mrr")
+
+    assert out["sql"] == _SQL
+    assert out["grain"] == "monthly"
+    assert out["notes"] == ["Excludes refunds"]
+
+
+def test_metric_get_accepts_the_id_with_a_leading_slash(metrics_env):
+    """A model that reads `<category>/<name>` off a listing sometimes writes
+    it with a leading separator; the id is a path parameter, so an unstripped
+    one would produce a double slash and a 404."""
+    assert metrics_env("metric_get", metric_id="/revenue/mrr")["id"] == "revenue/mrr"
+
+
+def test_metric_get_raises_for_an_unknown_id(metrics_env):
+    with pytest.raises(Exception) as exc:
+        metrics_env("metric_get", metric_id="revenue/nope")
+    assert "404" in str(exc.value) or "not found" in str(exc.value).lower()
+
+
+def test_a_registry_metric_is_invisible_to_get_semantic_context(metrics_env):
+    """The reason these tools had to exist rather than the caller being sent
+    to the semantic layer: a metric imported or authored straight into
+    `metric_definitions` belongs to no Ossie document, so the document-shaped
+    lookup cannot see it. If this ever starts failing, the two surfaces have
+    converged and this pair's rationale needs rereading — not the assertion
+    flipping."""
+    out = metrics_env("get_semantic_context", semantic_type="metric")
+
+    found = [
+        obj.get("name")
+        for result in out.get("results", [])
+        for obj in result.get("objects", [])
+    ]
+    assert "mrr" not in found

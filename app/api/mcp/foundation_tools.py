@@ -500,6 +500,22 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
+    # rules for a named business metric. Triple-surface with GET /api/metrics
+    # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
+    #
+    # These exist because the registry had NO agent surface at all. The
+    # neighbouring semantic tools do not substitute for them:
+    # `get_semantic_context` resolves against Ossie DOCUMENTS, so a metric
+    # imported by `agnes admin metrics import` (`source='yaml_import'`) or
+    # authored in the UI is invisible to it, and `knowledge_search` returns a
+    # metric's name and description but never its SQL. A chat sandbox with no
+    # `agnes` binary (the kai-agent provider renders CLAUDE.md with
+    # `has_cli=False`) therefore had no way to read a canonical definition
+    # before writing metric SQL — the one thing the workspace prompt tells it
+    # never to invent.
+    "metrics_list",
+    "metric_get",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -1392,6 +1408,65 @@ def register_foundation_tools(
                 f"{base_url}/api/glossary/search",
                 headers=headers_fn(),
                 params={"q": query, "limit": k},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def metrics_list(category: str = "") -> dict:
+        """List the registered business metrics you can see (RBAC-filtered).
+
+        The metric REGISTRY — canonical definitions an admin imported
+        (`agnes admin metrics import`), authored in the UI, or a connector
+        mirrored in. Returns `{"metrics": [...], "count": n}`; each entry
+        carries `id` (`<category>/<name>`), `name`, `category`, `grain` and
+        `description_text`. It does NOT carry the SQL — call `metric_get`
+        with an `id` for that.
+
+        Reach for this BEFORE writing SQL for any business metric, and use
+        the definition it points at rather than inventing a calculation. A
+        metric whose table(s) you cannot reach is silently omitted, so an
+        empty list can mean "none registered" or "none you can see".
+
+        Neighbours, because they answer different questions: `glossary_search`
+        defines a business TERM, `get_semantic_context` reads objects out of
+        an Ossie semantic-model document, and `knowledge_search` finds a
+        metric by name but never returns its SQL.
+
+        Args:
+            category: Optional category filter (e.g. ``revenue``); empty
+                      (default) lists every category.
+
+        Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
+        """
+        params = {"category": category} if category else None
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def metric_get(metric_id: str) -> dict:
+        """Read one metric's canonical SQL and business rules.
+
+        This is the definition to ADAPT — never write your own calculation
+        for a metric that is registered here. Carries `sql`, `description`,
+        `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
+        pre-built breakdown variants) and `sql_variants`.
+
+        Args:
+            metric_id: The metric's id as `metrics_list` reports it, i.e.
+                       ``<category>/<name>`` (e.g. ``revenue/mrr``).
+
+        Mirrors ``GET /api/metrics/{metric_id}`` and
+        ``agnes catalog --metrics --show <id>``. Raises for an unknown id
+        (404) and for a metric whose table(s) you cannot reach (403).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/metrics/{metric_id.lstrip('/')}",
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
