@@ -9933,7 +9933,10 @@ const ChatAttachments = (() => {
     const nodes = [];
     for (const item of _items) {
       nodes.push(_renderChip(item));
-      if (item.deliveryWarning) nodes.push(_renderDeliveryWarning(item));
+      if (item.deliveryWarning) {
+        nodes.push(_renderDeliveryWarning(item));
+        item.warningShown = true;
+      }
     }
     strip.replaceChildren(...nodes);
     strip.hidden = _items.length === 0;
@@ -10060,6 +10063,12 @@ const ChatAttachments = (() => {
       (i.status === "ready" ? ready : failed).push(i);
       if (i.previewUrl) URL.revokeObjectURL(i.previewUrl);
     }
+    // A submit that beat the upload took the chip before the server's
+    // delivery_warning could land under it (Devin Review on #2697). Say it
+    // now, once per sentence, before the turn goes out with the reference —
+    // the agent is told separately, the reader would otherwise never be.
+    const late = [...new Set(ready.filter((i) => i.deliveryWarning && !i.warningShown).map((i) => i.deliveryWarning))];
+    for (const warning of late) showToast(warning, "warn", { durationMs: 9000 });
     return { ready, failed };
   }
 

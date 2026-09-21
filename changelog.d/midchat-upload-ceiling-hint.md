@@ -5,4 +5,6 @@
   user — learned the file could not reach the running sandbox. The upload
   response carries a `delivery_warning` telling you to start a new
   conversation to use the file; the composer shows it next to the
-  attachment chip.
+  attachment chip (or as a warning when the send beat the upload), the
+  upload dialogs show it as a warning toast, and `agnes chat upload`
+  prints it as a `Warning:` line.
