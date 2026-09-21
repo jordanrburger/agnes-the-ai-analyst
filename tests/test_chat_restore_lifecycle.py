@@ -647,7 +647,12 @@ class TestWsRouteThreadsTheIdempotencyKey:
         src = Path("app/api/chat.py").read_text(encoding="utf-8")
         assert 'raw_cmid = frame.get("client_msg_id")' in src
         assert "raw_cmid[:128]" in src
-        assert src.count("client_msg_id=client_msg_id") == 2, "owner + co-drive sockets both"
+        # Owner + co-drive sockets both hand the id to the ONE shared delivery
+        # helper (TEAG-126, Devin Review on #2701), which threads it into the
+        # manager call.
+        assert src.count("await _deliver_user_msg(") == 2, "owner + co-drive sockets both"
+        helper = src[src.index("async def _deliver_user_msg(") : src.index("async def ws_stream(")]
+        assert "client_msg_id=client_msg_id" in helper
 
 
 # ---------------------------------------------------------------------------

@@ -68,6 +68,9 @@ export const SAY = {
   // frame is what caught it, so the reader sees one sentence for "I don't
   // know if that went through" everywhere it can happen.
   undeliveredSubmit: "Your last message did not reach Agnes. It is back in the box — send it again.",
+  // The row was saved but the hand-off to the agent failed: no refill, a
+  // resend would be a second copy of a message that is already on screen.
+  undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",
 };
 
 /** The cap sentence WITH the numbers, when the refusal carried them.
@@ -280,7 +283,7 @@ export function chatErrorCopy(raw, kind, opts) {
   // having reached the tab at all. Keyed on the kind alone: there is no
   // sender-facing detail to add to it.
   if (/delivery_failed/i.test(k)) {
-    return SAY.undeliveredSubmit;
+    return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +

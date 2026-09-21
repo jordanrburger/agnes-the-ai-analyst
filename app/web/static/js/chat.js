@@ -235,6 +235,7 @@ let _initialSessionId = (document.body.dataset.initialSession || "").trim() || n
 // read — before anything else can touch the composer. Silent when there is
 // nothing to recover: no deep link, no stashed draft, or a composer the
 // page has already put something else into.
+let _recoveredDraftAttachments = [];
 if (_initialSessionId) {
   let _recoveredDraft = null;
   try {
@@ -245,11 +246,23 @@ if (_initialSessionId) {
     /* storage unavailable (private browsing, quota) — nothing to recover */
   }
   if (_recoveredDraft) {
+    let _draft = { text: _recoveredDraft, attachments: [] };
+    try {
+      const parsed = JSON.parse(_recoveredDraft);
+      if (parsed && typeof parsed === "object") {
+        _draft = { text: String(parsed.text || ""), attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [] };
+      }
+    } catch (_) {
+      /* a plain-text stash from an older build — the text is all there is */
+    }
     const _draftTa = $("chat-input");
-    if (_draftTa && !_draftTa.value) {
-      _draftTa.value = _recoveredDraft;
+    if (_draftTa && !_draftTa.value && _draft.text) {
+      _draftTa.value = _draft.text;
       autosizeComposer();
     }
+    // The chips are rebuilt once `ChatAttachments` exists — it is defined
+    // further down this module, after this boot-time block has run.
+    _recoveredDraftAttachments = _draft.attachments;
   }
 }
 
@@ -4308,6 +4321,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
     error: null,
     count: history.length,
     lastUserContent: lastPersistedUserMessage ? lastPersistedUserMessage.content || "" : null,
+    userRows: history.filter((m) => m.role === "user").length,
   };
 }
 
@@ -4603,7 +4617,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // `_restoreUndeliveredSubmit`, which puts the failure in the transcript
   // rather than the status bar for exactly that reason).
   if (reconnecting) {
-    _recoverUndeliveredSubmitAfterReload(chatId, hydrated.lastUserContent);
+    _recoverUndeliveredSubmitAfterReload(chatId, hydrated);
   }
   // The restore got its transcript — nothing about the load is worth a line
   // any more, so make sure none is left over from before it.
@@ -4753,20 +4767,12 @@ function handleFrame(frame) {
       lastSeenSeqByChat.set(currentChatId, frame.seq);
     }
   }
-  // TEAG-126: any frame reaching here for this chat is proof the server is
-  // alive and responding to it — except its own `delivery_failed` error,
-  // whose case below is the one place that clears this (after restoring
-  // the composer). A token, a tool call, `done`, any OTHER error kind, or a
-  // fresh `ready` all mean this submit's fate is no longer a SILENT one,
-  // which is the only thing `_pendingUndeliveredSubmit` exists to catch.
-  if (
-    currentChatId &&
-    _pendingUndeliveredSubmit &&
-    _pendingUndeliveredSubmit.chatId === currentChatId &&
-    !(frame.type === "error" && frame.kind === "delivery_failed")
-  ) {
-    _pendingUndeliveredSubmit = null;
-  }
+  // TEAG-126: the pending-submit tracker is cleared ONLY by the server's
+  // own answer to that submit — `user_message_ack` (persisted) or an `error`
+  // frame (refused / failed) — never by a frame that merely proves the
+  // server is alive: a late `runner_ready`, another turn's tokens or a
+  // co-driver's frames say nothing about THIS submit (Devin Review on
+  // #2701; clearing on them lost the draft when the failure came later).
   switch (frame.type) {
     case "ready":
     case "runner_ready":
@@ -4827,6 +4833,17 @@ function handleFrame(frame) {
       // pending one and keep waiters on a gate that will never re-open.
       _serverReadySettled = true;
       if (resolveServerReady) resolveServerReady();
+      break;
+    case "user_message_ack":
+      // The one frame that proves THIS submit was persisted (server:
+      // `_deliver_user_msg`); matched by the id the submit sent.
+      if (
+        _pendingUndeliveredSubmit &&
+        _pendingUndeliveredSubmit.chatId === currentChatId &&
+        frame.client_msg_id === _pendingUndeliveredSubmit.clientMsgId
+      ) {
+        _pendingUndeliveredSubmit = null;
+      }
       break;
     case "token":
       _noteIncomingActivity();
@@ -4955,7 +4972,19 @@ function handleFrame(frame) {
       // instead. `chatErrorCopy` below still renders the note; this puts
       // the text back where the reader can send it again.
       if (frame.kind === "delivery_failed") {
-        _restoreUndeliveredSubmit({ note: false });
+        if (frame.persisted) {
+          // The row exists (the runner hand-off failed after the persist):
+          // a retry would land a second copy, so the bubble stays and the
+          // text does not come back; the note below says what happened.
+          _pendingUndeliveredSubmit = null;
+        } else {
+          _restoreUndeliveredSubmit({ note: false });
+        }
+      } else if (_pendingUndeliveredSubmit && _pendingUndeliveredSubmit.chatId === currentChatId) {
+        // Any other error frame is the server's answer to this submit (a
+        // refusal, a runner failure): its note is on screen, nothing was
+        // lost silently, so the tracker is done.
+        _pendingUndeliveredSubmit = null;
       }
       // A turn stopped because nobody answered resumes on the single word
       // "continue" — so the word goes behind a button rather than being
@@ -4970,7 +4999,7 @@ function handleFrame(frame) {
       // leaves the sentence that tells them to type it.
       const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
       renderSystemNote(
-        chatErrorCopy(frame.message, frame.kind, { canResume }),
+        chatErrorCopy(frame.message, frame.kind, { canResume, persisted: !!frame.persisted }),
         chatErrorTone(frame.message, frame.kind),
         canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
       );
@@ -6142,10 +6171,18 @@ function _restoreUndeliveredSubmit({ note = true } = {}) {
  *  global, which `submitUserMessage` sets optimistically before this reload
  *  even runs and would therefore always "match", hiding the very gap this
  *  exists to catch. */
-function _recoverUndeliveredSubmitAfterReload(chatId, reloadedLastUserContent) {
+function _recoverUndeliveredSubmitAfterReload(chatId, reloaded) {
   const pending = _pendingUndeliveredSubmit;
   if (!pending || pending.chatId !== chatId) return;
-  if (reloadedLastUserContent === pending.text) {
+  const r = typeof reloaded === "string" ? { lastUserContent: reloaded } : reloaded || {};
+  // Same text at the tail AND one more user turn than the composer had in
+  // front of it when this was sent — text alone would take an older
+  // identical prompt ("continue") for this one (Devin Review on #2701).
+  // Without a count on either side (an older reload shape, an echo-less
+  // submit) the text is all there is.
+  const countKnown = typeof r.userRows === "number" && typeof pending.userRowsBefore === "number";
+  const delivered = r.lastUserContent === pending.text && (!countKnown || r.userRows > pending.userRowsBefore);
+  if (delivered) {
     // The reload's own persisted tail already has it — delivered.
     _pendingUndeliveredSubmit = null;
     return;
@@ -9000,7 +9037,15 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // redirect's own `next=` carries no session either — same outcome).
     if (authFailed && err && err.status === 401 && currentChatId) {
       try {
-        sessionStorage.setItem(`agnes-chat-draft:${currentChatId}`, text);
+        // The attachments that already finished uploading are files in the
+        // workspace — only their chips die with the page — so their
+        // references ride along; one still uploading cannot (its bytes are
+        // in this page's memory). An attachment-only prompt has empty text
+        // and is still worth keeping (Devin Review on #2701).
+        const readyFiles = (pendingAttachments || [])
+          .filter((a) => a.status === "ready" && a.path)
+          .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+        sessionStorage.setItem(`agnes-chat-draft:${currentChatId}`, JSON.stringify({ text, attachments: readyFiles }));
       } catch (_) {
         // Storage unavailable (private browsing, quota) — the draft is
         // simply not recovered after sign-in; nothing else depends on it.
@@ -9114,6 +9159,11 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // so the reconciliation above must stay free to recover a genuinely
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
+  // How many user turns were on screen BEFORE this one: the reconnect
+  // recovery compares the reloaded transcript's tail against this submit's
+  // text, and an older identical prompt ("continue") must not pass for it
+  // (Devin Review on #2701) — the row count breaks that tie.
+  const userRowsBefore = $("chat-messages") ? $("chat-messages").querySelectorAll(".msg.msg-user").length : 0;
   _localSubmitPending = true;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
@@ -9198,7 +9248,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // From here until we hear back, this submit's fate is unknown to the
   // client — there is no delivery ack on this wire. See
   // `_pendingUndeliveredSubmit`'s own comment (TEAG-126).
-  _pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble };
+  _pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble, clientMsgId: submitId, userRowsBefore };
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.
@@ -10502,6 +10552,25 @@ const ChatAttachments = (() => {
   },
   };
 })();
+
+// Gap C (TEAG-126): a 401 mid-submit stashed the draft's already-uploaded
+// attachments with the text; the files still sit in the workspace, only the
+// chips died with the page. Rebuilt here, after the module above exists.
+if (_recoveredDraftAttachments.length) {
+  ChatAttachments.restore(
+    _recoveredDraftAttachments.map((a) => ({
+      uploadName: String(a.uploadName || a.path || "file"),
+      path: String(a.path),
+      kind: a.kind || "document",
+      status: "ready",
+      promise: null,
+      previewUrl: null,
+      error: null,
+      warningShown: true,
+    })),
+  );
+  _recoveredDraftAttachments = [];
+}
 
 // ---------------------------------------------------------------------------
 // §6 "+" upload menu and file-upload dialogs

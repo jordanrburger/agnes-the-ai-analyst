@@ -503,6 +503,69 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     assert calls["n"] == 2
 
 
+def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701: the client needs ONE frame it may take as proof
+    this submit was persisted — `runner_ready` or another turn's frames are
+    not it. The ack carries the submit's own client_msg_id."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _persisted(*args, **kwargs):
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _persisted)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["message_id"] == "msg-row-1"
+
+
+def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Devin Review on #2701: the row exists, only the runner hand-off failed.
+    Answering plain `delivery_failed` made the client refill the composer and
+    the retry landed a second row. `persisted: true` names the row instead."""
+    from app.chat.manager import UserMessagePersistedButUndelivered
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _after_persist(*args, **kwargs):
+        raise UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+
+    monkeypatch.setattr(mgr, "send_user_message", _after_persist)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is True
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["message_id"] == "msg-row-1"
+        assert "saved" in frame["message"].lower()
+        # The socket is still the reader's: a second submit is answered too.
+        ws.send_json({"type": "user_msg", "text": "again", "client_msg_id": "submit-def"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-def"
+
+
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
     """The lifespan's session drain (#2480) refuses to make a session live
     from the moment it arms. A dedicated close code rather than letting this
@@ -1015,9 +1078,7 @@ def test_a_sessions_cursor_is_bound_to_its_filter(api_client: TestClient, logged
         assert r.json()["detail"]["error"] == "invalid_cursor"
 
     # The same list continues normally.
-    ok = api_client.get(
-        "/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]}
-    )
+    ok = api_client.get("/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]})
     assert ok.status_code == 200
     assert live in {row["id"] for row in ok.json()["sessions"]} or ok.json()["sessions"]
 

@@ -5,4 +5,9 @@
   used to silently erase the submit — no error, no draft kept, and no
   persisted row. The text now comes back to the composer with a note saying
   it needs to be sent again, and a server-side send failure answers on the
-  same connection instead of closing it outright.
+  same connection instead of closing it outright — for the conversation's
+  owner and for a co-driver alike. The server acknowledges every saved
+  message, so only a message that was really never saved comes back for a
+  resend; one that was saved but did not reach the agent is left in the
+  transcript with a note instead of being duplicated. A sign-in that expires
+  mid-send keeps the already-uploaded attachments with the draft.

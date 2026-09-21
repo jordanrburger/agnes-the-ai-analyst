@@ -476,3 +476,19 @@ def test_refusal_copy_and_request_error_copy_are_one_mapping():
     via_response = _run_request([[s, d, "Fallback."] for s, d in cases])
     via_parsed = _run_refusal([[{**d, "status": s}, "Fallback."] for s, d in cases])
     assert via_response == via_parsed
+
+
+def test_a_persisted_delivery_failure_has_its_own_sentence():
+    """Devin Review on #2701: the row was saved, the hand-off failed — the
+    copy must not say "it is back in the box" (nothing was put back) and
+    must still be a warn, not a crash."""
+    persisted, plain = _run_js(
+        "process.stdout.write(JSON.stringify(["
+        "M.chatErrorCopy('boom', 'delivery_failed', { persisted: true }),"
+        "M.chatErrorCopy('boom', 'delivery_failed'),"
+        "]));"
+    )
+    assert persisted == _say()["undeliveredSubmitPersisted"]
+    assert persisted != plain
+    assert "saved" in persisted.lower(), persisted
+    assert "back in the box" not in persisted.lower(), persisted

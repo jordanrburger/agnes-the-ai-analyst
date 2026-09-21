@@ -64,7 +64,9 @@ def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
 
 def test_a_401_mid_submit_stashes_the_draft_before_the_page_navigates():
     body = _submit_body()
-    stash_idx = body.index("sessionStorage.setItem(`agnes-chat-draft:${currentChatId}`, text);")
+    stash_idx = body.index(
+        "sessionStorage.setItem(`agnes-chat-draft:${currentChatId}`, JSON.stringify({ text, attachments: readyFiles }));"
+    )
     # Gated on the auth-redirect case specifically — an ordinary connection
     # failure already gets its retry via the composer refill alone, and
     # stashing for every failure would leak an old draft into a LATER,
@@ -87,3 +89,23 @@ def test_the_stashed_draft_is_recovered_once_at_boot_for_the_same_session():
     # Never overwrites a composer the page has already put something else
     # into (a `?q=` seeded prompt, in particular).
     assert "!_draftTa.value" in boot
+
+
+def test_the_stash_carries_the_uploaded_attachments_and_boot_rebuilds_their_chips():
+    """Devin Review on #2701: a 401 mid-submit used to stash only the text;
+    the attachments the submit had already taken from the composer died
+    with the page. Uploaded ones are files in the workspace, so their
+    references ride along and come back as ready chips after sign-in —
+    once `ChatAttachments` exists, which is after the boot-time block."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    submit = js[js.index("async function submitUserMessage(") :]
+    stash = submit[: submit.index("sessionStorage.setItem(`agnes-chat-draft:")]
+    assert 'a.status === "ready" && a.path' in stash
+    boot = js[js.index("let _recoveredDraftAttachments = [];") : js.index("/** The in-flight deep-link restore")]
+    assert "JSON.parse(_recoveredDraft)" in boot
+    assert "_recoveredDraftAttachments = _draft.attachments;" in boot
+    assert "!_draftTa.value && _draft.text" in boot
+    rebuild = js[js.index("if (_recoveredDraftAttachments.length) {") :]
+    assert js.index("const ChatAttachments = (() => {") < js.index("if (_recoveredDraftAttachments.length) {")
+    assert "ChatAttachments.restore(" in rebuild[:800]
+    assert 'status: "ready"' in rebuild[:800]

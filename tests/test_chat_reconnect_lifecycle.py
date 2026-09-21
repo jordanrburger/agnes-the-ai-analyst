@@ -776,6 +776,35 @@ def test_a_delivered_submit_is_not_refilled_after_a_reconnect():
     assert res["pending"] is None
 
 
+def test_a_repeated_prompt_is_not_taken_for_delivered_on_text_alone():
+    """Devin Review on #2701: the reload's tail reads "continue" because an
+    OLDER "continue" is there; the count of user turns did not grow, so this
+    submit was lost and comes back."""
+    res = _run_undelivered(
+        "_recoverUndeliveredSubmitAfterReload('c1', { lastUserContent: 'continue', userRows: 3 });\n"
+        "process.stdout.write(JSON.stringify({"
+        " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+        " }));",
+        initial_pending={"chatId": "c1", "text": "continue", "userRowsBefore": 3},
+    )
+    assert res["composerValue"] == "continue"
+    assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+    assert res["pending"] is None
+
+
+def test_a_repeated_prompt_that_added_a_row_is_delivered():
+    res = _run_undelivered(
+        "_recoverUndeliveredSubmitAfterReload('c1', { lastUserContent: 'continue', userRows: 4 });\n"
+        "process.stdout.write(JSON.stringify({"
+        " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit"
+        " }));",
+        initial_pending={"chatId": "c1", "text": "continue", "userRowsBefore": 3},
+    )
+    assert res["composerValue"] == ""
+    assert res["notes"] == []
+    assert res["pending"] is None
+
+
 def test_recover_after_reload_ignores_a_pending_submit_for_another_chat():
     """A reconnect for chat B must not resurrect chat A's stale draft — the
     reader may already be looking at a different conversation."""
@@ -918,14 +947,90 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
     assert res["bubbleRemoved"] is True
 
 
-def test_handle_frame_top_guard_exempts_delivery_failed_before_clearing():
-    """Everything else clears the pending submit on sight (proof the server
-    responded); `delivery_failed` must survive to the case below, which is
-    the one place that clears it — after restoring the composer."""
+def test_a_persisted_delivery_failure_keeps_the_bubble_and_does_not_refill():
+    """Devin Review on #2701: when the row was persisted and only the
+    hand-off to the runner failed, a refill invites a resend that lands a
+    second copy. `persisted: true` keeps the bubble, drops the tracker and
+    renders the persisted sentence instead."""
+    block = _error_case_block()
+    assert "_scheduleWsReconnect(" not in block, "delivery_failed must never itself schedule a reconnect"
+    assert "ws.close(" not in block, "delivery_failed must leave the socket open"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "let currentChatId = 'c1';\n"
+        "const composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _undelivered_submit_block()
+        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
+        + "_pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello there', el: bubble };\n"
+        + (
+            "function _flushStreamingTail() {}\n"
+            "function chatErrorCopy(msg, kind, opts) { return opts && opts.persisted ? 'PERSISTED_SENTINEL' : SAY.undeliveredSubmit; }\n"
+            "function chatErrorTone() { return 'warn'; }\n"
+            "const statuses = [];\n"
+            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
+            "function setTurnInFlight() {}\n"
+            "function onboardingNoteTurnEnded() {}\n"
+            "function _collapseFinishedToolCalls() {}\n"
+            "function submitUserMessage() {}\n"
+            "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom', persisted: true };\n"
+            "switch (frame.type) {\n" + block + "\n}\n"
+            "process.stdout.write(JSON.stringify({"
+            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit, statuses, bubbleRemoved: bubble.removed"
+            " }));\n"
+        )
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["composerValue"] == "", "a persisted submit must not come back for a resend"
+    # Exactly one note — proof `_restoreUndeliveredSubmit({ note: false })`
+    # did not render a second one alongside chatErrorCopy's.
+    assert res["notes"] == [{"text": "PERSISTED_SENTINEL", "tone": "warn"}]
+    assert res["pending"] is None
+    # No raw `Error: delivery_failed (…)` pill: `done` never clears the status
+    # line, so it would outlive the resend and every later turn (seen live).
+    assert res["statuses"] == [], res["statuses"]
+    # The optimistic bubble leaves with the text: a transcript showing the
+    # message as sent beside a note saying it never arrived contradicts itself.
+    assert res["bubbleRemoved"] is False, "the persisted row is on screen for good"
+
+
+def test_handle_frame_clears_the_pending_submit_only_on_its_own_ack():
+    """Devin Review on #2701: a late `runner_ready`, another turn's tokens or
+    a co-driver's frame used to clear the tracker on sight, so a failure
+    that came later could not restore the draft. Only the server's
+    `user_message_ack` carrying THIS submit's client_msg_id may clear it
+    (the `error` case clears it after answering)."""
     js = _read()
     top = js[js.index("function handleFrame(frame) {") : js.index("switch (frame.type) {")]
-    assert "_pendingUndeliveredSubmit = null;" in top
-    assert 'frame.type === "error" && frame.kind === "delivery_failed"' in top
+    assert "_pendingUndeliveredSubmit = null;" not in top, "no frame may clear the tracker before the switch"
+    ack = js[js.index('    case "user_message_ack":') : js.index('    case "token":')]
+    assert "frame.client_msg_id === _pendingUndeliveredSubmit.clientMsgId" in ack
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    for frame_id, expect_cleared in (("other-submit", False), ("this-submit", True)):
+        harness = (
+            '"use strict";\n'
+            "let currentChatId = 'c1';\n"
+            "let _pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello', clientMsgId: 'this-submit' };\n"
+            f"const frame = {{ type: 'user_message_ack', client_msg_id: '{frame_id}' }};\n"
+            "switch (frame.type) {\n" + ack + "\n}\n"
+            "process.stdout.write(JSON.stringify({ pending: _pendingUndeliveredSubmit }));\n"
+        )
+        out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        res = json.loads(out.stdout)
+        assert (res["pending"] is None) is expect_cleared, (frame_id, res)
 
 
 def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
@@ -935,5 +1040,7 @@ def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
     js = _read()
     submit = js[js.index("async function submitUserMessage(text, { echo = true } = {}) {") :]
     send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
-    pending_idx = submit.index("_pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble };")
+    pending_idx = submit.index(
+        "_pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble, clientMsgId: submitId, userRowsBefore };"
+    )
     assert send_idx < pending_idx

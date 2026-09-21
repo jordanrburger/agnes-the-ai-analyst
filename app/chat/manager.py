@@ -10,11 +10,11 @@ import logging
 import os
 import time
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
@@ -379,6 +379,23 @@ class ConcurrencyCapHit(Exception):
 
 class SessionNotFound(Exception):
     pass
+
+
+class UserMessagePersistedButUndelivered(Exception):
+    """``send_user_message`` wrote the user row but could not hand it to the
+    runner (a stdin write, the inbound publish, an audit write failed).
+
+    Distinct from a failure BEFORE the persist on purpose (Devin Review on
+    #2701): the client must not put the text back for a retry — a retry is
+    a new ``client_msg_id`` and lands a second copy of the row — but must
+    keep the bubble and say the agent never received it. ``message_id`` is
+    the row that exists; ``client_msg_id`` names the submit for the client.
+    """
+
+    def __init__(self, message_id: str | None, client_msg_id: str | None) -> None:
+        super().__init__(f"user message {message_id} persisted but not delivered")
+        self.message_id = message_id
+        self.client_msg_id = client_msg_id
 
 
 class ChatShuttingDown(Exception):
@@ -6143,26 +6160,36 @@ class ChatManager:
             # retry must not be mistaken for a duplicate of it.
             await release_user_message_claim(chat_id, client_msg_id)
             raise
-        _unarchive_after_user_message(self._repo, chat_id)
-        self._note_accepted(chat_id, client_msg_id)
-        # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
-        # ingress point — every surface (web WS, Slack, agent runtime, headless)
-        # funnels through send_user_message, so one write here covers them all.
-        # Metadata only, per the plan's content-never-metadata-always rule: the
-        # message length, never the text itself.
-        write_audit(
-            user_email=sender,
-            action="chat.user_message",
-            details={"session_id": chat_id, "chars": len(text)},
-        )
-        self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
-        # The persisted user row's id goes onto the turn record (spec 3.2);
-        # the forwarded (produce_inbound_user_message) path threads the
-        # same id through its own persisted row via the chat-in entry's
-        # message_id (#2365 review).
-        await self._deliver_local_user_message(
-            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id, sender_email=sender
-        )
+        message_id = getattr(user_message, "id", None)
+        # From here on the row EXISTS: anything that fails below is reported
+        # as persisted-but-undelivered, never as a plain delivery failure the
+        # client would answer by resending (Devin Review on #2701).
+        try:
+            _unarchive_after_user_message(self._repo, chat_id)
+            self._note_accepted(chat_id, client_msg_id)
+            # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
+            # ingress point — every surface (web WS, Slack, agent runtime, headless)
+            # funnels through send_user_message, so one write here covers them all.
+            # Metadata only, per the plan's content-never-metadata-always rule: the
+            # message length, never the text itself.
+            write_audit(
+                user_email=sender,
+                action="chat.user_message",
+                details={"session_id": chat_id, "chars": len(text)},
+            )
+            self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
+            # The persisted user row's id goes onto the turn record (spec 3.2);
+            # the forwarded (produce_inbound_user_message) path threads the
+            # same id through its own persisted row via the chat-in entry's
+            # message_id (#2365 review).
+            await self._deliver_local_user_message(
+                live, text, message_id=message_id, turn_id=turn_id, sender_email=sender
+            )
+        except ChatShuttingDown:
+            raise
+        except Exception as e:
+            raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
+        return message_id
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
         """SR-9: atomically stamp left_at, remove+close the leaver's sink,
