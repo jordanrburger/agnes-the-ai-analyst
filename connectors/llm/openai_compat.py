@@ -265,7 +265,7 @@ class OpenAICompatExtractor:
                     strategy,
                     attempt,
                     system,
-                    timeout_s=remaining,
+                    deadline_at=deadline,
                 )
             except LLMAuthError:
                 raise
@@ -304,11 +304,11 @@ class OpenAICompatExtractor:
         attempt: int,
         system: str | None = None,
         *,
-        timeout_s: float | None = None,
+        deadline_at: float | None = None,
     ) -> dict:
         """Single extraction attempt with a specific strategy.
 
-        ``timeout_s``, when given, is the REMAINING budget for this one
+        ``deadline_at``, when given, is the whole call's absolute deadline (a ``time.monotonic()`` instant); the remaining budget for this one
         attempt — applied via ``with_options(timeout=..., max_retries=0)``
         so the SDK cuts an in-flight request at our own deadline instead of
         its default. ``None`` never touches ``with_options`` at all.
@@ -362,13 +362,20 @@ class OpenAICompatExtractor:
             with trace_generation(provider="openai_compat", model=self._model) as _trace:
                 _trace.set_input(prompt)
                 client = self._client
-                if timeout_s is not None:
-                    # See connectors/llm/deadline.py: the transport timeout is
-                    # per phase, the wrapper is the caller's real deadline.
-                    client = client.with_options(timeout=timeout_s, max_retries=0)
+                if deadline_at is not None:
+                    # Measured NOW, after request preparation, so the wait
+                    # never gets a budget that preparation already spent. See
+                    # connectors/llm/deadline.py: the transport timeout is per
+                    # phase, the wrapper is the caller's real deadline.
+                    remaining = deadline_at - time.monotonic()
+                    if remaining <= 0:
+                        raise LLMTimeoutError(
+                            f"timeout_s budget exhausted before the request could start for model {self._model}"
+                        )
+                    client = client.with_options(timeout=remaining, max_retries=0)
                     response = call_with_deadline(
                         lambda: client.chat.completions.create(**kwargs),
-                        timeout_s,
+                        remaining,
                         what="openai chat.completions.create",
                     )
                 else:

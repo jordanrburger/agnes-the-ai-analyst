@@ -7,18 +7,32 @@ returns control at ``r`` regardless of what the transport is still doing.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from connectors.llm import deadline as deadline_mod
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.deadline import call_with_deadline
 from connectors.llm.exceptions import LLMTimeoutError
 from connectors.llm.openai_compat import OpenAICompatExtractor
 
 SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
+
+
+@pytest.fixture(autouse=True)
+def _drain_abandoned_calls():
+    """Every hung call a test abandons is still counted until its thread
+    ends; a later test must not inherit that pile."""
+    for _ in range(600):
+        if deadline_mod.abandoned_calls() == 0:
+            break
+        time.sleep(0.01)
+    assert deadline_mod.abandoned_calls() == 0
+    yield
 
 
 def _hang(seconds: float):
@@ -93,9 +107,74 @@ class TestProvidersHonourTheDeadline:
         seen = []
         client.messages.create.side_effect = lambda **kw: seen.append(threading.current_thread().name) or MagicMock()
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
-        try:
+        with contextlib.suppress(Exception):  # a MagicMock response fails JSON parsing; the thread is the point
             ext.extract_json("test", 1024, SCHEMA, "test_schema")
-        except Exception:  # noqa: BLE001 — a MagicMock response fails JSON parsing; the thread is the point
-            pass
         assert seen and seen[0] == threading.current_thread().name
         client.with_options.assert_not_called()
+
+
+class TestAbandonedCallsAreBounded:
+    def test_a_pile_of_abandoned_calls_refuses_the_next_one_until_it_drains(self):
+        """Devin Review on #2700: a peer that trickles bytes forever defeats
+        the per-phase timeouts and Python cannot kill the helper thread, so
+        abandoned calls must be bounded, not merely daemonised."""
+        gates = [threading.Event() for _ in range(deadline_mod.MAX_ABANDONED_CALLS)]
+        try:
+            for gate in gates:
+                with pytest.raises(LLMTimeoutError, match="exceeded"):
+                    call_with_deadline(gate.wait, 0.05, what="hung")
+            assert deadline_mod.abandoned_calls() == deadline_mod.MAX_ABANDONED_CALLS
+            called = []
+            with pytest.raises(LLMTimeoutError, match="abandoned provider calls are still in flight"):
+                call_with_deadline(lambda: called.append(1), 1.0, what="refused")
+            assert called == [], "the refused call must not even start"
+        finally:
+            for gate in gates:
+                gate.set()
+        for _ in range(200):
+            if deadline_mod.abandoned_calls() == 0:
+                break
+            time.sleep(0.01)
+        assert deadline_mod.abandoned_calls() == 0
+        assert call_with_deadline(lambda: "ok", 1.0, what="after-drain") == "ok"
+
+
+class TestPreparationTimeCountsAgainstTheBudget:
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_the_wait_gets_what_is_left_after_request_preparation(self, mock_client_cls, _sleep):
+        """Devin Review on #2700: the attempt used to receive a duration
+        computed before schema copying / request construction, so the wait
+        could overrun the whole-call budget by the preparation time."""
+        client = MagicMock()
+        mock_client_cls.return_value = client
+        client.with_options.return_value = client
+        client.messages.create.side_effect = _hang(3)
+
+        import connectors.llm.anthropic_provider as mod
+
+        real_strict = mod._strict_json_schema
+        depth = {"n": 0}
+
+        def slow_strict(schema):
+            # Recursive helper: sleep on the outermost call only, so the
+            # preparation costs 0.25 s, not 0.25 s per nested schema node.
+            if depth["n"] == 0:
+                threading.Event().wait(0.25)
+            depth["n"] += 1
+            try:
+                return real_strict(schema)
+            finally:
+                depth["n"] -= 1
+
+        with patch.object(mod, "_strict_json_schema", slow_strict):
+            ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+            t0 = time.monotonic()
+            with pytest.raises(LLMTimeoutError):
+                ext.extract_json("test", 1024, SCHEMA, "test_schema", timeout_s=0.5)
+            elapsed = time.monotonic() - t0
+        assert elapsed < 0.9, f"the whole call overran its 0.5s budget: {elapsed:.2f}s"
+        timeouts = [c.kwargs["timeout"] for c in client.with_options.call_args_list]
+        assert timeouts and timeouts[0] <= 0.3, (
+            f"the wait was handed a budget preparation had already spent: {timeouts}"
+        )

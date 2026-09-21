@@ -196,7 +196,7 @@ class AnthropicExtractor:
                     schema_name,
                     attempt,
                     system=system,
-                    timeout_s=remaining,
+                    deadline_at=deadline,
                 )
             except LLMAuthError:
                 raise
@@ -256,11 +256,11 @@ class AnthropicExtractor:
         attempt: int,
         system: str | None = None,
         *,
-        timeout_s: float | None = None,
+        deadline_at: float | None = None,
     ) -> dict:
         """Single extraction attempt against the Anthropic API.
 
-        ``timeout_s``, when given, is the REMAINING budget for this one
+        ``deadline_at``, when given, is the whole call's absolute deadline (a ``time.monotonic()`` instant); the remaining budget for this one
         attempt (computed by the caller from its whole-call deadline) —
         applied via ``with_options(timeout=..., max_retries=0)`` so the SDK
         cuts an in-flight request at our own deadline instead of its
@@ -300,15 +300,22 @@ class AnthropicExtractor:
                 if system:
                     create_kwargs["system"] = system
                 client = self._client
-                if timeout_s is not None:
+                if deadline_at is not None:
+                    # Measured NOW, after request preparation, so the wait
+                    # never gets a budget that preparation already spent.
                     # The per-phase transport timeout keeps an abandoned
                     # request short; the deadline wrapper is what returns
                     # control to the caller on time (see connectors/llm/
                     # deadline.py for why the two are not the same thing).
-                    client = client.with_options(timeout=timeout_s, max_retries=0)
+                    remaining = deadline_at - time.monotonic()
+                    if remaining <= 0:
+                        raise LLMTimeoutError(
+                            f"timeout_s budget exhausted before the request could start for model {self._model}"
+                        )
+                    client = client.with_options(timeout=remaining, max_retries=0)
                     response = call_with_deadline(
                         lambda: client.messages.create(**create_kwargs),
-                        timeout_s,
+                        remaining,
                         what="anthropic messages.create",
                     )
                 else:
