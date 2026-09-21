@@ -89,6 +89,8 @@ def _node(script: str) -> dict:
         # given up re-opening. Recorded so the guard below can assert it.
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
+        # Round 13: the fatal exit ends the onboarding turn too.
+        "const onboardingNoteTurnEnded = () => {};\n"
         "const opened = [];\n"
         "let currentChatId = 'c1';\n"
         "let ws = null;\n"
