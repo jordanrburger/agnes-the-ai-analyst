@@ -71,6 +71,23 @@ _GROUP_BY_COLUMNS = {
 # columns. Mirrors the DuckDB sibling's `_CALLS_SUM`.
 _CALLS_SUM = "COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0)"
 
+#: Every token a session was charged for, in one expression. Sortable, unlike
+#: the USD cost derived from it: pricing is model-aware and lives in
+#: `src/llm_pricing.py`, and restating that price table in SQL to sort on it
+#: would be a second definition of what a token costs. Mirrors the DuckDB
+#: sibling.
+_TOKENS_SUM = (
+    "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) "
+    "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
+)
+
+#: An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`
+#: (app/chat/session_export.py); everything else came off an analyst's laptop.
+#: Anchored at the BASENAME — a bare `LIKE '%chat-%'` would also claim a
+#: Claude Code session whose own id contains the string. Mirrors the DuckDB
+#: sibling.
+_CHAT_FILE_PREDICATE = "(session_file LIKE 'chat-%' OR session_file LIKE '%/chat-%')"
+
 _SESSION_SORT_KEYS = {
     "started_at": "started_at",
     "uploaded_at": "uploaded_at",
@@ -80,6 +97,7 @@ _SESSION_SORT_KEYS = {
     "active_seconds": "active_seconds",
     "username": "username",
     "primary_model": "primary_model",
+    "total_tokens": f"({_TOKENS_SUM})",
 }
 
 _SESSION_COLS = [
@@ -602,9 +620,18 @@ class UsagePgRepository:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _anchor_col(anchor: str | None) -> str:
+        """Anchor mirror of the DuckDB sibling (browser default: uploaded).
+
+        Shared by `_sessions_where` and `sessions_facets`: a facet windowed
+        on a different anchor than the listing it filters can omit a value
+        whose rows are on screen.
+        """
+        return "COALESCE(uploaded_at, started_at)" if anchor == "uploaded" else "started_at"
+
+    @staticmethod
     def _sessions_where(filters: dict) -> tuple[str, dict]:
-        # anchor mirror of the DuckDB sibling (browser default: uploaded)
-        anchor_col = "COALESCE(uploaded_at, started_at)" if filters.get("anchor") == "uploaded" else "started_at"
+        anchor_col = UsagePgRepository._anchor_col(filters.get("anchor"))
         where = [f"{anchor_col} >= :since"]
         params: dict = {"since": filters["since"]}
         if filters.get("username"):
@@ -618,6 +645,11 @@ class UsagePgRepository:
         if filters.get("q"):
             where.append("(session_id LIKE :q OR session_file LIKE :q)")
             params["q"] = f"%{filters['q']}%"
+        source = filters.get("source")
+        if source == "chat":
+            where.append(f"({_CHAT_FILE_PREDICATE})")
+        elif source == "cli":
+            where.append(f"NOT ({_CHAT_FILE_PREDICATE})")
         return " AND ".join(where), params
 
     def sessions_count(self, filters: dict) -> int:
@@ -669,6 +701,42 @@ class UsagePgRepository:
             "tool_errors_total": tool_errors_total,
         }
 
+    def sessions_token_totals_by_model(self, filters: dict) -> List[dict]:
+        """Mirror of ``UsageRepository.sessions_token_totals_by_model`` — the
+        window's token counters GROUPED BY model, so the caller prices each
+        model's usage at its own rate instead of charging a pooled total at
+        whichever one it picked. Each group also carries ``sessions`` and
+        ``measured_sessions`` so the caller can tell a cheap window from an
+        unrecorded one."""
+        where_sql, params = self._sessions_where(filters)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT primary_model,
+                              SUM(COALESCE(input_tokens, 0)),
+                              SUM(COALESCE(output_tokens, 0)),
+                              SUM(COALESCE(cache_read_tokens, 0)),
+                              SUM(COALESCE(cache_creation_tokens, 0)),
+                              COUNT(*),
+                              SUM(CASE WHEN ({_TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
+                       FROM usage_session_summary WHERE {where_sql}
+                       GROUP BY primary_model"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "model": r[0],
+                "input_tokens": int(r[1] or 0),
+                "output_tokens": int(r[2] or 0),
+                "cache_read_tokens": int(r[3] or 0),
+                "cache_creation_tokens": int(r[4] or 0),
+                "sessions": int(r[5] or 0),
+                "measured_sessions": int(r[6] or 0),
+            }
+            for r in rows
+        ]
+
     def session_file_basenames_since(self, since: datetime) -> "set[str]":
         """Mirror of ``UsageRepository.session_file_basenames_since``."""
         with self._engine.connect() as conn:
@@ -680,13 +748,16 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0].rsplit("/", 1)[-1] for r in rows if r[0]}
 
-    def sessions_facets(self, since: datetime) -> dict:
-        """Distinct usernames + models present in usage_session_summary for the window."""
+    def sessions_facets(self, since: datetime, anchor: str | None = "uploaded") -> dict:
+        """Distinct usernames + models + surfaces present in
+        usage_session_summary for the window, on the SAME anchor as the
+        listing these dropdowns filter (default: arrival)."""
+        anchor_col = self._anchor_col(anchor)
         with self._engine.connect() as conn:
             users = conn.execute(
                 sa.text(
                     "SELECT username, COUNT(*) AS n FROM usage_session_summary "
-                    "WHERE started_at >= :since AND username IS NOT NULL "
+                    f"WHERE {anchor_col} >= :since AND username IS NOT NULL "
                     "GROUP BY username ORDER BY n DESC LIMIT 50"
                 ),
                 {"since": since},
@@ -694,14 +765,23 @@ class UsagePgRepository:
             models = conn.execute(
                 sa.text(
                     "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
-                    "WHERE started_at >= :since AND primary_model IS NOT NULL "
+                    f"WHERE {anchor_col} >= :since AND primary_model IS NOT NULL "
                     "GROUP BY primary_model ORDER BY n DESC LIMIT 30"
+                ),
+                {"since": since},
+            ).fetchall()
+            sources = conn.execute(
+                sa.text(
+                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+                    "COUNT(*) AS n FROM usage_session_summary "
+                    f"WHERE {anchor_col} >= :since GROUP BY 1 ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
+            "sources": [{"value": r[0], "count": r[1]} for r in sources],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:

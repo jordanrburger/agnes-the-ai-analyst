@@ -1,0 +1,717 @@
+"""`/api/admin/sessions/*` — tokens, cost and the surface (chat vs CLI) facet.
+
+Stage 1 of #2649. Every number here is derived from counters the summary row
+already stored; nothing new is measured. What the tests pin is that the
+derivation is honest:
+
+- cost is priced per ROW's own model through ``src.llm_pricing`` — the one
+  place token counts become USD — never by pricing a cross-model token sum at
+  a single model's rate;
+- a row whose counters are all absent/zero prices to ``None``, not ``$0.00``:
+  the UsageProcessor not having run is not the same measurement as a session
+  that spent nothing (the transcript viewer draws the same distinction);
+- the surface filter keys on the exported chat file's ``chat-`` basename
+  prefix, which is the only thing that distinguishes an exported web-chat
+  session from a Claude Code one in this table.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_session(
+    conn,
+    session_file: str,
+    username: str = "alice@example.com",
+    *,
+    model: str = "claude-sonnet-4-6",
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO usage_session_summary
+          (session_file, session_id, username, started_at, ended_at,
+           active_seconds, wall_seconds, user_messages, assistant_messages,
+           tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+           mcp_calls, slash_commands, distinct_tools, distinct_skills,
+           primary_model, input_tokens, output_tokens, cache_read_tokens,
+           cache_creation_tokens, processor_version)
+        VALUES (?, ?, ?, current_timestamp, current_timestamp,
+                10, 30, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, 2)
+        """,
+        [
+            session_file,
+            session_file,
+            username,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
+        ],
+    )
+
+
+def _rows(client, token, **params) -> list[dict]:
+    resp = client.get(
+        "/api/admin/sessions/list",
+        headers=_auth(token),
+        params={"since_minutes": 60, **params},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+class TestCostAndTokensOnTheListing:
+    def test_row_carries_total_tokens_and_cost_priced_on_its_own_model(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(
+                conn,
+                "dir-a/priced.jsonl",
+                model="claude-sonnet-4-6",
+                input_tokens=1_000,
+                output_tokens=2_000,
+                cache_read_tokens=3_000,
+                cache_creation_tokens=4_000,
+            )
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "dir-a/priced.jsonl")
+        assert row["total_tokens"] == 1_000 + 2_000 + 3_000 + 4_000
+        assert row["cost_usd"] == pytest.approx(
+            cost_usd(
+                model="claude-sonnet-4-6",
+                input_tokens=1_000,
+                output_tokens=2_000,
+                cache_read_tokens=3_000,
+                cache_creation_tokens=4_000,
+            )
+        )
+        # Cache reads are a tenth of input and cache writes a multiple of it —
+        # a cost that ignored the cache split would land on a different number.
+        assert row["cost_usd"] != cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
+
+    def test_a_row_with_no_counters_prices_to_none_not_zero(self, seeded_app):
+        """The UsageProcessor not having recorded usage is not a measurement
+        of zero spend. The UI renders `None` as an em dash."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "dir-b/unpriced.jsonl")
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "dir-b/unpriced.jsonl")
+        assert row["total_tokens"] is None
+        assert row["cost_usd"] is None
+
+    def test_sort_by_total_tokens_orders_on_the_summed_counters(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            # The big row is big only in CACHE, so a sort that summed input +
+            # output alone would put them the other way round.
+            _seed_session(conn, "dir-c/big.jsonl", input_tokens=1, cache_read_tokens=99_000)
+            _seed_session(conn, "dir-c/small.jsonl", input_tokens=500, output_tokens=500)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, sort="total_tokens:desc")]
+        assert files.index("dir-c/big.jsonl") < files.index("dir-c/small.jsonl")
+
+
+class TestCostKpi:
+    def test_totals_price_each_model_separately(self, seeded_app):
+        """Two models, two price tiers. The total must be the sum of each
+        model's own priced usage — pricing the pooled token count at one
+        model's rate is the failure this pins."""
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "k/opus.jsonl", model="claude-opus-5", input_tokens=10_000)
+            _seed_session(conn, "k/haiku.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+        finally:
+            conn.close()
+
+        resp = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+
+        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+            model="claude-haiku-4-5", input_tokens=10_000
+        )
+        assert data["tokens_total"] == 20_000
+        assert data["cost_usd_total"] == pytest.approx(expected)
+        # Both tiers are distinct, so a single-rate total cannot coincide.
+        assert data["cost_usd_total"] != pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
+
+    def test_empty_window_reports_zero_not_null(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["cost_usd_total"] == 0.0
+        assert resp.json()["tokens_total"] == 0
+
+
+class TestSurfaceFilter:
+    """Exported web-chat sessions are `<user_id>/chat-<chat_id>.jsonl`
+    (`app/chat/session_export.py`); everything else came off a laptop."""
+
+    def _seed_both(self, conn) -> None:
+        _seed_session(conn, "u-1/chat-abc123.jsonl", input_tokens=10)
+        _seed_session(conn, "u-1/1a2b3c4d-cli.jsonl", input_tokens=10)
+
+    def test_source_chat_keeps_only_exported_chat_files(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, source="chat")]
+        assert "u-1/chat-abc123.jsonl" in files
+        assert "u-1/1a2b3c4d-cli.jsonl" not in files
+
+    def test_source_cli_is_the_exact_complement(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, source="cli")]
+        assert "u-1/1a2b3c4d-cli.jsonl" in files
+        assert "u-1/chat-abc123.jsonl" not in files
+
+    def test_a_cli_file_merely_containing_chat_is_not_a_chat_session(self, seeded_app):
+        """The prefix is anchored at the BASENAME — a session whose id happens
+        to contain `chat-` is still a Claude Code session."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "u-2/deadbeef-chat-notes.jsonl", input_tokens=10)
+        finally:
+            conn.close()
+
+        assert "u-2/deadbeef-chat-notes.jsonl" not in [r["session_file"] for r in _rows(c, token, source="chat")]
+        assert "u-2/deadbeef-chat-notes.jsonl" in [r["session_file"] for r in _rows(c, token, source="cli")]
+
+    def test_an_unknown_source_is_refused(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_auth(token),
+            params={"since_minutes": 60, "source": "telegram"},
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_kpis_honour_the_same_filter(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        chat = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60, "source": "chat"},
+        ).json()
+        assert chat["sessions_total"] == 1
+
+    def test_facets_expose_the_sources_with_counts(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+            _seed_session(conn, "u-3/another-cli.jsonl")
+        finally:
+            conn.close()
+
+        resp = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        )
+        assert resp.status_code == 200, resp.text
+        sources = {s["value"]: s["count"] for s in resp.json()["sources"]}
+        assert sources["chat"] == 1
+        assert sources["cli"] == 2
+
+
+class TestCostCoverage:
+    """PR #2653 review: the rows call an all-zero session unmeasured, so the
+    KPI must not quietly present the same window as a complete bill."""
+
+    def test_a_window_with_nothing_measured_reports_null_not_zero(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/a.jsonl")
+            _seed_session(conn, "cov/b.jsonl")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["cost_usd_total"] is None
+        assert d["session_coverage"] == "none"
+        assert (d["measured_sessions"], d["unmeasured_sessions"]) == (0, 2)
+
+    def test_a_partly_measured_window_says_so_and_bills_the_measured_part(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/measured.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+            _seed_session(conn, "cov/blank.jsonl")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["cost_usd_total"] == pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
+        assert d["session_coverage"] == "partial"
+        assert (d["measured_sessions"], d["unmeasured_sessions"]) == (1, 1)
+
+    def test_a_fully_measured_window_is_complete(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/one.jsonl", input_tokens=5)
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["session_coverage"] == "complete"
+        assert d["unmeasured_sessions"] == 0
+
+    def test_an_empty_window_is_complete_at_zero(self, seeded_app):
+        """Nothing to measure is not the same as something unmeasured."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        ).json()
+        assert d["cost_usd_total"] == 0.0
+        assert d["session_coverage"] == "complete"
+
+    def test_both_surfaces_name_the_rate_basis(self, seeded_app):
+        """A summary row pools every model's tokens and keeps one
+        `primary_model`, so a session that switched models is charged at one
+        rate. Say so rather than letting the figure pass as exact."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "basis/one.jsonl", input_tokens=100)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "basis/one.jsonl")
+        assert row["cost_basis"] == "primary_model"
+        kpis = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert kpis["cost_basis"] == "primary_model"
+
+
+class TestFacetsFollowTheListingWindow:
+    """PR #2653 review: the listing windows on ARRIVAL by default, so a facet
+    computed on `started_at` can omit a value whose sessions are on screen."""
+
+    def _seed_late_upload(self, conn) -> None:
+        conn.execute(
+            """
+            INSERT INTO usage_session_summary
+              (session_file, session_id, username, started_at, ended_at, uploaded_at,
+               active_seconds, wall_seconds, user_messages, assistant_messages,
+               tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+               mcp_calls, slash_commands, distinct_tools, distinct_skills,
+               primary_model, input_tokens, output_tokens, cache_read_tokens,
+               cache_creation_tokens, processor_version)
+            VALUES ('u-9/chat-late.jsonl', 'late', 'late@example.com',
+                    current_timestamp - INTERVAL 30 DAY,
+                    current_timestamp - INTERVAL 30 DAY,
+                    current_timestamp,
+                    10, 30, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'claude-sonnet-4-6', 1, 1, 0, 0, 2)
+            """
+        )
+
+    def test_a_late_upload_keeps_its_surface_in_the_dropdown(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_late_upload(conn)
+        finally:
+            conn.close()
+
+        # It is IN the listing for a 24h window (arrival anchor, the default)…
+        files = [r["session_file"] for r in _rows(c, token, since_minutes=1440)]
+        assert "u-9/chat-late.jsonl" in files
+
+        # …so the surface it belongs to has to be offerable for that window.
+        facets = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 1440},
+        ).json()
+        assert "chat" in {s["value"] for s in facets["sources"]}
+        assert "late@example.com" in {u["value"] for u in facets["users"]}
+
+    def test_the_started_anchor_still_windows_on_the_session_itself(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_late_upload(conn)
+        finally:
+            conn.close()
+
+        facets = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 1440, "anchor": "started"},
+        ).json()
+        assert "late@example.com" not in {u["value"] for u in facets["users"]}
+
+
+class TestCacheAccountingIsNotClaimed:
+    """PR #2653 review: `usage_session_summary`'s cache columns are NOT NULL
+    with a 0 default, and `compute_summary` writes 0 for a transcript that
+    carries no `cache_*` keys at all — a chat exported from the DuckDB
+    backend, or any session older than prompt caching. The chat export goes
+    out of its way to keep "unknown" distinct from "measured zero"
+    (`app/chat/session_export.py`), and this table loses that distinction.
+    So the response must not imply the cache half was accounted for.
+    """
+
+    def test_a_cache_blind_session_is_counted_measured_but_not_certified(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            # Input + output only: indistinguishable here from a session that
+            # genuinely cached nothing.
+            _seed_session(conn, "cb/precache.jsonl", input_tokens=9_000, output_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "cb/precache.jsonl")
+        assert row["cache_accounting"] == "unknown"
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        # The session IS measured — it has usage — so coverage is complete…
+        assert d["session_coverage"] == "complete"
+        assert d["measured_sessions"] == 1
+        # …but nothing here claims its cache tokens were accounted for, which
+        # is a different question and one this table cannot answer.
+        assert d["cache_accounting"] == "unknown"
+
+    def test_the_coverage_field_is_named_for_what_it_counts(self, seeded_app):
+        """It certifies SESSIONS (every one has usage recorded), never that
+        each one's four counters are complete."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        ).json()
+        assert "session_coverage" in d
+        assert "cost_coverage" not in d
+
+
+class TestUnknownModelsAreNotAssertedSpend:
+    """PR #2653 review: `cost_usd` falls back to `DEFAULT_PRICE` — the most
+    expensive general-purpose tier — when a model is missing or unrecognized.
+    That fallback is a SPEND-CAP guardrail ("guess in the direction that stops
+    sooner"); reported as-is on a cost surface it overstates a cheap session.
+    `src.llm_pricing.resolve_price_key` exists to say which of the two
+    happened, and these pin that it is actually said.
+    """
+
+    def test_a_recognized_model_names_the_price_key_it_used(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/known.jsonl", model="claude-sonnet-4-6", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "pk/known.jsonl")
+        assert row["priced_as"] == "claude-sonnet-4-6"
+        assert row["cost_basis"] == "primary_model"
+
+    def test_an_unknown_model_is_flagged_as_the_fallback_rate(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/mystery.jsonl", model="some-vendor-alias-v9", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "pk/mystery.jsonl")
+        assert row["priced_as"] is None
+        assert row["cost_basis"] == "default_rate"
+
+    def test_the_window_counts_how_many_sessions_it_had_to_guess_at(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/w-known.jsonl", model="claude-haiku-4-5", input_tokens=1_000)
+            _seed_session(conn, "pk/w-mystery.jsonl", model="some-vendor-alias-v9", input_tokens=1_000)
+            # An UNMEASURED session with an unknown model contributes no cost,
+            # so it must not inflate the caveat either.
+            _seed_session(conn, "pk/w-blank.jsonl", model="another-alias")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["default_priced_sessions"] == 1
+
+    def test_a_window_with_no_guesses_says_zero(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/clean.jsonl", model="claude-opus-5", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["default_priced_sessions"] == 0
+
+
+class TestTheWindowSaysWhenItGuessed:
+    """PR #2653 review: the KPI reported a constant `cost_basis` while rows
+    vary it, so a window containing fallback-priced sessions still claimed
+    every token was charged at a session's own model."""
+
+    def test_a_window_with_one_guess_reports_mixed(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/known.jsonl", model="claude-opus-5", input_tokens=1_000)
+            _seed_session(conn, "mx/alias.jsonl", model="vendor-alias-x", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "mixed"
+        assert d["default_priced_sessions"] == 1
+
+    def test_all_recognized_reports_primary_model(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/only-known.jsonl", model="claude-haiku-4-5", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "primary_model"
+
+    def test_all_guessed_reports_default_rate(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/alias-a.jsonl", model="vendor-alias-a", input_tokens=1_000)
+            _seed_session(conn, "mx/alias-b.jsonl", model=None, input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "default_rate"
+        assert d["default_priced_sessions"] == 2
+
+
+class TestThePageSurvivesAHostileUrl:
+    """PR #2653 review: an unsupported `?source=` reached the API verbatim,
+    which answers 422 — and every loader swallows its error, so the page sat
+    on "Loading…" forever. The page filters the value, and a request that
+    fails anyway says so instead of pretending to still be working."""
+
+    def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "['chat', 'cli'].includes(" in text
+
+    def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "renderTableError" in text and "renderKpiError" in text
+
+    def test_facet_responses_are_sequenced(self, seeded_app):
+        """Rapid window changes overlap; only the newest response may paint."""
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "requestSeq" in text
+
+    def test_the_server_still_refuses_a_bad_source(self, seeded_app):
+        """The client filter is a courtesy; the API stays the boundary."""
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/list",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"since_minutes": 60, "source": "../etc"},
+        )
+        assert resp.status_code == 422
+
+
+class TestTheLoadersAreStructurallySound:
+    """PR #2653 review, twice over. The page's JS is pinned by source
+    assertions, and a mere `"requestSeq" in text` grep passed while
+    `loadFacets` referenced a `seq` it never declared — every facet load threw
+    a ReferenceError into a swallowed catch, so the User, Model and Surface
+    dropdowns silently stayed empty. These parse the loaders instead of
+    grepping the file, which is the check that would have caught it.
+    """
+
+    @staticmethod
+    def _loader_bodies(text: str) -> dict[str, str]:
+        """`{loader name: its function body}` for the page's async loaders."""
+        import re
+
+        bodies: dict[str, str] = {}
+        for m in re.finditer(r"async function (load\w+)\(\)\s*\{", text):
+            name, start = m.group(1), m.end()
+            depth, i = 1, start
+            while i < len(text) and depth:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+            bodies[name] = text[start : i - 1]
+        return bodies
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_every_loader_declares_the_sequence_it_checks(self, seeded_app):
+        import re
+
+        bodies = self._loader_bodies(self._page(seeded_app))
+        assert {"loadFacets", "loadKpis", "loadTable"} <= set(bodies), bodies.keys()
+
+        for name, body in bodies.items():
+            checks = re.findall(r"isStale\(\s*'(\w+)'\s*,\s*seq\s*\)", body)
+            if not checks:
+                continue
+            declared = re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)
+            assert declared, f"{name} checks isStale but never declares seq"
+            assert body.index("nextSeq(") < body.index("isStale("), f"{name} checks staleness before claiming a sequence"
+            assert set(checks) == {declared.group(1)}, (
+                f"{name} declares sequence '{declared.group(1)}' but checks {set(checks)} — "
+                "a loader must not read another loader's counter"
+            )
+
+    def test_each_loader_owns_a_distinct_counter(self, seeded_app):
+        """One shared counter makes concurrent loaders invalidate each other,
+        which blanked the whole page for one commit."""
+        import re
+
+        bodies = self._loader_bodies(self._page(seeded_app))
+        kinds = [
+            m.group(1)
+            for body in bodies.values()
+            for m in [re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)]
+            if m
+        ]
+        assert len(kinds) == len(set(kinds)) == 3, kinds
+
+    def test_a_stale_failure_cannot_paint_over_fresh_data(self, seeded_app):
+        """The error render must sit behind the same staleness check as the
+        success render — an older request failing after a newer one succeeded
+        would otherwise wipe out current results."""
+        bodies = self._loader_bodies(self._page(seeded_app))
+        for name in ("loadKpis", "loadTable"):
+            body = bodies[name]
+            assert "catch" in body, f"{name} must handle its own failure, not hand it to an outer catch"
+            for line in body.splitlines():
+                if "render" in line and "Error()" in line:
+                    assert "isStale" in line, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"

@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
+from src.llm_pricing import cost_usd, resolve_price_key
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -47,6 +48,93 @@ def _window_since(since_minutes: int) -> datetime:
     return datetime.now(UTC) - timedelta(minutes=since_minutes)
 
 
+#: The four token kinds a summary row records, in the order
+#: ``src.llm_pricing.cost_usd`` takes them.
+_TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+#: Honesty marker on every cost this module reports, in the spirit of
+#: `chat-cost`'s `cache_accounting` / `priced_as`.
+#:
+#: A summary row pools the whole transcript's tokens into four counters and
+#: keeps ONE `primary_model` — the model that wrote the most assistant
+#: messages (`services/session_processors/usage_lib.py::compute_summary`).
+#: So a session that switched models mid-run is charged entirely at its
+#: primary model's rates: exact for the overwhelmingly common single-model
+#: session, an approximation for a mixed one, and the summary carries
+#: nothing that would let this layer tell the two apart. Pricing each
+#: (session, model) pair exactly needs the per-turn `usage_turns` rows,
+#: which exist only on the Postgres app-state backend — tracked as a
+#: follow-up on #2649 rather than smuggled in behind an unmarked number.
+#:
+#: `default_rate` is the OTHER case: the session's model is missing or not in
+#: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
+#: fallback is a spend-CAP guardrail — "a guardrail that must guess should
+#: guess in the direction that stops sooner", i.e. the most expensive
+#: general-purpose tier — and on a reporting surface it reads as an
+#: overstatement, not a measurement. `resolve_price_key` exists to tell the
+#: two apart (it returns `None` exactly when the default was used), so both
+#: the row and the window say which one they are.
+_COST_BASIS = "primary_model"
+_COST_BASIS_DEFAULT = "default_rate"
+
+#: The second honesty marker, and the reason every figure here is a FLOOR.
+#:
+#: ``usage_session_summary``'s four counters are ``NOT NULL DEFAULT 0``, and
+#: ``compute_summary`` writes 0 for a transcript that carries no ``cache_*``
+#: keys — every session older than prompt caching, and every chat exported
+#: from the frozen DuckDB app-state backend, which has no cache columns to
+#: export. The chat export deliberately OMITS those keys rather than zeroing
+#: them (`app/chat/session_export.py`) precisely so "unknown" stays distinct
+#: from "measured zero"; this table then collapses the two. So a zero cache
+#: counter here means "not recorded, or genuinely none" and nothing can tell
+#: which — the cost is a floor with respect to cache, and no threshold on
+#: this side would be a measurement. `GET /api/admin/telemetry/chat-cost` is
+#: the surface that answers cache accounting per turn, for chat sessions.
+_CACHE_ACCOUNTING = "unknown"
+
+
+def _token_counts(row: dict) -> dict[str, int]:
+    return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
+
+
+def _cost_basis_of(model: str | None) -> str:
+    """`primary_model` when the price table recognized this session's model,
+    `default_rate` when it fell back to the guardrail tier."""
+    return _COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT
+
+
+def _cost_of(model: str | None, counts: dict[str, int]) -> float:
+    return cost_usd(
+        model=model,
+        input_tokens=counts["input_tokens"],
+        output_tokens=counts["output_tokens"],
+        cache_read_tokens=counts["cache_read_tokens"],
+        cache_creation_tokens=counts["cache_creation_tokens"],
+    )
+
+
+def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
+    """``(total tokens, USD)`` for one summary row — or ``(None, None)``.
+
+    A row whose four counters are all absent or zero has no measurement
+    behind it: the UsageProcessor has not summed this file's ``message.usage``
+    blocks yet, or the transcript carried none. That is not the same
+    statement as "this session cost nothing", so it prices to ``None`` and
+    the UI renders a dash — the same distinction the transcript viewer
+    already draws in its own header.
+
+    Cost comes from ``src.llm_pricing``, the one place token counts become
+    USD, priced on THIS row's model: an unrecognized or unrecorded model
+    resolves to that module's deliberately-expensive default rather than
+    being dropped.
+    """
+    counts = _token_counts(row)
+    total = sum(counts.values())
+    if total == 0:
+        return None, None
+    return total, round(_cost_of(row.get("primary_model"), counts), 6)
+
+
 # ---------------------------------------------------------------------------
 # GET /api/admin/sessions/list
 # ---------------------------------------------------------------------------
@@ -59,6 +147,13 @@ def list_sessions(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
+    source: str | None = Query(
+        default=None,
+        pattern="^(chat|cli)$",
+        description="Surface the session came from: `chat` (an exported web-chat "
+        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
+        "Omit for both.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -74,6 +169,7 @@ def list_sessions(
         "model": model,
         "only_errors": only_errors,
         "q": q,
+        "source": source,
         "anchor": anchor,
     }
     sort_col, _, sort_dir = sort.partition(":")
@@ -103,6 +199,19 @@ def list_sessions(
         # `<dir>/<file>` shape so the UI defaults to "_" instead of crashing.
         sf = d.get("session_file") or ""
         d["session_dir"] = sf.split("/", 1)[0] if "/" in sf else ""
+        # Tokens and USD are DERIVED here, not stored: the counters are on the
+        # row already, and pricing is model-aware (see `_tokens_and_cost`).
+        # Deriving per response also means a price-table correction reprices
+        # history on the next render instead of needing a backfill.
+        d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
+        # `priced_as` names the price-table key the figure was derived from,
+        # mirroring `chat-cost`'s field of the same name, and is None exactly
+        # when the guardrail default priced it — the number is then an upper
+        # bound, and `cost_basis` says so in one word.
+        model = d.get("primary_model")
+        d["cost_basis"] = _cost_basis_of(model)
+        d["priced_as"] = resolve_price_key(model)
+        d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
     return {
         "rows": out,
@@ -125,22 +234,62 @@ def kpis(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
+    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
     since = _window_since(since_minutes)
-    k = usage_repo().sessions_kpis(
-        {
-            "since": since,
-            "username": username,
-            "model": model,
-            "only_errors": only_errors,
-            "q": q,
-            "anchor": anchor,
-        }
-    )
+    filters = {
+        "since": since,
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        "q": q,
+        "source": source,
+        "anchor": anchor,
+    }
+    repo = usage_repo()
+    k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
     error_rate = (k["tool_errors_total"] / tool_calls_total) if tool_calls_total else 0.0
+
+    # Priced per model, then summed — never the other way round. The repo
+    # hands back one group per `primary_model` precisely so the window's cost
+    # is the sum of each model's own rate card; pooling the tokens first would
+    # charge a window of mixed models at whichever one won.
+    by_model = repo.sessions_token_totals_by_model(filters)
+    tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
+    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
+
+    # How many SESSIONS in the window carry usage at all. The rows already
+    # price a session with no counters to `None`; summing the same sessions
+    # into a confident `$0.00` here would say the opposite about the same
+    # data. `none` -> the total is withheld; `partial` -> it is a floor.
+    #
+    # Named for what it counts. It certifies that every session was measured,
+    # never that each one's four counters are complete — see
+    # `_CACHE_ACCOUNTING` for the half this table cannot answer.
+    measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
+    sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
+    # How much of this total is a guess at the guardrail tier. Counted over
+    # MEASURED sessions only: an unmeasured one contributes no cost, so
+    # counting it here would inflate the caveat instead of sizing it.
+    default_priced = sum(
+        int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
+    )
+    # The window's basis is the honest summary of its groups': a window that
+    # priced even one session at the guardrail rate is `mixed`, and one where
+    # nothing resolved is `default_rate`. Reporting a constant `primary_model`
+    # here — as this did — said every token was charged at a session's own
+    # model while `default_priced_sessions` said otherwise two lines down.
+    window_basis = (
+        _COST_BASIS
+        if not default_priced
+        else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+    )
+    unmeasured = max(sessions_seen - measured, 0)
+    coverage = "complete" if not unmeasured else ("partial" if measured else "none")
+
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -148,16 +297,28 @@ def kpis(
         "tool_calls_total": tool_calls_total,
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
+        "tokens_total": tokens_total,
+        "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
+        "session_coverage": coverage,
+        "measured_sessions": measured,
+        "unmeasured_sessions": unmeasured,
+        "cost_basis": window_basis,
+        "default_priced_sessions": default_priced,
+        "cache_accounting": _CACHE_ACCOUNTING,
     }
 
 
 @router.get("/facets")
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
+    """Dropdown options for the listing — windowed on the listing's OWN
+    anchor (arrival by default), so a value can never be missing from a
+    dropdown while its sessions are in the table below it."""
     since = _window_since(since_minutes)
-    return usage_repo().sessions_facets(since)
+    return usage_repo().sessions_facets(since, anchor=anchor)
 
 
 # ---------------------------------------------------------------------------
