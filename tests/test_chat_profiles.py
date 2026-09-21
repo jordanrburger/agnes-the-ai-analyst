@@ -57,3 +57,12 @@ def test_every_profile_is_well_formed(slug):
 
 def test_unknown_profile_returns_none():
     assert get_profile("does-not-exist") is None
+
+
+def test_agent_builder_profile_registered():
+    p = get_profile("agent-builder")
+    assert p is not None
+    assert p.skill_name == "agnes-agent-builder"
+    assert "builder_patch" in p.claude_md  # the trailer contract lives in the persona
+    assert "AskUserQuestion" in p.claude_md  # when to ask, and when not to
+    assert p.skill_body.startswith("---\n")

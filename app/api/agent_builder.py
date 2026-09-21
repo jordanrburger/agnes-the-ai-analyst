@@ -50,12 +50,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-
 
 # `app.api.agents` was deleted in C1.2 (/api/agents retired into
 # /api/v1/agents). The three names this module needs live in the v1
@@ -78,8 +77,7 @@ from app.api.builder_core import (
     turn_response,
 )
 from app.auth.access import require_agent_profiles_enabled
-from app.auth.dependencies import _get_db
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import _get_db, get_current_user
 from app.services.agent_ingredients import knowledge_sources_for
 
 logger = logging.getLogger(__name__)
@@ -124,7 +122,7 @@ PATCHABLE = ("name", "role", "instructions", "tone", "greeting", "knowledge", "p
 MAX_CANDIDATES = 60
 
 
-def _filled(config: Dict[str, Any], key: str, *, chars: int = 1) -> bool:
+def _filled(config: dict[str, Any], key: str, *, chars: int = 1) -> bool:
     value = config.get(key)
     return isinstance(value, str) and len(value.strip()) >= chars
 
@@ -185,8 +183,8 @@ class PluginCandidate(BaseModel):
 
 class BuilderTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
-    history: List[BuilderMessage] = Field(default_factory=list)
-    plugin_candidates: List[PluginCandidate] = Field(default_factory=list)
+    history: list[BuilderMessage] = Field(default_factory=list)
+    plugin_candidates: list[PluginCandidate] = Field(default_factory=list)
     # The builder page holds an unsaved working copy and commits it on Save,
     # so a turn must be able to run WITHOUT writing: `apply=False` returns the
     # sanitized patch for the page to merge into that copy, and the write
@@ -199,10 +197,10 @@ class BuilderTurnRequest(BaseModel):
     # any other request field: it is narrowed to PATCHABLE keys and only ever
     # reaches the PROMPT — ids in the returned patch are still gated against
     # the caller's own RBAC-scoped candidate lists by _sanitize_patch.
-    config: Optional[Dict[str, Any]] = None
+    config: dict[str, Any] | None = None
 
 
-def _candidate_block(rows: List[Dict[str, Any]], empty: str) -> str:
+def _candidate_block(rows: list[dict[str, Any]], empty: str) -> str:
     if not rows:
         return empty
     return "\n".join(
@@ -246,7 +244,7 @@ Rules:
 
 Return only the fields you are changing this turn."""
 
-RESPONSE_SCHEMA: Dict[str, Any] = {
+RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "reply": {"type": "string", "description": "What to say to the owner."},
@@ -280,15 +278,14 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
 }
 
 
-def _prompt(
-    *,
-    message: str,
-    history: List[BuilderMessage],
-    config: Dict[str, Any],
-    knowledge: List[Dict[str, Any]],
-    plugins: List[PluginCandidate],
-) -> str:
-    lines: List[str] = []
+def _context_sections(
+    config: dict[str, Any],
+    knowledge: list[dict[str, Any]],
+    plugins: list[PluginCandidate],
+) -> list[str]:
+    """The candidate lists, the draft and the open slots — what both the
+    one-shot prompt and the engine session's context are built from."""
+    lines: list[str] = []
     lines.append("## Knowledge sources this owner can ground the agent in")
     lines.append(
         _candidate_block(knowledge, "(none — this owner has no data packages, memory domains or artifact collections)")
@@ -308,6 +305,18 @@ def _prompt(
     lines.append("## Current configuration")
     lines.append(json.dumps(config, indent=2, sort_keys=True))
     lines += slots_prompt_section(_SLOTS, config)
+    return lines
+
+
+def _prompt(
+    *,
+    message: str,
+    history: list[BuilderMessage],
+    config: dict[str, Any],
+    knowledge: list[dict[str, Any]],
+    plugins: list[PluginCandidate],
+) -> str:
+    lines = _context_sections(config, knowledge, plugins)
     lines += history_prompt_section(history)
     lines.append("")
     lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Owner: {message}")
@@ -319,8 +328,8 @@ def _sanitize_patch(
     *,
     knowledge_ids: set,
     plugin_ids: set,
-    current_surfaces: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    current_surfaces: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Reduce a model-proposed patch to what it is allowed to change.
 
     Silent dropping is deliberate: a hallucinated id or an invented tone is a
@@ -330,7 +339,7 @@ def _sanitize_patch(
     """
     if not isinstance(raw, dict):
         return {}
-    patch: Dict[str, Any] = {}
+    patch: dict[str, Any] = {}
     for key in PATCHABLE:
         if key not in raw:
             continue
@@ -347,30 +356,29 @@ def _sanitize_patch(
         elif key == "plugins":
             if isinstance(value, list):
                 patch[key] = [v for v in value if isinstance(v, str) and v in plugin_ids]
-        elif key == "surfaces":
-            if isinstance(value, dict):
-                clean = {k: bool(v) for k, v in value.items() if k in SURFACES and isinstance(v, bool)}
-                if clean:
-                    # MERGED over what the agent already runs on, never
-                    # substituted for it. `surfaces` is one opaque JSON column
-                    # and both writers replace it wholesale — `update_agent`
-                    # json.dumps the patch, and the page assigns
-                    # `a[k] = patch[k]` into its working copy — while the
-                    # prompt asks the model for "only the fields you are
-                    # changing", whose honest answer for one surface is
-                    # `{"mcp": true}`. Taking that literally would switch an
-                    # owner's Slack and Telegram off as a side effect of
-                    # turning MCP on, and the reply would say only that MCP was
-                    # enabled. Merging HERE rather than at either writer means
-                    # the patch the page merges is complete too, so both paths
-                    # are fixed at the boundary that already exists for this.
-                    merged = {k: bool(v) for k, v in (current_surfaces or {}).items() if k in SURFACES}
-                    merged.update(clean)
-                    # Web chat is the base surface the builder itself previews
-                    # on; an assistant turning it off would silently break
-                    # Preview.
-                    merged["web"] = True
-                    patch[key] = merged
+        elif key == "surfaces" and isinstance(value, dict):
+            clean = {k: bool(v) for k, v in value.items() if k in SURFACES and isinstance(v, bool)}
+            if clean:
+                # MERGED over what the agent already runs on, never
+                # substituted for it. `surfaces` is one opaque JSON column
+                # and both writers replace it wholesale — `update_agent`
+                # json.dumps the patch, and the page assigns
+                # `a[k] = patch[k]` into its working copy — while the
+                # prompt asks the model for "only the fields you are
+                # changing", whose honest answer for one surface is
+                # `{"mcp": true}`. Taking that literally would switch an
+                # owner's Slack and Telegram off as a side effect of
+                # turning MCP on, and the reply would say only that MCP was
+                # enabled. Merging HERE rather than at either writer means
+                # the patch the page merges is complete too, so both paths
+                # are fixed at the boundary that already exists for this.
+                merged = {k: bool(v) for k, v in (current_surfaces or {}).items() if k in SURFACES}
+                merged.update(clean)
+                # Web chat is the base surface the builder itself previews
+                # on; an assistant turning it off would silently break
+                # Preview.
+                merged["web"] = True
+                patch[key] = merged
     if not patch:
         return {}
     # Second gate: the column-length constraints. The deleted `AgentUpdate`
@@ -391,7 +399,7 @@ def _sanitize_patch(
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 
-def _stub_turn(message: str, config: Dict[str, Any], knowledge: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _stub_turn(message: str, config: dict[str, Any], knowledge: list[dict[str, Any]]) -> dict[str, Any]:
     if not message.strip():
         from app.api.builder_core import open_slots
 
@@ -409,7 +417,7 @@ def _stub_turn(message: str, config: Dict[str, Any], knowledge: List[Dict[str, A
     return _stub_turn_body(message, config, knowledge)
 
 
-def _stub_turn_body(message: str, config: Dict[str, Any], knowledge: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _stub_turn_body(message: str, config: dict[str, Any], knowledge: list[dict[str, Any]]) -> dict[str, Any]:
     """A deterministic stand-in for the model.
 
     Not a simulation of quality — it exists so the whole path (page → API →
@@ -426,7 +434,7 @@ def _stub_turn_body(message: str, config: Dict[str, Any], knowledge: List[Dict[s
     else:
         topic, name, tone = "general", "Data Assistant", "concise"
 
-    patch: Dict[str, Any] = {}
+    patch: dict[str, Any] = {}
     if (config.get("name") or "").strip().casefold() in ("", PLACEHOLDER_NAME):
         patch["name"] = name
         patch["role"] = f"Answers {topic} questions from governed data."
@@ -452,7 +460,7 @@ def _stub_turn_body(message: str, config: Dict[str, Any], knowledge: List[Dict[s
     return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> Dict[str, Any]:
+def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
@@ -473,7 +481,7 @@ def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None
         )
 
 
-def _current_config(row: dict) -> Dict[str, Any]:
+def _current_config(row: dict) -> dict[str, Any]:
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
 
     # Hydrated the way the agents API reads them: `/api/v1/agents` and
@@ -493,6 +501,54 @@ def _current_config(row: dict) -> Dict[str, Any]:
         "plugins": plugins,
         "surfaces": _decode(row.get("surfaces"), {}),
     }
+
+
+class EngineContext(BaseModel):
+    """What the page hands the engine session at creation time.
+
+    Untrusted like a turn request: ``agent_id`` is loaded with the OWNER
+    check, ``config`` is narrowed to PATCHABLE keys and only ever reaches the
+    prompt, ``plugin_candidates`` is the page's own picker list (see
+    :class:`PluginCandidate`).
+    """
+
+    agent_id: str = Field(min_length=1, max_length=64)
+    config: dict[str, Any] | None = None
+    plugin_candidates: list[PluginCandidate] = Field(default_factory=list)
+
+
+def engine_context(raw: dict[str, Any], user: dict[str, Any]) -> str:
+    """The Markdown appended to the ``agent-builder`` profile's CLAUDE.md.
+
+    Rendered at session creation, under the OWNER's rights: a non-owner gets
+    the same refusal the turn endpoint gives (``_load_agent(require_owner)``),
+    and the knowledge candidates are the caller's own reachable sources —
+    the same set ``_sanitize_patch`` later accepts ids from. The session
+    itself runs on the caller's default agent, never as the agent being
+    edited, so the MCP tools it can call see exactly these grants too.
+
+    Raises pydantic's ``ValidationError`` on a malformed ``raw`` and the
+    ``HTTPException`` of the owner check; the session route translates both.
+    """
+    ctx = EngineContext(**raw)
+    row = _load_agent(ctx.agent_id, user, None, require_owner=True)
+    knowledge = knowledge_sources_for(user)
+    config = _current_config(row)
+    if ctx.config is not None:
+        config.update({k: v for k, v in ctx.config.items() if k in PATCHABLE})
+    lines: list[str] = ["## Session context", ""]
+    lines.append("### The agent you are configuring")
+    lines.append(f"- id: {row.get('id')}")
+    lines.append(f"- slug: {row.get('slug') or ''}")
+    lines.append(f"- status: {row.get('status') or 'draft'} (you never change this)")
+    lines.append("")
+    lines += _context_sections(config, knowledge, ctx.plugin_candidates)
+    lines.append("")
+    lines.append(
+        "Reminder: a reply that changes any of the above ends with a fenced "
+        "`builder_patch` block (see the rules above)."
+    )
+    return "\n".join(lines)
 
 
 @router.post("/{agent_id}/builder/turn")
@@ -522,7 +578,7 @@ async def builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, config, knowledge)
+        result: dict[str, Any] = _stub_turn(message, config, knowledge)
     else:
         prompt = _prompt(
             message=message,
@@ -559,7 +615,7 @@ async def builder_turn(
         # merge over.
         current_surfaces=config.get("surfaces") if isinstance(config.get("surfaces"), dict) else None,
     )
-    agent: Optional[Dict[str, Any]] = None
+    agent: dict[str, Any] | None = None
     if patch and payload.apply:
         agent = await update_agent(agent_id, UpdateAgentRequest(**patch), user, conn)
 
