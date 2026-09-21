@@ -12,9 +12,11 @@
   alone. The server acknowledges every saved message, so only a message that
   was really never saved is offered for a resend; one that was saved but did
   not reach the agent is left in the transcript with a note instead. After a
-  reconnect the conversation checks with the server which messages arrived,
-  by message identity rather than by text, so another tab of the same person
-  sending the same words can no longer hide a loss. A sign-in that expires
+  reconnect the conversation checks with the server which messages arrived —
+  by message identity on the Postgres app-state backend, so another tab of
+  the same person sending the same words can no longer hide a loss (the
+  frozen DuckDB backend keeps no message identity and still matches by
+  text). A sign-in that expires
   mid-send keeps the already-uploaded attachments with the draft, and one
   that expires while a reconnecting conversation is still checking on a sent
   message keeps that message too. A message the chat engine did not take in

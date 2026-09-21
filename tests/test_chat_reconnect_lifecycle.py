@@ -1229,7 +1229,9 @@ def test_the_tracker_survives_a_page_refresh():
     js = _read()
     assert "  _rehydratePendingSubmits(chatId);\n  void _reconcilePendingSubmitsAfterReload(chatId);\n" in js
     submit = js[js.index("async function submitUserMessage(") :]
-    after_set = submit[submit.index("_pendingUndeliveredSubmits.set(submitId, {") :]
+    # The in-flight entry after the send (the last `.set`; the first is the
+    # never-left helper's) is mirrored at once.
+    after_set = submit[submit.rindex("_pendingUndeliveredSubmits.set(submitId, {") :]
     assert "_persistPendingSubmits(currentChatId);" in after_set[:300]
 
 
@@ -1734,14 +1736,31 @@ def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
     assert len(unnamed["statuses"]) == 1
 
 
-def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
-    """Set after `ws.send`, never before — every earlier return in this
-    function (onboarding takeover, runner not ready, socket dropped) must
-    leave nothing pending, since nothing left this tab."""
+def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not_sent():
+    """The IN-FLIGHT entry is set after `ws.send`, never before: a return
+    ahead of the send has nothing on the wire to wait for. But every exit
+    AFTER the bubble is on screen and the composer emptied — the readiness
+    wait timing out, the socket gone before the send, the send itself
+    throwing — tracks the submit under its own id and marks that bubble not
+    sent at once (Devin Review on #2701, round 14: an ordinary-looking
+    bubble over an empty composer implied it was sent). The onboarding
+    takeover's return, ahead of all that, deliberately does not: its card
+    resubmits."""
     js = _read()
     submit = js[js.index("async function submitUserMessage(text, {") :]
     send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
     pending_idx = submit.index(
-        "_pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });"
+        "_pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });\n"
+        "  _persistPendingSubmits(currentChatId);"
     )
     assert send_idx < pending_idx
+    helper = submit.index("const _neverLeft = () => {")
+    assert submit.index("const echoedBubble = ") < helper < send_idx
+    assert "_restoreUndeliveredSubmits(currentChatId, { only: submitId, note: false });" in submit[helper:send_idx]
+    before_send = submit[submit.index('setStatus(`Runner did not become ready: ${err.message}`, "error");') : send_idx]
+    assert before_send.count("_neverLeft();") == 2, "readiness timeout and socket-gone exits"
+    assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
+    takeover = submit[
+        submit.index("if (await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
+    ]
+    assert "_neverLeft" not in takeover

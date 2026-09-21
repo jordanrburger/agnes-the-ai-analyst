@@ -9481,6 +9481,16 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // never persisted can take it back out of the transcript when the text
   // returns to the composer (TEAG-126); delivered submits never read it.
   const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
+  // A submit that never leaves this tab AFTER its bubble is on screen and
+  // the composer emptied — the readiness wait timing out, the socket gone
+  // before the send, the send itself throwing — is tracked under its own id
+  // and shown as not sent at once (Devin Review on #2701, round 14): an
+  // ordinary-looking bubble over an empty composer implied it was sent, and
+  // nothing offered a Resend. The status line says why; Resend keeps the id.
+  const _neverLeft = () => {
+    _pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });
+    _restoreUndeliveredSubmits(currentChatId, { only: submitId, note: false });
+  };
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
   // a path to a file this turn already consumed.
@@ -9547,15 +9557,26 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // handlers above never fire — disarm the nudge here or it would fire 45 s
     // later against a turn that died at the door.
     onboardingNoteTurnEnded();
+    _neverLeft();
     return;
   }
   if (!ws || ws.readyState !== 1) {
     setStatus("WebSocket dropped before runner became ready.", "error");
     setTurnInFlight(false);
     onboardingNoteTurnEnded();
+    _neverLeft();
     return;
   }
-  ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
+  try {
+    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
+  } catch (_) {
+    // Closed between the readiness check and the send: nothing left.
+    setStatus("WebSocket dropped before the message could be sent.", "error");
+    setTurnInFlight(false);
+    onboardingNoteTurnEnded();
+    _neverLeft();
+    return;
+  }
   // Only now is it an accept: the message left. Every earlier return above
   // (onboarding takeover, runner not ready, socket dropped) records nothing.
   // Compared against the RAW composer text: an attachment reference the
