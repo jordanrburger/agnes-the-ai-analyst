@@ -25,6 +25,7 @@ from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -500,6 +501,22 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
+    # rules for a named business metric. Triple-surface with GET /api/metrics
+    # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
+    #
+    # These exist because the registry had NO agent surface at all. The
+    # neighbouring semantic tools do not substitute for them:
+    # `get_semantic_context` resolves against Ossie DOCUMENTS, so a metric
+    # imported by `agnes admin metrics import` (`source='yaml_import'`) or
+    # authored in the UI is invisible to it, and `knowledge_search` returns a
+    # metric's name and description but never its SQL. A chat sandbox with no
+    # `agnes` binary (the kai-agent provider renders CLAUDE.md with
+    # `has_cli=False`) therefore had no way to read a canonical definition
+    # before writing metric SQL — the one thing the workspace prompt tells it
+    # never to invent.
+    "metrics_list",
+    "metric_get",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -956,6 +973,30 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: change for moderation), so "admin-gated" is not by itself a reason to hide.
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+#: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
+#: the FULL record — `sql`, every `sql_variants` entry, `validation`,
+#: `expression`, `filters` — which is the wrong payload for a discovery call:
+#: unbounded in the number of metrics registered, and duplicating what
+#: `metric_get` exists to serve. Everything omitted here is one `metric_get`
+#: away; `description_text` is the flattened description the REST layer
+#: already computes (`with_description_text`).
+_METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
+    {
+        "id",
+        "name",
+        "display_name",
+        "category",
+        "type",
+        "unit",
+        "grain",
+        "description_text",
+        "dimensions",
+        "synonyms",
+        "table_name",
+        "tables",
+    }
+)
+
 
 #: Foundation tool families whose whole surface depends on one instance feature
 #: switch: ``(tool names, config section, config key, env var, DEFAULT when
@@ -1394,6 +1435,135 @@ def register_foundation_tools(
                 params={"q": query, "limit": k},
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def metrics_list(category: str = "", offset: int = 0) -> dict:
+        """List the registered business metrics you can see (RBAC-filtered).
+
+        The metric REGISTRY — canonical definitions an admin imported
+        (`agnes admin metrics import`), authored in the UI, or a connector
+        mirrored in. Returns `{"metrics": [...], "count": n}`; each entry
+        carries `id` (`<category>/<name>`), `name`, `category`, `grain` and
+        `description_text`. It does NOT carry the SQL — call `metric_get`
+        with an `id` for that.
+
+        Reach for this BEFORE writing SQL for any business metric, and use
+        the definition it points at rather than inventing a calculation. A
+        metric whose table(s) you cannot reach is silently omitted, so an
+        empty list can mean "none registered" or "none you can see".
+
+        Neighbours, because they answer different questions: `glossary_search`
+        defines a business TERM, `get_semantic_context` reads objects out of
+        an Ossie semantic-model document, and `knowledge_search` finds a
+        metric by name but never returns its SQL.
+
+        `count` is how many metrics MATCH, which is not always how many
+        this response carries: a page over the output budget is trimmed from
+        the tail. `metrics_next_offset` is `null` when you have seen them
+        all, otherwise call again with `offset=metrics_next_offset` (same
+        `category`) to continue exactly where this page left off — the same
+        contract as `collection_get`'s `files_next_offset`.
+
+        Args:
+            category: Optional category filter (e.g. ``revenue``); empty
+                      (default) lists every category.
+            offset:   Where to resume, from a previous response's
+                      ``metrics_next_offset``. Default 0, the first page.
+
+        Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
+        """
+        params = {"category": category} if category else None
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            payload = r.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("metrics"), list):
+            return payload
+        # The REST row is the whole registry record — canonical `sql`, every
+        # entry of `sql_variants`, `validation`. Forwarding it made the
+        # docstring above ("does NOT carry the SQL") false and put an
+        # unbounded, multi-kilobyte-per-metric payload on a DISCOVERY call.
+        # Project to the index fields; `metric_get` is the one that carries SQL.
+        projected = [
+            {k: v for k, v in m.items() if k in _METRIC_INDEX_FIELDS} if isinstance(m, dict) else m
+            for m in payload["metrics"]
+        ]
+        total = len(projected)
+        start = min(max(offset, 0), total)
+        # Compaction alone would be a REACHABILITY hole: it drops from the
+        # tail, and `category` was the only narrowing input, so a category
+        # whose page does not fit had metrics no call could ever return —
+        # their ids unobtainable, and `metric_get` needs an id. Paging makes
+        # the tail reachable instead of merely disclosed.
+        result = compact_listing(
+            {**payload, "metrics": projected[start:], "count": total, "offset": start},
+            "metrics_list",
+            list_field="metrics",
+            text_fields=("description_text",),
+            shortened_note="{shortened} of {total} metrics on this page carry a shortened description_text",
+            dropped_note=(
+                "{dropped} of {total} metrics did not fit this page — see `metrics_next_offset` "
+                "on this response to continue exactly where it left off"
+            ),
+            next_step=(
+                "call `metric_get(metric_id=...)` for a metric's SQL and business rules; "
+                "continue the list with `offset=metrics_next_offset`, or narrow with `category=`."
+            ),
+            item_noun="metric",
+        )
+        kept = len(result["metrics"]) if isinstance(result.get("metrics"), list) else 0
+        if kept == 0 and start < total:
+            # `compact_listing` withheld everything: the budget is smaller than
+            # its own response envelope. Restoring the projected row here would
+            # hand back precisely the oversized payload compaction exists to
+            # prevent, `description_text` and all (caught in review on this PR).
+            # Emit the ID ALONE — the one field `metric_get` needs, and the
+            # smallest thing that still advances the offset. `kept` is set
+            # regardless of whether a row even had an id, because a page that
+            # cannot name its metric must still not stall the walk.
+            row = projected[start]
+            ident = {"id": row["id"]} if isinstance(row, dict) and row.get("id") else None
+            result["metrics"] = [ident] if ident else []
+            # No note of our own. `compact_listing` has already set `truncated`
+            # and said why ("the budget is smaller than the response envelope
+            # itself; raise it") — the correct diagnosis, which this tool
+            # cannot improve on and must not pay for twice. This branch runs
+            # precisely when there is no room, so the id is the ONLY thing
+            # added: the row carrying nothing but an `id` says "id only" more
+            # cheaply than a sentence can, and `metrics_next_offset` below
+            # says where to continue.
+            result["truncated"] = True
+            kept = 1
+        result["metrics_next_offset"] = (start + kept) if (start + kept) < total else None
+        return result
+
+    @tool(read_only=True)
+    async def metric_get(metric_id: str) -> dict:
+        """Read one metric's canonical SQL and business rules.
+
+        This is the definition to ADAPT — never write your own calculation
+        for a metric that is registered here. Carries `sql`, `description`,
+        `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
+        pre-built breakdown variants) and `sql_variants`.
+
+        Args:
+            metric_id: The metric's id as `metrics_list` reports it, i.e.
+                       ``<category>/<name>`` (e.g. ``revenue/mrr``).
+
+        Mirrors ``GET /api/metrics/{metric_id}`` and
+        ``agnes catalog --metrics --show <id>``. Raises for an unknown id
+        (404) and for a metric whose table(s) you cannot reach (403).
+        """
+        # `safe="/"` because the id IS a path (`<category>/<name>`) and the
+        # route is a `:path` converter — but `?` and `#` in a raw id would
+        # start a query or a fragment and silently truncate the request, and
+        # nothing in `MetricCreate.id` or the YAML importer rejects them
+        # (caught in review on this PR).
+        quoted = quote(metric_id.lstrip("/"), safe="/")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
