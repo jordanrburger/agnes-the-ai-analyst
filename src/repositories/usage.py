@@ -593,9 +593,22 @@ class UsageRepository:
     # Any surface reporting "tool calls" to a user means ALL agent-initiated
     # calls — native tool_use + MCP tools + subagent dispatches — matching
     # `tool_errors`, which counts `is_error` across every kind. (Slash
-    # commands are user-typed, not tool calls.) COALESCE guards rows that
-    # predate the columns. Mirrored in the sibling backend.
-    _CALLS_SUM = "COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0)"
+    # commands are user-typed, not tool calls.)
+    #
+    # WHICH expression gives that total depends on who wrote the row:
+    # `compute_summary` counted `tool_calls` as native-only until commit
+    # 2f1ee29e8 widened it to {tool_use, mcp_call, subagent} and bumped
+    # USAGE_PROCESSOR_VERSION 9 -> 10, making the other two breakdowns of it
+    # rather than siblings. Adding all three double-counts every MCP and
+    # subagent call on a row written since. A bump re-processes every
+    # session whose file still exists, so reading the version keeps the
+    # stragglers right too. Mirrored in the sibling backend.
+    _CALLS_NATIVE_ONLY_BELOW = 10
+    _CALLS_SUM = (
+        f"CASE WHEN COALESCE(processor_version, 0) >= {_CALLS_NATIVE_ONLY_BELOW} "
+        "THEN COALESCE(tool_calls, 0) "
+        "ELSE COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0) END"
+    )
 
     # Every token a session was charged for, in one expression — the four
     # counters the processor records, summed the way the transcript viewer's
@@ -677,13 +690,16 @@ class UsageRepository:
         col = self._SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
         rows = self.conn.execute(
-            f"""SELECT {",".join(self._SESSION_COLS)}
+            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
                FROM usage_session_summary WHERE {where_sql}
                ORDER BY {col} {direction}
                LIMIT ? OFFSET ?""",
             params + [limit, offset],
         ).fetchall()
-        return [dict(zip(self._SESSION_COLS, r)) for r in rows]
+        # `tool_calls_total` rides along as a DERIVED column — which columns
+        # add up to "all tool calls" depends on the row's processor version
+        # (see `_CALLS_SUM`), and no client should re-derive that.
+        return [dict(zip([*self._SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)

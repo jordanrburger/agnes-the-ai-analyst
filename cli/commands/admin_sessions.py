@@ -203,8 +203,12 @@ def list_sessions(
         when = _fmt_ts(r.get("started_at"))
         uname = (r.get("username") or "—")[:20]
         active = _fmt_duration(r.get("active_seconds"))
-        # ALL call kinds (native + MCP + subagent), same total the web list shows.
-        tools = str((r.get("tool_calls") or 0) + (r.get("mcp_calls") or 0) + (r.get("subagent_dispatches") or 0))
+        # ALL call kinds, from the server's own derived figure: which
+        # columns add up to that depends on the row's processor version
+        # (see `_CALLS_SUM`), so adding them here counted every MCP and
+        # subagent call twice on any row written since v10.
+        total = r.get("tool_calls_total")
+        tools = str(total if total is not None else (r.get("tool_calls") or 0))
         errs = str(r.get("tool_errors") or 0)
         model_s = (r.get("primary_model") or "—")[:28]
         fname = (r.get("session_file") or "").split("/")[-1][:24]

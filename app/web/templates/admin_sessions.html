@@ -818,10 +818,18 @@ remain in the table above either way.">Failing tools in this window</h3>
       const whenTitle = r.uploaded_at
         ? ' title="uploaded ' + escapeHtml(fmtTime(r.uploaded_at)) + '"'
         : '';
-      // Total of ALL call kinds — errors count across all of them, so the
-      // native-only count would show more errors than calls on MCP-heavy rows.
-      const callsTotal = (r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0);
-      const callsTitle = (r.tool_calls || 0) + ' native · ' + (r.mcp_calls || 0)
+      // ALL call kinds — errors count across all of them, so a native-only
+      // count would show more errors than calls on MCP-heavy rows. That
+      // total is `tool_calls` by itself: the processor counts it over
+      // {tool_use, mcp_call, subagent} and stores the other two as
+      // BREAKDOWNS of it (see `compute_summary`). Adding the three counted
+      // every MCP and subagent call twice.
+      // The server's own figure: which columns add up to "all tool calls"
+      // depends on the row's processor version, which this projection does
+      // not even carry (see `_CALLS_SUM`).
+      const callsTotal = r.tool_calls_total != null ? r.tool_calls_total : (r.tool_calls || 0);
+      const nativeCalls = Math.max(0, callsTotal - (r.mcp_calls || 0) - (r.subagent_dispatches || 0));
+      const callsTitle = nativeCalls + ' native · ' + (r.mcp_calls || 0)
                        + ' MCP · ' + (r.subagent_dispatches || 0) + ' subagent';
       // The split matters for reading the cost beside it: a cache read is a
       // tenth of an input token's price and a cache write a multiple of it.

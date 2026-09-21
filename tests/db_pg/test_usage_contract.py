@@ -2338,3 +2338,62 @@ def test_a_closed_window_excludes_what_arrives_after_it(usage_repo):
     # And every read that takes the same filters agrees with it.
     series = repo.sessions_bucketed_series(closed, unit="day")
     assert sum(r["sessions"] for r in series) == 1
+
+
+def test_the_call_total_follows_the_rows_processor_version(usage_repo):
+    """Review of #2683. `compute_summary` counted `tool_calls` as native-only
+    until 2f1ee29e8 widened it to {tool_use, mcp_call, subagent} and bumped
+    USAGE_PROCESSOR_VERSION 9 -> 10, making the other two BREAKDOWNS of it.
+    Adding all three is right for a row written before that and double-counts
+    every MCP and subagent call on one written after — which inflates the
+    denominator of the tool-error rate, the direction that makes a failing
+    instance look healthier than it is.
+    """
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+
+    # Old row: tool_calls is native-only, so the breakdowns add to it.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/old.jsonl",
+            "session_id": "pv-old",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=9,
+    )
+    # Current row: tool_calls already counts all three kinds.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/new.jsonl",
+            "session_id": "pv-new",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 21,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=11,
+    )
+
+    window = {"since": now - timedelta(days=1)}
+    rows = {
+        r["session_file"]: r
+        for r in repo.sessions_list(window, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    # Both sessions really made 21 calls; only the bookkeeping differs.
+    assert rows["pv/old.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/new.jsonl"]["tool_calls_total"] == 21
+
+    # And the KPI denominator counts 42, not 60.
+    kpis = repo.sessions_kpis(window)
+    assert kpis["tool_calls_total"] == 42

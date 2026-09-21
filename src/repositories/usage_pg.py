@@ -66,9 +66,27 @@ _GROUP_BY_COLUMNS = {
 # Any surface reporting "tool calls" to a user means ALL agent-initiated
 # calls — native tool_use + MCP tools + subagent dispatches — matching
 # `tool_errors`, which counts `is_error` across every kind. (Slash commands
-# are user-typed, not tool calls.) COALESCE guards rows that predate the
-# columns. Mirrors the DuckDB sibling's `_CALLS_SUM`.
-_CALLS_SUM = "COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0)"
+# are user-typed, not tool calls.)
+#
+# WHICH expression gives that total depends on who wrote the row.
+# `compute_summary` counted `tool_calls` as native-only until commit
+# 2f1ee29e8 (2026-08-31) widened it to `TOOL_EVENT_TYPES = {tool_use,
+# mcp_call, subagent}` and bumped USAGE_PROCESSOR_VERSION 9 -> 10, calling
+# the other two columns "breakdowns of it, not siblings". Adding all three
+# was right before that bump and double-counts every MCP and subagent call
+# after it — inflating the denominator of the tool-error rate, the one
+# direction that makes a failing instance look healthier than it is.
+#
+# A version bump re-processes every session whose file still exists, so
+# almost every row is v10+; a row whose file was removed before that pass
+# can still be sitting at v9 with the old meaning. Reading the version is
+# what makes both of them right, and costs one CASE.
+_CALLS_NATIVE_ONLY_BELOW = 10
+_CALLS_SUM = (
+    f"CASE WHEN COALESCE(processor_version, 0) >= {_CALLS_NATIVE_ONLY_BELOW} "
+    "THEN COALESCE(tool_calls, 0) "
+    "ELSE COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0) END"
+)
 
 #: Every token a session was charged for, in one expression. Sortable, unlike
 #: the USD cost derived from it: pricing is model-aware and lives in
@@ -723,14 +741,19 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {",".join(_SESSION_COLS)}
+                    f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
                        FROM usage_session_summary WHERE {where_sql}
                        ORDER BY {col} {direction}
                        LIMIT :lim OFFSET :off"""
                 ),
                 params,
             ).fetchall()
-        return [dict(zip(_SESSION_COLS, r)) for r in rows]
+        # `tool_calls_total` rides along as a DERIVED column: which columns
+        # add up to "all tool calls" depends on the row's processor version
+        # (see `_CALLS_SUM`), and that is not a rule three clients should
+        # each re-derive from a projection that does not even carry the
+        # version.
+        return [dict(zip([*_SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)
