@@ -404,7 +404,10 @@ def choose_k(n: int, *, target_topic_size: int, max_topics: int) -> int:
     """
     if n <= 0:
         raise ValueError(f"choose_k needs a non-empty corpus, got n={n}")
-    return max(2, min(max_topics, n, round(n / target_topic_size)))
+    # `min(2, n)` rather than a bare 2: the floor must not push k back ABOVE n
+    # for a one-row corpus, which is exactly the `k > n` case the docstring
+    # warns raises inside sklearn.
+    return max(min(2, n), min(max_topics, n, round(n / target_topic_size)))
 
 
 def collapse_small_topics(labels: list[int], *, min_topic_size: int) -> list[int]:
