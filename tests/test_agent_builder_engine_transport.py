@@ -89,4 +89,16 @@ def test_the_tool_call_is_the_patch_channel_and_goes_through_the_same_sanitizer(
     assert "engineReplyPatch(" in block
     fn = _block(PAGE, "function engineReplyPatch(")
     assert "/builder/engine-reply" in fn and "mergePatch(" in fn
-    assert "a[" not in fn.split("mergePatch(")[0], "the raw tool argument must not touch the draft before the server sanitized it"
+    assert "a[" not in fn.split("mergePatch(")[0], (
+        "the raw tool argument must not touch the draft before the server sanitized it"
+    )
+
+
+def test_proposals_apply_in_tool_call_order():
+    """Two proposals in one turn (seen live: a retry with corrected ids) must
+    land in the order the model made them, not in response order — one
+    promise chain, and the final reply waits on it."""
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "patchQueue = patchQueue.then(" in fn
+    reply = _block(PAGE, "function engineReply(raw)", 600)
+    assert "patchQueue.then(" in reply

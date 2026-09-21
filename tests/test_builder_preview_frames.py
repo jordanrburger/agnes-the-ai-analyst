@@ -137,3 +137,23 @@ def test_tool_call_and_question_frames_reach_the_page():
     assert out["calls"] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"]
     assert out["parked"] and out["ok"] and out["cleared"]
     assert out["answer"] == {"type": "question_answer", "request_id": "q1", "answers": {"Who?": "A"}}
+
+
+def test_a_socket_dropped_under_a_parked_card_retires_the_card():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The assistant' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'question_request', request_id: 'q1', questions: [{ question: 'Who?', options: [{ label: 'A' }] }] });
+  const parked = !!p.state.question;
+  ws.onclose();
+  console.log(JSON.stringify({ parked, cleared: p.state.question === null && p.state.approval === null,
+    busy: p.state.busy, err: p.state.err, answerable: p.answerQuestion('q1', { answers: { 'Who?': 'A' } }) }));
+})();
+"""
+    )
+    assert out["parked"] and out["cleared"], "a card whose socket is gone can never be answered — retire it"
+    assert out["busy"] is False and out["answerable"] is False
+    assert "lost its connection" in out["err"]

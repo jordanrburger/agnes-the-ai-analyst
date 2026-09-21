@@ -300,6 +300,14 @@
               if (state.socket === ws && opened) {
                 state.socket = null; state.session = null; state.key = null;
                 if (state.busy) { state.busy = false; state.stream = ''; }
+                /* A card parked on a socket that is gone can never be
+                   answered — its answer needs that socket. Retire it and say
+                   why, or the page sits locked behind a dead question. */
+                if (state.question || state.approval) {
+                  state.question = null; state.approval = null;
+                  state.err = (opts.noun || 'The preview') + ' lost its connection before you could answer — ' +
+                    'send your message again.';
+                }
               }
               failOpen(); onUpdate();
             };
