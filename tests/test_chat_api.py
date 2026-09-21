@@ -816,33 +816,49 @@ def test_a_busy_claim_is_waited_out_and_never_acknowledged_as_a_duplicate(monkey
     monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 4)
 
     class _Mgr:
-        def __init__(self, answers):
-            self.answers = list(answers)
-            self.calls = 0
+        """`send_user_message` answers from `sends`; `poll_busy_claim` from
+        `polls` (the last one repeats). Round 11: a busy claim is waited out
+        through the poll, never through another send — every send re-runs
+        the sender-limit accounting."""
+
+        def __init__(self, sends, polls):
+            self.sends = list(sends)
+            self.polls = list(polls)
+            self.send_calls = 0
+            self.poll_calls = 0
 
         async def send_user_message(self, chat_id, text, *, sender_email, client_msg_id):
-            self.calls += 1
-            answer = self.answers.pop(0)
+            self.send_calls += 1
+            answer = self.sends.pop(0)
             if isinstance(answer, Exception):
                 raise answer
             return answer
 
-    def _run(answers):
+        async def poll_busy_claim(self, chat_id, client_msg_id):
+            self.poll_calls += 1
+            return self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+
+    def _run(sends, polls):
         ws = _RecordingWs()
-        mgr = _Mgr(answers)
+        mgr = _Mgr(sends, polls)
         asyncio.run(
             chat_mod._deliver_user_msg(ws, mgr, "chat-x", "hello", sender_email="a@example.com", client_msg_id="s1")
         )
-        return ws.sent, mgr.calls
+        return ws.sent, mgr
 
     busy = UserMessageClaimBusy("chat-x", "s1")
-    sent, calls = _run([busy, busy, "msg-9"])
-    assert calls == 3
+    # The other producer let go: one fresh attempt, which lands.
+    sent, mgr = _run([busy, "msg-9"], ["busy", "released"])
+    assert (mgr.send_calls, mgr.poll_calls) == (2, 2)
     assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "message_id": "msg-9"}]
-    sent, _ = _run([busy, None])
+    # The other producer's row appeared: a confirmed duplicate, no second send.
+    sent, mgr = _run([busy], ["busy", "landed"])
+    assert (mgr.send_calls, mgr.poll_calls) == (1, 2)
     assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "duplicate": True}]
-    sent, calls = _run([busy, busy, busy, busy, "never reached"])
-    assert calls == 4
+    # Busy for the whole budget: ONE send (one sender-limit accounting),
+    # then answered as not delivered — never as persisted.
+    sent, mgr = _run([busy, "never reached"], ["busy"])
+    assert (mgr.send_calls, mgr.poll_calls) == (1, 3)
     (frame,) = sent
     assert (frame["type"], frame["kind"], frame["persisted"], frame["client_msg_id"]) == (
         "error",
@@ -872,9 +888,21 @@ def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
     async def _refused(chat_id, client_msg_id):
         return False
 
+    async def _held(chat_id, client_msg_id):
+        return True
+
     monkeypatch.setattr(manager_mod, "claim_user_message", _refused)
+    monkeypatch.setattr(manager_mod, "is_user_message_claimed", _held)
     monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_SLEEP_S", 0)
-    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 3)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 5)
+    real_limits = mgr._enforce_sender_limits
+    limit_checks = {"n": 0}
+
+    async def _counted_limits(*args, **kwargs):
+        limit_checks["n"] += 1
+        return await real_limits(*args, **kwargs)
+
+    monkeypatch.setattr(mgr, "_enforce_sender_limits", _counted_limits)
 
     with fake_provider_client.websocket_connect(ws_url) as ws:
         assert ws.receive_json()["type"] == "ready"
@@ -886,6 +914,9 @@ def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
             assert frame["type"] != "user_message_ack", "a busy claim must never be acknowledged"
             frame = ws.receive_json()
         assert (frame["kind"], frame["persisted"], frame["client_msg_id"]) == ("delivery_failed", False, "in-flight")
+        # Round 11: the wait ran no further sends — the sender's quota was
+        # charged for one submit, not for every tick of the wait.
+        assert limit_checks["n"] == 1
 
         monkeypatch.setattr(
             mgr._repo,

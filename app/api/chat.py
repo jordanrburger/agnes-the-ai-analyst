@@ -2049,7 +2049,9 @@ async def _deliver_user_msg(
     goes out unsequenced (``_send_answer_frame``).
     """
     waiting_on = "runner"
-    for _ in range(_DELIVER_RETRY_ATTEMPTS):  # up to 30 s total at 0.5 s ticks
+    attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    while attempts_left > 0:
+        attempts_left -= 1
         try:
             message_id = await mgr.send_user_message(
                 chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
@@ -2061,12 +2063,27 @@ async def _deliver_user_msg(
         except UserMessageClaimBusy:
             # Another producer holds this submit's claim and its row is not
             # committed yet — NOT a duplicate to acknowledge (Devin Review on
-            # #2701, round 10): the next attempt finds the row (a real
-            # duplicate, acknowledged as such) or a released claim (the
-            # send goes through).
+            # #2701, round 10). Waited out WITHOUT another send: every send
+            # re-runs the sender-limit accounting, and sixty of them for one
+            # submit ate the sender's hourly quota and ended in a false
+            # refusal (round 11). The poll answers with the row (a real
+            # duplicate, acknowledged as such), a released claim (one fresh
+            # attempt — a real send, accounted once more), or "busy" until
+            # the budget is spent.
             waiting_on = "claim"
-            await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
-            continue
+            state = "busy"
+            while state == "busy" and attempts_left > 0:
+                attempts_left -= 1
+                await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+                state = await mgr.poll_busy_claim(chat_id, client_msg_id)
+            if state == "landed":
+                await _send_answer_frame(
+                    ws, chat_id, {"type": "user_message_ack", "client_msg_id": client_msg_id, "duplicate": True}
+                )
+                return
+            if state == "released":
+                continue
+            break
         except ChatShuttingDown:
             # Handled by the route's outer try (closes with the dedicated
             # 4512, not the retry-scheduling here).
@@ -2132,6 +2149,7 @@ async def _deliver_user_msg(
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
         return
+    # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
         # The claim never resolved either way within the wait: the submit is
         # not confirmed persisted, so it is answered as undelivered — the

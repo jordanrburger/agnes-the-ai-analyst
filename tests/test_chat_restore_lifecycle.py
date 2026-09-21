@@ -431,6 +431,33 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_polling_a_busy_claim_runs_no_send_and_reads_the_claim(self, tmp_path):
+        """Devin Review on #2701, round 11: waiting on another producer's
+        claim by re-sending re-ran the sender-limit accounting every tick.
+        `poll_busy_claim` reads instead: the claim held → busy; released →
+        a fresh attempt is due; the row (or this process's own acceptance)
+        → landed, a confirmed duplicate."""
+        from types import SimpleNamespace
+
+        from app.chat.manager import claim_user_message, release_user_message_claim
+
+        mgr = _make_manager(tmp_path)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            assert await claim_user_message(s.id, "submit-1") is True
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "busy"
+            await release_user_message_claim(s.id, "submit-1")
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "released"
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "landed"
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: None
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "landed", "remembered as accepted once seen"
+            assert await mgr.poll_busy_claim(s.id, "submit-2") == "released"
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
+
+        asyncio.run(_run())
+
     def test_a_claim_is_released_when_the_persist_itself_fails(self, tmp_path):
         """A burned claim over a row that was never written would turn the
         client's retry into a silently dropped question."""

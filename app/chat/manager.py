@@ -239,6 +239,22 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
         return True
 
 
+async def is_user_message_claimed(chat_id: str, client_msg_id: str | None) -> bool:
+    """Whether some producer currently holds the claim on this submit id — a
+    READ (``lease_owner``), never an acquire, so asking does not take the
+    claim from the send that will follow. An unreachable backend answers
+    ``False``: the caller then re-attempts the send, whose own claim (which
+    fails open the same way) decides."""
+    if not client_msg_id:
+        return False
+    try:
+        owner = await asyncio.to_thread(coordination().lease_owner, _msg_claim_key(chat_id, client_msg_id))
+    except Exception:
+        logger.warning("could not read the claim on %s/%s; treating it as released", chat_id, client_msg_id)
+        return False
+    return owner is not None
+
+
 async def release_user_message_claim(chat_id: str, client_msg_id: str | None) -> None:
     """Give a won claim back, for a persist that then failed.
 
@@ -6246,6 +6262,27 @@ class ChatManager:
         except Exception as e:
             raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
         return message_id
+
+    async def poll_busy_claim(self, chat_id: str, client_msg_id: str | None) -> str:
+        """How a submit id another producer held (``UserMessageClaimBusy``)
+        stands now — WITHOUT a fresh ``send_user_message``: every attempt of
+        that re-runs the sender-limit accounting, so waiting by re-sending
+        let one submit eat its sender's hourly quota and end in a false
+        refusal (Devin Review on #2701, round 11).
+
+        ``"landed"``: its row exists (or this process accepted it) — a
+        confirmed duplicate. ``"released"``: nobody holds the claim any more
+        (the other producer failed and let go) — a fresh attempt is due.
+        ``"busy"``: still held, keep waiting.
+        """
+        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+            return "landed"
+        if client_msg_id and self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+            self._note_accepted(chat_id, client_msg_id)
+            return "landed"
+        if not await is_user_message_claimed(chat_id, client_msg_id):
+            return "released"
+        return "busy"
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
         """SR-9: atomically stamp left_at, remove+close the leaver's sink,
