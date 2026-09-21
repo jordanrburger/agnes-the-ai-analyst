@@ -418,7 +418,7 @@ agnes = "cli.main:main"
 # cover build requirements — an unpinned `hatchling` was the one dependency
 # the "install from the lock" contract (scripts/ci/install-from-lock.sh) left
 # floating. Bumping it is a deliberate one-line dependency PR.
-requires = ["hatchling==1.32.0"]
+requires = ["hatchling==1.32.3"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
