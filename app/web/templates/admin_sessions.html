@@ -91,24 +91,24 @@
    a MARK, so it carries the colour; the tile's number and label stay in text
    tokens. */
 .obs-spark { display: block; width: 100%; height: 28px; margin-top: 2px; overflow: visible; }
-.obs-spark-line { fill: none; stroke: var(--ds-text-muted, #6b7280); stroke-width: 2;
+.obs-spark-line { fill: none; stroke: var(--ds-text-muted); stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round; }
 .obs-spark-now { fill: none; stroke: var(--ds-primary); stroke-width: 5; stroke-linecap: round; }
 .obs-spark.is-bad .obs-spark-now { stroke: var(--ds-accent-danger-ink); }
 .obs-spark-hit { fill: transparent; }
-.obs-spark-empty { font-size: 11px; color: var(--text-secondary, #6b7280); }
+.obs-spark-empty { font-size: 11px; color: var(--ds-text-secondary); }
 /* Failing tools: one series, magnitude by length — a bar, not a hue ramp. */
-.obs-tools { border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
-  background: var(--surface, #fff); padding: 12px 14px; margin-bottom: 12px; }
+.obs-tools { border: 1px solid var(--ds-border); border-radius: 8px;
+  background: var(--ds-surface); padding: 12px 14px; margin-bottom: 12px; }
 .obs-tools h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
-  color: var(--text-secondary, #6b7280); margin: 0 0 8px; font-weight: 600; }
+  color: var(--ds-text-secondary); margin: 0 0 8px; font-weight: 600; }
 .obs-tool-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
   gap: 10px; align-items: center; font-size: 12px; padding: 3px 0; }
 .obs-tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.obs-tool-track { background: var(--border-light, #f3f4f6); border-radius: 3px; height: 6px; }
+.obs-tool-track { background: var(--ds-surface-subtle); border-radius: 3px; height: 6px; }
 .obs-tool-fill { background: var(--ds-accent-danger-ink); border-radius: 3px; height: 6px; }
-.obs-tool-num { font-variant-numeric: tabular-nums; color: var(--text-secondary, #6b7280); white-space: nowrap; }
+.obs-tool-num { font-variant-numeric: tabular-nums; color: var(--ds-text-secondary); white-space: nowrap; }
 .obs-outcome { display: inline-block; padding: 1px 8px; border-radius: 12px;
   font-size: 11px; font-weight: 500; white-space: nowrap; text-decoration: none; }
 a.obs-outcome:hover { text-decoration: underline; }
@@ -194,7 +194,9 @@ a.obs-outcome:hover { text-decoration: underline; }
   </section>
 
   <section class="obs-tools" id="sx-tools" hidden aria-label="Tools failing in this window">
-    <h3>Failing tools in this window</h3>
+    <h3 title="Counted from retained tool events. Event retention prunes usage_events on its own
+schedule, so a window reaching past that horizon counts only what is still stored — the sessions
+remain in the table above either way.">Failing tools in this window</h3>
     <div id="sx-tools-body"></div>
   </section>
 
@@ -577,11 +579,19 @@ a.obs-outcome:hover { text-decoration: underline; }
   // the tile whose number it explains rather than in a separate strip of
   // charts nobody correlates back. One series each, so no legend: the tile's
   // own label names it.
-  const SPARK_POINTS = 12;
 
   function sparkline(values, opts) {
-    const pts = values.slice(-SPARK_POINTS);
-    if (pts.length < 2 || pts.every(v => v === pts[0])) {
+    // The whole window, not the last N points. The series used to arrive
+    // sparse — one row per period that HAD sessions — so keeping the last
+    // twelve silently dropped older history and, worse, spaced surviving
+    // points evenly as if they were adjacent. The server now materializes
+    // every period in the window, so drawing all of them is what makes the
+    // x-axis mean elapsed time.
+    const pts = values;
+    // `null` is "not measured", which is not a value and must not be drawn
+    // as one: it breaks the line rather than dipping it to zero.
+    const known = pts.filter(v => v != null);
+    if (known.length < 2 || known.every(v => v === known[0])) {
       // Two points make a line; one, or a flat run, is not a trend and
       // drawing one would invent a shape the window does not have.
       return '<div class="obs-spark-empty">' + escapeHtml(opts.flatLabel || 'no change yet') + '</div>';
@@ -593,25 +603,38 @@ a.obs-outcome:hover { text-decoration: underline; }
     // the current-period marker is a zero-length path with a round cap — a
     // true circle at any scale, where a <circle> would render as an ellipse.
     const w = 100, h = 28, pad = 3;
-    const max = Math.max(...pts), min = Math.min(...pts);
+    const max = Math.max(...known), min = Math.min(...known);
     const span = (max - min) || 1;
     const x = i => (pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - pad * 2) + pad);
     const y = v => h - pad - ((v - min) / span) * (h - pad * 2);
-    const line = pts.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
+    // A gap starts a new sub-path: joining across it would draw a straight
+    // line through periods nobody measured.
+    let pen = 'M';
+    const line = pts.map((v, i) => {
+      if (v == null) { pen = 'M'; return ''; }
+      const seg = pen + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+      pen = 'L';
+      return seg;
+    }).filter(Boolean).join(' ');
     // Hover is a native <title> per point: the cheapest honest tooltip, and
     // it survives keyboard focus and screen readers without a JS layer.
     const hits = pts.map((v, i) =>
       '<rect class="obs-spark-hit" x="' + (x(i) - 4).toFixed(1) + '" y="0" width="8" height="' + h + '">'
-      + '<title>' + escapeHtml(opts.labels[opts.labels.length - pts.length + i] + ': ' + opts.fmt(v))
+      + '<title>' + escapeHtml(opts.labels[i] + ': ' + (v == null ? 'not measured' : opts.fmt(v)))
       + '</title></rect>').join('');
+    // The marker sits on the last period that HAS a value.
+    let lastIdx = pts.length - 1;
+    while (lastIdx >= 0 && pts[lastIdx] == null) lastIdx -= 1;
+    const marker = lastIdx < 0 ? '' :
+      '<path class="obs-spark-now" vector-effect="non-scaling-stroke" d="M '
+      + x(lastIdx).toFixed(1) + ' ' + y(pts[lastIdx]).toFixed(1) + ' l 0 0"/>';
+    const aria = opts.label + ' over the last ' + pts.length + ' ' + opts.unit + 's, '
+      + opts.fmt(known[0]) + ' to ' + opts.fmt(known[known.length - 1])
+      + (opts.note ? ' (' + opts.note + ')' : '');
     return '<svg class="obs-spark ' + (opts.bad ? 'is-bad' : '') + '" viewBox="0 0 ' + w + ' ' + h + '"'
-      + ' preserveAspectRatio="none" role="img" aria-label="'
-      + escapeHtml(opts.label + ' over the last ' + pts.length + ' ' + opts.unit + 's, '
-                   + opts.fmt(pts[0]) + ' to ' + opts.fmt(pts[pts.length - 1])) + '">'
+      + ' preserveAspectRatio="none" role="img" aria-label="' + escapeHtml(aria) + '">'
       + '<path class="obs-spark-line" vector-effect="non-scaling-stroke" d="' + line + '"/>'
-      + '<path class="obs-spark-now" vector-effect="non-scaling-stroke" d="M '
-      + x(pts.length - 1).toFixed(1) + ' ' + y(pts[pts.length - 1]).toFixed(1) + ' l 0 0"/>'
-      + hits + '</svg>';
+      + marker + hits + '</svg>';
   }
 
   function renderTrend(d) {
@@ -626,8 +649,15 @@ a.obs-outcome:hover { text-decoration: underline; }
           { label: 'Sessions', fmt: fmtN });
     spark('skpi-rate-spark', t.map(p => (p.tool_calls ? p.tool_errors / p.tool_calls : 0)),
           { label: 'Tool error rate', bad: true, fmt: v => (v * 100).toFixed(1) + '%' });
-    spark('skpi-cost-spark', t.map(p => p.cost_usd || 0),
-          { label: 'Cost', fmt: fmtCost });
+    // `cost_usd: null` means the period's sessions were never measured —
+    // distinct from a quiet period, which really did cost nothing. Drawing
+    // the unmeasured one as zero is the dip that never happened, so those
+    // periods are left out of the line entirely and the tile says how many.
+    const costs = t.map(p => p.cost_usd);
+    const unmeasured = costs.filter(v => v == null).length;
+    spark('skpi-cost-spark', costs,
+          { label: 'Cost', fmt: fmtCost,
+            note: unmeasured ? unmeasured + ' period(s) not measured' : '' });
   }
 
   function renderFailingTools(d) {
@@ -851,9 +881,22 @@ a.obs-outcome:hover { text-decoration: underline; }
   }
   function renderKpiError() {
     narrative.textContent = 'Could not load the summary for this window.';
-    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost'].forEach(id => {
-      $(id).textContent = '—';
+    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost',
+     'skpi-p50', 'skpi-p95'].forEach(id => {
+      const el = $(id);
+      if (el) el.textContent = '—';
     });
+    // Everything the KPI response draws, not only the five headline numbers.
+    // The sparklines, the percentiles and the failing-tools panel all come
+    // from the same read, so leaving them up next to five dashes shows the
+    // PREVIOUS window's shape under the current window's label — which is
+    // the one reading worse than no data at all.
+    ['skpi-sessions-spark', 'skpi-rate-spark', 'skpi-cost-spark'].forEach(id => {
+      const el = $(id);
+      if (el) el.innerHTML = '';
+    });
+    const tools = $('sx-tools');
+    if (tools) tools.hidden = true;
   }
 
   // The verdict, and what decided it. `succeeded` is a measurement from

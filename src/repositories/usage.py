@@ -554,6 +554,15 @@ class UsageRepository:
         anchor_col = UsageRepository._anchor_col(filters.get("anchor"))
         where = [f"{anchor_col} >= ?"]
         params: list = [filters["since"]]
+        # A closed window, when the caller asks for one. The KPI endpoint
+        # makes four separate reads and each opens its own connection, so a
+        # session arriving between them landed in the later reads only and
+        # the trend stopped summing to the headline above it. Pinning the
+        # upper edge once per request makes all four describe the same
+        # interval without a shared transaction.
+        if filters.get("until") is not None:
+            where.append(f"{anchor_col} <= ?")
+            params.append(filters["until"])
         if filters.get("username"):
             where.append("username = ?")
             params.append(filters["username"])
@@ -759,6 +768,16 @@ class UsageRepository:
         Buckets on the SAME anchor and filters as the listing — a trend drawn
         over a different window than the table under it invites exactly the
         wrong conclusion.
+
+        Truncated with no time-zone conversion, and that is NOT an
+        oversight the Postgres sibling fixed: the column here is a naive
+        `TIMESTAMP` holding UTC, so `date_trunc` already answers in UTC,
+        while `AT TIME ZONE 'UTC'` would INTERPRET the naive value as UTC
+        and hand back an aware timestamp in the server's local zone —
+        `13:00` becoming `15:00+02:00`. The Postgres column is
+        `timestamptz`, where the conversion is needed and goes the other
+        way. Both ends therefore return naive UTC, which is what lets the
+        API generate the window's empty buckets and have them match.
         """
         if unit not in self._BUCKET_UNITS:
             raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
@@ -773,7 +792,8 @@ class UsageRepository:
                       SUM(COALESCE(input_tokens, 0)),
                       SUM(COALESCE(output_tokens, 0)),
                       SUM(COALESCE(cache_read_tokens, 0)),
-                      SUM(COALESCE(cache_creation_tokens, 0))
+                      SUM(COALESCE(cache_creation_tokens, 0)),
+                      SUM(CASE WHEN ({self._TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
                FROM usage_session_summary WHERE {where_sql}
                GROUP BY 1, 2 ORDER BY 1""",
             params,
@@ -789,6 +809,10 @@ class UsageRepository:
                 "output_tokens": int(r[6] or 0),
                 "cache_read_tokens": int(r[7] or 0),
                 "cache_creation_tokens": int(r[8] or 0),
+                # How many of this bucket's sessions have token counters at
+                # all — a bucket of unprocessed sessions prices to $0, which
+                # is a measurement the data does not support.
+                "measured_sessions": int(r[9] or 0),
             }
             for r in rows
         ]

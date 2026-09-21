@@ -2261,3 +2261,80 @@ def test_failing_tools_rank_by_failures_within_the_filtered_sessions(usage_repo)
     # A tool that never failed is not in a list of failing tools.
     clean = repo.sessions_failing_tools({"since": now + timedelta(days=1)}, limit=5)
     assert clean == []
+
+
+def test_the_bucket_boundary_is_utc_on_both_engines(usage_repo):
+    """Review of #2683. `date_trunc` reads the SESSION time zone, and the
+    two backends store this column differently — naive UTC in DuckDB,
+    `timestamptz` in Postgres — so the expression that gives UTC on one
+    gives local time on the other. Both must land on the same naive-UTC
+    boundary, or the API's generated empty buckets match neither.
+    """
+    repo, _raw, _backend = usage_repo
+    # 23:30 UTC: in any zone east of UTC this is already "tomorrow" locally,
+    # so a session-zone truncation lands on a different day.
+    when = datetime(2026, 3, 10, 23, 30, tzinfo=timezone.utc)
+    _seed_summary(repo, session_file="tz/one.jsonl", username="a@x", started_at=when, session_id="tz-one")
+
+    rows = repo.sessions_bucketed_series(
+        {"since": when - timedelta(days=1), "anchor": "started"}, unit="day"
+    )
+    assert rows, "the seeded session must land in a bucket"
+    bucket = rows[0]["bucket"]
+    assert bucket.tzinfo is None, f"buckets are naive UTC; got {bucket!r}"
+    assert (bucket.year, bucket.month, bucket.day) == (2026, 3, 10)
+    assert (bucket.hour, bucket.minute) == (0, 0)
+
+
+def test_every_bucket_carries_its_measured_count(usage_repo):
+    """A bucket of unprocessed sessions prices to $0 without this, which is
+    a measurement the data does not support — the API draws a gap."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="mc/measured.jsonl", username="a@x", started_at=now, session_id="mc-1")
+    _seed_summary(repo, session_file="mc/unmeasured.jsonl", username="a@x", started_at=now, session_id="mc-2")
+    repo.upsert_summary(
+        {
+            "session_file": "mc/measured.jsonl",
+            "session_id": "mc-1",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "primary_model": "claude-sonnet-4-6",
+            "input_tokens": 500,
+        },
+        processor_version=2,
+    )
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=1)}, unit="day")
+    assert rows
+    assert sum(r["sessions"] for r in rows) == 2
+    assert sum(r["measured_sessions"] for r in rows) == 1
+
+
+def test_a_closed_window_excludes_what_arrives_after_it(usage_repo):
+    """Review of #2683: the KPI endpoint makes four reads, each on its own
+    connection, so a session arriving between them was counted by the later
+    ones only and the trend stopped summing to the headline. Pinning the
+    upper edge once per request makes all four describe one interval."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="cw/before.jsonl", username="a@x", started_at=now - timedelta(hours=1),
+                  session_id="cw-before")
+    _seed_summary(repo, session_file="cw/after.jsonl", username="a@x", started_at=now + timedelta(minutes=5),
+                  session_id="cw-after")
+
+    window = {"since": now - timedelta(days=1), "anchor": "started"}
+    assert repo.sessions_count(window) == 2, "an open window sees both"
+
+    closed = {**window, "until": now}
+    assert repo.sessions_count(closed) == 1
+    files = {
+        r["session_file"]
+        for r in repo.sessions_list(closed, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    assert files == {"cw/before.jsonl"}
+    # And every read that takes the same filters agrees with it.
+    series = repo.sessions_bucketed_series(closed, unit="day")
+    assert sum(r["sessions"] for r in series) == 1

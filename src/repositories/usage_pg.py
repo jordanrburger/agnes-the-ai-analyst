@@ -635,6 +635,16 @@ class UsagePgRepository:
         anchor_col = UsagePgRepository._anchor_col(filters.get("anchor"))
         where = [f"{anchor_col} >= :since"]
         params: dict = {"since": filters["since"]}
+        # A closed window, when the caller asks for one. The KPI endpoint
+        # makes four separate reads — totals, the series, the percentiles,
+        # the failing tools — and each opens its own connection, so a
+        # session arriving between them landed in the later reads only and
+        # the trend stopped summing to the headline above it. Pinning the
+        # upper edge once per request makes all four describe the same
+        # interval without a shared transaction.
+        if filters.get("until") is not None:
+            where.append(f"{anchor_col} <= :until")
+            params["until"] = filters["until"]
         if filters.get("username"):
             where.append("username = :username")
             params["username"] = filters["username"]
@@ -787,15 +797,24 @@ class UsagePgRepository:
     def sessions_bucketed_series(self, filters: dict, *, unit: str = "day") -> list[dict]:
         """Mirror of ``UsageRepository.sessions_bucketed_series`` — the
         window's sessions per period, grouped by period AND model so the
-        caller can price each group on its own rate card."""
+        caller can price each group on its own rate card.
+
+        Truncated in UTC explicitly. `date_trunc` reads the SESSION time
+        zone, so on a deployment whose Postgres runs in Europe/Prague a
+        "day" bucket started at 23:00 UTC while the window it belongs to
+        was computed in UTC — the first and last buckets of every window
+        silently held the wrong sessions, and the two backends disagreed
+        with each other.
+        """
         if unit not in self._BUCKET_UNITS:
             raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
         where_sql, params = self._sessions_where(filters)
         anchor_col = self._anchor_col(filters.get("anchor"))
+        bucket_expr = f"date_trunc('{unit}', ({anchor_col}) AT TIME ZONE 'UTC')"
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT date_trunc('{unit}', {anchor_col}) AS bucket,
+                    f"""SELECT {bucket_expr} AS bucket,
                               primary_model,
                               COUNT(*),
                               SUM({_CALLS_SUM}),
@@ -803,7 +822,8 @@ class UsagePgRepository:
                               SUM(COALESCE(input_tokens, 0)),
                               SUM(COALESCE(output_tokens, 0)),
                               SUM(COALESCE(cache_read_tokens, 0)),
-                              SUM(COALESCE(cache_creation_tokens, 0))
+                              SUM(COALESCE(cache_creation_tokens, 0)),
+                              SUM(CASE WHEN ({_TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
                        FROM usage_session_summary WHERE {where_sql}
                        GROUP BY 1, 2 ORDER BY 1"""
                 ),
@@ -820,6 +840,11 @@ class UsagePgRepository:
                 "output_tokens": int(r[6] or 0),
                 "cache_read_tokens": int(r[7] or 0),
                 "cache_creation_tokens": int(r[8] or 0),
+                # How many of this bucket's sessions have token counters at
+                # all. A bucket of unprocessed sessions prices to $0, which
+                # is a measurement the data does not support — the caller
+                # draws a gap instead (see `_trend_points`).
+                "measured_sessions": int(r[9] or 0),
             }
             for r in rows
         ]

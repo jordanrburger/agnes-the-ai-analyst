@@ -152,28 +152,95 @@ def _trend_unit(since_minutes: int) -> str:
     return "week"
 
 
-def _trend_points(groups: list[dict]) -> list[dict]:
+def _floor_bucket(when: datetime, unit: str) -> datetime:
+    """The bucket `when` belongs to, in UTC, matching SQL's `date_trunc`.
+
+    Naive UTC on purpose: both repositories truncate
+    `(anchor) AT TIME ZONE 'UTC'`, which yields a wall clock with no zone,
+    and a generated bucket that carried one would never equal a queried one.
+    """
+    at = when.astimezone(UTC).replace(tzinfo=None) if when.tzinfo else when
+    at = at.replace(minute=0, second=0, microsecond=0)
+    if unit == "hour":
+        return at
+    at = at.replace(hour=0)
+    if unit == "day":
+        return at
+    # `date_trunc('week')` is Monday in both engines.
+    return at - timedelta(days=at.weekday())
+
+
+def _bucket_span(unit: str) -> timedelta:
+    return {"hour": timedelta(hours=1), "day": timedelta(days=1)}.get(unit, timedelta(weeks=1))
+
+
+def _trend_points(
+    groups: list[dict],
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    unit: str = "day",
+) -> list[dict]:
     """Per-model bucket rows -> one point per bucket, cost priced per model.
 
     Same rule as the window total: each model's tokens are priced on its own
     rate card and only then summed, because a bucket that ran two models is
     otherwise charged at whichever one the caller picked.
+
+    **Every bucket in the window, not only the ones with sessions.** SQL
+    returns no row for a quiet period, and a line drawn through what is
+    left joins non-adjacent points as if they were neighbours: a month with
+    activity on the 1st and the 30th drew two points side by side, reading
+    as two consecutive periods of steady use. Quiet periods are real data —
+    they are the shape of the window — so they are materialized here, where
+    the window and the unit are both known, rather than in two dialects of
+    `generate_series`.
+
+    A bucket whose sessions have no token counters prices to `None`, never
+    `0.0`: the headline already withholds an unmeasured window's cost, and
+    a sparkline that dips to zero where the processor has not run yet is a
+    measurement the data does not support. An EMPTY bucket is a real zero —
+    no sessions ran, nothing was spent.
     """
     by_bucket: dict[Any, dict] = {}
+
+    def _blank(key: str) -> dict:
+        return {
+            "t": key,
+            "sessions": 0,
+            "measured_sessions": 0,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "tokens": 0,
+            "cost_usd": 0.0,
+        }
+
     for g in groups:
         bucket = g.get("bucket")
         key = bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
-        point = by_bucket.setdefault(
-            key,
-            {"t": key, "sessions": 0, "tool_calls": 0, "tool_errors": 0, "tokens": 0, "cost_usd": 0.0},
-        )
+        point = by_bucket.setdefault(key, _blank(key))
         counts = _token_counts(g)
         point["sessions"] += int(g.get("sessions") or 0)
+        point["measured_sessions"] += int(g.get("measured_sessions") or 0)
         point["tool_calls"] += int(g.get("tool_calls") or 0)
         point["tool_errors"] += int(g.get("tool_errors") or 0)
         point["tokens"] += sum(counts.values())
         point["cost_usd"] += _cost_of(g.get("model"), counts)
-    points = [dict(p, cost_usd=round(p["cost_usd"], 6)) for p in by_bucket.values()]
+
+    if since is not None:
+        edge = _floor_bucket(until or datetime.now(UTC), unit)
+        step = _bucket_span(unit)
+        at = _floor_bucket(since, unit)
+        while at <= edge:
+            by_bucket.setdefault(at.isoformat(), _blank(at.isoformat()))
+            at += step
+
+    points = []
+    for p in by_bucket.values():
+        # Sessions that ran but were never measured: the bucket's cost is
+        # unknown, and saying so is the whole point of `measured_sessions`.
+        cost = None if (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
+        points.append(dict(p, cost_usd=cost))
     points.sort(key=lambda p: p["t"])
     return points
 
@@ -404,6 +471,16 @@ def kpis(
     since = _window_since(since_minutes)
     filters = {
         "since": since,
+        # The upper edge, pinned ONCE for the whole response. This endpoint
+        # makes four reads — totals, the series, the percentiles, the
+        # failing tools — and each opens its own connection, so a session
+        # arriving between them was counted by the later ones only and the
+        # trend stopped summing to the headline it sits under. A shared
+        # transaction across four methods of a frozen repo pair would be a
+        # far larger change for the same guarantee about arrivals; an
+        # UPDATE landing mid-request can still be seen unevenly, which is
+        # why this is a closed window rather than a claimed snapshot.
+        "until": datetime.now(UTC),
         "username": username,
         "model": model,
         "only_errors": only_errors,
@@ -458,7 +535,15 @@ def kpis(
     # and a second chance for the halves to disagree about the window. Same
     # reasoning as `/api/admin/session-analysis/summary`.
     trend_unit = _trend_unit(since_minutes)
-    trend = _trend_points(repo.sessions_bucketed_series(filters, unit=trend_unit))
+    trend = _trend_points(
+        repo.sessions_bucketed_series(filters, unit=trend_unit),
+        # The window the caller asked for, so a quiet period is drawn as a
+        # quiet period rather than skipped — the same closed interval the
+        # four reads above share.
+        since=since,
+        until=filters["until"],
+        unit=trend_unit,
+    )
     percentiles = repo.sessions_duration_percentiles(filters)
     failing_tools = [
         dict(t, rate=round(t["errors"] / t["invocations"], 4) if t["invocations"] else 0.0)

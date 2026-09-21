@@ -278,7 +278,10 @@ months, weekly beyond — each priced per model exactly like the total, so the
 series sums to the headline), `duration_seconds` (p50/p95 of active time,
 `None` rather than `0` on an empty window) and `failing_tools` (which tools
 failed, scoped by `session_file` to the sessions the listing is showing, so
-the panel and the table describe the same population). They ride on the KPI
+the panel and the table describe the same population — counted from
+`usage_events`, which retention prunes on its own schedule, so a window
+reaching past that horizon ranks only the events still stored while the
+sessions themselves stay in the listing). They ride on the KPI
 response rather than separate endpoints: the page draws them in one render,
 and a second round trip is a second chance for the halves to disagree about
 the window.
