@@ -101,6 +101,9 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         "flag": "any",
         "limit": 50,
         "offset": 0,
+        # Unset here: the sessions browser sets it to deep-link ONE
+        # conversation's facets, and nothing else passes it.
+        "thread_id": None,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -278,6 +281,7 @@ class _FakeRepo:
         failure_type=None,
         since=None,
         flag=None,
+        thread_id=None,
     ):
         self.last_list = {
             "source": source,
@@ -289,6 +293,7 @@ class _FakeRepo:
             "failure_type": failure_type,
             "since": since,
             "flag": flag,
+            "thread_id": thread_id,
         }
         return []
 
@@ -302,6 +307,7 @@ class _FakeRepo:
         failure_type=None,
         since=None,
         flag=None,
+        thread_id=None,
     ):
         return 7
 
@@ -543,3 +549,30 @@ def test_run_on_duckdb_does_not_claim_the_chat_corpus_started(seeded_app, monkey
     assert body["started"] == [], body
     assert any("Postgres" in s.get("reason", "") for s in body["detail"]), body
     assert enqueued == [], "a job was queued on an instance that cannot run it"
+
+
+def test_status_labels_the_cadence_in_words(seeded_app, monkeypatch):
+    """The card reads "Runs every 1 week", not "Runs every 10080 min".
+
+    Formatted server-side so the duration vocabulary lives in one place
+    instead of being re-implemented in the page's JavaScript.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {**_CFG, "interval_minutes": 10080})
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+    body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+    assert body["interval_minutes"] == 10080
+    assert body["interval_label"] == "1 week"
+
+
+def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+    body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+    assert body["interval_minutes"] is None
+    assert body["interval_label"] is None

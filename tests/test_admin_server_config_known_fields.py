@@ -513,3 +513,68 @@ def test_session_analysis_numeric_defaults_match_the_resolver(seeded_app):
         assert fields[key]["default"] == default, (
             f"{key}: panel advertises {fields[key]['default']!r}, resolver applies {default!r}"
         )
+
+
+def test_session_analysis_offers_the_duration_cadence_key(seeded_app):
+    """`interval` is the cadence knob an operator should reach for — it is
+    the only one that can say "1 week", since `interval_minutes` predates the
+    duration vocabulary and reads as a bare number.
+
+    It has to be in the panel: declaring known fields for a section
+    suppresses the generic JSON textarea, so a key missing here has no UI
+    path at all.
+    """
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    fields = r.json()["known_fields"]["session_analysis"]
+
+    assert "interval" in fields, f"session_analysis.interval missing from the panel: {sorted(fields)}"
+    assert fields["interval"]["kind"] == "string"
+    # The hint is the only place the panel can teach the vocabulary.
+    assert "1 week" in fields["interval"]["hint"]
+
+
+def test_saving_an_unreadable_interval_is_refused(seeded_app, tmp_path, monkeypatch):
+    """The resolver is forgiving on purpose — it runs on a scheduler tick and
+    must not raise on a typo. That leaves the save path as the only place a
+    typo can be caught while the operator is still looking at it, so this
+    rejects rather than silently accepting a value that will read back as the
+    default an hour later.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"session_analysis": {"interval": "1 fortnight"}}},
+        )
+        assert r.status_code == 422, r.text
+        assert "interval" in str(r.json()).lower()
+    finally:
+        ic._instance_config = None
+
+
+def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"session_analysis": {"interval": "1 week"}}},
+        )
+        assert r.status_code in (200, 204), r.text
+        import yaml as _yaml
+
+        loaded = _yaml.safe_load((state / "instance.yaml").read_text())
+        assert loaded["session_analysis"]["interval"] == "1 week"
+    finally:
+        ic._instance_config = None

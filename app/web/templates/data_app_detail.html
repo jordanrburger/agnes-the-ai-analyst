@@ -70,6 +70,9 @@
   .dda-identity-form select:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
   .dda-identity-result { font-size: 13px; color: var(--ds-text-secondary); margin: 0 0 18px; }
   .dda-identity-result.is-error { color: var(--ds-accent-danger-ink); }
+  /* "Open in your local AI" — copy-to-clipboard hand-off prompt (#2554). */
+  .dda-handoff { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+  .dda-handoff-note { font-size: 12.5px; color: var(--ds-text-muted); }
 </style>
 {% endblock %}
 
@@ -151,6 +154,27 @@
       <span class="value">{{ detail.visibility_chip(visibility, id='dda-vis',
              share=({'type': 'data_app', 'id': app.slug, 'title': app.name} if can_share else None)) }}</span>
     </div>
+    {# Declarative claim of which data package(s) this app is built on
+       (issue #2554) — IDs only, never expanded into names/descriptions
+       here (the API never sends that, by design: expanding would leak a
+       package's contents to a viewer with no grant on it). #}
+    {% if app.data_package_ids %}
+    <div class="dda-fact">
+      <span class="label">Data packages</span>
+      <span class="value">{% for pkg_id in app.data_package_ids %}<code>{{ pkg_id }}</code>{% if not loop.last %} {% endif %}{% endfor %}</span>
+    </div>
+    {% endif %}
+  </div>
+
+  {# "Open in your local AI" (issue #2554, Phase 3) — pure client-side
+     copy-to-clipboard, no new backend endpoint. The pasted text hands the
+     analyst's own local Claude Code session (the `agnes init` workspace,
+     `agnes-data-apps-handoff` skill) everything it needs to pull this app's
+     declared data package(s) into their own stack and discuss it there,
+     with much richer local context than this hosted chat. #}
+  <div class="dda-handoff">
+    {{ ds.button('Open in your local AI', variant='secondary', id='dda-handoff-btn') }}
+    <span class="dda-handoff-note">Copies a prompt to your clipboard — paste it into your own Claude Code session.</span>
   </div>
 
   {# One source for both the server-rendered note and the script that
@@ -233,13 +257,36 @@
     resultEl.classList.remove("is-error");
     btn.disabled = true;
     try {
-      const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data_identity: select.value }),
-      });
-      const body = await r.json().catch(() => ({}));
+      async function patchIdentity(confirmBroadShare) {
+        const payload = { data_identity: select.value };
+        if (confirmBroadShare) payload.confirm_broad_share = true;
+        const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await r.json().catch(() => ({}));
+        return { r, body };
+      }
+
+      let { r, body } = await patchIdentity(false);
+      // Same structured 409 the sharing dialog answers
+      // (`_guard_data_app_broad_share` / the patch_data_app re-check,
+      // `app/api/sharing.py` / `app/api/data_apps.py`) — offer the same
+      // confirm-and-retry here rather than surfacing a raw "HTTP 409".
+      if (r.status === 409 && body.detail && body.detail.error &&
+          ["broad_share_needs_confirmation", "recipient_missing_package_grant"].indexOf(body.detail.error) !== -1) {
+        const proceed = await confirmModal({
+          title: "This change needs confirmation",
+          message: body.detail.hint || "Resend with confirmation to proceed anyway.",
+          confirmText: "Proceed anyway",
+          cancelText: "Cancel",
+          danger: true,
+        });
+        if (!proceed) return;
+        ({ r, body } = await patchIdentity(true));
+      }
       if (r.status === 501) {
         await alertModal(
           body.error === "requires_postgres_backend"
@@ -249,7 +296,7 @@
         return;
       }
       if (!r.ok) {
-        await alertModal("Failed: " + (body.detail || r.status));
+        await alertModal("Failed: " + (window.apiDetailText ? window.apiDetailText(body.detail, String(r.status)) : (body.detail || r.status)));
         return;
       }
       const redeploy = body.redeploy || {};
@@ -279,6 +326,31 @@
 })();
 </script>
 {% endif %}
+<script>
+(function () {
+  const btn = document.getElementById("dda-handoff-btn");
+  if (!btn) return;
+  const slug = {{ app.slug | tojson }};
+  const packageIds = {{ (app.data_package_ids or []) | tojson }};
+  btn.addEventListener("click", async () => {
+    let prompt = `Show me the data behind the "${slug}" data app and let's discuss it — ` +
+      "run \`agnes app show " + slug + "\` first";
+    if (packageIds.length) {
+      prompt += ", then pull its declared data package(s) locally (\`agnes stack add data_package <id>\`" +
+        " for each, then \`agnes pull\`)";
+    }
+    prompt += ".";
+    try {
+      await navigator.clipboard.writeText(prompt);
+      const orig = btn.textContent;
+      btn.textContent = "Copied — paste into Claude Code";
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    } catch (e) {
+      await alertModal("Could not copy to clipboard: " + e.message);
+    }
+  });
+})();
+</script>
 {% if can_manage and app.kind == 'linked' %}
 <script>
 (function () {

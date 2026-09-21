@@ -475,3 +475,36 @@ def test_validate_rows_reports_the_byte_size_it_measured():
     err = _err(exc_info)
     assert err.code == "request_too_large"
     assert err.detail["size_bytes"] == len(('[{"q1":"' + "ř" * 10 + '"}]').encode())
+
+
+# ---------------------------------------------------------------------------
+# parse_data_package_ids size bounds (Devin Review on #2599)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_data_package_ids_rejects_oversized_list():
+    from src.data_apps.tables import MAX_DATA_PACKAGE_IDS, parse_data_package_ids
+
+    raw = json.dumps({"data_packages": [f"pkg_{i}" for i in range(MAX_DATA_PACKAGE_IDS + 1)]})
+    with pytest.raises(SchemaError) as exc_info:
+        parse_data_package_ids(raw)
+    err = _err(exc_info)
+    assert err.code == "tables_file_invalid_shape"
+
+
+def test_parse_data_package_ids_rejects_oversized_id():
+    from src.data_apps.tables import MAX_DATA_PACKAGE_ID_LENGTH, parse_data_package_ids
+
+    raw = json.dumps({"data_packages": ["x" * (MAX_DATA_PACKAGE_ID_LENGTH + 1)]})
+    with pytest.raises(SchemaError) as exc_info:
+        parse_data_package_ids(raw)
+    err = _err(exc_info)
+    assert err.code == "tables_file_invalid_shape"
+
+
+def test_parse_data_package_ids_accepts_within_bounds():
+    from src.data_apps.tables import MAX_DATA_PACKAGE_IDS, parse_data_package_ids
+
+    ids = [f"pkg_{i}" for i in range(MAX_DATA_PACKAGE_IDS)]
+    raw = json.dumps({"data_packages": ids})
+    assert parse_data_package_ids(raw) == ids

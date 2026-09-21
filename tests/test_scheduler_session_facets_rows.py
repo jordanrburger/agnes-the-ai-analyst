@@ -142,3 +142,34 @@ def test_no_rows_are_registered_on_a_duckdb_backend(monkeypatch):
 
     assert sched._session_facets_schedule("analyst") is None
     assert sched._session_facets_schedule("chat") is None
+
+
+def test_a_duration_interval_reaches_the_scheduler_rows(monkeypatch):
+    """`interval: 1 week` has to survive the whole path — config resolver,
+    row builder, and the schedule grammar `is_table_due` reads.
+
+    The row builder emits hours (`every 168h`), not a `d`/`w` unit: the
+    shared schedule grammar has no such unit and does not need one, so long
+    as what it emits round-trips through the evaluator.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from src.scheduler import is_table_due
+
+    _config(monkeypatch, {"corpora": ["chat", "analyst"], "interval": "1 week"})
+    from services.scheduler.__main__ import _session_facets_schedule
+
+    schedule = _session_facets_schedule("chat")
+    assert schedule == "every 168h"
+    assert _session_facets_schedule("analyst") == "every 168h"
+
+    now = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
+    assert not is_table_due(schedule, (now - timedelta(days=6)).isoformat(), now=now)
+    assert is_table_due(schedule, (now - timedelta(days=8)).isoformat(), now=now)
+
+
+def test_a_daily_duration_reaches_the_scheduler_rows(monkeypatch):
+    _config(monkeypatch, {"corpora": ["chat"], "interval": "1 day"})
+    from services.scheduler.__main__ import _session_facets_schedule
+
+    assert _session_facets_schedule("chat") == "every 24h"

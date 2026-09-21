@@ -69,6 +69,16 @@ def _fmt_cost(v: float | None) -> str:
     return f"${v:,.0f}"
 
 
+def _fmt_outcome(o: dict | None) -> str:
+    """The session-analysis verdict, or a dash when nobody analyzed it —
+    which is a third state, not a quiet success."""
+    if not o:
+        return "—"
+    if o.get("succeeded"):
+        return "ok"
+    return f"FAILED {o['failure_type']}"[:22] if o.get("failure_type") else "FAILED"
+
+
 def _fmt_ts(iso: str | None) -> str:
     if not iso:
         return "—"
@@ -109,6 +119,17 @@ def list_sessions(
         "--source",
         help="Surface the session came from: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
     ),
+    outcome: str | None = typer.Option(
+        None,
+        "--outcome",
+        help="Session-analysis verdict: 'succeeded', 'failed', or 'unknown' for conversations "
+        "nobody has analyzed. Needs the Postgres app-state backend.",
+    ),
+    category: str | None = typer.Option(
+        None,
+        "--category",
+        help="Analysed task category (see `/admin/session-analysis`). Needs Postgres.",
+    ),
     q: str | None = typer.Option(
         None,
         "--q",
@@ -147,6 +168,10 @@ def list_sessions(
         params["model"] = model
     if source:
         params["source"] = source
+    if outcome:
+        params["outcome"] = outcome
+    if category:
+        params["category"] = category
     if errors_only:
         params["only_errors"] = "true"
     if q:
@@ -166,9 +191,11 @@ def list_sessions(
         return
 
     # Compact table layout — fits a 120-char terminal.
+    outcomes_on = bool((data.get("outcomes") or {}).get("available"))
     header = (
         f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} "
-        f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
+        + (f"{'Outcome':<22} " if outcomes_on else "")
+        + f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
     )
     typer.echo(header)
     typer.echo("-" * len(header))
@@ -192,7 +219,8 @@ def list_sessions(
             cost = "~" + cost
         typer.echo(
             f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
-            f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
+            + (f"{_fmt_outcome(r.get('outcome')):<22} " if outcomes_on else "")
+            + f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
         )
 
     typer.echo("")
@@ -348,6 +376,10 @@ def kpis(
         "--source",
         help="Surface: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
     ),
+    outcome: str | None = typer.Option(
+        None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
+    ),
+    category: str | None = typer.Option(None, "--category", help="Analysed task category. Needs Postgres."),
     errors_only: bool = typer.Option(False, "--errors"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -357,6 +389,10 @@ def kpis(
         params["username"] = user
     if source:
         params["source"] = source
+    if outcome:
+        params["outcome"] = outcome
+    if category:
+        params["category"] = category
     if errors_only:
         params["only_errors"] = "true"
     resp = api_get("/api/admin/sessions/kpis", params=params)

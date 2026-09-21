@@ -4,6 +4,8 @@ import logging
 import os
 from typing import Any
 
+from src.scheduler import parse_duration_minutes
+
 logger = logging.getLogger(__name__)
 
 
@@ -1147,6 +1149,22 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+_GENERIC_INSTANCE_NAME = "AI Harness"
+
+
+def _instance_brand_is_configured() -> bool:
+    """True when the operator set ``instance.brand`` (env or YAML) to a real
+    value. Mirrors :func:`get_instance_brand`'s own resolution order, but
+    with an EMPTY default at the ``get_value`` call — that function's own
+    default is already ``"Agnes"``, so it cannot tell "the operator typed
+    Agnes" apart from "nobody set this at all"; this only needs the latter.
+    """
+    raw = os.environ.get("AGNES_INSTANCE_BRAND")
+    if raw is None:
+        raw = get_value("instance", "brand", default="")
+    return bool((raw or "").strip())
+
+
 def _read_instance_id_file(path) -> str:
     """The id stored in `path`, or `""` when there is none to read.
 
@@ -1490,7 +1508,79 @@ def get_instance_id() -> str:
 
 
 def get_instance_name() -> str:
-    return get_value("instance", "name", default="AI Harness")
+    """Deployment display name for page titles, email subjects and the login
+    page's H1 — see :func:`get_instance_brand` for how this differs from the
+    *product* brand.
+
+    ``"AI Harness"`` is both this function's own fallback AND the literal
+    placeholder ``config/instance.yaml.example`` ships for this key, so an
+    operator who white-labels the product (sets ``instance.brand``, a logo,
+    brand copy) without separately touching ``instance.name`` ends up with
+    that value "set" to the vendor's own generic placeholder rather than
+    truly absent (#2596) — every page title then read "... — AI Harness"
+    even though the instance was, in every way that mattered to the
+    operator, branded. Since ~85 templates consume this value directly with
+    no brand-aware fallback of their own, the fix lives here rather than at
+    each call site: when the resolved name is empty OR is that placeholder
+    verbatim, fall through to the instance brand when THAT has been
+    customized. An instance that customized neither knob keeps the
+    vendor-neutral placeholder — silently becoming "Agnes" instead would
+    trade one unattributed default for another (see
+    ``app/services/instance_doctor.py::check_branding``, which treats a bare
+    "Agnes" the same way).
+
+    Resolution: ``instance.name`` YAML (no env override) > the instance
+    brand, if customized > ``"AI Harness"``.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return value
+    if _instance_brand_is_configured():
+        return get_instance_brand()
+    return _GENERIC_INSTANCE_NAME
+
+
+def _configured_instance_name() -> str:
+    """``instance.name`` as a stripped string, or ``""`` when unset.
+
+    One function because :func:`get_instance_name` and
+    :func:`_instance_name_is_derived` must agree byte for byte about what the
+    operator configured — two copies of this normalization is two chances for
+    the admin config surface to disagree with the page titles.
+
+    ``str()`` is not defensive dressing: YAML parses an unquoted ``name:
+    2026`` as an int and ``name: yes`` as a bool, nothing type-checks this
+    key on the way in, and the admin panel is not its only writer. Calling
+    ``.strip()`` on that scalar raised ``AttributeError`` out of a resolver
+    that ~85 templates and all three auth emails call, so a single unquoted
+    line in ``instance.yaml`` took out ``/login`` and every rendered page.
+    The previous one-line resolver never touched string methods and so
+    survived it — this is a regression the fallback introduced, not a
+    pre-existing hazard.
+    """
+    return str(get_value("instance", "name", default="") or "").strip()
+
+
+def _instance_name_is_derived() -> bool:
+    """True when :func:`get_instance_name` answered from the BRAND rather
+    than from ``instance.name``.
+
+    Read by ``app/api/config_surface.py``, which otherwise infers the source
+    tier from "the value differs from the built-in default, so yaml supplied
+    it" — an inference this derivation breaks. Without it the admin config
+    surface reports ``source: "yaml"`` for a row whose ``instance.yaml`` has
+    no ``name:`` line at all, and an operator debugging config goes looking
+    for a key that is not there.
+
+    Deliberately the same two conditions ``get_instance_name`` itself
+    branches on, in the same order, and reading the key through the same
+    :func:`_configured_instance_name` — a second opinion about when the
+    derivation fires is exactly the drift this predicate exists to avoid.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return False
+    return _instance_brand_is_configured()
 
 
 def get_instance_subtitle() -> str:
@@ -2938,9 +3028,48 @@ _SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
 SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # key: (default, lo, hi)
     "max_conversations_per_run": (500, 1, 10000),
-    "interval_minutes": (60, 5, 1440),
+    # Ceiling is one week, not one day: "sweep less often than daily" is a
+    # reasonable thing to want from a feature where every tick spends LLM
+    # money, and 1440 made it unsayable. It stops at a week because the
+    # `max_conversations_per_run` cap means a slower cadence can leave a
+    # busy instance with a backlog it never drains.
+    "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
 }
+
+
+def _resolve_session_analysis_interval() -> int:
+    """Minutes between sweeps, clamped to the block's bounds.
+
+    Two spellings, one resolved int. ``interval`` is a duration an operator
+    writes ("1 day", "1 week", "12h"); ``interval_minutes`` is the original
+    int key, kept working because every instance already running carries it.
+    ``interval`` wins when both are set — it is the one someone added on
+    purpose.
+
+    An unparsable ``interval`` falls through to ``interval_minutes`` rather
+    than to the default, so a typo in the new key cannot throw away a valid
+    value in the old one. Nothing here raises: this is read on a scheduler
+    tick, and a typo should degrade the cadence, not take the tick down.
+    """
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    raw = get_value("session_analysis", "interval", default=None)
+    # Emptiness is a string question, and only strings are asked it: `str()`
+    # on a large enough int raises the same 4300-digit ValueError as `int()`
+    # on a long enough string, so stringifying an arbitrary YAML scalar just
+    # to test it for blankness would raise before the parser was reached.
+    if raw is not None and (not isinstance(raw, str) or raw.strip()):
+        parsed = parse_duration_minutes(raw)
+        if parsed is not None:
+            return max(lo, min(hi, parsed))
+        logger.warning(
+            "session_analysis.interval=%r is not a duration I can read "
+            "(try '1 day', '12h', '90m') — falling back to interval_minutes",
+            raw,
+        )
+    return _clamped_int(
+        get_value("session_analysis", "interval_minutes", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_session_analysis_config() -> dict | None:
@@ -2973,7 +3102,7 @@ def get_session_analysis_config() -> dict | None:
         return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
 
     max_per_run = _bounded("max_conversations_per_run")
-    interval_minutes = _bounded("interval_minutes")
+    interval_minutes = _resolve_session_analysis_interval()
     max_concurrent = _bounded("max_concurrent")
 
     return {

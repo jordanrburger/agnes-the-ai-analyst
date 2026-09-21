@@ -27,6 +27,14 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/api": ("docs api", "documentation_api"),
+    # The metric registry. Grandfathered until the MCP half existed: REST and
+    # CLI have always been able to read a canonical metric definition, but no
+    # agent surface could, so a chat sandbox without the `agnes` binary had to
+    # guess at metric SQL or go without. `metrics_list`/`metric_get` close it,
+    # so these two leave the baseline — same move `/api/library*` made once its
+    # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
+    "/api/metrics": ("catalog", "metrics_list"),
+    "/api/metrics/{metric_id}": ("catalog", "metric_get"),
     # Fact-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `fact_search` call. Joins its
