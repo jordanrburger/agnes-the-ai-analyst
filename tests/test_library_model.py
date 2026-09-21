@@ -218,7 +218,7 @@ def test_store_entity_grants_are_read_exactly_once(ctx, monkeypatch):
 
 def test_single_row_lookup_on_another_section_skips_the_store_grants_read(ctx, monkeypatch):
     """The sweep-wide store-grants read is gated like every other sweep read:
-    a `only_key` lookup for a collection must not pay for every store-entity
+    a `only_key` lookup for a data package must not pay for every store-entity
     grant in the instance (Devin Review on #2695)."""
     from src.repositories.resource_grants import ResourceGrantsRepository
 
@@ -231,9 +231,9 @@ def test_single_row_lookup_on_another_section_skips_the_store_grants_read(ctx, m
 
     monkeypatch.setattr(ResourceGrantsRepository, "list_all", counting)
 
-    _model(LibraryQuery(section="collection", only_key="collection:does-not-exist"))
+    _model(LibraryQuery(section="data_package", only_key="data_package:does-not-exist"))
 
-    assert "store_entity" not in calls, f"a collection lookup read the store-entity grants: {calls}"
+    assert "store_entity" not in calls, f"a data-package lookup read the store-entity grants: {calls}"
 
 
 def test_required_data_package_is_locked_not_removable(ctx):
