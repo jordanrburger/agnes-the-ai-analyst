@@ -574,3 +574,76 @@ class TestAnUnreadableTagVocabularyIsDeclared:
         body = c.get("/api/admin/sessions/facets", headers=_h(token), params={"since_minutes": 1440}).json()
         assert body["tags_read_failed"] is True
         assert body["tags"] == []
+
+
+class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
+    """Review of #2688 (🔴). Checking the version with `store.get` and then
+    writing left a window in which two saves both read the same version,
+    both decided they were safe, and the second silently overwrote the
+    first — the exact loss the assertion exists to prevent. The conditions
+    now ride inside the statement, so the database decides."""
+
+    def test_the_repository_refuses_a_stale_version_itself(self, seeded_app_both):
+        """Tested at the repo, because that is where the race lived: the
+        API's check could pass for both callers."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from src.repositories import session_annotations_repo
+        from src.repositories.session_annotations_pg import AnnotationVersionMismatch
+
+        store = session_annotations_repo()
+        first = store.upsert("race/one.jsonl", note="first", actor_id="u1")
+        store.upsert("race/one.jsonl", note="second", actor_id="u2")
+
+        # A writer still holding the FIRST version is refused by the UPDATE.
+        with pytest.raises(AnnotationVersionMismatch):
+            store.upsert("race/one.jsonl", note="stale", actor_id="u3",
+                         expected_updated_at=first["updated_at"])
+        assert store.get("race/one.jsonl")["note"] == "second"
+
+    def test_expect_absent_is_decided_by_the_unique_index(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from src.repositories import session_annotations_repo
+        from src.repositories.session_annotations_pg import AnnotationVersionMismatch
+
+        store = session_annotations_repo()
+        store.upsert("race/two.jsonl", note="got here first", actor_id="u1")
+        with pytest.raises(AnnotationVersionMismatch):
+            store.upsert("race/two.jsonl", note="thought it was empty", actor_id="u2", expect_absent=True)
+        assert store.get("race/two.jsonl")["note"] == "got here first"
+
+    def test_the_matching_version_writes(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from src.repositories import session_annotations_repo
+
+        store = session_annotations_repo()
+        saved = store.upsert("race/three.jsonl", note="mine", actor_id="u1")
+        again = store.upsert("race/three.jsonl", rating="good", actor_id="u1",
+                             expected_updated_at=saved["updated_at"])
+        assert again["rating"] == "good" and again["note"] == "mine"
+
+    def test_delete_carries_the_predicate_into_the_statement(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from src.repositories import session_annotations_repo
+        from src.repositories.session_annotations_pg import AnnotationVersionMismatch
+
+        store = session_annotations_repo()
+        first = store.upsert("race/four.jsonl", note="first", actor_id="u1")
+        store.upsert("race/four.jsonl", note="second", actor_id="u2")
+
+        with pytest.raises(AnnotationVersionMismatch):
+            store.delete("race/four.jsonl", expected_updated_at=first["updated_at"])
+        assert store.get("race/four.jsonl") is not None
+
+    def test_an_unconditional_write_still_overwrites(self, seeded_app_both):
+        """The one-shot CLI path is a deliberate act, not a stale form."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from src.repositories import session_annotations_repo
+
+        store = session_annotations_repo()
+        store.upsert("race/five.jsonl", note="whatever", actor_id="u1")
+        assert store.upsert("race/five.jsonl", note="on purpose", actor_id="u2")["note"] == "on purpose"

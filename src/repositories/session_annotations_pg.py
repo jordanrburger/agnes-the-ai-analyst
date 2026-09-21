@@ -23,6 +23,18 @@ from sqlalchemy.engine import Engine
 
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, SessionAnnotation
 
+
+class AnnotationVersionMismatch(Exception):
+    """The row moved (or appeared, or vanished) since the caller read it.
+
+    Raised by the WRITE itself, never by a separate check before it: a
+    read-then-write leaves a window in which two callers both see the same
+    version, both decide they are safe, and the second one silently
+    overwrites the first — the exact loss the assertion exists to prevent.
+    The conditions below live inside the statement, so the database decides.
+    """
+
+
 #: Sentinel for "the caller did not mention this field". ``None`` cannot do
 #: the job: clearing a note IS ``None``, and a partial write that could not
 #: express the difference would make "set the rating" quietly erase the note.
@@ -127,8 +139,15 @@ class SessionAnnotationsPgRepository:
         rating: str | None = UNSET,
         actor_id: str | None = None,
         actor_email: str | None = None,
+        expected_updated_at: datetime | None = None,
+        expect_absent: bool = False,
     ) -> dict[str, Any]:
         """Set the fields the caller named; leave the rest untouched.
+
+        `expected_updated_at` / `expect_absent` make the write conditional,
+        and the condition is evaluated BY the write — see
+        `AnnotationVersionMismatch`. A caller that passes neither overwrites
+        whatever is there, which is the right default for a one-shot CLI.
 
         The signature columns are rewritten on every write, including one
         that only clears a field: "who last touched this" is the question
@@ -153,6 +172,40 @@ class SessionAnnotationsPgRepository:
 
         table = SessionAnnotation.__table__
         update_set = {k: v for k, v in values.items() if k not in ("session_file", "created_at")}
+
+        if expect_absent:
+            # "There was nothing here when I opened this." INSERT ... DO
+            # NOTHING returns no row when somebody got there first, which is
+            # the conflict — decided by the unique index, not by a read this
+            # caller took a moment earlier.
+            stmt = (
+                pg_insert(table)
+                .values(**values)
+                .on_conflict_do_nothing(index_elements=[table.c.session_file])
+                .returning(table)
+            )
+            with self._engine.begin() as conn:
+                row = conn.execute(stmt).first()
+            if row is None:
+                raise AnnotationVersionMismatch(session_file)
+            return _row_to_dict(row)
+
+        if expected_updated_at is not None:
+            # "This is the version I edited." The predicate is part of the
+            # UPDATE, so two concurrent saves cannot both match it: the
+            # second one updates zero rows and is told so.
+            stmt = (
+                sa.update(table)
+                .where(table.c.session_file == session_file, table.c.updated_at == expected_updated_at)
+                .values(**update_set)
+                .returning(table)
+            )
+            with self._engine.begin() as conn:
+                row = conn.execute(stmt).first()
+            if row is None:
+                raise AnnotationVersionMismatch(session_file)
+            return _row_to_dict(row)
+
         stmt = (
             pg_insert(table)
             .values(**values)
@@ -163,8 +216,23 @@ class SessionAnnotationsPgRepository:
             row = conn.execute(stmt).first()
         return _row_to_dict(row)
 
-    def delete(self, session_file: str) -> bool:
+    def delete(self, session_file: str, *, expected_updated_at: datetime | None = None) -> bool:
+        """Remove the annotation, optionally only if it is still this version.
+
+        Same shape as `upsert`: the version predicate rides INSIDE the
+        DELETE, so a stale dialog cannot remove work written between its
+        read and its click.
+        """
         table = SessionAnnotation.__table__
+        where = [table.c.session_file == session_file]
+        if expected_updated_at is not None:
+            where.append(table.c.updated_at == expected_updated_at)
         with self._engine.begin() as conn:
-            result = conn.execute(sa.delete(table).where(table.c.session_file == session_file))
-        return bool(result.rowcount)
+            result = conn.execute(sa.delete(table).where(*where))
+        removed = bool(result.rowcount)
+        if expected_updated_at is not None and not removed:
+            # Nothing matched the version the caller held: either somebody
+            # rewrote it or somebody already removed it. Both are the same
+            # answer — what you were looking at is not what is there.
+            raise AnnotationVersionMismatch(session_file)
+        return removed

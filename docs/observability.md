@@ -350,7 +350,11 @@ never collides. For the same field, a caller that read the row first may
 assert which version it edited — `expected_updated_at`, or `expect_absent`
 when there was no annotation yet — and a write onto a newer one answers
 `409 annotation_changed` with the stored values. `DELETE` takes the same
-assertion as a query parameter. On a conflict the editor rebases rather
+assertion as a query parameter. Both conditions ride INSIDE the statement
+(a predicated `UPDATE`/`DELETE`, or `INSERT … ON CONFLICT DO NOTHING`):
+checking the version with a read and then writing would leave a window in
+which two callers both see the same version, both decide they are safe,
+and the second overwrites the first. On a conflict the editor rebases rather
 than retrying blind: the other reviewer's values fill the fields this one
 did not touch, this one's edits stay where they were made, and the retry
 sends only those — so saving again lands on top of their work instead of

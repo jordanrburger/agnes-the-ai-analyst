@@ -35,7 +35,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
-from src.repositories.session_annotations_pg import normalize_tags
+from src.repositories.session_annotations_pg import AnnotationVersionMismatch, normalize_tags
 from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
@@ -995,25 +995,18 @@ def _annotation_for_response(row: dict | None) -> dict | None:
     return {**row, "updated_at": _iso(row.get("updated_at")), "created_at": _iso(row.get("created_at"))}
 
 
-def _matches_version(current: dict | None, expected: str) -> bool:
-    """Is `expected` the version of the annotation that is stored now?
+def _parse_version(expected: str) -> datetime | None:
+    """The caller's claimed version as a datetime, or None if unparseable.
 
-    A caller that expected a row where there is none — somebody deleted it
-    while the dialog was open — is as much in conflict as one whose value
-    moved on, so both answer False.
+    Only parses. Whether it is still the stored version is decided by the
+    write itself — a comparison made here would be a read-then-write, and
+    two callers can both pass one before either commits.
     """
-    if not current:
-        return False
-    stored = current.get("updated_at")
-    if not isinstance(stored, datetime):
-        return False
     try:
         wanted = datetime.fromisoformat(str(expected))
-    except ValueError:
-        return False
-    if wanted.tzinfo is None:
-        wanted = wanted.replace(tzinfo=UTC)
-    return stored == wanted
+    except (TypeError, ValueError):
+        return None
+    return wanted.replace(tzinfo=UTC) if wanted.tzinfo is None else wanted
 
 
 def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
@@ -1111,29 +1104,23 @@ def put_annotation(
     # assert, and the later save silently replaces the earlier one — which
     # is precisely the case the dialog hits most often, since most sessions
     # have no annotation yet.
-    expected = body.get("expected_updated_at")
-    if body.get("expect_absent"):
-        existing = store.get(key)
-        if existing:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "annotation_changed",
-                    "message": "Somebody annotated this session while you had the editor open.",
-                    "current": _annotation_for_response(existing),
-                },
-            )
-    elif expected:
-        current = store.get(key)
-        if not _matches_version(current, expected):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "annotation_changed",
-                    "message": "Somebody else changed this annotation while you had it open.",
-                    "current": _annotation_for_response(current),
-                },
-            )
+    # The assertion travels WITH the write. Checking first and writing
+    # second leaves a window in which two saves both read the same version,
+    # both decide they are safe, and the second silently overwrites the
+    # first — the loss the assertion exists to prevent. Both conditions are
+    # evaluated by the statement itself (see `AnnotationVersionMismatch`).
+    #
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked, which
+    # is the common case rather than the exotic one: most sessions have no
+    # annotation yet.
+    expect_absent = bool(body.get("expect_absent"))
+    expected_raw = body.get("expected_updated_at")
+    expected_at: datetime | None = None
+    if expected_raw and not expect_absent:
+        expected_at = _parse_version(expected_raw)
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
 
     fields: dict[str, Any] = {}
     if "tags" in body:
@@ -1177,7 +1164,24 @@ def put_annotation(
     if not fields:
         raise HTTPException(status_code=422, detail="nothing to set: send tags, note, review_state or rating")
 
-    saved = store.upsert(key, actor_id=user.get("id"), actor_email=user.get("email"), **fields)
+    try:
+        saved = store.upsert(
+            key,
+            actor_id=user.get("id"),
+            actor_email=user.get("email"),
+            expected_updated_at=expected_at,
+            expect_absent=expect_absent,
+            **fields,
+        )
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
     log_safe(
         user_id=user.get("id"),
         action="admin.session_annotated",
@@ -1211,18 +1215,22 @@ def delete_annotation(
     """
     store = session_annotations_repo()
     key = _annotation_key(username, session_file, store=store)
-    if expected_updated_at:
-        current = store.get(key)
-        if not _matches_version(current, expected_updated_at):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "annotation_changed",
-                    "message": "Somebody else changed this annotation while you had it open.",
-                    "current": _annotation_for_response(current),
-                },
-            )
-    removed = store.delete(key)
+    expected_at = _parse_version(expected_updated_at) if expected_updated_at else None
+    if expected_updated_at and expected_at is None:
+        raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+    try:
+        # Same contract as the write, and for the same reason: the predicate
+        # rides inside the DELETE rather than in a read before it.
+        removed = store.delete(key, expected_updated_at=expected_at)
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
     log_safe(
         user_id=user.get("id"),
         action="admin.session_annotation_cleared",
