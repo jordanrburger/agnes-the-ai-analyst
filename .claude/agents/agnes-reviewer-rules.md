@@ -49,17 +49,19 @@ repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
 fine anywhere — never flag them. What must stay clean is everything the Docker
 image carries to every customer: every path `.dockerignore` does not exclude —
 code, comments, config defaults, templates, and root files such as `README.md`,
-`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `.claude/`,
-`infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
+`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
 read their diff instead and flag only a secret or a real customer instance slug
 (it should read `<instance>`).
 
 Grep the diff against the **deployment-specific token list maintained in the
 operator's `CLAUDE.local.md`** (gitignored, never shipped):
 
-    # Both greps below scan only shipped paths — the pathspec excludes what
-    # .dockerignore excludes. Keep it literal: an unquoted variable would not
-    # word-split under zsh.
+    # Both greps below scan only ADDED lines (`-U0` plus the `^+` filter), so a
+    # PR that removes a token is not flagged for the line it deleted; and only
+    # shipped paths — the pathspec excludes every tracked path .dockerignore
+    # excludes. Keep it literal: an unquoted variable would not word-split
+    # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
     #    Operators maintain it as a one-line `vendor_tokens: <a>|<b>|<c>`
@@ -67,22 +69,21 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    documented common-pattern checks below.
     tokens=$(grep -i '^vendor_tokens:' CLAUDE.local.md 2>/dev/null | sed 's/^vendor_tokens: *//')
 
-    # 2. Pattern-match the diff. The `-v` chain strips diff markers; this
-    #    agent file, which lists the regex literal, is already outside the
-    #    pathspec (.claude/ does not ship).
+    # 2. Pattern-match the added lines. This agent file, which lists the
+    #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff <base>...HEAD -- . ':(exclude)docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
-            | grep -i -E "$tokens" \
-            | grep -v -e '^---' -e '^+++'
+        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+            | grep -E '^\+' | grep -v '^+++' \
+            | grep -i -E "$tokens"
     fi
 
     # 3. Always also flag the common-pattern leaks regardless of the
     #    operator's list — these are always wrong in a shipped file:
     #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
     #    (`*.corp`, `*.internal`), specific SA emails.
-    git diff <base>...HEAD -- . ':(exclude)docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
-        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com' \
-        | grep -v -e '^---' -e '^+++'
+    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        | grep -E '^\+' | grep -v '^+++' \
+        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
 Expected matches: zero (outside released `CHANGELOG.md` blocks, which are
 frozen). Report any other match as Warning with the file:line. The repository
