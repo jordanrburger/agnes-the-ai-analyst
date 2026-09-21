@@ -721,10 +721,20 @@ def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
 # latter.
 
 
-def _run_undelivered(script: str, *, initial_pending: dict | None, fetch_rows=None, fetch_fails: bool = False) -> dict:
+def _run_undelivered(
+    script: str,
+    *,
+    initial_pending: dict | None,
+    fetch_rows=None,
+    fetch_fails: bool = False,
+    fetch_status: int | None = None,
+) -> dict:
     """`initial_pending` maps client_msg_id -> entry. `fetch_rows` is what the
-    stubbed `GET …/messages?after_id=` answers (a list of rows); `fetch_fails`
-    makes it throw. The URL of every fetch is recorded in `fetched`."""
+    stubbed `api("…/messages?after_id=")` answers (a list of rows);
+    `fetch_fails` makes it throw, `fetch_status` makes it throw the way
+    `api()` does for that HTTP status. The URL of every lookup is recorded in
+    `fetched`; `sessionStorage` is an in-memory stub (`storage`), and
+    `handleExpiredSession` records what it was handed (`expired`)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -732,11 +742,15 @@ def _run_undelivered(script: str, *, initial_pending: dict | None, fetch_rows=No
         f"_pendingUndeliveredSubmits.set({json.dumps(k)}, {json.dumps(v)});\n"
         for k, v in (initial_pending or {}).items()
     )
-    fetch_stub = "const fetched = [];\n" + (
-        "async function fetch(url) { fetched.push(url); throw new Error('offline'); }\n"
-        if fetch_fails
-        else f"async function fetch(url) {{ fetched.push(url); return {{ ok: true, json: async () => {json.dumps(fetch_rows or [])} }}; }}\n"
-    )
+    if fetch_status is not None:
+        fetch_stub = (
+            f"async function api(url) {{ fetched.push(url); const e = new Error('{fetch_status} nope');"
+            f" e.status = {fetch_status}; throw e; }}\n"
+        )
+    elif fetch_fails:
+        fetch_stub = "async function api(url) { fetched.push(url); throw new Error('offline'); }\n"
+    else:
+        fetch_stub = f"async function api(url) {{ fetched.push(url); return {json.dumps(fetch_rows or [])}; }}\n"
     harness = (
         '"use strict";\n'
         "let currentChatId = 'c1';\n"
@@ -748,10 +762,12 @@ def _run_undelivered(script: str, *, initial_pending: dict | None, fetch_rows=No
         "const notes = [];\n"
         "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
         "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
-        + fetch_stub
-        + _undelivered_submit_block()
-        + pending_lines
-        + script
+        "const storage = new Map();\n"
+        "const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null),"
+        " setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };\n"
+        "const expired = [];\n"
+        "function handleExpiredSession(err) { expired.push(err && err.status); return true; }\n"
+        "const fetched = [];\n" + fetch_stub + _undelivered_submit_block() + pending_lines + script
     )
     out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -930,10 +946,10 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
         "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
         "const fetched = [];\n"
         "const liveBubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
-        "async function fetch(url) {\n"
+        "async function api(url) {\n"
         "  fetched.push(url);\n"
         "  _pendingUndeliveredSubmits.set('sNew', { chatId: 'c1', text: 'sent meanwhile', el: liveBubble, afterMessageId: 'm9' });\n"
-        "  return { ok: true, json: async () => [] };\n"
+        "  return [];\n"
         "}\n"
         + _undelivered_submit_block()
         + "_pendingUndeliveredSubmits.set('sOld', { chatId: 'c1', text: 'lost one', afterMessageId: 'm9' });\n"
@@ -957,15 +973,128 @@ def test_a_restored_draft_remembers_its_original_submit_id():
     resend a dropped duplicate instead of a second row."""
     res = _run_undelivered(
         "_restoreUndeliveredSubmits('c1');\n"
-        "process.stdout.write(JSON.stringify({ composerValue: composer.value, remembered: _restoredSubmitIds.get('did this ever send?') }));\n",
+        "const first = _takeRestoredSubmitId('did this ever send?');\n"
+        "process.stdout.write(JSON.stringify({ composerValue: composer.value, remembered: first,"
+        " again: _takeRestoredSubmitId('did this ever send?') }));\n",
         initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": None}},
     )
     assert res["composerValue"] == "did this ever send?"
     assert res["remembered"] == "s1"
+    assert res["again"] is None, "an id is spent by the resend that used it"
     js = _read()
     submit = js[js.index("async function submitUserMessage(") :]
-    reuse = submit.index("const submitId = _restoredSubmitIds.get(text) || _newSubmitId();")
+    reuse = submit.index("const submitId = _takeRestoredSubmitId(text) || _newSubmitId();")
     assert reuse < submit.index('ws.send(JSON.stringify({ type: "user_msg"')
+
+
+def test_a_restored_draft_edited_away_or_abandoned_gives_its_id_up():
+    """Devin Review on #2701, round 5: the id was remembered by TEXT, page-wide,
+    so a restored draft the reader deleted left its id behind for the next
+    genuine message that happened to read the same — which the server then
+    swallowed as a duplicate of a message that had landed. The binding is to
+    the restored draft in the composer: cleared or edited past recognition,
+    the id is gone; a resend of the draft as restored still reuses it."""
+    cleared = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "composer.value = '';\n"  # the reader deleted the restored draft…
+        "_pruneRestoredSubmitIds();\n"  # …(the composer's input listener runs this)
+        "process.stdout.write(JSON.stringify({ later: _takeRestoredSubmitId('hello') }));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+    )
+    assert cleared["later"] is None, "a later 'hello' is a new message, not the old submit"
+    edited = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "composer.value = 'hell';\n"
+        "_pruneRestoredSubmitIds();\n"
+        "process.stdout.write(JSON.stringify({ later: _takeRestoredSubmitId('hello') }));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+    )
+    assert edited["later"] is None
+    appended = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "composer.value = 'hello there';\n"  # still holds the draft as restored
+        "_pruneRestoredSubmitIds();\n"
+        "process.stdout.write(JSON.stringify({ edited: _takeRestoredSubmitId('hello there'), asRestored: _takeRestoredSubmitId('hello') }));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+    )
+    assert appended["edited"] is None, "the edited message is a new one"
+    assert appended["asRestored"] == "s1"
+    other_chat = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "currentChatId = 'c2';\n"
+        "process.stdout.write(JSON.stringify({ elsewhere: _takeRestoredSubmitId('hello') }));\n",
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": None}},
+    )
+    assert other_chat["elsewhere"] is None, "the same words in another conversation are a new message"
+    # Wired where the draft can change under the id: every composer edit, and
+    # the submit path right after it empties the composer.
+    js = _read()
+    listener = js[js.index('$("chat-input").addEventListener("input", () => {') :]
+    assert "_pruneRestoredSubmitIds();" in listener[: listener.index("});")]
+    submit = js[js.index("async function submitUserMessage(") :]
+    take = submit.index("const submitId = _takeRestoredSubmitId(text) || _newSubmitId();")
+    clear = submit.index('ta.value = "";')
+    prune = submit.index("_pruneRestoredSubmitIds();")
+    assert take < clear < prune < submit.index('ws.send(JSON.stringify({ type: "user_msg"')
+
+
+def test_a_401_during_the_reconciliation_stashes_the_lost_text_for_after_sign_in():
+    """Devin Review on #2701, round 5: the lookup's 401 used to put the text
+    back in memory only, while the ticket fetch beside it answered the same
+    401 with a navigation to /login — the composer, and the text, died with
+    the page. Now the texts go into the per-conversation stash the boot block
+    recovers, the 401 is handled here too (in case this lookup was the one
+    to see it), and the restore is silent: the expiry sentence is the note."""
+    res = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'").replace(
+            "pending: [..._pendingUndeliveredSubmits.keys()], fetched",
+            "pending: [..._pendingUndeliveredSubmits.keys()], fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null",
+        ),
+        initial_pending={
+            "sA": {"chatId": "c1", "text": "first lost", "afterMessageId": "m9"},
+            "sB": {"chatId": "c1", "text": "second lost", "afterMessageId": "m9"},
+        },
+        fetch_status=401,
+    )
+    assert json.loads(res["stash"]) == {"text": "first lost\n\nsecond lost", "attachments": []}
+    assert res["expired"] == [401]
+    assert res["composerValue"] == "first lost\n\nsecond lost"
+    assert res["pending"] == []
+    assert res["notes"] == [], "no second note beside the expiry sentence"
+    # Not for a 403 (the reader IS signed in; chat access was revoked): the
+    # page stays, and an in-memory restore is all that is wanted.
+    revoked = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'").replace(
+            "pending: [..._pendingUndeliveredSubmits.keys()], fetched",
+            "pending: [..._pendingUndeliveredSubmits.keys()], fetched, expired, stash: storage.get('agnes-chat-draft:c1') || null",
+        ),
+        initial_pending={"s1": {"chatId": "c1", "text": "lost", "afterMessageId": "m9"}},
+        fetch_status=403,
+    )
+    assert revoked["stash"] is None
+    assert revoked["expired"] == []
+    assert revoked["composerValue"] == "lost"
+    assert revoked["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+
+
+def test_the_sign_in_stash_merges_in_send_order_and_keeps_attachments():
+    """`_stashDraftForSignIn` is shared by the reconciliation's 401 and the
+    submit path's: lost submits first, whatever was stashed already next, the
+    message a 401 just refused last — and uploaded attachments accumulate."""
+    res = _run_undelivered(
+        "_stashDraftForSignIn('c1', { typed: 'refused now', attachments: [{ path: 'a.png' }] });\n"
+        "_stashDraftForSignIn('c1', { lost: ['on the wire before'] });\n"
+        "_stashDraftForSignIn('c1', { typed: 'and this', attachments: [{ path: 'b.png' }] });\n"
+        "storage.set('agnes-chat-draft:c2', 'plain text from an older build');\n"
+        "_stashDraftForSignIn('c2', { lost: ['lost'] });\n"
+        "process.stdout.write(JSON.stringify({ c1: storage.get('agnes-chat-draft:c1'), c2: storage.get('agnes-chat-draft:c2') }));\n",
+        initial_pending=None,
+    )
+    assert json.loads(res["c1"]) == {
+        "text": "on the wire before\n\nrefused now\n\nand this",
+        "attachments": [{"path": "a.png"}, {"path": "b.png"}],
+    }
+    assert json.loads(res["c2"]) == {"text": "lost\n\nplain text from an older build", "attachments": []}
 
 
 def test_reconnect_budget_exhausted_refills_the_composer_and_notes():
@@ -1168,7 +1297,10 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
     for frame, expect_left, expect_bubble_removed in (
         ("{ type: 'user_message_ack', client_msg_id: 'other-submit' }", ["this-submit"], False),
         ("{ type: 'user_message_ack', client_msg_id: 'this-submit' }", [], False),
-        ("{ type: 'user_message_ack', client_msg_id: 'this-submit', duplicate: true }", [], True),
+        # Round 5: the original that made this a duplicate landed after the
+        # tab's last history load and no frame draws a late user row — the
+        # resend's bubble is the only thing on screen for it, and stays.
+        ("{ type: 'user_message_ack', client_msg_id: 'this-submit', duplicate: true }", [], False),
         ("{ type: 'user_message_nack', client_msg_id: 'this-submit', reason: 'sender_limit' }", [], False),
     ):
         harness = (
@@ -1197,11 +1329,79 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
         assert res["composerValue"] == "", "settling never puts text back"
         assert res["bubbleRemoved"] is expect_bubble_removed, (frame, res)
     # A broadcast runner error is not an answer to a submit: the error case
-    # touches the tracker only for `delivery_failed`, through the helpers.
+    # touches the tracker only for an answer that names one (or an older
+    # server's unnamed `delivery_failed`), through the helpers.
     error_case = _error_case_block()
     assert "_settlePendingSubmit(currentChatId, frame.client_msg_id)" in error_case
     assert "_pendingUndeliveredSubmits" not in error_case
     assert 'frame.kind === "delivery_failed"' in error_case
+
+
+def _run_error_case(frame_literal: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        '"use strict";\n'
+        "let currentChatId = 'c1';\n"
+        "const composer = { value: '' };\n"
+        "const $ = (id) => (id === 'chat-input' ? composer : null);\n"
+        "function _setComposerText(ta, value) { ta.value = value; }\n"
+        "function autosizeComposer() {}\n"
+        "const notes = [];\n"
+        "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
+        "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+        + _undelivered_submit_block()
+        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
+        + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
+        + (
+            "function _flushStreamingTail() {}\n"
+            "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n"
+            "function chatErrorTone() { return 'warn'; }\n"
+            "const statuses = [];\n"
+            "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
+            "function setTurnInFlight() {}\n"
+            "function onboardingNoteTurnEnded() {}\n"
+            "function _collapseFinishedToolCalls() {}\n"
+            "function submitUserMessage() {}\n"
+            f"const frame = {frame_literal};\n"
+            "switch (frame.type) {\n" + _error_case_block() + "\n}\n"
+            "process.stdout.write(JSON.stringify({"
+            " composerValue: composer.value, notes, pending: [..._pendingUndeliveredSubmits.keys()], statuses, bubbleRemoved: bubble.removed"
+            " }));\n"
+        )
+    )
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_runner_not_ready_naming_the_submit_puts_its_text_back():
+    """Devin Review on #2701, round 5: sixty misses waiting for the sandbox
+    answered with a `runner_not_ready` that named no submit, so the tracker
+    kept waiting for an answer that had already come — the composer empty,
+    the text gone. Named (the server now sends `client_msg_id`), it is the
+    same answer as an unpersisted `delivery_failed`: text back, one note (the
+    server's copy), no raw pill to outlive the resend."""
+    res = _run_error_case(
+        "{ type: 'error', kind: 'runner_not_ready', message: 'Runner did not become ready within 30 s.',"
+        " persisted: false, client_msg_id: 'this-submit' }"
+    )
+    assert res["composerValue"] == "hello there"
+    assert res["pending"] == []
+    assert res["bubbleRemoved"] is True
+    assert res["notes"] == [{"text": "copy:runner_not_ready", "tone": "warn"}]
+    assert res["statuses"] == [], res["statuses"]
+    # An older server's unnamed one is still just a broadcast about the turn:
+    # the tracker is left alone (the reconciliation settles it later) and the
+    # raw pair stays on the status line as before.
+    unnamed = _run_error_case(
+        "{ type: 'error', kind: 'runner_not_ready', message: 'Runner did not become ready within 30 s.' }"
+    )
+    assert unnamed["composerValue"] == ""
+    assert unnamed["pending"] == ["this-submit"]
+    assert unnamed["bubbleRemoved"] is False
+    assert len(unnamed["statuses"]) == 1
 
 
 def test_submit_marks_the_pending_submit_only_after_it_actually_sent():

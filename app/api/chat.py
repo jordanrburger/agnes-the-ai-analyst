@@ -1937,6 +1937,34 @@ async def _flush_gap_replay(ws: WebSocket, gate: GapReplayGate, mgr: ChatManager
     await gate.release(extra_frames=frames)
 
 
+async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any]) -> None:
+    """Put one socket's answer to its own submit on the wire — the ack, the
+    nack, a ``delivery_failed``, a ``runner_not_ready`` — stamped like every
+    other frame while the sequencer is reachable, and UNSTAMPED when it is
+    not.
+
+    ``stamp_frame`` takes its ``seq`` from the coordination backend, and a
+    coordination outage is the very thing that makes the forwarding producer
+    raise ``InboundPublishFailed``: stamping the failure frame then raised
+    in turn, the frame never went out, and the handler unwound — the exact
+    silence this file exists to end (Devin Review on #2701, round 5). These
+    frames are never replayed (they are not turn frames and sit in no
+    buffer), and the client's dedup guard only looks at a frame that carries
+    a numeric ``seq``, so one without is simply applied.
+    """
+    try:
+        stamped = stamp_frame(chat_id, frame)
+    except Exception as exc:  # noqa: BLE001 — the answer must go out regardless of the sequencer
+        logger.warning(
+            "chat %s: %s frame sent unsequenced (frame sequencer unavailable: %s)",
+            chat_id,
+            frame.get("type"),
+            exc,
+        )
+        stamped = frame
+    await ws.send_json(stamped)
+
+
 async def _answer_delivery_failed(
     ws: WebSocket,
     chat_id: str,
@@ -1974,7 +2002,7 @@ async def _answer_delivery_failed(
         frame["client_msg_id"] = client_msg_id
     if message_id:
         frame["message_id"] = message_id
-    await ws.send_json(stamp_frame(chat_id, frame))
+    await _send_answer_frame(ws, chat_id, frame)
 
 
 async def _deliver_user_msg(
@@ -1993,10 +2021,13 @@ async def _deliver_user_msg(
     a sender-limit refusal already put its frame on the socket; the drain's
     ``ChatShuttingDown`` propagates to the route's close(4512); a failure
     after the persist says so (``persisted: true``); anything else is a
-    ``delivery_failed`` the client can retry. A success is acknowledged with
-    ``user_message_ack`` carrying the submit's ``client_msg_id`` — the ONE
-    frame the client may take as proof this submit was persisted (a later
-    ``runner_ready`` or another turn's frames are not).
+    ``delivery_failed`` the client can retry; sixty misses of the sandbox
+    answer ``runner_not_ready`` naming the submit, which was never persisted
+    either. A success is acknowledged with ``user_message_ack`` carrying the
+    submit's ``client_msg_id`` — the ONE frame the client may take as proof
+    this submit was persisted (a later ``runner_ready`` or another turn's
+    frames are not). Every one of these answers goes out even when the frame
+    sequencer is down (``_send_answer_frame``).
     """
     for _ in range(60):  # up to 30 s total at 0.5 s ticks
         try:
@@ -2041,11 +2072,10 @@ async def _deliver_user_msg(
                 # stop tracking exactly that one (a broadcast runner error
                 # carries no such id and must not be taken for an answer).
                 if client_msg_id:
-                    await ws.send_json(
-                        stamp_frame(
-                            chat_id,
-                            {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
-                        )
+                    await _send_answer_frame(
+                        ws,
+                        chat_id,
+                        {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
                     )
                 return
             # Any OTHER RuntimeError — including SandboxCapacityError at
@@ -2070,20 +2100,22 @@ async def _deliver_user_msg(
             # persisted (a resend of a restored draft whose original landed
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
-        await ws.send_json(stamp_frame(chat_id, ack))
+        await _send_answer_frame(ws, chat_id, ack)
         return
     # Sent directly on the WS before any LiveSession exists (so it can't go
-    # through ChatManager._broadcast) — stamp it here (wave-2F task 2).
-    await ws.send_json(
-        stamp_frame(
-            chat_id,
-            {
-                "type": "error",
-                "kind": "runner_not_ready",
-                "message": "Runner did not become ready within 30 s.",
-            },
-        )
-    )
+    # through ChatManager._broadcast) — stamped here (wave-2F task 2). The
+    # submit was never persisted, and the frame says which submit: without
+    # the id the client kept waiting on an answer that had already come, the
+    # composer empty and the text gone (Devin Review on #2701, round 5).
+    not_ready: dict[str, Any] = {
+        "type": "error",
+        "kind": "runner_not_ready",
+        "message": "Runner did not become ready within 30 s.",
+        "persisted": False,
+    }
+    if client_msg_id:
+        not_ready["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, not_ready)
 
 
 @router.websocket("/sessions/{chat_id}/stream")

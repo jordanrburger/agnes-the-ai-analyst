@@ -4835,11 +4835,14 @@ function handleFrame(frame) {
     case "user_message_ack": {
       // The one frame that proves THIS submit was persisted (server:
       // `_deliver_user_msg`); matched by the id the submit sent. A
-      // `duplicate` ack means the server already had it (a resend of a
-      // restored draft whose original landed after all): the row on screen
-      // is the original, so the resend's own bubble comes down.
-      const acked = frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
-      if (frame.duplicate && acked && acked.el && acked.el.isConnected) acked.el.remove();
+      // `duplicate` ack means the server already had it — a resend of a
+      // restored draft whose original landed after all. That original landed
+      // AFTER this tab's last history load (or the lookup would have found
+      // it and nothing would have been restored), and no frame ever draws a
+      // late user row, so the resend's own bubble is the only thing on
+      // screen standing for the message: it stays (Devin Review on #2701,
+      // round 5 — taking it down left the message with no trace until the
+      // next reload).
       _settlePendingSubmit(currentChatId, frame.client_msg_id);
       break;
     }
@@ -4969,12 +4972,16 @@ function handleFrame(frame) {
       break;
     case "error": {
       _flushStreamingTail();
-      // TEAG-126 / gap B: the server never persisted this submit at all — an
-      // exception `reader_loop` used to let unwind the WS handler (closing
-      // the socket, silently) now answers this frame on the SAME socket
-      // instead. `chatErrorCopy` below still renders the note; this puts
-      // the text back where the reader can send it again.
-      if (frame.kind === "delivery_failed") {
+      // TEAG-126 / gap B: an error frame that NAMES a submit is the server's
+      // answer to it — `delivery_failed` (an exception `reader_loop` used to
+      // let unwind the WS handler, closing the socket silently, now answered
+      // on the SAME socket) or `runner_not_ready` (the sandbox never came up
+      // for it; Devin Review on #2701, round 5). `chatErrorCopy` below still
+      // renders the note; this puts the text back where the reader can send
+      // it again. An older server's `delivery_failed` carries no id and
+      // answers every outstanding submit of the chat.
+      const answersSubmit = frame.kind === "delivery_failed" || !!frame.client_msg_id;
+      if (answersSubmit) {
         if (frame.persisted) {
           // The row exists (the hand-off failed after the persist): a retry
           // would land a second copy, so the bubble stays and the text does
@@ -5006,11 +5013,11 @@ function handleFrame(frame) {
       // The status line keeps the raw pair: it is the one place a developer
       // or an admin reading over a shoulder can still see `frame.kind`, and
       // it is not the sentence the user is being asked to act on — except
-      // for `delivery_failed`, whose whole answer is the note above: the
+      // for an answer to a submit, whose whole answer is the note above: the
       // status line is not cleared by `done`, so the raw pair would sit
       // there through the resend and every turn after it, reading as a
       // live error long after the reader has moved on.
-      if (frame.kind !== "delivery_failed") {
+      if (!answersSubmit) {
         setStatus(`Error: ${frame.kind} (${frame.message || ""})`, "error");
       }
       setTurnInFlight(false);
@@ -6129,17 +6136,75 @@ let _localSubmitPending = false;
  *  is lost is settled by `_reconcilePendingSubmitsAfterReload` (asks the
  *  server what it persisted after `afterMessageId`) or, once the reconnect
  *  budget is spent, by `_restoreUndeliveredSubmits`; a restored draft that
- *  is sent again keeps its id (`_restoredSubmitIds`), so a late landing of
+ *  is sent again keeps its id (`_restoredSubmits`), so a late landing of
  *  the original cannot become a second row. */
 const _pendingUndeliveredSubmits = new Map();
 
-/** Text → the client_msg_id of the submit it was restored from. A resend
- *  of a restored draft, unchanged, reuses that id: if the original submit
- *  was still in flight on the server when the client gave up on it (the
+/** Restored drafts that may be sent again under their original id — one
+ *  entry per restored submit, `{ chatId, text, id }`, valid only while that
+ *  text sits UNEDITED in this conversation's composer. A resend of a
+ *  restored draft, unchanged, reuses its id: if the original submit was
+ *  still in flight on the server when the client gave up on it (the
  *  reconnect's lookup only proves the row was absent at that instant), the
  *  server's claim drops the resend as a duplicate instead of landing a
- *  second row and a second turn (Devin Review on #2701). */
-const _restoredSubmitIds = new Map();
+ *  second row and a second turn (Devin Review on #2701). The binding is to
+ *  the restored draft itself, never to its words alone: an entry whose text
+ *  was edited away or cleared, or that belongs to another conversation, is
+ *  dropped by `_pruneRestoredSubmitIds`, so a later genuine message that
+ *  happens to read the same is not sent under a spent id and swallowed as
+ *  its duplicate (round 5). */
+let _restoredSubmits = [];
+
+/** The original id for a resend of a restored draft, or null for a new
+ *  message. Spends the entry either way. */
+function _takeRestoredSubmitId(text) {
+  const at = _restoredSubmits.findIndex((r) => r.chatId === currentChatId && r.text === text);
+  if (at < 0) return null;
+  return _restoredSubmits.splice(at, 1)[0].id;
+}
+
+/** Drop every restored-draft id whose text is no longer in the composer as
+ *  it was restored, or that was restored into another conversation. Runs
+ *  on every composer edit and after every submit (which empties it). */
+function _pruneRestoredSubmitIds() {
+  if (!_restoredSubmits.length) return;
+  const ta = $("chat-input");
+  const value = (ta && ta.value) || "";
+  _restoredSubmits = _restoredSubmits.filter((r) => r.chatId === currentChatId && value.includes(r.text));
+}
+
+/** Keep drafts across the sign-in a 401 is about to force: merged into the
+ *  per-conversation stash the boot block reads back once for the same
+ *  `?session=` id `/login`'s `next=` round-trips to (`agnes-chat-draft:<id>`).
+ *  Chronological, the order a restore uses: `lost` (submits that were on the
+ *  wire before anything else) first, then what was stashed already, then
+ *  `typed` (the message a 401 just refused). Stashed attachments survive;
+ *  `attachments` adds the ones that finished uploading. Silent when storage
+ *  is unavailable (private browsing, quota) — the draft is simply not
+ *  recovered after sign-in; nothing else depends on it. */
+function _stashDraftForSignIn(chatId, { lost = [], typed = "", attachments = [] } = {}) {
+  const key = `agnes-chat-draft:${chatId}`;
+  try {
+    let prior = { text: "", attachments: [] };
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          prior = { text: String(parsed.text || ""), attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [] };
+        } else if (typeof parsed === "string") {
+          prior.text = parsed;
+        }
+      } catch (_) {
+        prior.text = raw; // a plain-text stash from an older build
+      }
+    }
+    const text = [...lost, prior.text, typed].filter(Boolean).join("\n\n");
+    sessionStorage.setItem(key, JSON.stringify({ text, attachments: [...prior.attachments, ...attachments] }));
+  } catch (_) {
+    /* storage unavailable — see above */
+  }
+}
 
 function _pendingSubmitsFor(chatId) {
   return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
@@ -6161,7 +6226,7 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   if (!entries.length) return;
   for (const [id, p] of entries) {
     _pendingUndeliveredSubmits.delete(id);
-    if (p.text) _restoredSubmitIds.set(p.text, id);
+    if (p.text) _restoredSubmits.push({ chatId, text: p.text, id });
     if (p.el && p.el.isConnected) p.el.remove();
   }
   const ta = $("chat-input");
@@ -6202,14 +6267,23 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
   if (!entries.length) return;
   const afterId = entries[0][1].afterMessageId;
   let rows = null;
+  let signedOut = false;
   try {
     const qs = afterId ? `?after_id=${encodeURIComponent(afterId)}` : "";
-    const res = await fetch(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages${qs}`, {
-      credentials: "same-origin",
-    });
-    if (res.ok) rows = await res.json();
-  } catch (_) {
+    rows = await api(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages${qs}`);
+  } catch (err) {
     rows = null;
+    // An expired sign-in answers this lookup and the ticket fetch beside it
+    // alike, and the ticket's `handleExpiredSession` is a full navigation to
+    // /login a beat from now, which the in-memory restore below does not
+    // survive: stash the texts for the boot after sign-in first, and treat
+    // the 401 here the same way in case this lookup was the one to see it
+    // (Devin Review on #2701, round 5).
+    if (err && err.status === 401) {
+      signedOut = true;
+      _stashDraftForSignIn(chatId, { lost: entries.map(([, p]) => p.text).filter(Boolean) });
+      handleExpiredSession(err);
+    }
   }
   if (Array.isArray(rows)) {
     // Only this reader's own rows can be this tab's submits: a co-driver's
@@ -6227,7 +6301,9 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
   }
   // Only the entries this run snapshotted: a submit sent while the lookup
   // was in flight is the new socket's business, and its ack is still coming.
-  _restoreUndeliveredSubmits(chatId, { only: entries.map(([id]) => id) });
+  // Silently on the way out to sign-in: the stash carries the text, and the
+  // expiry sentence is already on the status line.
+  _restoreUndeliveredSubmits(chatId, { only: entries.map(([id]) => id), note: !signedOut });
 }
 
 /** The turn's running/stopped state, and the ONLY writer of it.
@@ -8988,9 +9064,8 @@ function _recordNextActionAccept(seed, sentText) {
 async function submitUserMessage(text, { echo = true } = {}) {
   // A restored draft sent again unchanged keeps its original id, so a
   // server that persisted the original after the client gave up drops this
-  // one as the duplicate it is (see `_restoredSubmitIds`).
-  const submitId = _restoredSubmitIds.get(text) || _newSubmitId();
-  _restoredSubmitIds.delete(text);
+  // one as the duplicate it is (see `_restoredSubmits`).
+  const submitId = _takeRestoredSubmitId(text) || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
   // so the composer empties as one thing — and settled further down, once the
@@ -9035,6 +9110,9 @@ async function submitUserMessage(text, { echo = true } = {}) {
     ta.value = "";
     autosizeComposer();
   }
+  // The composer is empty, so no restored draft is in it any more: whatever
+  // is typed next is a new message under a new id.
+  _pruneRestoredSubmitIds();
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
   //    wait deliberately — a runner that boots slowly, or fails outright,
@@ -9080,20 +9158,15 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // never got created at all (nothing to key the draft by there, and the
     // redirect's own `next=` carries no session either — same outcome).
     if (authFailed && err && err.status === 401 && currentChatId) {
-      try {
-        // The attachments that already finished uploading are files in the
-        // workspace — only their chips die with the page — so their
-        // references ride along; one still uploading cannot (its bytes are
-        // in this page's memory). An attachment-only prompt has empty text
-        // and is still worth keeping (Devin Review on #2701).
-        const readyFiles = (pendingAttachments || [])
-          .filter((a) => a.status === "ready" && a.path)
-          .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
-        sessionStorage.setItem(`agnes-chat-draft:${currentChatId}`, JSON.stringify({ text, attachments: readyFiles }));
-      } catch (_) {
-        // Storage unavailable (private browsing, quota) — the draft is
-        // simply not recovered after sign-in; nothing else depends on it.
-      }
+      // The attachments that already finished uploading are files in the
+      // workspace — only their chips die with the page — so their
+      // references ride along; one still uploading cannot (its bytes are
+      // in this page's memory). An attachment-only prompt has empty text
+      // and is still worth keeping (Devin Review on #2701).
+      const readyFiles = (pendingAttachments || [])
+        .filter((a) => a.status === "ready" && a.path)
+        .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+      _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles });
     }
     // For every OTHER failure, no status pill. It is the thread's error
     // surface — a pill at the top-right of the chat area — and this catch
@@ -9500,6 +9573,9 @@ $("chat-input").addEventListener("input", () => {
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
   if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
+  // …and a restored draft edited away or cleared is abandoned: its original
+  // submit id must not be reused by a later message that reads the same.
+  _pruneRestoredSubmitIds();
   // A manual edit ends history browsing — it becomes the new draft, so the
   // next ArrowUp starts over from the newest entry rather than resuming
   // mid-history with a value that no longer matches what's stored there.

@@ -577,7 +577,7 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
-    reason = sorted(SENDER_LIMIT_REASONS)[0]
+    reason = min(SENDER_LIMIT_REASONS)
 
     async def _refused(*args, **kwargs):
         raise RuntimeError(reason)
@@ -624,8 +624,9 @@ def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_cl
 
 def test_ws_stream_acks_a_dropped_duplicate_as_such(fake_provider_client: TestClient, monkeypatch):
     """A resend that the claim dropped (its original had landed after all)
-    is acknowledged with `duplicate: true` so the client can take the
-    resend's own bubble down — the original is what is on screen."""
+    is acknowledged with `duplicate: true` so the client knows nothing new
+    was persisted for it (the resend's bubble stays as the row's only
+    representation on that tab — Devin Review on #2701, round 5)."""
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -646,6 +647,90 @@ def test_ws_stream_acks_a_dropped_duplicate_as_such(fake_provider_client: TestCl
         assert frame["client_msg_id"] == "submit-abc"
         assert frame.get("duplicate") is True
         assert "message_id" not in frame
+
+
+class _RecordingWs:
+    """The two methods `_deliver_user_msg` / `_send_answer_frame` use."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send_json(self, frame: dict) -> None:
+        self.sent.append(frame)
+
+
+def test_an_answer_frame_still_goes_out_when_the_frame_sequencer_is_down(monkeypatch):
+    """Devin Review on #2701, round 5: `stamp_frame` takes its seq from the
+    coordination backend, and a coordination outage is what makes the
+    forwarding producer raise `InboundPublishFailed` in the first place —
+    stamping the `delivery_failed` frame then raised too, the frame never
+    went out, and the reader got the very silence this answer exists to
+    end. The answer goes out unsequenced instead (the client applies a frame
+    without a numeric `seq` as-is)."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    def _down(chat_id, frame):
+        raise RuntimeError("coordination unavailable")
+
+    monkeypatch.setattr(chat_mod, "stamp_frame", _down)
+    ws = _RecordingWs()
+    asyncio.run(chat_mod._answer_delivery_failed(ws, "chat-x", client_msg_id="submit-abc"))
+    assert len(ws.sent) == 1
+    frame = ws.sent[0]
+    assert frame["type"] == "error"
+    assert frame["kind"] == "delivery_failed"
+    assert frame["client_msg_id"] == "submit-abc"
+    assert frame["persisted"] is False
+    assert "seq" not in frame
+    assert "id" not in frame
+
+
+def test_an_answer_frame_is_stamped_when_the_sequencer_works(monkeypatch):
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    monkeypatch.setattr(chat_mod, "stamp_frame", lambda chat_id, frame: {**frame, "seq": 7, "id": f"{chat_id}:7"})
+    ws = _RecordingWs()
+    asyncio.run(chat_mod._send_answer_frame(ws, "chat-x", {"type": "user_message_ack", "client_msg_id": "s1"}))
+    assert ws.sent == [{"type": "user_message_ack", "client_msg_id": "s1", "seq": 7, "id": "chat-x:7"}]
+
+
+def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
+    """Devin Review on #2701, round 5: sixty `SessionNotFound` misses used to
+    answer with a `runner_not_ready` that named no submit, so the client
+    left the submit pending with an empty composer — the text gone until a
+    reconciliation that never came. The frame now carries the submit's
+    `client_msg_id` and `persisted: false`, the same answer as an
+    unpersisted `delivery_failed`: the client puts the text back."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from app.chat.manager import SessionNotFound
+
+    class _NeverReady:
+        async def send_user_message(self, *args, **kwargs):
+            raise SessionNotFound("still booting")
+
+    async def _no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(chat_mod.asyncio, "sleep", _no_wait)
+    ws = _RecordingWs()
+    asyncio.run(
+        chat_mod._deliver_user_msg(
+            ws, _NeverReady(), "chat-x", "hello", sender_email="alice@example.com", client_msg_id="submit-abc"
+        )
+    )
+    assert len(ws.sent) == 1
+    frame = ws.sent[0]
+    assert frame["type"] == "error"
+    assert frame["kind"] == "runner_not_ready"
+    assert frame["client_msg_id"] == "submit-abc"
+    assert frame["persisted"] is False
+    assert frame["seq"] >= 1, "stamped like every other frame while the sequencer works"
 
 
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
