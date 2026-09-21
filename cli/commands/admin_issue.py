@@ -22,6 +22,7 @@ import json
 
 import typer
 
+from cli import issue_status_filter
 from cli.client import api_get, api_post
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
@@ -73,15 +74,12 @@ def _display_ref(ref: str) -> str:
 
 @admin_issue_app.command("list")
 def list_queue(
-    status: str = typer.Option("open", "--status", help="open | resolved | all"),
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(100, "--limit", help="Max rows to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Every issue report, across every reporter (admin only)."""
-    params: dict = {"limit": limit}
-    if status != "all":
-        params["status"] = status
-    resp = api_get(_QUEUE_PATH, params=params)
+    resp = issue_status_filter.get(api_get, _QUEUE_PATH, status, limit)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -99,7 +97,7 @@ def list_queue(
         reporter = r.get("created_by_email") or r.get("created_by") or ""
         typer.echo(
             f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{r.get('status', ''):<10}"
+            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
             f"{reporter:<28}{r.get('title', '')}"
         )
     truncated = body.get("truncated")

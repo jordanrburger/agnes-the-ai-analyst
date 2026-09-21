@@ -205,7 +205,10 @@ _ROW = {
     "comments": [],
 }
 _SECOND = {**_ROW, "id": "iss_second", "number": 43, "title": "Second"}
-_LIST_URL = "/api/issues/mine?status=open&limit=200"
+#: The page loads on `active` — every report that is not resolved — so a
+#: report the tracker parked on its reporter does not drop out of the view
+#: they opened the link into (see `statusBadge` in issue_pages.js).
+_LIST_URL = "/api/issues/mine?status=active&limit=200"
 _LIST_OK = {"status": 200, "body": {"data": [_ROW], "count": 1, "truncated": None}}
 _DETAIL = {"status": 200, "body": _ROW}
 #: The endpoint's own wording for a report the caller cannot see. It quotes the
@@ -299,7 +302,7 @@ def test_the_admin_queue_takes_the_same_link():
         _BOOT,
         url="https://x.example.com/admin/issues?report=42",
         responses={
-            "/api/admin/issues?status=open&limit=200": {"status": 200, "body": {"data": [], "count": 0}},
+            "/api/admin/issues?status=active&limit=200": {"status": 200, "body": {"data": [], "count": 0}},
             "/api/issues/42": _DETAIL,
         },
         mode="admin",
@@ -603,3 +606,43 @@ def test_an_unparseable_location_costs_the_page_nothing():
     assert res["rows"] == ["iss_abc123"], "the list rendered"
     assert res["open"] is True, "the drawer still opened"
     assert res["title"] == "#42 Tables render raw while streaming", "and it rendered the report, not a failure"
+
+
+# ── the status a support tracker parks a report in ──────────────────────────
+
+
+_BADGE = 'boot();\nawait settle();\nemit({badge: byId("iss-tbody").children[0].querySelector(".badge").textContent});\n'
+
+
+def _badge_for(status: str, *, mode: str = "mine") -> str:
+    """The badge the shipped `statusBadge` renders for one row, in one mode."""
+    list_url = _LIST_URL if mode == "mine" else "/api/admin/issues?status=active&limit=200"
+    res = _run(
+        _BADGE,
+        url=f"https://x.example.com/{'me/issues' if mode == 'mine' else 'admin/issues'}",
+        responses={list_url: {"status": 200, "body": {"data": [{**_ROW, "status": status}], "count": 1}}},
+        mode=mode,
+    )
+    return res["badge"]
+
+
+def test_a_parked_report_says_whose_move_it_is():
+    """`awaiting_customer` is the support tracker saying the ball is the
+    reporter's. It is not resolved, so without a branch of its own it reads
+    "Open" and the reporter is told nothing at all. The wording turns around
+    with the audience, because on the admin queue "Waiting for you" would name
+    the wrong person."""
+    assert _badge_for("awaiting_customer") == "Waiting for you"
+    assert _badge_for("awaiting_customer", mode="admin") == "Waiting on reporter"
+
+
+def test_the_two_statuses_that_were_always_there_are_unmoved():
+    assert _badge_for("open") == "Open"
+    assert _badge_for("resolved") == "Resolved"
+
+
+def test_a_status_this_page_has_never_heard_of_reads_open():
+    """The fallback is what lets the tracker grow a workflow without stranding
+    a report here: telling a reporter their open report is resolved is worse
+    than the reverse, so anything unrecognised reads Open."""
+    assert _badge_for("something_new_over_there") == "Open"
