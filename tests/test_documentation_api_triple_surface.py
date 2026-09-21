@@ -501,6 +501,12 @@ _PROMPTS_REASON = (
     "no analyst CLI/MCP analogue (mirrors the grandfathered "
     "/api/admin/{welcome,workspace-prompt}-template editors)"
 )
+_AGENT_PROMPT_BINDING_REASON = (
+    "admin-only operator action binding an agent's system prompt to a file in the Initial "
+    "Workspace Template repo — driven by the 'Agent prompts' card on /admin/prompts, with no "
+    "analyst CLI/MCP analogue by design (an analyst must not rebind another user's agent). The "
+    "owner-facing side is the read-only prompt the /agents builder renders from `prompt_binding`."
+)
 _IW_SYNC_IF_CONFIGURED_REASON = (
     "admin-web/scheduler-only nightly auto-sync wrapper (#622 Slice 3 PR-B) — "
     "the scheduler sidecar POSTs it via SCHEDULER_API_TOKEN; no analyst "
@@ -1532,12 +1538,8 @@ _EXEMPT: dict[str, str] = {
     # /admin/prompts card for it is tracked as follow-up work on #2682. The
     # owner-facing half IS wired: the /agents builder reads `prompt_binding`
     # and renders the prompt read-only.
-    "/api/admin/agents/{agent_id}/prompt-binding": (
-        "admin-only, one-time-per-agent operator action binding an agent's system prompt to a file "
-        "in the Initial Workspace Template repo — no analyst CLI/MCP analogue by design (an analyst "
-        "must not rebind another user's agent). Admin UI tracked as follow-up; the owner-facing "
-        "read-only state is already rendered by the /agents builder."
-    ),
+    "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,

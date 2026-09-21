@@ -1368,6 +1368,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
+    "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
     # -- app.api.recipes --

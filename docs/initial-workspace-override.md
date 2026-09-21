@@ -250,11 +250,19 @@ agents/
 `agents/` sits **outside** `workspace/`, so — like `install-prompt/` — its
 contents never reach an analyst workspace. Only the server reads them.
 
-Bind it from the admin API:
+Bind it from the **Agent prompts** card on `/admin/prompts` (Template
+repository tab): the table lists every agent with its current binding, whether
+the bound file has drifted, and whether it still resolves in the clone. Binding
+is admin-only — the agent's owner never sees a control, only a read-only prompt
+in their builder.
+
+The same thing over REST, for scripted setup:
 
 ```
-PUT /api/admin/agents/{agent_id}/prompt-binding
+GET    /api/admin/agents/prompt-bindings          # every agent + binding state
+PUT    /api/admin/agents/{agent_id}/prompt-binding
 {"git_path": "agents/revenue-analyst.md"}
+DELETE /api/admin/agents/{agent_id}/prompt-binding
 ```
 
 While an agent is bound, its prompt is read from this repo on every spawn

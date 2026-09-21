@@ -389,3 +389,106 @@ class TestAuditIdentifiesTheAdmin:
         )
         assert captured.get("action") == "agent_prompt.bind"
         assert captured.get("user_id") == "admin1", "audit must record the account id, not the email"
+
+
+class TestAdminBindingInventory:
+    """`GET /api/admin/agents/prompt-bindings` — the admin card's data source."""
+
+    URL = "/api/admin/agents/prompt-bindings"
+
+    def test_requires_auth(self, seeded_app):
+        assert seeded_app["client"].get(self.URL).status_code == 401
+
+    def test_requires_admin(self, seeded_app):
+        resp = seeded_app["client"].get(self.URL, headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 403
+
+    def test_lists_every_agent_with_its_binding_state(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        agent = _create_agent(seeded_app, "inventory-1")
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {"list_bound": staticmethod(lambda: [
+                {"agent_id": agent["id"], "git_path": "agents/a.md", "base_sha": "sha-1"}
+            ])})(),
+        )
+
+        resp = seeded_app["client"].get(self.URL, headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["iwt_configured"] is True
+        row = next(r for r in body["agents"] if r["agent_id"] == agent["id"])
+        assert row["source_mode"] == "git"
+        assert row["git_path"] == "agents/a.md"
+        assert row["drifted"] is False
+        assert row["resolvable"] is True
+        assert row["owner_email"] == "analyst@test.com"
+
+    def test_unbound_agents_report_editor_mode(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        agent = _create_agent(seeded_app, "inventory-2")
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: False)
+        monkeypatch.setattr(
+            prompts, "_agent_bindings", lambda: type("_B", (), {"list_bound": staticmethod(list)})()
+        )
+
+        body = seeded_app["client"].get(self.URL, headers=_auth(seeded_app["admin_token"])).json()
+        row = next(r for r in body["agents"] if r["agent_id"] == agent["id"])
+        assert row["source_mode"] == "editor"
+        assert row["git_path"] is None
+        assert body["iwt_configured"] is False
+
+    def test_owner_emails_are_read_in_one_query(self, seeded_app, monkeypatch):
+        """Guards the N+1: ONE `get_by_ids` carrying every owner id.
+
+        Deliberately does not assert `get_by_id` is never called — the auth
+        layer resolves the requesting admin through it on every request, so
+        a zero assertion would be testing the framework, not this endpoint.
+        """
+        import src.repositories as repos
+
+        _create_agent(seeded_app, "inventory-3")
+        _create_agent(seeded_app, "inventory-4")
+
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(
+            prompts, "_agent_bindings", lambda: type("_B", (), {"list_bound": staticmethod(list)})()
+        )
+
+        real_users_repo = repos.users_repo
+        calls = {"by_ids": 0, "by_id": 0}
+        batched_ids: list[list[str]] = []
+
+        class _CountingUsers:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def get_by_ids(self, ids):
+                calls["by_ids"] += 1
+                batched_ids.append(list(ids))
+                return self._inner.get_by_ids(ids)
+
+            def get_by_id(self, uid):
+                calls["by_id"] += 1
+                return self._inner.get_by_id(uid)
+
+            def __getattr__(self, item):
+                return getattr(self._inner, item)
+
+        monkeypatch.setattr(repos, "users_repo", lambda: _CountingUsers(real_users_repo()))
+
+        resp = seeded_app["client"].get(self.URL, headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        assert calls["by_ids"] == 1, "owner emails must be ONE batched read"
+        # ...and that one call carried every distinct owner, rather than being
+        # a batched call made once per agent.
+        assert len(batched_ids) == 1
+        owners = {r["owner_email"] for r in resp.json()["agents"]}
+        assert len(batched_ids[0]) >= len(owners - {None})

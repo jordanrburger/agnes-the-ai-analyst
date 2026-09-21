@@ -4755,6 +4755,7 @@ class TestAgentPromptBindingSmoke:
 
     COVERED_ROUTES = {
         "GET /api/admin/agents/{agent_id}/prompt-binding",
+        "GET /api/admin/agents/prompt-bindings",
         "PUT /api/admin/agents/{agent_id}/prompt-binding",
         "DELETE /api/admin/agents/{agent_id}/prompt-binding",
     }

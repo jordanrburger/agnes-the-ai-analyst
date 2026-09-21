@@ -1429,6 +1429,7 @@ synced IWT clone for the bind-git file picker.
 - /api/admin/prompts/{kind}/bind-git
 - /api/admin/prompts/{kind}/preview
 - /api/admin/agents/{agent_id}/prompt-binding
+- /api/admin/agents/prompt-bindings
 
 An agent profile's system prompt binds the same way (`GET`/`PUT`/`DELETE` on
 `/api/admin/agents/{agent_id}/prompt-binding`, admin-only): `PUT` points it at

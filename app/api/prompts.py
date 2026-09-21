@@ -723,6 +723,71 @@ def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: Option
     log_safe(user_id=user.get("id"), action=action, resource=f"agent:{agent_id}", params=params)
 
 
+class AgentPromptBindingRow(BaseModel):
+    agent_id: str
+    name: str
+    slug: str
+    owner_email: Optional[str]
+    source_mode: str
+    git_path: Optional[str]
+    drifted: bool
+    resolvable: bool
+
+
+class AgentPromptBindingsResponse(BaseModel):
+    iwt_configured: bool
+    agents: list[AgentPromptBindingRow]
+
+
+@router.get("/api/admin/agents/prompt-bindings", response_model=AgentPromptBindingsResponse)
+async def list_agent_prompt_bindings(user: dict = Depends(require_admin)):
+    """Every live agent on the instance with its prompt-binding state — the
+    admin inventory behind the /admin/prompts "Agent prompts" card.
+
+    Registered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not
+    required (the literal segment differs in POSITION, not just value, so no
+    ambiguity exists), but the read is deliberately batched: ONE
+    ``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.
+    ``list_for_admin`` already excludes soft-deleted and ``scratch`` preview
+    rows, which are exactly the rows that must not be bindable.
+
+    ``iwt_configured`` lets the page disable binding controls wholesale
+    rather than letting every row fail its own 409.
+    """
+    from src.repositories import RequiresPostgresBackend, agents_repo, users_repo
+
+    agents = agents_repo().list_for_admin()
+
+    try:
+        bound = {r["agent_id"]: r for r in _agent_bindings().list_bound()}
+    except RequiresPostgresBackend:
+        bound = {}
+
+    # ONE query for every owner email (`get_by_ids` -> {id: email}), not one
+    # per agent — same N+1 discipline the listing's binding read follows.
+    owner_ids = sorted({str(a.get("owner_user_id") or "") for a in agents} - {""})
+    owner_emails = users_repo().get_by_ids(owner_ids) if owner_ids else {}
+
+    rows: list[AgentPromptBindingRow] = []
+    for a in agents:
+        agent_id = str(a.get("id") or "")
+        binding = bound.get(agent_id)
+        git_path = binding.get("git_path") if binding else None
+        rows.append(
+            AgentPromptBindingRow(
+                agent_id=agent_id,
+                name=str(a.get("name") or ""),
+                slug=str(a.get("slug") or ""),
+                owner_email=owner_emails.get(str(a.get("owner_user_id") or "")),
+                source_mode="git" if git_path else "editor",
+                git_path=git_path,
+                drifted=bool(git_path and _blob_sha(git_path) != (binding or {}).get("base_sha")),
+                resolvable=bool(_git_path_exists("agent", git_path)) if git_path else True,
+            )
+        )
+    return AgentPromptBindingsResponse(iwt_configured=_iwt_is_configured(), agents=rows)
+
+
 @router.get("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)
 async def get_agent_prompt_binding(agent_id: str, user: dict = Depends(require_admin)):
     """Report an agent's prompt binding. An unbound agent is reported as

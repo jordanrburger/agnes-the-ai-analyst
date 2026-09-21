@@ -423,6 +423,89 @@
         "title": "AgentPromptBindingResponse",
         "type": "object"
       },
+      "AgentPromptBindingRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "drifted": {
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "slug",
+          "owner_email",
+          "source_mode",
+          "git_path",
+          "drifted",
+          "resolvable"
+        ],
+        "title": "AgentPromptBindingRow",
+        "type": "object"
+      },
+      "AgentPromptBindingsResponse": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPromptBindingRow"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "iwt_configured": {
+            "title": "Iwt Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iwt_configured",
+          "agents"
+        ],
+        "title": "AgentPromptBindingsResponse",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -20171,6 +20254,62 @@
         "summary": "Adoption User Top Tools",
         "tags": [
           "admin-adoption"
+        ]
+      }
+    },
+    "/api/admin/agents/prompt-bindings": {
+      "get": {
+        "description": "Every live agent on the instance with its prompt-binding state \u2014 the\nadmin inventory behind the /admin/prompts \"Agent prompts\" card.\n\nRegistered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not\nrequired (the literal segment differs in POSITION, not just value, so no\nambiguity exists), but the read is deliberately batched: ONE\n``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.\n``list_for_admin`` already excludes soft-deleted and ``scratch`` preview\nrows, which are exactly the rows that must not be bindable.\n\n``iwt_configured`` lets the page disable binding controls wholesale\nrather than letting every row fail its own 409.",
+        "operationId": "list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Prompt Bindings",
+        "tags": [
+          "prompts"
         ]
       }
     },
