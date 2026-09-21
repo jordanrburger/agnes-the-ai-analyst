@@ -64,6 +64,7 @@ from app.api.data_apps import (
     get_data_app_readiness,
     preview_cookie_name,
     redeploy_current,
+    release_op_lease,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
@@ -304,7 +305,7 @@ def _touch(app_row: dict) -> None:
         data_apps_repo().touch_last_request(app_row["id"])
 
 
-async def _run_wake_fn(fn, row: dict) -> None:
+async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
     """Run ``fn(row)`` (a blocking sync callable — ``redeploy_current`` in
     production, a test double in ``tests/test_data_apps_proxy.py``) off
     the event loop via ``run_in_threadpool``, mapping ANY failure —
@@ -312,13 +313,38 @@ async def _run_wake_fn(fn, row: dict) -> None:
     nothing else observes it — onto ``set_state(row_id, "error", detail)``
     so a wake attempt never leaves the row wedged in ``deploying`` forever.
 
+    Releases the ``dataapp:op:{slug}`` lease (``holder``) from inside the
+    threadpool worker — in a ``finally`` wrapped directly around ``fn(row)``
+    — right after ``fn`` returns or raises. This mirrors the ordering the
+    ``pause`` path in ``_trigger_wake`` needs for its own success-state
+    write (see that function's docstring), even though ``fn``
+    (``redeploy_current``) makes no such write of its own for this lease to
+    precede — the wake leaves the row in ``"deploying"``; a later,
+    lease-independent ``GET .../readiness`` call is what flips it to
+    ``"running"``. Keeping both paths' release colocated with the call that
+    does the actual work, rather than one of them living in a
+    ``Task.add_done_callback`` on the *awaiting* coroutine, keeps the two
+    obviously equivalent instead of relying on the reader to know that
+    ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``, default
+    ``abandon_on_cancel=False``) already blocks a cancelled awaiter from
+    observing completion before the worker thread finishes — i.e. there is
+    no cancellation-driven early-release hazard here either way.
+
     Shared by ``_spawn_wake``'s production background task and its test
     replacement (``tests/test_data_apps_proxy.py``'s inline-await fixture)
-    so the error-handling contract can't drift between the two.
+    so the error-handling and lease-release contract can't drift between
+    the two.
     """
     repo = data_apps_repo()
+
+    def _call() -> None:
+        try:
+            fn(row)
+        finally:
+            release_op_lease(slug, holder)
+
     try:
-        await run_in_threadpool(fn, row)
+        await run_in_threadpool(_call)
     except OwnerNotFoundError:
         repo.set_state(row["id"], "error", "owner_not_found")
     except (RunnerUnavailable, RunnerError) as exc:
@@ -329,24 +355,31 @@ async def _run_wake_fn(fn, row: dict) -> None:
         repo.set_state(row["id"], "error", str(exc))
 
 
-async def _spawn_wake(fn, row: dict) -> None:
-    """Production seam: schedule ``_run_wake_fn(fn, row)`` as a background
-    ``asyncio.Task`` and return immediately — awaiting this coroutine costs
-    ~nothing (it only awaits the trivial act of scheduling the task, never
-    the task itself), so the request handler's wake trigger doesn't block
-    on however long ``fn`` (e.g. ``redeploy_current``'s container
-    pull/start) actually takes; the holding page is what the caller waits
-    on instead, polling ``/readiness`` until the background task's
-    eventual ``set_state`` (success -> readiness flip, failure -> "error")
-    becomes visible.
+async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
+    """Production seam: schedule ``_run_wake_fn(fn, row, slug, holder)`` as
+    a background ``asyncio.Task`` and return immediately — awaiting this
+    coroutine costs ~nothing (it only awaits the trivial act of scheduling
+    the task, never the task itself), so the request handler's wake
+    trigger doesn't block on however long ``fn`` (e.g. ``redeploy_current``'s
+    container pull/start) actually takes; the holding page is what the
+    caller waits on instead, polling ``/readiness`` until the background
+    task's eventual ``set_state`` (success -> readiness flip, failure ->
+    "error") becomes visible.
+
+    The ``dataapp:op:{slug}`` lease (``holder``) is released by
+    ``_run_wake_fn`` itself, from inside its threadpool worker, once
+    ``fn`` actually finishes — never leaving it to the lease's TTL alone
+    (the previous behavior) to expire: a redeploy that finishes in a few
+    seconds would otherwise still block a manual stop for up to
+    ``op_lease_ttl_s()`` (several minutes).
 
     Tests monkeypatch this module-level symbol to ``await
-    _run_wake_fn(fn, row)`` directly instead of backgrounding it, so the
-    effect (``fake_runner.up_calls``, the row's new state, ...) is
-    observable synchronously right after the request returns — see
-    ``tests/test_data_apps_proxy.py``.
+    _run_wake_fn(fn, row, slug, holder)`` directly instead of backgrounding
+    it, so the effect (``fake_runner.up_calls``, the row's new state, the
+    lease being free again, ...) is observable synchronously right after
+    the request returns — see ``tests/test_data_apps_proxy.py``.
     """
-    task = asyncio.create_task(_run_wake_fn(fn, row))
+    task = asyncio.create_task(_run_wake_fn(fn, row, slug, holder))
     _WAKE_TASKS.add(task)
     task.add_done_callback(_WAKE_TASKS.discard)
 
@@ -359,41 +392,62 @@ async def _trigger_wake(app_row: dict) -> None:
     request/replica already holds the lease — a concurrent wake, or a
     manual deploy/stop for the same app) just return — their caller
     renders the holding page regardless, and whichever operation is
-    already in flight will flip the state for everyone. The lease is
-    deliberately never explicitly released on success/failure here —
-    it's TTL-only (see ``try_acquire_op_lease``), expiring naturally; an
-    explicit release the instant this coroutine returns (well before the
-    backgrounded redeploy actually finishes, for the recreate path) would
-    let a second concurrent request re-acquire it and fire a duplicate
-    wake — or a manual deploy/stop race the still-in-flight redeploy —
-    while the first is still going.
+    already in flight will flip the state for everyone.
 
-    ``sleep_mode="pause"`` unpauses synchronously — cheap enough to await
-    inline, so this coroutine sets ``running`` itself once it's done
-    (rather than leaving that to the readiness-poll flip, which exists
-    for the slower recreate path). ``sleep_mode="recreate"`` fires the
-    full mint -> config -> ``runner.up`` pipeline
-    (:func:`app.api.data_apps.redeploy_current`) via :func:`_spawn_wake` —
-    NOT awaited to completion here, see that function's docstring.
+    The lease is released as soon as the wake's actual work is done — never
+    left to its TTL (``op_lease_ttl_s()``, several minutes) to expire on its
+    own, so a stop/deploy that arrives right after a quick wake isn't stuck
+    behind it.
+
+    For the synchronous ``pause`` path below, the release happens from
+    INSIDE the threadpool worker that ran ``runner.resume``, strictly
+    *after* that same call's own ``set_state(..., "running")`` write.
+    Releasing first would open a window where a concurrent ``stop``/
+    ``deploy`` acquires the freed lease, mutates the runner and writes its
+    own state, and THEN this wake's now-stale success write clobbers it
+    back to ``"running"``.
+
+    For the backgrounded ``recreate`` path, ``_spawn_wake``/``_run_wake_fn``
+    release the lease the same way — from inside the threadpool worker,
+    right after ``fn`` (``redeploy_current``) returns — purely to keep both
+    paths structurally identical; ``redeploy_current`` itself makes no
+    state write this lease needs to precede (the wake leaves the row in
+    ``"deploying"``; a later, lease-independent ``GET .../readiness`` call
+    flips it to ``"running"``).
+
+    Either way, releasing only once the underlying work has actually
+    returned is what prevents a second concurrent request from re-acquiring
+    the lease and firing a duplicate wake, or racing a manual deploy/stop,
+    while the first is still going — this isn't guarding against a
+    cancellation hazard: ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``
+    with its default ``abandon_on_cancel=False``) already keeps a cancelled
+    awaiter from observing completion before the worker thread finishes.
     """
     slug = app_row["slug"]
-    acquired, _holder = try_acquire_op_lease(slug)
+    acquired, holder = try_acquire_op_lease(slug)
     if not acquired:
         return  # another request/replica already owns this app's wake, or a manual deploy/stop is in flight
 
     repo = data_apps_repo()
     if app_row.get("sleep_mode") == "pause":
-        try:
-            await run_in_threadpool(_runner().resume, slug)
-        except (RunnerUnavailable, RunnerError) as exc:
-            detail = getattr(exc, "detail", None) or str(exc)
-            repo.set_state(app_row["id"], "error", detail)
-            return
-        repo.set_state(app_row["id"], "running")
+
+        def _resume_and_release() -> None:
+            try:
+                try:
+                    _runner().resume(slug)
+                except (RunnerUnavailable, RunnerError) as exc:
+                    detail = getattr(exc, "detail", None) or str(exc)
+                    repo.set_state(app_row["id"], "error", detail)
+                    return
+                repo.set_state(app_row["id"], "running")
+            finally:
+                release_op_lease(slug, holder)
+
+        await run_in_threadpool(_resume_and_release)
         return
 
     repo.set_state(app_row["id"], "deploying", "waking")
-    await _spawn_wake(redeploy_current, app_row)
+    await _spawn_wake(redeploy_current, app_row, slug, holder)
 
 
 _STOPPED_HTML = """<!doctype html>
