@@ -687,6 +687,11 @@ class AgentPromptBindingResponse(BaseModel):
     #: git-mode prompt re-reads the file live) — this answers the different
     #: question of whether the file moved under the operator.
     drifted: bool
+    #: False when the bound path no longer resolves in the clone. The agent
+    #: keeps running on its stored prompt (which may be empty), so this is
+    #: the operator's only signal that a binding is broken — deliberately
+    #: surfaced rather than papered over by caching a copy of the prompt.
+    resolvable: bool
 
 
 class BindAgentPromptRequest(BaseModel):
@@ -695,22 +700,27 @@ class BindAgentPromptRequest(BaseModel):
 
 def _binding_response(agent_id: str, meta: dict) -> AgentPromptBindingResponse:
     git_path = meta.get("git_path")
-    drifted = False
-    if (meta.get("source_mode") or "editor") == "git" and git_path:
-        drifted = _blob_sha(git_path) != meta.get("base_sha")
+    is_git = (meta.get("source_mode") or "editor") == "git" and bool(git_path)
+    drifted = _blob_sha(git_path) != meta.get("base_sha") if is_git else False
+    # An unbound prompt is trivially "resolvable" — it is just the stored one.
+    resolvable = _git_path_exists("agent", git_path) if is_git else True
     return AgentPromptBindingResponse(
         agent_id=agent_id,
         source_mode=meta.get("source_mode") or "editor",
         git_path=git_path,
         base_sha=meta.get("base_sha"),
         drifted=drifted,
+        resolvable=resolvable,
     )
 
 
 def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: Optional[dict]) -> None:
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=user.get("email"), action=action, resource=f"agent:{agent_id}", params=params)
+    # `user_id` is the account id everywhere else in the audit log
+    # (`app/api/chat.py`, `admin_slack_secrets.py`, `agents_admin._audit`);
+    # an email here would not join to the user in any audit view.
+    log_safe(user_id=user.get("id"), action=action, resource=f"agent:{agent_id}", params=params)
 
 
 @router.get("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)

@@ -318,3 +318,74 @@ class TestBindingStateOnTheAgentRead:
         resp = seeded_app["client"].get("/api/v1/agents", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200, resp.text
         assert calls == ["batched"]
+
+
+class TestBrokenBindingIsVisible:
+    """A bound file that vanished leaves the agent on its stored prompt —
+    which may be empty. We do NOT cache a copy of the prompt (the binding is
+    a pointer by design), so the operator's signal is `resolvable`."""
+
+    def test_resolvable_false_when_the_bound_file_is_gone(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: False)
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type(
+                "_B",
+                (),
+                {"get": staticmethod(lambda aid: {"source_mode": "git", "git_path": "agents/gone.md", "base_sha": "sha-1"})},
+            )(),
+        )
+        resp = seeded_app["client"].get(
+            "/api/admin/agents/a1/prompt-binding", headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["resolvable"] is False
+
+    def test_unbound_agent_is_trivially_resolvable(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type(
+                "_B",
+                (),
+                {"get": staticmethod(lambda aid: {"source_mode": "editor", "git_path": None, "base_sha": None})},
+            )(),
+        )
+        resp = seeded_app["client"].get(
+            "/api/admin/agents/a1/prompt-binding", headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.json()["resolvable"] is True
+
+
+class TestAuditIdentifiesTheAdmin:
+    def test_bind_audits_the_account_id_not_the_email(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        captured = {}
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts, "_agent_bindings", lambda: type("_B", (), {
+                "bind": staticmethod(lambda *a, **k: None),
+                "get": staticmethod(lambda aid: {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"}),
+            })()
+        )
+
+        import src.audit_helpers as helpers
+
+        monkeypatch.setattr(helpers, "log_safe", lambda **kw: captured.update(kw))
+        seeded_app["client"].put(
+            "/api/admin/agents/a1/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert captured.get("action") == "agent_prompt.bind"
+        assert captured.get("user_id") == "admin1", "audit must record the account id, not the email"

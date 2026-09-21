@@ -403,6 +403,10 @@
             ],
             "title": "Git Path"
           },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
           "source_mode": {
             "title": "Source Mode",
             "type": "string"
@@ -413,7 +417,8 @@
           "source_mode",
           "git_path",
           "base_sha",
-          "drifted"
+          "drifted",
+          "resolvable"
         ],
         "title": "AgentPromptBindingResponse",
         "type": "object"

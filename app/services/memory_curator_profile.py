@@ -121,7 +121,14 @@ def get_memory_curator_policy_text() -> str:
         if owner:
             agent: Optional[Dict[str, Any]] = agents_repo().get_by_slug(owner["id"], MEMORY_CURATOR_AGENT_SLUG)
             if agent:
-                text = (agent.get("system_prompt") or "").strip()
+                # The EFFECTIVE policy: the curator is an ordinary agent
+                # row, so an admin can git-bind its prompt like any other.
+                # Reading the stored column directly would lock editing in
+                # the UI while detection quietly kept running the old policy
+                # (2026-09-21 git-bound-agent-prompts design).
+                from src.initial_workspace import resolve_agent_prompt
+
+                text = (resolve_agent_prompt(agent) or agent.get("system_prompt") or "").strip()
                 if text:
                     return text
     except Exception:

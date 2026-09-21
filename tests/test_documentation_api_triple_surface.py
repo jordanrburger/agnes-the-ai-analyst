@@ -1516,11 +1516,20 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/preview": _PROMPTS_REASON,
     "/api/admin/prompts/iwt-files": _PROMPTS_REASON,
-    # Same surface, same reason: binding an agent's prompt to a template-repo
-    # file is admin-only instance configuration driven from /admin/prompts.
-    # The agent's OWNER never touches it — they see it only as the 409 on
-    # their own PUT /api/v1/agents/{id}, which is already a CLI/MCP surface.
-    "/api/admin/agents/{agent_id}/prompt-binding": _PROMPTS_REASON,
+    # Binding an agent's prompt to a template-repo file. Deliberately NOT
+    # _PROMPTS_REASON: that reason names an existing /admin/prompts editor,
+    # and no admin page drives these routes yet, so borrowing it would claim
+    # a UI that does not exist. This is a REST-only operator action for now
+    # — an admin binds once per agent with an authenticated request, and the
+    # /admin/prompts card for it is tracked as follow-up work on #2682. The
+    # owner-facing half IS wired: the /agents builder reads `prompt_binding`
+    # and renders the prompt read-only.
+    "/api/admin/agents/{agent_id}/prompt-binding": (
+        "admin-only, one-time-per-agent operator action binding an agent's system prompt to a file "
+        "in the Initial Workspace Template repo — no analyst CLI/MCP analogue by design (an analyst "
+        "must not rebind another user's agent). Admin UI tracked as follow-up; the owner-facing "
+        "read-only state is already rendered by the /agents builder."
+    ),
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,
