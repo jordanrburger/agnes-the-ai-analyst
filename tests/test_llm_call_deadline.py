@@ -178,3 +178,42 @@ class TestPreparationTimeCountsAgainstTheBudget:
         assert timeouts and timeouts[0] <= 0.3, (
             f"the wait was handed a budget preparation had already spent: {timeouts}"
         )
+
+
+class TestLiveCallsAreCapped:
+    def test_a_burst_cannot_hold_more_threads_than_the_cap(self, monkeypatch):
+        """Devin Review on #2700, round 3: the abandoned count only bounds
+        accumulation over time; a burst that hangs together must be stopped
+        by a reservation taken before each helper thread starts."""
+        monkeypatch.setattr(deadline_mod, "MAX_LIVE_CALLS", 3)
+        gate = threading.Event()
+        errors: list[BaseException] = []
+
+        def hold():
+            try:
+                call_with_deadline(gate.wait, 5.0, what="burst")
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        callers = [threading.Thread(target=hold, daemon=True) for _ in range(3)]
+        try:
+            for c in callers:
+                c.start()
+            for _ in range(500):
+                if deadline_mod.live_calls() == 3:
+                    break
+                time.sleep(0.01)
+            assert deadline_mod.live_calls() == 3
+            with pytest.raises(LLMTimeoutError, match="already hold a thread"):
+                call_with_deadline(lambda: "never", 1.0, what="fourth")
+        finally:
+            gate.set()
+            for c in callers:
+                c.join(timeout=5)
+        assert errors == [], errors
+        for _ in range(500):
+            if deadline_mod.live_calls() == 0:
+                break
+            time.sleep(0.01)
+        assert deadline_mod.live_calls() == 0
+        assert call_with_deadline(lambda: "ok", 1.0, what="after") == "ok"
