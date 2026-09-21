@@ -15,7 +15,6 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
-from typing import List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +67,16 @@ def embedding_capability() -> bool:
     return importlib.util.find_spec("sentence_transformers") is not None
 
 
-def embed_texts(texts: List[str]) -> Optional[List[List[float]]]:
+def embedding_model_name() -> str:
+    """The configured model id, without loading anything.
+
+    Recorded on every topic run so a later reader can tell which model's
+    vector space that run's centroids live in.
+    """
+    return _MODEL_NAME
+
+
+def embed_texts(texts: list[str]) -> list[list[float]] | None:
     """Embed texts → list of 384-float vectors, or None when unavailable.
 
     Returning None (not raising) is deliberate: callers treat "no embeddings"
@@ -109,7 +117,7 @@ def embed_texts(texts: List[str]) -> Optional[List[List[float]]]:
     return [[float(x) for x in row] for row in vectors]
 
 
-def embed_query(text: str) -> Optional[List[float]]:
+def embed_query(text: str) -> list[float] | None:
     """Embed a single query string, or None when unavailable."""
     out = embed_texts([text])
     if not out:

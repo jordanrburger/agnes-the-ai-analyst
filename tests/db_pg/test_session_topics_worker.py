@@ -1,0 +1,366 @@
+"""The assign and fit job handlers (design 2026-09-16).
+
+Everything here runs against fakes: a fake embedder, and the real repos on a
+real test Postgres. No torch, no sklearn model download — ``clustering_on``
+and ``fake_embedder`` patch every extra-gated call the brief's tests exercise.
+
+Lives under ``tests/db_pg/`` rather than ``tests/`` because it needs the
+``pg_engine`` fixture, which is scoped to this directory
+(``tests/db_pg/conftest.py`` — there is no such fixture at ``tests/
+conftest.py``). ``pg_app`` below follows the same local-fixture pattern Task 5
+used in the sibling ``test_session_topics_repo.py``: a per-test Postgres
+schema, Alembic-upgraded to head, wired into the repository factory so
+production code (``session_facets_repo()`` / ``session_facet_embeddings_
+repo()`` / ``session_topics_repo()`` / ``jobs_repo()``) is exercised exactly
+as it runs in production, not a repo class instantiated directly.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from app.worker import kinds_session_topics as worker
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
+
+
+def _make_pg_repos(pg_engine, monkeypatch):
+    """Upgrade a fresh PG schema to head and point the factory at it."""
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+
+
+@pytest.fixture
+def pg_app(pg_engine, monkeypatch):
+    """Schema-ready Postgres engine wired into the repository factory.
+
+    Named ``pg_app`` for parity with the brief's tests and with Task 5's own
+    local fixture of the same name in ``test_session_topics_repo.py``.
+    """
+    _make_pg_repos(pg_engine, monkeypatch)
+    return pg_engine
+
+
+def _facet(pg_app, source, thread_id, label="a label"):
+    """Insert the parent ``session_facets`` row an embedding cascades from.
+
+    Verbatim shape from ``tests/db_pg/test_session_topics_repo.py::_facet``.
+    """
+    from src.repositories import session_facets_repo
+
+    session_facets_repo().upsert(
+        {
+            "source": source,
+            "thread_id": thread_id,
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": label,
+            "conversation_end": NOW,
+        }
+    )
+
+
+@pytest.fixture
+def seed_facets(pg_app):
+    """``seed_facets([(source, thread_id, label), ...])`` — bulk ``_facet``."""
+
+    def _seed(rows):
+        for source, thread_id, label in rows:
+            _facet(pg_app, source, thread_id, label)
+
+    return _seed
+
+
+@pytest.fixture
+def clustering_on(monkeypatch):
+    monkeypatch.setattr(
+        worker,
+        "get_session_analysis_clustering_config",
+        lambda: {
+            "target_topic_size": 2,
+            "min_topic_size": 1,
+            "min_conversations": 2,
+            "max_topics": 500,
+            "refit_interval_days": 7,
+            "refit_drift_threshold": 0.20,
+            "random_seed": 42,
+            "max_embed_per_run": 2000,
+        },
+    )
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch):
+    """Deterministic 2-dim 'embeddings' derived from the text itself."""
+    calls = []
+
+    def _embed(texts):
+        calls.append(list(texts))
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11)] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_texts", _embed)
+    monkeypatch.setattr(worker, "embedding_available", lambda: True)
+    monkeypatch.setattr(worker, "clustering_available", lambda: True)
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def _reset_degradation(monkeypatch):
+    """``worker._DEGRADATION`` is a module global, not per-test state.
+
+    Without resetting it, a test earlier in the file that degrades the
+    embedder would leak that state into a LATER test that expects a clean
+    "extra not installed" gate result (fix round 1: FIX 2's new
+    degradation-first branch in ``_gate`` reads this same global).
+    """
+    monkeypatch.setattr(worker, "_DEGRADATION", None)
+
+
+def test_skips_cleanly_when_clustering_is_off(monkeypatch, pg_app):
+    monkeypatch.setattr(worker, "get_session_analysis_clustering_config", lambda: None)
+    assert worker.run_assign({})["status"] == "skipped"
+    assert worker.run_fit({})["status"] == "skipped"
+
+
+def test_skips_cleanly_without_the_embeddings_extra(monkeypatch, pg_app, clustering_on):
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    result = worker.run_assign({})
+    assert result["status"] == "skipped"
+    assert "embeddings" in result["reason"]
+
+
+def test_assign_embeds_only_new_or_changed_facets(pg_app, clustering_on, fake_embedder, seed_facets):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    worker.run_assign({})
+    assert len(fake_embedder[0]) == 2
+
+    fake_embedder.clear()
+    worker.run_assign({})
+    assert fake_embedder == [], "unchanged facets must be a cache hit"
+
+
+def test_embedding_version_bump_re_embeds_unchanged_text(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """The silent-failure case a two-clause predicate would miss.
+
+    text_sha256 is computed from the composed text alone, so it does NOT move
+    when only EMBEDDING_VERSION does. Without the version clause these rows
+    would stay embedded under the old model forever and the next fit would
+    blend two vector spaces.
+    """
+    seed_facets([("chat", "t1", "alpha")])
+    worker.run_assign({})
+    fake_embedder.clear()
+
+    monkeypatch.setattr(worker, "EMBEDDING_VERSION", 2)
+    worker.run_assign({})
+
+    assert fake_embedder and fake_embedder[0] == ["alpha"]
+
+
+def test_fit_is_enqueued_once_under_a_fixed_idempotency_key(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    enqueued = []
+    monkeypatch.setattr(worker, "_enqueue_fit", lambda reason: enqueued.append((reason, worker.FIT_IDEMPOTENCY_KEY)))
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    worker.run_assign({})
+
+    assert enqueued == [("no_active_run", "session-topics-fit")]
+
+
+def test_fit_produces_topics_with_medoid_provisional_names(pg_app, clustering_on, fake_embedder, seed_facets):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+    worker.run_assign({})
+
+    result = worker.run_fit({})
+    assert result["status"] == "ok"
+
+    from src.repositories import session_topics_repo
+
+    run = session_topics_repo().active_run()
+    assert run["status"] == "active"
+    topics = session_topics_repo().topics_for(run["id"])
+    assert topics
+    assert all(t["provisional_name"] for t in topics if not t["is_misc"])
+
+
+def test_fit_refuses_below_min_conversations(monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets):
+    # Capture the current config BEFORE patching — a lambda that calls the
+    # name it is replacing recurses forever.
+    base = worker.get_session_analysis_clustering_config()
+    monkeypatch.setattr(worker, "get_session_analysis_clustering_config", lambda: {**base, "min_conversations": 500})
+    seed_facets([("chat", "t1", "alpha")])
+    worker.run_assign({})
+
+    result = worker.run_fit({})
+    assert result["status"] == "skipped"
+    assert "not enough" in result["reason"].lower()
+
+
+def test_a_failed_fit_leaves_the_previous_active_run_intact(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    from src.repositories import session_topics_repo
+
+    first = session_topics_repo().active_run()["id"]
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("kmeans exploded")
+
+    monkeypatch.setattr(worker, "kmeans_fit", _boom)
+    result = worker.run_fit({})
+
+    assert result["status"] == "failed"
+    assert session_topics_repo().active_run()["id"] == first
+
+
+def test_an_encode_failure_records_a_distinguishable_degradation_signal(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """embed_texts returns None (never raises) when it degrades. The page runs
+    in the api process and cannot see the worker's cached model, so a
+    persisted signal is the ONLY channel — and it must not be conflated with
+    'the extra is not installed'.
+
+    Fix round 1 (FIX 3): run_assign now RAISES EmbedderDegraded instead of
+    returning a "failed" dict — that message (prefixed "embedder_degraded:")
+    is what the worker runtime persists into ``jobs.error``, the actual
+    cross-process channel a different process reads via
+    ``last_degradation_from_jobs()``. ``degradation_state()`` remains the
+    in-process signal this same worker can consult immediately.
+    """
+    seed_facets([("chat", "t1", "alpha")])
+    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
+
+    with pytest.raises(worker.EmbedderDegraded, match=r"^embedder_degraded:"):
+        worker.run_assign({})
+
+    state = worker.degradation_state()
+    assert state is not None
+    assert state["reason"] == "embedder_degraded"
+
+
+def test_a_second_tick_after_degradation_reports_restart_not_missing_extra(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """Fix round 1 (FIX 2): once degraded, embedding_available() ALSO returns
+    False from here on (src/ingest/embeddings.py's real degradation is
+    sticky) — so without a degradation-first check in _gate, every tick after
+    the first would misreport a live degradation as "the extra was never
+    installed". One fix is a restart; the other is rebuilding the image.
+    """
+    seed_facets([("chat", "t1", "alpha")])
+    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
+    with pytest.raises(worker.EmbedderDegraded):
+        worker.run_assign({})
+
+    # Simulate the real, sticky degradation this worker would now exhibit.
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    result = worker.run_assign({})
+
+    assert result["status"] == "skipped"
+    assert "restart" in result["reason"].lower()
+    assert "extra" not in result["reason"].lower()
+
+
+def test_fit_still_runs_on_a_process_whose_embedder_degraded(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """A dividend of the tier separation: the fit reads stored vectors and
+    never calls embed_texts, so it completes over a corpus that has merely
+    stopped growing.
+
+    Fix round 1 (FIX 5): the original version of this test patched
+    embed_texts to degrade but left embedding_available() mocked True (via
+    fake_embedder), so it passed even before run_fit's gate stopped
+    requiring the embedder — it never reached the code it claimed to. Now it
+    also flips embedding_available() to False, simulating the actually
+    poisoned process this test is named for.
+    """
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+
+    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    assert worker.run_fit({})["status"] == "ok"
+
+
+def test_assignment_continues_while_a_refit_is_merely_overdue(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """Fix round 1 (FIX 4): only an EMBEDDING VERSION CHANGE makes the active
+    run's centroids meaningless to assign against. Every other refit reason
+    (stale by time, drift over threshold) still has an active run that is
+    the best available answer — suppressing assignment for those too would
+    let a corpus growing behind a stuck refit (e.g. an operator raised
+    min_conversations above the embedded corpus) go silently unassigned
+    forever, invisible to both `drift_for` (only counts rows that already
+    have an assignment) and `pending_count` (only counts rows with no
+    embedding at all).
+    """
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    # Force `run_is_stale` on the very next tick: refit_interval_days=0 means
+    # any positive age (guaranteed by the DB round-trips below) trips it.
+    base = worker.get_session_analysis_clustering_config()
+    monkeypatch.setattr(worker, "get_session_analysis_clustering_config", lambda: {**base, "refit_interval_days": 0})
+
+    seed_facets([("chat", "t3", "gamma")])
+    result = worker.run_assign({})
+
+    assert result["refit_enqueued"] == "run_is_stale"
+    assert result["assigned"] == 1, "a stale-but-active run must still receive new assignments"
+
+
+def test_run_assign_places_a_new_conversation_via_nearest_centroid(pg_app, clustering_on, fake_embedder, seed_facets):
+    """Fix round 1 (FIX 6): no prior test called run_assign with an active
+    run already in place, so _assign_pending/nearest_centroid were never
+    executed at handler level, and _refit_reason's None branch (no refit
+    due) had no coverage either.
+    """
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+    worker.run_assign({})
+    fit_result = worker.run_fit({})
+    assert fit_result["status"] == "ok"
+
+    seed_facets([("chat", "t4", "delta")])
+    result = worker.run_assign({})
+
+    assert result["status"] == "ok"
+    assert result["refit_enqueued"] is None, "a fresh run needs no refit yet"
+    assert result["assigned"] == 1
+
+    from src.repositories import session_topics_repo
+
+    run = session_topics_repo().active_run()
+    # 3 members landed via the fit ("fit"), the 4th via this incremental tick
+    # ("nearest_centroid") — `drift_for` is the only repo-level view that
+    # distinguishes the two populations.
+    assert session_topics_repo().drift_for(run["id"]) == {"total": 4, "incremental": 1}
