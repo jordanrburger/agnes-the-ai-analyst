@@ -2140,29 +2140,27 @@ def test_the_surface_split_keys_on_the_export_signature_not_the_filename(usage_r
     assert _files("cli") == {"s/chat-notes.jsonl"}
 
 
-def test_session_id_filters_select_and_exclude(usage_repo):
-    """A verdict filter is resolved on the (Postgres-only) facets side and
-    arrives here as a plain id set, so both directions have to work on both
-    engines — `session_ids` for "these conversations", `exclude_session_ids`
-    for "the ones nobody has analysed"."""
-    repo, _raw, _backend = usage_repo
+def test_a_verdict_filter_is_supported_on_pg_and_refused_on_duckdb(usage_repo):
+    """The verdict filter is an EXISTS against `session_facets`, which only
+    Postgres has. The DuckDB sibling must REFUSE rather than ignore the key:
+    dropping the term would answer with an unfiltered list that looks
+    filtered, which is worse than an error. (The API raises the same typed
+    error before reaching here; this is the backstop.)"""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _raw, backend = usage_repo
     now = datetime.now(timezone.utc)
-    for sid in ("id-a", "id-b", "id-c"):
-        _seed_summary(repo, session_file=f"i/{sid}.jsonl", username="a@x", started_at=now, session_id=sid)
-    since = now - timedelta(days=1)
+    _seed_summary(repo, session_file="v/one.jsonl", username="a@x", started_at=now, session_id="one")
+    filters = {"since": now - timedelta(days=1), "outcome": "failed"}
 
-    def _files(**filters):
-        return {
-            r["session_file"]
-            for r in repo.sessions_list(
-                {"since": since, **filters}, sort_col="started_at", direction="DESC", limit=50, offset=0
-            )
-        }
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_count(filters)
+        return
 
-    assert _files(session_ids=["id-a", "id-c"]) == {"i/id-a.jsonl", "i/id-c.jsonl"}
-    assert _files(exclude_session_ids=["id-a", "id-c"]) == {"i/id-b.jsonl"}
-    # An EMPTY selection means the filter matched nothing — which is not the
-    # same as no filter at all, and must not fall back to everything.
-    assert _files(session_ids=[]) == set()
-    assert repo.sessions_count({"since": since, "session_ids": []}) == 0
-    assert repo.sessions_kpis({"since": since, "session_ids": ["id-b"]})["sessions_total"] == 1
+    # On Postgres the term is applied: no facet row exists, so nothing matches.
+    assert repo.sessions_count(filters) == 0
+    assert repo.sessions_count({"since": now - timedelta(days=1), "outcome": "unknown"}) == 1
+

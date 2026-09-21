@@ -70,7 +70,7 @@ def _fmt_cost(v: float | None) -> str:
 
 
 def _fmt_outcome(o: dict | None) -> str:
-    """The session-analysis verdict, or a dash when nobody analysed it —
+    """The session-analysis verdict, or a dash when nobody analyzed it —
     which is a third state, not a quiet success."""
     if not o:
         return "—"
@@ -123,7 +123,7 @@ def list_sessions(
         None,
         "--outcome",
         help="Session-analysis verdict: 'succeeded', 'failed', or 'unknown' for conversations "
-        "nobody has analysed. Needs the Postgres app-state backend.",
+        "nobody has analyzed. Needs the Postgres app-state backend.",
     ),
     category: str | None = typer.Option(
         None,

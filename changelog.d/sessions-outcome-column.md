@@ -9,4 +9,4 @@
 
 ### Internal
 
-- `session_facets` is Postgres-only (A3), and the sessions browser is not a PG-only feature: on the frozen DuckDB app-state backend the listing still answers `200` with the Outcome column declared unavailable (`outcomes.available: false`), and only an explicit outcome filter refuses, with the typed `501 requires_postgres_backend`. An outcome filter that would match more than 10,000 conversations is refused with `outcome_filter_too_broad` and a hint rather than silently truncated.
+- `session_facets` is Postgres-only (A3), and the sessions browser is not a PG-only feature: on the frozen DuckDB app-state backend the listing still answers `200` with the Outcome column declared unavailable (`outcomes.available: false`), and only an explicit outcome filter refuses, with the typed `501 requires_postgres_backend`. The verdict filter is an `EXISTS` join on the facet's real key — corpus **and** thread id — inside the listing's own statement, so it inherits that statement's window and every other filter: no id list to lose the corpus on, no second guess at which timestamp to window facets by, and nothing to cap.

@@ -662,10 +662,15 @@
       if (!resp.ok) return;
       const d = await resp.json();
       const row = (d.rows || [])[0];
-      if (row) {
-        renderDetail(row);
-        $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      if (!row) return;
+      // The detail aside lives INSIDE the conversations panel, which is
+      // hidden on load — rendering into it while Overview is showing puts
+      // the answer somewhere nobody can see. Switch first, fill the list,
+      // and only then open the row, so nothing arrives later and closes it.
+      showView('conversations', { autoLoad: false });
+      await loadConversations();
+      renderDetail(row);
+      $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
       // A dead link is not worth breaking the page for; the aggregate above
       // is still the answer to every other question on it.
@@ -845,11 +850,16 @@
 
   // -- views --------------------------------------------------------------
 
-  function showView(name) {
+  function showView(name, opts) {
     for (const v of ['overview', 'conversations', 'audit']) {
       $('view-' + v).hidden = (v !== name);
       $('tab-' + v).setAttribute('aria-selected', String(v === name));
     }
+    // `autoLoad: false` is for the deep link, which loads the list itself and
+    // then opens one conversation: `loadConversations` hides the detail aside
+    // when its response lands, so an un-awaited load here would close the very
+    // thing the link was for.
+    if (opts && opts.autoLoad === false) return;
     if (name === 'conversations' && !convState.rows.length) loadConversations();
     if (name === 'audit') loadAudit();
   }

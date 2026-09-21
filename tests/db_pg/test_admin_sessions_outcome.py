@@ -281,3 +281,110 @@ class TestFilteringByOutcome:
             params={"since_minutes": 600, "outcome": "probably-fine"},
         )
         assert resp.status_code == 422, resp.text
+
+
+class TestTheVerdictFilterIsAJoin:
+    """Review of #2679. Resolving the filter to an id list first lost three
+    things; the EXISTS join gets each of them back. Every case here failed
+    against the id-list implementation."""
+
+    def test_two_corpora_sharing_one_id_keep_their_own_verdicts(self, seeded_app_both):
+        """A facet's identity is `(source, thread_id)` precisely because a
+        chat id and an analyst id may coincide. An id list drops the corpus,
+        and one verdict then speaks for both sessions."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        # Same id, different corpora: the chat one succeeded, the CLI one failed.
+        _seed_session("u-a/chat-dupe.jsonl", "dupe")
+        _seed_facet("chat", "dupe", succeeded=True, label="the chat one")
+        _seed_session("u-b/dupe.jsonl", "dupe")
+        _seed_facet("analyst", "dupe", succeeded=False, failure_type="tool_error", label="the laptop one")
+
+        failed = {r["session_file"] for r in _rows(c, token, outcome="failed")}
+        assert failed == {"u-b/dupe.jsonl"}
+        succeeded = {r["session_file"] for r in _rows(c, token, outcome="succeeded")}
+        assert succeeded == {"u-a/chat-dupe.jsonl"}
+
+    def test_a_late_upload_keeps_its_verdict(self, seeded_app_both):
+        """The listing windows on ARRIVAL by default; a facet has no arrival
+        clock. Pre-windowing verdicts by `conversation_start` dropped a
+        month-old conversation uploaded today out of its own filter."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        from src.repositories import session_facets_repo, usage_repo
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        now = datetime.now(UTC)
+        old = now - timedelta(days=30)
+        usage_repo().upsert_summary(
+            {
+                "session_file": "u-late/old-session.jsonl",
+                "session_id": "old-session",
+                "username": "late@example.com",
+                "started_at": old,
+                "ended_at": old,
+                "uploaded_at": now,  # arrived today
+                "active_seconds": 60,
+                "tool_calls": 1,
+                "tool_errors": 0,
+                "primary_model": "claude-sonnet-4-6",
+                "input_tokens": 10,
+            },
+            processor_version=2,
+        )
+        session_facets_repo().upsert(
+            {
+                "source": "analyst",
+                "thread_id": "old-session",
+                "conversation_start": old,
+                "conversation_end": old,
+                "extracted_at": old,
+                "model": "claude-haiku-4-5",
+                "prompt_version": 1,
+                "task_succeeded": False,
+                "failure_type": "wrong_answer",
+                "task_category": "analysis",
+            }
+        )
+
+        # It is in the default (arrival-anchored) 24h listing…
+        assert "u-late/old-session.jsonl" in {r["session_file"] for r in _rows(c, token, since_minutes=1440)}
+        # …so its month-old verdict has to travel with it.
+        assert "u-late/old-session.jsonl" in {
+            r["session_file"] for r in _rows(c, token, since_minutes=1440, outcome="failed")
+        }
+        assert "u-late/old-session.jsonl" not in {
+            r["session_file"] for r in _rows(c, token, since_minutes=1440, outcome="unknown")
+        }
+
+    def test_a_narrow_filter_is_never_refused_for_someone_elses_volume(self, seeded_app_both):
+        """The cap counted every matching verdict in the window, so one
+        user's single failure was refused because thousands of other
+        conversations also failed. There is no id list to cap now."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        for i in range(30):
+            _seed_session(f"noise/{i}.jsonl", f"noise-{i}", username="someone@example.com")
+            _seed_facet("analyst", f"noise-{i}", succeeded=False, failure_type="tool_error")
+        _seed_session("mine/one.jsonl", "mine-one", username="alice@example.com")
+        _seed_facet("analyst", "mine-one", succeeded=False, failure_type="wrong_answer")
+
+        rows = _rows(c, token, outcome="failed", username="alice@example.com")
+        assert [r["session_file"] for r in rows] == ["mine/one.jsonl"]
+
+    def test_unknown_and_a_category_select_nothing(self, seeded_app_both):
+        """"Nobody analysed it" and "its analysed category is X" have an
+        empty intersection — the category lives on the row whose absence
+        `unknown` asserts."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("mix/analysed.jsonl", "analysed", username="x@example.com")
+        _seed_facet("analyst", "analysed", category="analysis")
+        _seed_session("mix/other.jsonl", "other-cat", username="x@example.com")
+        _seed_facet("analyst", "other-cat", category="debugging")
+        _seed_session("mix/none.jsonl", "unanalysed-one", username="x@example.com")
+
+        assert _rows(c, token, outcome="unknown", category="analysis") == []

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import duckdb
 
@@ -14,7 +14,7 @@ from services.session_processors.usage_lib import (
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
-
+from src.repository_errors import RequiresPostgresBackend
 
 # Group-by buckets shared by the /telemetry/query endpoint. The first element
 # is the SQL expression, the second a stable alias the UI keys on.
@@ -65,7 +65,7 @@ class UsageRepository:
             params.extend([like, like, like, like])
         return " AND ".join(where), params
 
-    def summary_top_tools(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_top_tools(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT tool_name, source, COUNT(*) AS n
                FROM usage_events
@@ -75,7 +75,7 @@ class UsageRepository:
         ).fetchall()
         return [{"tool_name": r[0], "source": r[1], "invocations": int(r[2])} for r in rows]
 
-    def summary_top_users(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_top_users(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT username, COUNT(*) AS n FROM usage_events
                WHERE occurred_at >= ? GROUP BY username ORDER BY n DESC LIMIT ?""",
@@ -83,7 +83,7 @@ class UsageRepository:
         ).fetchall()
         return [{"username": r[0], "tool_calls": int(r[1])} for r in rows]
 
-    def summary_error_rate(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_error_rate(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT tool_name, COUNT(*) AS n,
                       SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS err
@@ -102,7 +102,7 @@ class UsageRepository:
             for r in rows
         ]
 
-    def summary_dau(self, start_date: date) -> Dict[date, int]:
+    def summary_dau(self, start_date: date) -> dict[date, int]:
         """DAU map: day → distinct active users, for days >= start_date."""
         rows = self.conn.execute(
             """SELECT CAST(occurred_at AS DATE) AS day, COUNT(DISTINCT username) AS n
@@ -113,7 +113,7 @@ class UsageRepository:
         ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
-    def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
         computing percentiles in Python."""
@@ -566,21 +566,14 @@ class UsageRepository:
             where.append("(session_id LIKE ? OR session_file LIKE ?)")
             like = f"%{filters['q']}%"
             params.extend([like, like])
-        # A verdict filter resolves to session ids on the facets side first
-        # (session_facets is a different table, and Postgres-only), so it
-        # arrives here as a plain id set. An EMPTY set means "the filter
-        # matched nothing", which must return nothing — not everything.
-        session_ids = filters.get("session_ids")
-        if session_ids is not None:
-            if not session_ids:
-                where.append("1 = 0")
-            else:
-                where.append("session_id IN (" + ",".join("?" for _ in session_ids) + ")")
-                params.extend(list(session_ids))
-        exclude_ids = filters.get("exclude_session_ids")
-        if exclude_ids:
-            where.append("session_id NOT IN (" + ",".join("?" for _ in exclude_ids) + ")")
-            params.extend(list(exclude_ids))
+        # A verdict filter needs `session_facets`, which exists only on the
+        # Postgres app-state backend (A3). REFUSED here rather than ignored:
+        # dropping the term would answer 200 with an unfiltered list that
+        # looks filtered, which is the one outcome worse than an error. The
+        # API raises the same typed error before it ever gets here, so this
+        # is the backstop, not the path.
+        if filters.get("outcome") or filters.get("facet_category"):
+            raise RequiresPostgresBackend("session outcome filters")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
@@ -670,7 +663,7 @@ class UsageRepository:
             or 0
         )
 
-    def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> List[dict]:
+    def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
         where_sql, params = self._sessions_where(filters)
         col = self._SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
@@ -703,7 +696,7 @@ class UsageRepository:
             "tool_errors_total": tool_errors_total,
         }
 
-    def sessions_token_totals_by_model(self, filters: dict) -> List[dict]:
+    def sessions_token_totals_by_model(self, filters: dict) -> list[dict]:
         """Token counters for the filtered window, GROUPED BY model.
 
         Grouped rather than pooled because the caller turns these into USD,
@@ -750,7 +743,7 @@ class UsageRepository:
             for r in rows
         ]
 
-    def session_file_basenames_since(self, since: datetime) -> "set[str]":
+    def session_file_basenames_since(self, since: datetime) -> set[str]:
         """Basenames of ``session_file`` for summaries whose arrival
         (``COALESCE(uploaded_at, started_at)``) is at/after *since* — the
         ingested half of the health pulse's upload reconciliation."""
@@ -834,7 +827,7 @@ class UsageRepository:
             return None
         return dict(zip(_KEYS, row))
 
-    def list_sessions_for_user_admin(self, *, user_id: str, username: str) -> List[dict]:
+    def list_sessions_for_user_admin(self, *, user_id: str, username: str) -> list[dict]:
         """Admin per-user session list (11 cols). Matches on user_id OR username
         so both ingestion paths + pre-v45 rows surface. Source:
         app/api/admin_user_sessions.py list_user_sessions."""
@@ -1160,7 +1153,7 @@ class UsageRepository:
             "distinct_skills": int(dskills or 0),
         }
 
-    def adoption_sessions_series(self, start_date: date) -> Dict[date, dict]:
+    def adoption_sessions_series(self, start_date: date) -> dict[date, dict]:
         rows = self.conn.execute(
             f"""SELECT CAST(started_at AS DATE) AS day,
                        COALESCE(SUM(active_seconds), 0),
@@ -1187,7 +1180,7 @@ class UsageRepository:
             for r in rows
         }
 
-    def adoption_events_series(self, start_date: date) -> Dict[date, dict]:
+    def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         rows = self.conn.execute(
             """SELECT CAST(occurred_at AS DATE) AS day,
                       COUNT(DISTINCT COALESCE(user_id, username)),
@@ -1199,7 +1192,7 @@ class UsageRepository:
         ).fetchall()
         return {r[0]: {"active_users": int(r[1] or 0), "skill_events": int(r[2] or 0)} for r in rows}
 
-    def adoption_top_users(self, since: datetime, limit: int = 10, q: Optional[str] = None) -> List[dict]:
+    def adoption_top_users(self, since: datetime, limit: int = 10, q: str | None = None) -> list[dict]:
         where = ["started_at >= ?", self.REAL_SESSION_PREDICATE]
         params: list = [since]
         if q:
@@ -1233,7 +1226,7 @@ class UsageRepository:
             for r in rows
         ]
 
-    def adoption_top_skills(self, since: datetime, limit: int = 10) -> List[dict]:
+    def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT skill_name, COUNT(*) AS n,
                       COUNT(DISTINCT COALESCE(user_id, username)) AS users
@@ -1296,7 +1289,7 @@ class UsageRepository:
             "models": [{"model": m[0], "count": int(m[1])} for m in models],
         }
 
-    def adoption_user_sessions_series(self, start_date: date, user_id: str, username: str) -> Dict[date, dict]:
+    def adoption_user_sessions_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         rows = self.conn.execute(
             f"""SELECT CAST(started_at AS DATE) AS day,
                        COALESCE(SUM(active_seconds), 0),
@@ -1324,7 +1317,7 @@ class UsageRepository:
             for r in rows
         }
 
-    def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> Dict[date, dict]:
+    def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         rows = self.conn.execute(
             """SELECT CAST(occurred_at AS DATE) AS day,
                       SUM(CASE WHEN skill_name IS NOT NULL THEN 1 ELSE 0 END)
@@ -1336,7 +1329,7 @@ class UsageRepository:
         ).fetchall()
         return {r[0]: {"skill_events": int(r[1] or 0)} for r in rows}
 
-    def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> List[dict]:
+    def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT skill_name, COUNT(*) AS n
                  FROM usage_events
@@ -1347,7 +1340,7 @@ class UsageRepository:
         ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1])} for r in rows]
 
-    def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> List[dict]:
+    def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT tool_name, COUNT(*) AS n
                  FROM usage_events
@@ -1502,9 +1495,9 @@ class UsageRepository:
         self,
         *,
         event_type: str,
-        user_id: Optional[str],
+        user_id: str | None,
         username: str = "",
-        props: Optional[Dict[str, Any]] = None,
+        props: dict[str, Any] | None = None,
         event_id: str | None = None,
     ) -> str:
         """Insert one synthetic usage_events row for a server-side product event.
@@ -1532,7 +1525,7 @@ class UsageRepository:
             spec Section 9 as a follow-up).
         """
         event_id = event_id or str(uuid.uuid4())
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             """INSERT OR IGNORE INTO usage_events
                (id, session_id, session_file, username, event_type,
@@ -1622,7 +1615,7 @@ class UsageRepository:
         """Total usage_events row count."""
         return int(self.conn.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0] or 0)
 
-    def reset_all(self, *, clear_processors: "list[str] | None" = None) -> "dict[str, int]":
+    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
         """Wipe all usage fact + rollup tables in ONE transaction, returning
         per-table deleted counts.
 
@@ -1694,16 +1687,16 @@ class UsageRepository:
         last = row[0]
         if last is None:
             return True
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
+            last = last.replace(tzinfo=UTC)
         return (now - last).total_seconds() >= WINDOW_30D_REFRESH_SECONDS
 
     def _mark_last_30d_refreshed(self) -> None:
         # Pass the timestamp explicitly — DuckDB parses bare current_timestamp
         # in an ON CONFLICT … DO UPDATE SET clause as a column name on the
         # right-hand side, then can't bind it.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             """
             INSERT INTO session_processor_state
@@ -1807,7 +1800,7 @@ class UsageRepository:
                 [period_label],
             )
 
-    def rebuild_rollups(self, *, since_day: "date | None" = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
         """Rebuild marketplace + legacy tool rollups from usage_events.
 
         ``since_day=None`` triggers a FULL rebuild: the effective cutoff
@@ -1829,7 +1822,7 @@ class UsageRepository:
 
             if since_day is None:
                 row = self.conn.execute("SELECT MIN(CAST(occurred_at AS DATE)) FROM usage_events").fetchone()
-                since_day = row[0] if row and row[0] else datetime.now(timezone.utc).date()
+                since_day = row[0] if row and row[0] else datetime.now(UTC).date()
 
             curated_plugins, flea_entities, flea_plugins = self._curated_flea_lookup()
             do_30d = force_30d or self._last_30d_due()
@@ -1945,12 +1938,12 @@ class UsageRepository:
                 self.conn.execute("DELETE FROM usage_marketplace_item_daily WHERE day >= ?", [since_day])
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
-            cutoff_7d = (datetime.now(timezone.utc) - timedelta(days=7)).date()
+            cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
             self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
-                cutoff_30d = (datetime.now(timezone.utc) - timedelta(days=30)).date()
+                cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
                 self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
                 self._mark_last_30d_refreshed()
 
@@ -2023,7 +2016,7 @@ _KEY_BUCKET_PATH = 4
 _KEY_NAME = 5
 
 
-def _configured_bq_data_project() -> Optional[str]:
+def _configured_bq_data_project() -> str | None:
     """The BigQuery data project a full backtick path must name, or None.
 
     A registry row without ``bq_fqn`` (the legacy shape in `src/db.py`) is
@@ -2044,7 +2037,7 @@ def _configured_bq_data_project() -> Optional[str]:
         return None
 
 
-def _registry_identity_keys(registry_rows: list, bq_data_project: Optional[str] = None) -> Dict[str, str]:
+def _registry_identity_keys(registry_rows: list, bq_data_project: str | None = None) -> dict[str, str]:
     """Map every SQL spelling of a registered table to its registry id.
 
     ``registry_rows`` are dicts (or row tuples in ``id, name, source_type,
@@ -2072,9 +2065,9 @@ def _registry_identity_keys(registry_rows: list, bq_data_project: Optional[str] 
       ``bq.finance.ue`` / name ``ue``).
     """
     project = (bq_data_project or "").strip()
-    keys: Dict[str, tuple] = {}  # key -> (spelling priority, row order, table id)
+    keys: dict[str, tuple] = {}  # key -> (spelling priority, row order, table id)
 
-    def claim(key: Optional[str], priority: int, table_id: str, order: int) -> None:
+    def claim(key: str | None, priority: int, table_id: str, order: int) -> None:
         """Claim ``key`` for ``table_id``: stronger spelling first, then older row.
 
         Strength first keeps a row's own ``id`` from being shadowed by another
@@ -2128,7 +2121,7 @@ def _registry_identity_keys(registry_rows: list, bq_data_project: Optional[str] 
     return {key: table_id for key, (_prio, _order, table_id) in keys.items()}
 
 
-def _resolve_table_identity(recorded: Optional[str], identity_keys: Dict[str, str]) -> tuple:
+def _resolve_table_identity(recorded: str | None, identity_keys: dict[str, str]) -> tuple:
     """``(display_id, registered)`` for one recorded audit path.
 
     An unresolved path is NOT reduced to its tail segment: guessing that
@@ -2142,7 +2135,7 @@ def _resolve_table_identity(recorded: Optional[str], identity_keys: Dict[str, st
     return key, False
 
 
-def _merge_top_tables(raw_groups: list, identity_keys: Dict[str, str], limit: int) -> list[dict]:
+def _merge_top_tables(raw_groups: list, identity_keys: dict[str, str], limit: int) -> list[dict]:
     """Fold per-path aggregates onto resolved identities, rank, and cap.
 
     ``raw_groups`` are ``(recorded_path, queries, failed, scan_bytes, remote,
@@ -2150,7 +2143,7 @@ def _merge_top_tables(raw_groups: list, identity_keys: Dict[str, str], limit: in
     then bytes, then id — the last leg only so equal rows order the same way
     on both backends.
     """
-    merged: Dict[str, dict] = {}
+    merged: dict[str, dict] = {}
     for path, queries, failed, scan_bytes, remote, local in raw_groups:
         table_id, registered = _resolve_table_identity(path, identity_keys)
         row = merged.setdefault(
@@ -2182,13 +2175,13 @@ def _merge_top_tables(raw_groups: list, identity_keys: Dict[str, str], limit: in
     return out[:limit] if limit and limit > 0 else out
 
 
-def _merge_frequency(raw_rows: list, identity_keys: Dict[str, str]) -> list[dict]:
+def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict]:
     """Fold the per-day series onto resolved identities.
 
     ``raw_rows`` are ``(day, recorded_path, remote, local)`` tuples; days
     arrive newest-first and stay that way.
     """
-    merged: Dict[tuple, dict] = {}
+    merged: dict[tuple, dict] = {}
     order: list = []
     for day, path, remote, local in raw_rows:
         table_id, _registered = _resolve_table_identity(path, identity_keys)
@@ -2214,7 +2207,7 @@ def _merge_frequency(raw_rows: list, identity_keys: Dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
-    action_durations: Dict[str, List[float]] = {}
+    action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
         action_durations.setdefault(action, []).append(float(duration_ms))
     out = []

@@ -532,44 +532,6 @@ class SessionFacetsPgRepository:
             for r in rows
         }
 
-    def thread_ids_matching(
-        self,
-        *,
-        succeeded: bool | None = None,
-        category: str | None = None,
-        since: datetime | None = None,
-        limit: int = 10_000,
-    ) -> tuple[list[str], bool]:
-        """``(thread ids, truncated)`` for a verdict filter.
-
-        The listing filters on its OWN table, so an outcome filter has to
-        become a set of session ids first. Newest conversations first and
-        capped: the second element says the cap was hit, so the caller can
-        tell the operator its page is the most recent N matches rather than
-        quietly serving a subset as if it were the whole answer.
-
-        Both corpora are returned flat — a session id is looked up in the
-        corpus its own file identifies, so a `chat` id cannot select an
-        analyst session that happens to share the string.
-        """
-        table = SessionFacet.__table__
-        terms = self._facet_filters(
-            source=None,
-            category=category,
-            succeeded=succeeded,
-            sentiment=None,
-            failure_type=None,
-            since=since,
-            flag=None,
-        )
-        stmt = sa.select(table.c.thread_id)
-        for term in terms:
-            stmt = stmt.where(term)
-        stmt = stmt.order_by(sa.desc(table.c.conversation_start)).limit(limit + 1)
-        with self._engine.connect() as conn:
-            found = [r[0] for r in conn.execute(stmt).fetchall()]
-        return found[:limit], len(found) > limit
-
     def _facet_filters(
         self,
         *,

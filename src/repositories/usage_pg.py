@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -27,7 +27,6 @@ from src.repositories.usage import (
     _registry_identity_keys,
     _slow_actions_from_raw,
 )
-
 
 _EVENT_COLS = [
     "id",
@@ -163,7 +162,7 @@ class UsagePgRepository:
             params["q"] = f"%{filters['q']}%"
         return " AND ".join(where), params
 
-    def summary_top_tools(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_top_tools(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -176,7 +175,7 @@ class UsagePgRepository:
             ).fetchall()
         return [{"tool_name": r[0], "source": r[1], "invocations": int(r[2])} for r in rows]
 
-    def summary_top_users(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_top_users(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -188,7 +187,7 @@ class UsagePgRepository:
             ).fetchall()
         return [{"username": r[0], "tool_calls": int(r[1])} for r in rows]
 
-    def summary_error_rate(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_error_rate(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -211,7 +210,7 @@ class UsagePgRepository:
             for r in rows
         ]
 
-    def summary_dau(self, start_date: date) -> Dict[date, int]:
+    def summary_dau(self, start_date: date) -> dict[date, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -225,7 +224,7 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
-    def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> List[dict]:
+    def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
         # Python percentile helper so DuckDB and PG return identical shapes.
         with self._engine.connect() as conn:
@@ -647,28 +646,49 @@ class UsagePgRepository:
         if filters.get("q"):
             where.append("(session_id LIKE :q OR session_file LIKE :q)")
             params["q"] = f"%{filters['q']}%"
-        # Resolved on the facets side first (a different, Postgres-only
-        # table), so a verdict filter arrives as a plain id set. An EMPTY set
-        # means the filter matched nothing and must return nothing.
-        session_ids = filters.get("session_ids")
-        if session_ids is not None:
-            if not session_ids:
+        # A verdict filter is a JOIN, not a pre-resolved id list.
+        #
+        # It was a list once: ask `session_facets` for the matching thread
+        # ids, then `session_id IN (...)`. Three things were wrong with that,
+        # all of them invisible until someone hit them. The ids lost their
+        # CORPUS, and a facet's identity is `(source, thread_id)` precisely
+        # because a chat id and an analyst id may coincide — one verdict then
+        # selected both sessions. The facet pre-window had to guess a time
+        # column, and `conversation_start` is not the arrival clock the
+        # listing defaults to, so a month-old conversation uploaded today
+        # dropped out of its own verdict filter. And the list had to be
+        # capped, which refused `?outcome=failed&username=alice` because
+        # twenty thousand OTHER people's conversations also failed.
+        #
+        # An EXISTS against the same database answers all three: the key
+        # carries the corpus, the window is the listing's own, and every
+        # other filter narrows the same statement. `session_facets` is
+        # Postgres-only, which is why this lives here and the DuckDB sibling
+        # refuses (the API answers 501 there long before this point).
+        outcome = filters.get("outcome")
+        facet_category = filters.get("facet_category")
+        if outcome or facet_category:
+            if outcome == "unknown" and facet_category:
+                # "Nobody analysed it" and "its analysed category is X" have
+                # an empty intersection: the category lives on the facet row
+                # whose absence `unknown` asserts.
                 where.append("1 = 0")
             else:
-                names = []
-                for i, sid in enumerate(session_ids):
-                    key = f"sid_{i}"
-                    params[key] = sid
-                    names.append(f":{key}")
-                where.append("session_id IN (" + ",".join(names) + ")")
-        exclude_ids = filters.get("exclude_session_ids")
-        if exclude_ids:
-            names = []
-            for i, sid in enumerate(exclude_ids):
-                key = f"xsid_{i}"
-                params[key] = sid
-                names.append(f":{key}")
-            where.append("session_id NOT IN (" + ",".join(names) + ")")
+                corpus = (
+                    "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
+                )
+                terms = [
+                    "f.thread_id = usage_session_summary.session_id",
+                    f"f.source = {corpus}",
+                ]
+                if facet_category:
+                    terms.append("f.task_category = :facet_category")
+                    params["facet_category"] = facet_category
+                if outcome in ("succeeded", "failed"):
+                    terms.append("f.task_succeeded = :facet_succeeded")
+                    params["facet_succeeded"] = outcome == "succeeded"
+                exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
+                where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")
@@ -685,7 +705,7 @@ class UsagePgRepository:
             ).scalar()
         return int(v or 0)
 
-    def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> List[dict]:
+    def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
         where_sql, params = self._sessions_where(filters)
         col = _SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
@@ -725,7 +745,7 @@ class UsagePgRepository:
             "tool_errors_total": tool_errors_total,
         }
 
-    def sessions_token_totals_by_model(self, filters: dict) -> List[dict]:
+    def sessions_token_totals_by_model(self, filters: dict) -> list[dict]:
         """Mirror of ``UsageRepository.sessions_token_totals_by_model`` — the
         window's token counters GROUPED BY model, so the caller prices each
         model's usage at its own rate instead of charging a pooled total at
@@ -761,7 +781,7 @@ class UsagePgRepository:
             for r in rows
         ]
 
-    def session_file_basenames_since(self, since: datetime) -> "set[str]":
+    def session_file_basenames_since(self, since: datetime) -> set[str]:
         """Mirror of ``UsageRepository.session_file_basenames_since``."""
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -849,7 +869,7 @@ class UsagePgRepository:
             return None
         return dict(zip(_KEYS, row))
 
-    def list_sessions_for_user_admin(self, *, user_id: str, username: str) -> List[dict]:
+    def list_sessions_for_user_admin(self, *, user_id: str, username: str) -> list[dict]:
         """PG mirror of UsageRepository.list_sessions_for_user_admin (11 cols)."""
         cols = [
             "session_file",
@@ -1126,7 +1146,7 @@ class UsagePgRepository:
             "distinct_skills": int(dskills or 0),
         }
 
-    def adoption_sessions_series(self, start_date: date) -> Dict[date, dict]:
+    def adoption_sessions_series(self, start_date: date) -> dict[date, dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1156,7 +1176,7 @@ class UsagePgRepository:
             for r in rows
         }
 
-    def adoption_events_series(self, start_date: date) -> Dict[date, dict]:
+    def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1171,7 +1191,7 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: {"active_users": int(r[1] or 0), "skill_events": int(r[2] or 0)} for r in rows}
 
-    def tokens_by_model_for_users(self, since: datetime, user_ids: List[str]) -> List[dict]:
+    def tokens_by_model_for_users(self, since: datetime, user_ids: list[str]) -> list[dict]:
         """Windowed per-model token sums for one or more users, in ONE query.
 
         Exists because the windowed by-model read used to be a Python fold
@@ -1204,7 +1224,7 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT user_id, primary_model,
+                    """SELECT user_id, primary_model,
                                COALESCE(SUM(input_tokens), 0),
                                COALESCE(SUM(output_tokens), 0),
                                COALESCE(SUM(cache_read_tokens), 0),
@@ -1230,7 +1250,7 @@ class UsagePgRepository:
             for r in rows
         ]
 
-    def adoption_top_users(self, since: datetime, limit: int = 10, q: Optional[str] = None) -> List[dict]:
+    def adoption_top_users(self, since: datetime, limit: int = 10, q: str | None = None) -> list[dict]:
         # adoption stays anchored on started_at (usage-over-time semantics)
         where = ["started_at >= :since", self.REAL_SESSION_PREDICATE]
         params: dict = {"since": since, "lim": limit}
@@ -1266,7 +1286,7 @@ class UsagePgRepository:
             for r in rows
         ]
 
-    def adoption_top_skills(self, since: datetime, limit: int = 10) -> List[dict]:
+    def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1343,7 +1363,7 @@ class UsagePgRepository:
             "models": [{"model": m[0], "count": int(m[1])} for m in models],
         }
 
-    def adoption_user_sessions_series(self, start_date: date, user_id: str, username: str) -> Dict[date, dict]:
+    def adoption_user_sessions_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1374,7 +1394,7 @@ class UsagePgRepository:
             for r in rows
         }
 
-    def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> Dict[date, dict]:
+    def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1389,7 +1409,7 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: {"skill_events": int(r[1] or 0)} for r in rows}
 
-    def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> List[dict]:
+    def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1404,7 +1424,7 @@ class UsagePgRepository:
             ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1])} for r in rows]
 
-    def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> List[dict]:
+    def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1444,9 +1464,9 @@ class UsagePgRepository:
         self,
         *,
         event_type: str,
-        user_id: Optional[str],
+        user_id: str | None,
         username: str = "",
-        props: Optional[Dict[str, Any]] = None,
+        props: dict[str, Any] | None = None,
         event_id: str | None = None,
     ) -> str:
         """Insert one synthetic usage_events row for a server-side product event.
@@ -1461,7 +1481,7 @@ class UsagePgRepository:
         the NOT NULL constraints stay satisfied.
         """
         event_id = event_id or str(uuid.uuid4())
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -1646,7 +1666,7 @@ class UsagePgRepository:
             v = conn.execute(sa.text("SELECT COUNT(*) FROM usage_events")).scalar()
         return int(v or 0)
 
-    def reset_all(self, *, clear_processors: "list[str] | None" = None) -> "dict[str, int]":
+    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
         """PG mirror of UsageRepository.reset_all. Owns its own transaction via
         engine.begin(); returns per-table deleted counts. When
         ``clear_processors`` is given, the matching ``session_processor_state``
@@ -1707,13 +1727,13 @@ class UsagePgRepository:
         last = row[0]
         if last is None:
             return True
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
+            last = last.replace(tzinfo=UTC)
         return (now - last).total_seconds() >= WINDOW_30D_REFRESH_SECONDS
 
     def _mark_last_30d_refreshed(self, conn) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         conn.execute(
             sa.text(
                 """
@@ -1775,7 +1795,7 @@ class UsagePgRepository:
                 ],
             )
 
-    def rebuild_rollups(self, *, since_day: "date | None" = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
         """PG mirror of UsageRepository.rebuild_rollups — identical semantics,
         one transaction via ``engine.begin()``.
 
@@ -1789,7 +1809,7 @@ class UsagePgRepository:
                 row = conn.execute(
                     sa.text("SELECT MIN(CAST((occurred_at AT TIME ZONE 'UTC') AS DATE)) FROM usage_events")
                 ).fetchone()
-                since_day = row[0] if row and row[0] else datetime.now(timezone.utc).date()
+                since_day = row[0] if row and row[0] else datetime.now(UTC).date()
 
             curated_plugins, flea_entities, flea_plugins = self._curated_flea_lookup(conn)
             do_30d = force_30d or self._last_30d_due(conn)
@@ -1865,12 +1885,12 @@ class UsagePgRepository:
                 )
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
-            cutoff_7d = (datetime.now(timezone.utc) - timedelta(days=7)).date()
+            cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
             self._rebuild_window(conn, "last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
-                cutoff_30d = (datetime.now(timezone.utc) - timedelta(days=30)).date()
+                cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
                 self._rebuild_window(conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
                 self._mark_last_30d_refreshed(conn)
 

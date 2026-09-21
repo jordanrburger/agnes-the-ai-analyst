@@ -195,14 +195,14 @@ a.obs-outcome:hover { text-decoration: underline; }
         <option value="">Any</option>
         <option value="succeeded">Succeeded</option>
         <option value="failed">Failed</option>
-        <option value="unknown">Not analysed</option>
+        <option value="unknown">Not analyzed</option>
       </select>
       {{ ds.dropdown(id='sx-outcome-dd', target='sx-outcome', aria_label='Filter by outcome',
                      options=[
                        {'value': '', 'label': 'Any'},
                        {'value': 'succeeded', 'label': 'Succeeded'},
                        {'value': 'failed', 'label': 'Failed'},
-                       {'value': 'unknown', 'label': 'Not analysed'},
+                       {'value': 'unknown', 'label': 'Not analyzed'},
                      ]) }}
     </div>
     <div class="obs-filter">
@@ -554,7 +554,7 @@ a.obs-outcome:hover { text-decoration: underline; }
       '<th data-sort="tool_calls" class="obs-num"><button type="button">Tool calls <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
       (outcomesAvailable
-        ? '<th title="From session analysis — whether the conversation achieved what it set out to do. A dash means nobody has analysed it.">Outcome</th>'
+        ? '<th title="From session analysis — whether the conversation achieved what it set out to do. A dash means nobody has analyzed it.">Outcome</th>'
         : '') +
       '<th data-sort="total_tokens" class="obs-num"><button type="button">Tokens <span class="obs-sort-arrow"></span></button></th>' +
       // Cost is derived from the row\'s tokens and its model, and pricing

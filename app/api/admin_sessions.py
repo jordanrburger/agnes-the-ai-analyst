@@ -137,14 +137,6 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
 
 
-#: How many conversations a verdict filter may resolve to before the listing
-#: refuses. An outcome filter is answered by turning it into a set of session
-#: ids on the facets side; past this the set stops being a sane `IN` list and,
-#: for `unknown`, a truncated exclusion list would quietly re-admit analysed
-#: sessions. Refusing with a hint beats serving a subset that looks complete.
-_OUTCOME_FILTER_MAX_IDS = 10_000
-
-
 def _facet_key(row: dict) -> tuple[str, str] | None:
     """``(corpus, thread_id)`` for one listing row, or ``None``.
 
@@ -191,37 +183,26 @@ def _outcome_availability(store: Any | None) -> dict:
     }
 
 
-def _outcome_id_filter(store: Any | None, *, outcome: str | None, category: str | None, since: datetime) -> dict:
-    """Turn a verdict filter into id terms for the sessions query.
+def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: str | None) -> dict:
+    """The verdict filter, as terms the sessions query applies itself.
 
-    `succeeded`/`failed` select the conversations with that verdict;
-    `unknown` selects the ones NOBODY has analysed, which is a third state
-    and not a quiet success.
+    Nothing is pre-resolved here. `session_facets` lives in the same database
+    as the listing wherever it exists at all, so the filter is an EXISTS on
+    the facet's real key — corpus AND thread id — inside the one statement
+    that already carries the window, the user, the model and the surface.
+    Resolving it to an id list first lost the corpus, guessed at the facet's
+    time column, and had to be capped; see `_sessions_where` in
+    `src/repositories/usage_pg.py` for what each of those cost.
+
+    What this function still owns is the REFUSAL: the store is unreadable on
+    a DuckDB app-state backend, and answering 200 with an unfiltered list
+    would be a lie about what the rows are.
     """
     if not outcome and not category:
         return {}
     if store is None:
         raise RequiresPostgresBackend("session outcome filters")
-
-    succeeded = {"succeeded": True, "failed": False}.get(outcome or "")
-    ids, truncated = store.thread_ids_matching(
-        succeeded=succeeded,
-        category=category,
-        since=since,
-        limit=_OUTCOME_FILTER_MAX_IDS,
-    )
-    if truncated:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "outcome_filter_too_broad",
-                "hint": (
-                    f"More than {_OUTCOME_FILTER_MAX_IDS:,} analysed conversations match. "
-                    "Narrow the time range, or filter by user or model first."
-                ),
-            },
-        )
-    return {"exclude_session_ids": ids} if outcome == "unknown" else {"session_ids": ids}
+    return {"outcome": outcome, "facet_category": category}
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +253,7 @@ def list_sessions(
         "anchor": anchor,
     }
     store = _outcome_store()
-    filters.update(_outcome_id_filter(store, outcome=outcome, category=category, since=since))
+    filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -375,7 +356,7 @@ def kpis(
         "source": source,
         "anchor": anchor,
     }
-    filters.update(_outcome_id_filter(_outcome_store(), outcome=outcome, category=category, since=since))
+    filters.update(_outcome_filter_terms(_outcome_store(), outcome=outcome, category=category))
     repo = usage_repo()
     k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]

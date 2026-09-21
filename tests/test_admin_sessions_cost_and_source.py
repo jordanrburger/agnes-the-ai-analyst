@@ -753,3 +753,27 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
         """It reserved red for a real outcome rather than an error-rate
         threshold; this stage spends it."""
         assert "TODO(future)" not in self._page(seeded_app)
+
+
+class TestTheVerdictDeepLinkOpensSomethingVisible:
+    """Review of #2679: the detail aside lives INSIDE the conversations
+    panel, which is hidden on load, so rendering into it left the linked
+    verdict invisible behind the Overview tab — and `loadConversations`
+    hides the aside when its own response lands, so the switch has to happen
+    first and the load has to be awaited."""
+
+    def _analysis_page(self, seeded_app) -> str:
+        return seeded_app["client"].get(
+            "/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
+        ).text
+
+    def test_the_deep_link_switches_view_before_rendering(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        assert "showView('conversations', { autoLoad: false })" in text
+        assert "await loadConversations();" in text
+
+    def test_show_view_can_skip_its_own_load(self, seeded_app):
+        """Without the opt-out, switching views fires a list load whose
+        response closes the very detail the link opened."""
+        text = self._analysis_page(seeded_app)
+        assert "autoLoad === false" in text
