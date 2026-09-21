@@ -25,6 +25,7 @@ from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -972,6 +973,30 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: change for moderation), so "admin-gated" is not by itself a reason to hide.
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+#: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
+#: the FULL record — `sql`, every `sql_variants` entry, `validation`,
+#: `expression`, `filters` — which is the wrong payload for a discovery call:
+#: unbounded in the number of metrics registered, and duplicating what
+#: `metric_get` exists to serve. Everything omitted here is one `metric_get`
+#: away; `description_text` is the flattened description the REST layer
+#: already computes (`with_description_text`).
+_METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
+    {
+        "id",
+        "name",
+        "display_name",
+        "category",
+        "type",
+        "unit",
+        "grain",
+        "description_text",
+        "dimensions",
+        "synonyms",
+        "table_name",
+        "tables",
+    }
+)
+
 
 #: Foundation tool families whose whole surface depends on one instance feature
 #: switch: ``(tool names, config section, config key, env var, DEFAULT when
@@ -1444,7 +1469,35 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            payload = r.json()
+        # The REST row is the whole registry record — canonical `sql`, every
+        # entry of `sql_variants`, `validation`. Forwarding it made the
+        # docstring above ("does NOT carry the SQL") false and put an
+        # unbounded, multi-kilobyte-per-metric payload on a DISCOVERY call
+        # (Devin Review on this PR). Project to the index fields and let the
+        # shared budget do the rest; `metric_get` is the one that carries SQL.
+        items = payload.get("metrics") if isinstance(payload, dict) else None
+        if isinstance(items, list):
+            payload = {
+                **payload,
+                "metrics": [
+                    {k: v for k, v in m.items() if k in _METRIC_INDEX_FIELDS} if isinstance(m, dict) else m
+                    for m in items
+                ],
+            }
+        return compact_listing(
+            payload,
+            "metrics_list",
+            list_field="metrics",
+            text_fields=("description_text",),
+            shortened_note="{shortened} of {total} metrics carry a shortened description_text",
+            dropped_note=(
+                "{dropped} of {total} metrics were dropped for size — narrow with "
+                "`category=` to see the rest ({kept} fit)"
+            ),
+            next_step="call `metric_get(metric_id=...)` for a metric's SQL and business rules; narrow with `category=`.",
+            item_noun="metric",
+        )
 
     @tool(read_only=True)
     async def metric_get(metric_id: str) -> dict:
@@ -1463,12 +1516,14 @@ def register_foundation_tools(
         ``agnes catalog --metrics --show <id>``. Raises for an unknown id
         (404) and for a metric whose table(s) you cannot reach (403).
         """
+        # `safe="/"` because the id IS a path (`<category>/<name>`) and the
+        # route is a `:path` converter — but `?` and `#` in a raw id would
+        # start a query or a fragment and silently truncate the request, and
+        # nothing in `MetricCreate.id` or the YAML importer rejects them
+        # (Devin Review on this PR).
+        quoted = quote(metric_id.lstrip("/"), safe="/")
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/metrics/{metric_id.lstrip('/')}",
-                headers=headers_fn(),
-                timeout=30,
-            )
+            r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

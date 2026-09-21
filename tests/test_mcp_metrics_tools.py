@@ -101,6 +101,44 @@ def test_metrics_list_filters_by_category(metrics_env):
     assert metrics_env("metrics_list", category="headcount")["count"] == 0
 
 
+def test_metrics_list_is_an_index_and_does_not_carry_sql(metrics_env):
+    """Discovery must stay bounded. `GET /api/metrics` returns the FULL
+    registry record — canonical `sql`, every `sql_variants` entry,
+    `validation` — so forwarding it unchanged put multiple kilobytes per
+    metric on a call whose whole job is "which metrics exist", and made the
+    tool's own docstring false (Devin Review on the PR that added it).
+    `metric_get` is the one that carries SQL."""
+    row = metrics_env("metrics_list")["metrics"][0]
+
+    assert "sql" not in row
+    assert "sql_variants" not in row
+    assert "validation" not in row
+    # ...while everything discovery actually needs survives.
+    assert row["id"] == "revenue/mrr"
+    assert row["category"] == "revenue"
+    assert row["grain"] == "monthly"
+    assert row["description_text"] == "Monthly recurring revenue"
+
+
+@pytest.mark.parametrize("bad_id", ["revenue/net#mrr", "revenue/net?mrr", "revenue/net%mrr"])
+def test_metric_get_survives_uri_punctuation_in_an_id(metrics_env, bad_id):
+    """`?` and `#` in a raw id start a query and a fragment, truncating the
+    request path — and nothing in `MetricCreate.id` or the YAML importer
+    rejects them, so a listed metric could be unreadable through this tool
+    (Devin Review on the PR that added it)."""
+    from src.repositories import metric_repo
+
+    metric_repo().create(
+        id=bad_id,
+        name="net",
+        display_name="Net",
+        category="revenue",
+        sql="SELECT 1",
+    )
+
+    assert metrics_env("metric_get", metric_id=bad_id)["id"] == bad_id
+
+
 def test_metric_get_returns_the_canonical_sql(metrics_env):
     """The whole point of the tool: the SQL to ADAPT. `knowledge_search`
     already surfaced a metric's name and description and never this."""
