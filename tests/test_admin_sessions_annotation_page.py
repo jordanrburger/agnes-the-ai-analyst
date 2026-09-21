@@ -42,11 +42,12 @@ class TestTheEditorWritesOnlyWhatChanged:
         text = _page(seeded_app)
         start = text.index("async function saveAnnotation()")
         body = text[start : text.index("\n  }", start)]
-        # Every field is compared with the value the dialog opened with…
-        for field in ("before.tags", "before.note", "before.review_state", "before.rating"):
-            assert field in body, f"{field} must be diffed, not sent unconditionally"
+        # The fields sent are the ones that differ from what the dialog
+        # opened with — never the whole form.
+        assert "const was = storedValues(before);" in body
+        assert "ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]))" in body
         # …and an unchanged form sends nothing at all.
-        assert "if (!Object.keys(body).length)" in body
+        assert "if (!touched.length) { annotDlg.close(); return; }" in body
 
     def test_a_failed_save_keeps_the_dialog_open(self, seeded_app):
         """A dialog that closes on a failed save loses what was typed."""
@@ -93,8 +94,9 @@ class TestTheEditorDoesNotRewriteWhatItDidNotEdit:
         text = _page(seeded_app)
         start = text.index("async function saveAnnotation()")
         body = text[start : text.index("\n  }", start)]
-        assert "const note = $('sx-annot-note').value;" in body
-        assert "if (note !== (before.note || '')) body.note = note.trim() || null;" in body
+        values = text[text.index("function formValues()") : text.index("function storedValues(")]
+        assert "note: $('sx-annot-note').value," in values, "the form value is read raw"
+        assert "body.note = now.note.trim() || null;" in body, "and sent trimmed"
 
 
 class TestTheAnnotationWritesSitBehindTheAppWideCsrfGate:
@@ -141,7 +143,7 @@ class TestTheEditorAssertsTheVersionItOpened:
         conflict = body[body.index("resp.status === 409") :]
         # The dialog stays open (no close) and re-bases on what is stored…
         assert "annotDlg.close()" not in conflict.split("if (!resp.ok)")[0]
-        assert "annotEditing = { row: row, before: now || {} }" in conflict
+        assert "annotEditing = { row: row, before: stored || {}, touched: touched }" in conflict
         # …and says who moved it.
         assert "Changed by" in conflict
 
@@ -188,3 +190,62 @@ class TestTheClientDoesNotHideWhatTheOperatorTyped:
         start = text.index("function fillSelect(sel, items, current, labels)")
         body = text[start : text.index("\n  }", start)]
         assert "it.count == null ? label" in body
+
+
+class TestAConflictRetryDoesNotRevertTheOtherReviewer:
+    """Review of #2688 (🔴). On a 409 the baseline moved to the stored row
+    while the form still held what it opened with, so the retry's diff read
+    every field the OTHER reviewer had changed as a local edit and reverted
+    it. Ana edits a note, Ben changes the tags, Ana's retry restored the old
+    tags — the precise failure the version check was added to prevent."""
+
+    def test_the_edited_fields_are_remembered_not_recomputed(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "const touched = annotEditing.touched" in body
+        assert "|| ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]))" in body
+
+    def test_only_the_remembered_fields_are_sent(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "touched.forEach(f => {" in body
+
+    def test_the_untouched_controls_are_repainted_from_the_stored_row(self, seeded_app):
+        """So the operator sees what the other reviewer wrote, and the
+        retry's own values are the ones they typed."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "ANNOT_FIELDS.filter(f => touched.indexOf(f) === -1).forEach(f => showField(f, theirs[f]))" in body
+
+    def test_reopening_the_dialog_starts_a_fresh_edit(self, seeded_app):
+        """A remembered touch set that outlived its dialog would send fields
+        the next operator never looked at."""
+        text = _page(seeded_app)
+        assert "annotEditing = { row: r, before: a, touched: null };" in text
+
+
+class TestRemovingAlsoAssertsItsVersion:
+    def test_the_delete_carries_the_version_in_hand(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function removeAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "expected_updated_at=" in body
+
+    def test_a_delete_conflict_stops_and_explains(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function removeAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "resp.status === 409" in body
+        assert "look again before removing it" in body
+
+
+class TestAnUnreadableTagVocabularyDoesNotLookEmpty:
+    def test_the_page_distinguishes_unreadable_from_empty(self, seeded_app):
+        """Rebuilding from `[]` would wipe the options already on screen and
+        read as "nobody has tagged anything"."""
+        text = _page(seeded_app)
+        assert "if (d.tags_read_failed)" in text
+        assert "could not be read" in text

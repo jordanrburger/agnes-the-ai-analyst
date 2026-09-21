@@ -612,11 +612,20 @@ remain in the table above either way.">Failing tools in this window</h3>
     // reading "Any" beside a filtered table — a filter nobody can see and
     // nobody can clear — so it is added back, without a count, because the
     // count is exactly what the vocabulary did not tell us.
-    const tagOptions = (d.tags || []).map(t => ({ value: t.tag, count: t.count }));
-    if (state.tag && !tagOptions.some(t => t.value === state.tag)) {
-      tagOptions.unshift({ value: state.tag, count: null });
+    // A vocabulary the server could not read is not an empty one. Rebuilding
+    // the dropdown from `[]` would wipe the options already on screen and
+    // read as "nobody has tagged anything", which invites tagging something
+    // rather than warning that the filter beside it cannot be trusted.
+    if (d.tags_read_failed) {
+      $('sx-tag-cell').title = 'The tag list could not be read — this filter may be incomplete.';
+    } else {
+      $('sx-tag-cell').title = '';
+      const tagOptions = (d.tags || []).map(t => ({ value: t.tag, count: t.count }));
+      if (state.tag && !tagOptions.some(t => t.value === state.tag)) {
+        tagOptions.unshift({ value: state.tag, count: null });
+      }
+      fillSelect(fTag, tagOptions, state.tag);
     }
-    fillSelect(fTag, tagOptions, state.tag);
   }
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
@@ -1318,7 +1327,7 @@ remain in the table above either way.">Failing tools in this window</h3>
 
   function openAnnotation(r) {
     const a = r.annotation || {};
-    annotEditing = { row: r, before: a };
+    annotEditing = { row: r, before: a, touched: null };
     $('sx-annot-file').textContent = r.session_file || '';
     $('sx-annot-tags').value = (a.tags || []).join(', ');
     $('sx-annot-note').value = a.note || '';
@@ -1355,23 +1364,64 @@ remain in the table above either way.">Failing tools in this window</h3>
     return '/api/admin/sessions/' + encodeURIComponent(dir) + '/' + encodeURIComponent(name) + '/annotation';
   }
 
+  // What the form says right now, in the annotation's own shape.
+  function formValues() {
+    return {
+      tags: parseTags($('sx-annot-tags').value),
+      note: $('sx-annot-note').value,
+      review_state: readRadio('sx-annot-review'),
+      rating: readRadio('sx-annot-rating'),
+    };
+  }
+
+  function storedValues(a) {
+    return {
+      tags: (a && a.tags) || [],
+      note: (a && a.note) || '',
+      review_state: (a && a.review_state) || '',
+      rating: (a && a.rating) || '',
+    };
+  }
+
+  function sameValue(field, left, right) {
+    return field === 'tags' ? JSON.stringify(left) === JSON.stringify(right) : left === right;
+  }
+
+  // Put a field's stored value back into its control.
+  function showField(field, value) {
+    if (field === 'tags') $('sx-annot-tags').value = (value || []).join(', ');
+    else if (field === 'note') $('sx-annot-note').value = value || '';
+    else if (field === 'review_state') setRadio('sx-annot-review', value || '');
+    else if (field === 'rating') setRadio('sx-annot-rating', value || '');
+  }
+
+  const ANNOT_FIELDS = ['tags', 'note', 'review_state', 'rating'];
+
   async function saveAnnotation() {
     if (!annotEditing) return;
     const { row, before } = annotEditing;
-    // Only what changed. `null` clears a field; leaving it out leaves it be.
+    const now = formValues();
+    const was = storedValues(before);
+
+    // WHICH fields the operator edited is remembered from the first
+    // attempt, not recomputed after a conflict. Recomputing was a bug: on
+    // a 409 the baseline moves to the stored row while the form still
+    // holds the values it opened with, so every field the OTHER reviewer
+    // changed reads as a local edit and the retry reverts their work.
+    const touched = annotEditing.touched
+      || ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]));
+    if (!touched.length) { annotDlg.close(); return; }
+
+    // `null` clears a field; leaving it out leaves it be. The note is
+    // compared RAW and sent trimmed — a stored note with trailing
+    // whitespace read as changed on every open otherwise.
     const body = {};
-    const tags = parseTags($('sx-annot-tags').value);
-    if (JSON.stringify(tags) !== JSON.stringify(before.tags || [])) body.tags = tags;
-    // Compared RAW, sent trimmed: a stored note with trailing whitespace
-    // was "changed" on every open, so saving a rating rewrote somebody
-    // else's note to a trimmed copy of itself.
-    const note = $('sx-annot-note').value;
-    if (note !== (before.note || '')) body.note = note.trim() || null;
-    const review = readRadio('sx-annot-review');
-    if (review !== (before.review_state || '')) body.review_state = review || null;
-    const rating = readRadio('sx-annot-rating');
-    if (rating !== (before.rating || '')) body.rating = rating || null;
-    if (!Object.keys(body).length) { annotDlg.close(); return; }
+    touched.forEach(f => {
+      if (f === 'tags') body.tags = now.tags;
+      else if (f === 'note') body.note = now.note.trim() || null;
+      else body[f] = now[f] || null;
+    });
+
     // Say which version this edit was made against, so the server can
     // refuse a write onto a newer one. Opening on a session with NO
     // annotation asserts exactly that — otherwise the first write races
@@ -1387,18 +1437,23 @@ remain in the table above either way.">Failing tools in this window</h3>
         body: JSON.stringify(body),
       });
       if (resp.status === 409) {
-        // Somebody else got there first. Show what is stored NOW and keep
-        // what was typed: discarding either would be the silent overwrite
-        // this check exists to prevent.
+        // Somebody else got there first. Rebase on what is stored: their
+        // values fill the fields this operator did NOT touch, this
+        // operator's edits stay in the ones they did, and the retry sends
+        // only those — so saving again applies this edit on top of their
+        // work instead of reverting it.
         const conflict = await resp.json().catch(() => null);
-        const now = (conflict && conflict.detail && conflict.detail.current) || null;
-        annotEditing = { row: row, before: now || {} };
-        $('sx-annot-sig').textContent = now && now.updated_by_email
-          ? 'Changed by ' + now.updated_by_email + ' ' + fmtWhen(now.updated_at)
+        const stored = (conflict && conflict.detail && conflict.detail.current) || null;
+        const theirs = storedValues(stored);
+        ANNOT_FIELDS.filter(f => touched.indexOf(f) === -1).forEach(f => showField(f, theirs[f]));
+        annotEditing = { row: row, before: stored || {}, touched: touched };
+        $('sx-annot-sig').textContent = stored && stored.updated_by_email
+          ? 'Changed by ' + stored.updated_by_email + ' ' + fmtWhen(stored.updated_at)
           : 'This annotation was removed while you had it open';
         const err = $('sx-annot-error');
-        err.textContent = 'Somebody changed this while you had it open — the stored values are shown above. '
-          + 'Save again to apply your edit on top.';
+        err.textContent = 'Somebody changed this while you had it open — their values are shown above, '
+          + 'and your ' + touched.map(f => f.replace('_', ' ')).join(' and ')
+          + ' is still here. Save again to apply it on top.';
         err.hidden = false;
         return;
       }
@@ -1432,7 +1487,23 @@ remain in the table above either way.">Failing tools in this window</h3>
   async function removeAnnotation() {
     if (!annotEditing) return;
     try {
-      const resp = await fetch(annotationUrl(annotEditing.row), { method: 'DELETE', credentials: 'same-origin' });
+      // Assert the version being deleted, exactly as the save does: a
+      // dialog opened before somebody else wrote must not delete their work.
+      const stamp = (annotEditing.before && annotEditing.before.updated_at) || '';
+      const url = annotationUrl(annotEditing.row)
+        + (stamp ? '?expected_updated_at=' + encodeURIComponent(stamp) : '');
+      const resp = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
+      if (resp.status === 409) {
+        const conflict = await resp.json().catch(() => null);
+        const stored = (conflict && conflict.detail && conflict.detail.current) || null;
+        annotEditing = { row: annotEditing.row, before: stored || {}, touched: annotEditing.touched };
+        const err = $('sx-annot-error');
+        err.textContent = stored
+          ? 'Somebody changed this while you had it open — look again before removing it.'
+          : 'Somebody already removed this annotation.';
+        err.hidden = false;
+        return;
+      }
       if (!resp.ok) throw new Error('delete failed: ' + resp.status);
       annotDlg.close();
       annotEditing = null;

@@ -967,14 +967,20 @@ def facets(
     # because its sessions fell out of the window would make the filter
     # blink in and out as the operator changes the window.
     store = _annotation_store()
+    facets["tags"] = []
+    # An empty vocabulary and an unreadable one look identical on the wire,
+    # and they are different answers: "nobody has tagged anything" invites
+    # tagging something, while "we could not read the tags" means the
+    # filter below it is not to be trusted. The page rebuilds its dropdown
+    # from this list, so without the marker a blip would also wipe the
+    # options it already had.
+    facets["tags_read_failed"] = False
     if store is not None:
         try:
             facets["tags"] = store.known_tags()
         except Exception:
             logger.exception("sessions facets: reading the tag vocabulary failed")
-            facets["tags"] = []
-    else:
-        facets["tags"] = []
+            facets["tags_read_failed"] = True
     return facets
 
 
@@ -1185,15 +1191,37 @@ def put_annotation(
 def delete_annotation(
     username: str,
     session_file: str,
+    expected_updated_at: str | None = Query(
+        default=None,
+        description="Only delete if this is still the stored version — the DELETE half of the "
+        "same contract `PUT` offers. Omit to delete unconditionally.",
+    ),
     user: dict = Depends(require_admin),
 ) -> Response:
     """Remove the annotation entirely — not the same as clearing its fields.
 
     A row with every field empty still says "somebody looked at this and
     decided nothing"; deleting it says nobody has been here.
+
+    Takes the same optional version assertion the write does, for the same
+    reason: a dialog opened before somebody else wrote should not be able
+    to delete what they wrote. A caller that asserts nothing still deletes
+    unconditionally — `agnes admin sessions annotate --remove` is a
+    deliberate act, not a stale form.
     """
     store = session_annotations_repo()
     key = _annotation_key(username, session_file, store=store)
+    if expected_updated_at:
+        current = store.get(key)
+        if not _matches_version(current, expected_updated_at):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "annotation_changed",
+                    "message": "Somebody else changed this annotation while you had it open.",
+                    "current": _annotation_for_response(current),
+                },
+            )
     removed = store.delete(key)
     log_safe(
         user_id=user.get("id"),

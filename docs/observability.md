@@ -349,9 +349,13 @@ Two reviewers at once: the write is partial, so editing *different* fields
 never collides. For the same field, a caller that read the row first may
 assert which version it edited — `expected_updated_at`, or `expect_absent`
 when there was no annotation yet — and a write onto a newer one answers
-`409 annotation_changed` with the stored values, which the editor shows
-while keeping what you typed. Asserting nothing keeps last-write-wins, the
-right default for a one-shot CLI write.
+`409 annotation_changed` with the stored values. `DELETE` takes the same
+assertion as a query parameter. On a conflict the editor rebases rather
+than retrying blind: the other reviewer's values fill the fields this one
+did not touch, this one's edits stay where they were made, and the retry
+sends only those — so saving again lands on top of their work instead of
+reverting it. Asserting nothing keeps last-write-wins, the right default
+for a one-shot CLI write.
 
 `rating` is deliberately not called a verdict. A session already has one,
 from the facet pipeline, and "the model said it succeeded, the reviewer said

@@ -35618,7 +35618,7 @@
     },
     "/api/admin/sessions/{username}/{session_file}/annotation": {
       "delete": {
-        "description": "Remove the annotation entirely \u2014 not the same as clearing its fields.\n\nA row with every field empty still says \"somebody looked at this and\ndecided nothing\"; deleting it says nobody has been here.",
+        "description": "Remove the annotation entirely \u2014 not the same as clearing its fields.\n\nA row with every field empty still says \"somebody looked at this and\ndecided nothing\"; deleting it says nobody has been here.\n\nTakes the same optional version assertion the write does, for the same\nreason: a dialog opened before somebody else wrote should not be able\nto delete what they wrote. A caller that asserts nothing still deletes\nunconditionally \u2014 `agnes admin sessions annotate --remove` is a\ndeliberate act, not a stale form.",
         "operationId": "delete_annotation_api_admin_sessions__username___session_file__annotation_delete",
         "parameters": [
           {
@@ -35637,6 +35637,24 @@
             "schema": {
               "title": "Session File",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only delete if this is still the stored version \u2014 the DELETE half of the same contract `PUT` offers. Omit to delete unconditionally.",
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only delete if this is still the stored version \u2014 the DELETE half of the same contract `PUT` offers. Omit to delete unconditionally.",
+              "title": "Expected Updated At"
             }
           },
           {

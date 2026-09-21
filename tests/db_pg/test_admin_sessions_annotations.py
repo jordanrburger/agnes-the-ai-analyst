@@ -495,3 +495,82 @@ class TestTwoReviewersEditingAtOnce:
             json={"note": "nobody was here", "expect_absent": True},
         )
         assert r.status_code == 200, r.text
+
+
+class TestRemovingAnAnnotationTakesTheSameContract:
+    """Review of #2688: the save asserted its version, the delete did not,
+    so a stale dialog could still remove somebody else's newer work."""
+
+    def test_deleting_a_version_that_moved_on_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("dd/one.jsonl", "dd-one")
+        opened = _put(c, token, "dd", "one.jsonl", note="mine").json()
+        _put(c, token, "dd", "one.jsonl", note="theirs, written after")
+
+        late = c.delete(
+            "/api/admin/sessions/dd/one.jsonl/annotation",
+            headers=_h(token),
+            params={"expected_updated_at": opened["updated_at"]},
+        )
+        assert late.status_code == 409, late.text
+        assert late.json()["detail"]["current"]["note"] == "theirs, written after"
+        # Still there.
+        row = next(x for x in _rows(c, token) if x["session_file"] == "dd/one.jsonl")
+        assert row["annotation"]["note"] == "theirs, written after"
+
+    def test_deleting_the_version_in_hand_goes_through(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("dd/two.jsonl", "dd-two")
+        saved = _put(c, token, "dd", "two.jsonl", note="mine").json()
+        r = c.delete(
+            "/api/admin/sessions/dd/two.jsonl/annotation",
+            headers=_h(token),
+            params={"expected_updated_at": saved["updated_at"]},
+        )
+        assert r.status_code == 204, r.text
+
+    def test_asserting_nothing_still_deletes(self, seeded_app_both):
+        """`agnes admin sessions annotate --remove` is a deliberate act."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("dd/three.jsonl", "dd-three")
+        _put(c, token, "dd", "three.jsonl", note="whatever")
+        assert c.delete("/api/admin/sessions/dd/three.jsonl/annotation", headers=_h(token)).status_code == 204
+
+
+class TestAnUnreadableTagVocabularyIsDeclared:
+    """Review of #2688: a failed `known_tags` read served `tags: []`, which
+    reads as "nobody has tagged anything" — an invitation to tag something,
+    where the truth is that the filter beside it cannot be trusted."""
+
+    def test_a_healthy_read_says_so(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        body = c.get("/api/admin/sessions/facets", headers=_h(token), params={"since_minutes": 1440}).json()
+        assert body["tags_read_failed"] is False
+
+    def test_a_failed_read_is_flagged_not_served_as_empty(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        import app.api.admin_sessions as mod
+
+        real = mod.session_annotations_repo
+
+        class Broken:
+            def __getattr__(self, name):
+                return getattr(real(), name)
+
+            def known_tags(self, *a, **k):
+                raise RuntimeError("vocabulary read is down")
+
+        monkeypatch.setattr(mod, "session_annotations_repo", lambda: Broken())
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        body = c.get("/api/admin/sessions/facets", headers=_h(token), params={"since_minutes": 1440}).json()
+        assert body["tags_read_failed"] is True
+        assert body["tags"] == []
