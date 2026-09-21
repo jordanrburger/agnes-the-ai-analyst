@@ -312,20 +312,22 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
     nothing else observes it — onto ``set_state(row_id, "error", detail)``
     so a wake attempt never leaves the row wedged in ``deploying`` forever.
 
-    Releases the ``dataapp:op:{slug}`` lease (``holder``) from INSIDE the
+    Releases the ``dataapp:op:{slug}`` lease (``holder``) from inside the
     threadpool worker — in a ``finally`` wrapped directly around ``fn(row)``
-    — rather than via ``asyncio.Task.add_done_callback`` on the *awaiting*
-    coroutine. Cancelling the ``await run_in_threadpool(...)`` below (e.g.
-    graceful shutdown cancelling this module's background wake tasks) does
-    not stop the worker thread ``run_in_threadpool`` already handed ``fn``
-    to — a `ThreadPoolExecutor` job that has started keeps running to
-    completion regardless of the awaiting `Task`'s fate. Releasing from the
-    task's completion would therefore free the lease the instant the
-    cancellation is observed, while `fn` (`redeploy_current`'s
-    `runner.up`) is still mutating the runner underneath a lease nothing
-    else believes is held anymore. Releasing at the end of the SAME thread
-    call that ran `fn` ties the release to `fn` actually finishing, never
-    to the awaiting coroutine's own fate.
+    — right after ``fn`` returns or raises. This mirrors the ordering the
+    ``pause`` path in ``_trigger_wake`` needs for its own success-state
+    write (see that function's docstring), even though ``fn``
+    (``redeploy_current``) makes no such write of its own for this lease to
+    precede — the wake leaves the row in ``"deploying"``; a later,
+    lease-independent ``GET .../readiness`` call is what flips it to
+    ``"running"``. Keeping both paths' release colocated with the call that
+    does the actual work, rather than one of them living in a
+    ``Task.add_done_callback`` on the *awaiting* coroutine, keeps the two
+    obviously equivalent instead of relying on the reader to know that
+    ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``, default
+    ``abandon_on_cancel=False``) already blocks a cancelled awaiter from
+    observing completion before the worker thread finishes — i.e. there is
+    no cancellation-driven early-release hazard here either way.
 
     Shared by ``_spawn_wake``'s production background task and its test
     replacement (``tests/test_data_apps_proxy.py``'s inline-await fixture)
@@ -391,32 +393,34 @@ async def _trigger_wake(app_row: dict) -> None:
     renders the holding page regardless, and whichever operation is
     already in flight will flip the state for everyone.
 
-    The lease is released as soon as the wake's actual work is done — for
-    both paths, from INSIDE the threadpool worker that did the work, never
-    from this coroutine's own control flow — rather than left to its TTL
-    (``op_lease_ttl_s()``, several minutes) to expire on its own. Two
-    things this buys, for both the synchronous ``pause`` path below and
-    the backgrounded ``recreate`` path (``_spawn_wake`` / ``_run_wake_fn``):
+    The lease is released as soon as the wake's actual work is done — never
+    left to its TTL (``op_lease_ttl_s()``, several minutes) to expire on its
+    own, so a stop/deploy that arrives right after a quick wake isn't stuck
+    behind it.
 
-    - The release always happens strictly *after* the row's success state
-      write (``set_state(..., "running")`` here; the ``redeploy_current``
-      pipeline's own writes for ``recreate``). Releasing first would open a
-      window where a concurrent ``stop``/``deploy`` acquires the freed
-      lease, mutates the runner and writes its own state, and THEN this
-      wake's now-stale success write clobbers it back to ``"running"``.
-    - The release survives this coroutine being cancelled (e.g. graceful
-      shutdown). Cancelling ``await run_in_threadpool(...)`` does not stop
-      the worker thread already running the resume/redeploy call — a
-      `ThreadPoolExecutor` job that has started keeps running to
-      completion regardless — so releasing from this coroutine's `finally`
-      (or a done-callback on the awaiting `Task`) would free the lease the
-      instant cancellation is observed while the runner mutation is still
-      in flight underneath a lease nothing else believes is held.
+    For the synchronous ``pause`` path below, the release happens from
+    INSIDE the threadpool worker that ran ``runner.resume``, strictly
+    *after* that same call's own ``set_state(..., "running")`` write.
+    Releasing first would open a window where a concurrent ``stop``/
+    ``deploy`` acquires the freed lease, mutates the runner and writes its
+    own state, and THEN this wake's now-stale success write clobbers it
+    back to ``"running"``.
 
-    Releasing only after the underlying work actually completes is what
-    still prevents a second concurrent request from re-acquiring the lease
-    and firing a duplicate wake, or racing a manual deploy/stop, while the
-    first is still going.
+    For the backgrounded ``recreate`` path, ``_spawn_wake``/``_run_wake_fn``
+    release the lease the same way — from inside the threadpool worker,
+    right after ``fn`` (``redeploy_current``) returns — purely to keep both
+    paths structurally identical; ``redeploy_current`` itself makes no
+    state write this lease needs to precede (the wake leaves the row in
+    ``"deploying"``; a later, lease-independent ``GET .../readiness`` call
+    flips it to ``"running"``).
+
+    Either way, releasing only once the underlying work has actually
+    returned is what prevents a second concurrent request from re-acquiring
+    the lease and firing a duplicate wake, or racing a manual deploy/stop,
+    while the first is still going — this isn't guarding against a
+    cancellation hazard: ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``
+    with its default ``abandon_on_cancel=False``) already keeps a cancelled
+    awaiter from observing completion before the worker thread finishes.
     """
     slug = app_row["slug"]
     acquired, holder = try_acquire_op_lease(slug)
