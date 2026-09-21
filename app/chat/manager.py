@@ -5708,7 +5708,7 @@ class ChatManager:
         so an api-role process with NO ChatManager can run the identical
         thin-producer path (wave-2F final review F1).
         """
-        await produce_inbound_user_message(
+        return await produce_inbound_user_message(
             self._repo,
             self._config,
             chat_id,
@@ -5986,6 +5986,12 @@ class ChatManager:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
 
+        Returns the persisted user row's id — from the local persist or the
+        forwarded producer alike — or ``None`` when this call persisted
+        nothing (a duplicate ``client_msg_id`` dropped by the claim). A
+        failure AFTER the row exists raises
+        :class:`UserMessagePersistedButUndelivered` on both paths.
+
         ``client_msg_id`` (#1973) makes one submit idempotent at this single
         ingress: whoever wins the ATOMIC claim immediately before the persist
         (``claim_user_message`` — a set-if-absent in the coordination backend,
@@ -6101,7 +6107,7 @@ class ChatManager:
                         # claim — pass the id rather than claiming here, or the
                         # two would fight over the same key and the message
                         # would be dropped by its own forward.
-                        await self._forward_inbound_message(
+                        return await self._forward_inbound_message(
                             chat_id,
                             text,
                             sender_email=sender_email,
@@ -6186,6 +6192,10 @@ class ChatManager:
                 live, text, message_id=message_id, turn_id=turn_id, sender_email=sender
             )
         except ChatShuttingDown:
+            raise
+        except inbound.InboundPublishFailed as e:
+            e.persisted_message_id = message_id  # type: ignore[attr-defined]
+            e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
             raise
         except Exception as e:
             raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
@@ -7788,28 +7798,44 @@ async def produce_inbound_user_message(
     # exactly the forwarded / role-split delivery this path serves (Devin
     # review on this PR). `restore_session_if_archived` reads before it writes,
     # so the normal case costs one indexed lookup and no write.
-    _unarchive_after_user_message(repo, chat_id)
-    # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
-    # ChatManager.send_user_message's ingress write below — an api-role
-    # replica with no local ChatManager (or a cross-gateway forward) reaches
-    # here instead, never both for the same message.
-    write_audit(
-        user_email=sender,
-        action="chat.user_message",
-        details={"session_id": chat_id, "chars": len(text)},
-    )
-    emit_chat_message_event(
-        chat_id=chat_id,
-        surface=getattr(session.surface, "value", str(session.surface)),
-        sender=sender,
-    )
-    await inbound.publish_inbound(
-        chat_id,
-        text,
-        slack=slack_origin,
-        turn_id=turn_id,
-        message_id=getattr(user_message, "id", None),
-        # The owning gateway cannot recover this: `live.user_email` there is
-        # the session's owner, not whoever typed on this replica.
-        sender=sender,
-    )
+    message_id = getattr(user_message, "id", None)
+    # From here on the row EXISTS: a failed publish (or audit write) must
+    # reach the caller as persisted-but-undelivered, never as a plain
+    # failure a client would answer by resending — the resend is a new
+    # client_msg_id and a second copy of the row (Devin Review on #2701).
+    try:
+        _unarchive_after_user_message(repo, chat_id)
+        # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
+        # ChatManager.send_user_message's ingress write below — an api-role
+        # replica with no local ChatManager (or a cross-gateway forward) reaches
+        # here instead, never both for the same message.
+        write_audit(
+            user_email=sender,
+            action="chat.user_message",
+            details={"session_id": chat_id, "chars": len(text)},
+        )
+        emit_chat_message_event(
+            chat_id=chat_id,
+            surface=getattr(session.surface, "value", str(session.surface)),
+            sender=sender,
+        )
+        await inbound.publish_inbound(
+            chat_id,
+            text,
+            slack=slack_origin,
+            turn_id=turn_id,
+            message_id=message_id,
+            # The owning gateway cannot recover this: `live.user_email` there is
+            # the session's owner, not whoever typed on this replica.
+            sender=sender,
+        )
+    except inbound.InboundPublishFailed as e:
+        # Callers (the Slack bot) catch this type specifically, so it keeps
+        # its identity; the marks let the WS route tell "the row exists"
+        # from a failure before the persist.
+        e.persisted_message_id = message_id  # type: ignore[attr-defined]
+        e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
+        raise
+    except Exception as e:
+        raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
+    return message_id

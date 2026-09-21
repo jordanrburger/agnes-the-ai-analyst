@@ -16,6 +16,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
+from app.chat import inbound
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -2014,6 +2015,19 @@ async def _deliver_user_msg(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
             return
+        except inbound.InboundPublishFailed as exc:
+            # The forwarding producer marks the publish failure that came
+            # AFTER its persist (the type itself stays what the Slack bot
+            # catches); unmarked, the row does not exist.
+            persisted_id = getattr(exc, "persisted_message_id", None)
+            await _answer_delivery_failed(
+                ws,
+                chat_id,
+                persisted=persisted_id is not None,
+                client_msg_id=client_msg_id,
+                message_id=persisted_id,
+            )
+            return
         except RuntimeError as exc:
             if str(exc) in SENDER_LIMIT_REASONS:
                 # A sender-limit refusal (daily spend, conversation token
@@ -2022,7 +2036,17 @@ async def _deliver_user_msg(
                 # exception unwind the handler closed the socket right behind
                 # it, so the reader saw the refusal for an instant and then
                 # "Disconnected — click the conversation again" (TCRD-291).
-                # Nothing was sent, nothing is broken: stay attached.
+                # Nothing was sent, nothing is broken: stay attached — and
+                # name the submit the refusal answered, so the client can
+                # stop tracking exactly that one (a broadcast runner error
+                # carries no such id and must not be taken for an answer).
+                if client_msg_id:
+                    await ws.send_json(
+                        stamp_frame(
+                            chat_id,
+                            {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
+                        )
+                    )
                 return
             # Any OTHER RuntimeError — including SandboxCapacityError at
             # attach on the docker provider — was never persisted either, so

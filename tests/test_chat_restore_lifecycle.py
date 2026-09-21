@@ -379,9 +379,7 @@ class TestUserMessageIdempotency:
         from app.chat.manager import claim_user_message
 
         async def _run():
-            results = await asyncio.gather(
-                *[claim_user_message("chat_x", "submit-1") for _ in range(5)]
-            )
+            results = await asyncio.gather(*[claim_user_message("chat_x", "submit-1") for _ in range(5)])
             assert results.count(True) == 1
 
         asyncio.run(_run())
@@ -399,7 +397,7 @@ class TestUserMessageIdempotency:
         real_limits = mgr._enforce_sender_limits
 
         async def _yielding_limits(*args, **kwargs):
-            await asyncio.sleep(0)          # hand control to the other send
+            await asyncio.sleep(0)  # hand control to the other send
             return await real_limits(*args, **kwargs)
 
         monkeypatch.setattr(mgr, "_enforce_sender_limits", _yielding_limits)
@@ -492,11 +490,41 @@ class TestUserMessageIdempotency:
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             for _ in range(2):
-                await produce_inbound_user_message(
-                    mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1"
-                )
+                await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
+
+        asyncio.run(_run())
+
+    def test_the_thin_producer_marks_a_publish_failure_that_came_after_its_persist(self, tmp_path):
+        """Devin Review on #2701: a cross-gateway publish that fails AFTER the
+        row was written must not read as "nothing was saved" — the client
+        would resend and land a second row. The exception keeps its type
+        (the Slack bot catches it) but carries the persisted row's id."""
+        from app.chat import inbound
+        from app.chat.manager import produce_inbound_user_message
+
+        mgr = _make_manager(tmp_path)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+
+            async def _boom(*_a, **_k):
+                raise inbound.InboundPublishFailed("redis said no")
+
+            real = inbound.publish_inbound
+            inbound.publish_inbound = _boom
+            try:
+                with pytest.raises(inbound.InboundPublishFailed) as excinfo:
+                    await produce_inbound_user_message(
+                        mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-9"
+                    )
+            finally:
+                inbound.publish_inbound = real
+            rows = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
+            assert len(rows) == 1
+            assert excinfo.value.persisted_message_id == rows[0].id
+            assert excinfo.value.client_msg_id == "submit-9"
 
         asyncio.run(_run())
 
@@ -748,7 +776,7 @@ class TestDeepLinkRestoreIsNotSilent:
         assert "_syncSessionUrl(null)" not in body
         assert 'innerHTML = ""' not in body
         assert "showCapabilities()" not in body
-        assert "renderSystemNote(" in body       # and it says how to retry
+        assert "renderSystemNote(" in body  # and it says how to retry
 
     def test_the_failure_renderer_leaves_a_clean_pre_conversation_state(self):
         # The state-clearing half moved into `_clearInaccessibleRestore` when a
@@ -761,7 +789,7 @@ class TestDeepLinkRestoreIsNotSilent:
             "/** A deep-linked restore the reader is not permitted to open",
         )
         assert "currentChatId = null;" in cleanup
-        assert "_syncSessionUrl(null);" in cleanup   # a dead id must not survive a reload
+        assert "_syncSessionUrl(null);" in cleanup  # a dead id must not survive a reload
         assert "showCapabilities();" in cleanup
 
         body = _slice(
@@ -770,8 +798,8 @@ class TestDeepLinkRestoreIsNotSilent:
             "/** Open (or resume) a chat session.",
         )
         assert "_clearInaccessibleRestore();" in body
-        assert "renderSystemNote(" in body          # said IN the transcript, not only in a status pill
-        assert "showToast(" in body                 # the report was explicit: "no error, no toast"
+        assert "renderSystemNote(" in body  # said IN the transcript, not only in a status pill
+        assert "showToast(" in body  # the report was explicit: "no error, no toast"
 
     def test_history_load_reports_its_outcome(self):
         body = _slice(
@@ -967,9 +995,7 @@ class TestReattachShowsThatSomethingIsRunning:
         setter = _slice(js, "function setTurnInFlight(on, { immediate = false } = {}) {", "//: How long the transcript")
         assert "if (!_turnInFlight) _reattachGuessedTurn = false;" in setter
         clear = _slice(js, "function clearThinkingPlaceholder() {", "// Streaming state")
-        assert "_reattachGuessedTurn" not in clear, (
-            "removing the placeholder must not disclaim the turn (#2156)"
-        )
+        assert "_reattachGuessedTurn" not in clear, "removing the placeholder must not disclaim the turn (#2156)"
 
     def test_a_stale_placeholder_cannot_survive_a_transcript_reload(self):
         """``innerHTML = ''`` detaches the node but used to leave the pointer

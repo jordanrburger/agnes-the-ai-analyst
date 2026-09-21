@@ -489,10 +489,10 @@ function _scheduleWsReconnect(chatId) {
     // budget now spent trying to get it back — the same silent loss as a
     // successful reconnect's own wipe, just via the OTHER exit from this
     // function. Restore its text so "send the message again" has something
-    // to send. (`_restoreUndeliveredSubmit` itself is scoped to
-    // `currentChatId`, which is `chatId` here unless the reader has already
-    // moved on — in which case there is nothing of theirs left to restore.)
-    _restoreUndeliveredSubmit();
+    // to send. (`_restoreUndeliveredSubmits` itself restores only into the
+    // conversation on screen — `chatId` unless the reader has already moved
+    // on, in which case the entry waits for that chat's next open.)
+    _restoreUndeliveredSubmits(chatId);
     return;
   }
   const delay = 2 ** _wsReconnectAttempts * 1000;
@@ -4311,17 +4311,16 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
   // position to protect, and the container's scrollTop is 0 either way.
   if (history.length > 0) scrollToLatestMessage();
   // TEAG-126: what the reload's OWN persisted tail says the last user turn
-  // was — `null` when there is none. `openSession`'s reconnect path reads
-  // this (never the `lastUserText` module global, which a live submit sets
-  // optimistically before this very reload runs and would therefore always
-  // "match") to tell a submit that landed from one a dropped socket lost.
+  // was — `null` when there is none. Informational: the bounded page cannot
+  // decide whether a submit landed (past 500 rows its tail is not the
+  // conversation's), so `_reconcilePendingSubmitsAfterReload` asks the
+  // server instead of reading this.
   const lastPersistedUserMessage = [...history].reverse().find((m) => m.role === "user");
   return {
     ok: true,
     error: null,
     count: history.length,
     lastUserContent: lastPersistedUserMessage ? lastPersistedUserMessage.content || "" : null,
-    userRows: history.filter((m) => m.role === "user").length,
   };
 }
 
@@ -4610,15 +4609,14 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     throw new Error(hydrated.error || "history reload failed");
   }
   // Gap A (TEAG-126): the reload above just wiped #chat-messages and redrew
-  // it from what is actually persisted — the one point that can tell a
-  // submit already on the wire that landed from one this reconnect is about
-  // to lose silently. Before anything else runs (in particular the new
-  // socket's own `ready`, whose `setStatus("")` must not erase this — see
-  // `_restoreUndeliveredSubmit`, which puts the failure in the transcript
-  // rather than the status bar for exactly that reason).
-  if (reconnecting) {
-    _recoverUndeliveredSubmitAfterReload(chatId, hydrated);
-  }
+  // it from what is actually persisted; whether a submit already on the wire
+  // landed is settled against the server's own tail (see
+  // `_reconcilePendingSubmitsAfterReload`), not this page. Runs on every
+  // open, not only a reconnecting one, so an entry left behind when the
+  // reader switched chats is settled when they come back. The failure, if
+  // any, goes in the transcript, not the status bar — the new socket's own
+  // `ready` clears that bar.
+  void _reconcilePendingSubmitsAfterReload(chatId);
   // The restore got its transcript — nothing about the load is worth a line
   // any more, so make sure none is left over from before it.
   if (restoring) setStatus("");
@@ -4725,7 +4723,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // recovery here, the failure belongs in the transcript with the draft
     // it protects, not in a corner nobody is looking at while typing.
     if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
-      _restoreUndeliveredSubmit();
+      _restoreUndeliveredSubmits(currentChatId);
       return;
     }
     // Everything below is connection state, which the reader is not asked to
@@ -4837,13 +4835,12 @@ function handleFrame(frame) {
     case "user_message_ack":
       // The one frame that proves THIS submit was persisted (server:
       // `_deliver_user_msg`); matched by the id the submit sent.
-      if (
-        _pendingUndeliveredSubmit &&
-        _pendingUndeliveredSubmit.chatId === currentChatId &&
-        frame.client_msg_id === _pendingUndeliveredSubmit.clientMsgId
-      ) {
-        _pendingUndeliveredSubmit = null;
-      }
+      _settlePendingSubmit(currentChatId, frame.client_msg_id);
+      break;
+    case "user_message_nack":
+      // A refusal (sender limit) that names its submit: the manager's own
+      // error frame carries the sentence, this only ends the tracking.
+      _settlePendingSubmit(currentChatId, frame.client_msg_id);
       break;
     case "token":
       _noteIncomingActivity();
@@ -4973,19 +4970,16 @@ function handleFrame(frame) {
       // the text back where the reader can send it again.
       if (frame.kind === "delivery_failed") {
         if (frame.persisted) {
-          // The row exists (the runner hand-off failed after the persist):
-          // a retry would land a second copy, so the bubble stays and the
-          // text does not come back; the note below says what happened.
-          _pendingUndeliveredSubmit = null;
+          // The row exists (the hand-off failed after the persist): a retry
+          // would land a second copy, so the bubble stays and the text does
+          // not come back; the note below says what happened.
+          _settlePendingSubmit(currentChatId, frame.client_msg_id);
         } else {
-          _restoreUndeliveredSubmit({ note: false });
+          _restoreUndeliveredSubmits(currentChatId, { note: false, only: frame.client_msg_id || null });
         }
-      } else if (_pendingUndeliveredSubmit && _pendingUndeliveredSubmit.chatId === currentChatId) {
-        // Any other error frame is the server's answer to this submit (a
-        // refusal, a runner failure): its note is on screen, nothing was
-        // lost silently, so the tracker is done.
-        _pendingUndeliveredSubmit = null;
       }
+      // Any OTHER error frame is a broadcast about the turn, not an answer
+      // to a submit (Devin Review on #2701): it leaves the tracker alone.
       // A turn stopped because nobody answered resumes on the single word
       // "continue" — so the word goes behind a button rather than being
       // dictated to the reader, who is looking straight at a composer and a
@@ -6113,81 +6107,102 @@ let _historyRecheckInFlight = null;
  *  nothing left to protect against by the next open regardless. */
 let _localSubmitPending = false;
 
-/** The text of the most recent `user_msg` this client put on the wire,
- *  `{ chatId, text }`, kept until we KNOW the server has it — cleared by
- *  `_restoreUndeliveredSubmit` / `_recoverUndeliveredSubmitAfterReload`, or
- *  by any subsequent frame for this chat (see the guard at the top of
- *  `handleFrame`). `null` when nothing is outstanding.
+/** Every `user_msg` this client has put on the wire and not yet heard back
+ *  about, keyed by the submit's own `client_msg_id` (insertion order = send
+ *  order): `{ chatId, text, el, afterMessageId }` — the optimistic bubble
+ *  and the id of the last persisted message this tab had on screen when it
+ *  sent.
  *
- *  TEAG-126 ("submitted prompts silently disappear"): there is no delivery
- *  ack on this wire, so `submitUserMessage` used to treat a `ws.send` as
- *  final the instant it returned — a background reconnect's own history
- *  reload (`openSession(..., {reconnecting: true})` always wipes and
- *  redraws `#chat-messages` from REST) then erased the optimistic bubble
- *  with nothing to say so and nothing left in the composer to resend. This
- *  is what lets the three recovery paths below (a reconnect, the reconnect
- *  budget running out, and the server's own `delivery_failed` error frame)
- *  tell a submit that never landed from one that did. */
-let _pendingUndeliveredSubmit = null;
+ *  TEAG-126 ("submitted prompts silently disappear"): the server answers
+ *  every submit — `user_message_ack` once the row is persisted,
+ *  `user_message_nack` for a refusal, `delivery_failed` for a failure — and
+ *  ONLY those answers, matched by id, take an entry out (Devin Review on
+ *  #2701: a late `runner_ready`, another turn's tokens or a co-driver's
+ *  frames say nothing about THIS submit, and clearing on them lost the
+ *  draft when the failure came later). An entry still here when the socket
+ *  is lost is settled by `_reconcilePendingSubmitsAfterReload` (asks the
+ *  server what it persisted after `afterMessageId`) or, once the reconnect
+ *  budget is spent, by `_restoreUndeliveredSubmits`. */
+const _pendingUndeliveredSubmits = new Map();
 
-/** Put an undelivered submit's text back in the composer and, by default,
- *  say so in the transcript. The one recovery every path below converges
- *  on — a no-op when nothing is outstanding, so every caller can call it
- *  unconditionally. Never overwrites text the reader has since typed (same
- *  guard `submitUserMessage`'s own connection-failure catch uses).
- *
- *  `note: false` skips the sentence for the one caller that already renders
- *  it itself with the server's own copy (the `delivery_failed` error frame,
- *  via `chatErrorCopy` — same wording, one note, not two). */
-function _restoreUndeliveredSubmit({ note = true } = {}) {
-  const pending = _pendingUndeliveredSubmit;
-  // Scoped to the conversation on screen: a reconnect or a spent budget for
-  // a chat the reader has since left behind must not drop someone else's
-  // half-typed draft into a composer that has moved on.
-  if (!pending || pending.chatId !== currentChatId) return;
-  _pendingUndeliveredSubmit = null;
-  // The transcript must not keep showing the message as sent next to a note
-  // saying it never arrived. A reconnect's reload has already wiped the
-  // bubble (not connected any more); the delivery_failed and spent-budget
-  // paths still have it on screen.
-  if (pending.el && pending.el.isConnected) pending.el.remove();
+function _pendingSubmitsFor(chatId) {
+  return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
+}
+
+/** Put undelivered submits' text back in the composer — in FRONT of
+ *  whatever the reader has typed since, never over it (Devin Review on
+ *  #2701) — take their optimistic bubbles out of the transcript and, by
+ *  default, say so once. `only` narrows it to one submit (a
+ *  `delivery_failed` that names it); `note: false` is for the caller that
+ *  renders the server's own sentence instead. Restores only into the
+ *  conversation on screen: entries for another chat keep waiting for that
+ *  chat's next open, which reconciles them. */
+function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
+  if (chatId !== currentChatId) return;
+  const entries = _pendingSubmitsFor(chatId).filter(([id]) => !only || only === id);
+  if (!entries.length) return;
+  for (const [id, p] of entries) {
+    _pendingUndeliveredSubmits.delete(id);
+    if (p.el && p.el.isConnected) p.el.remove();
+  }
   const ta = $("chat-input");
-  if (ta && !ta.value) {
-    _setComposerText(ta, pending.text);
+  const lost = entries
+    .map(([, p]) => p.text)
+    .filter(Boolean)
+    .join("\n\n");
+  if (ta && lost) {
+    _setComposerText(ta, ta.value ? `${lost}\n\n${ta.value}` : lost);
     autosizeComposer();
   }
   if (note) renderSystemNote(SAY.undeliveredSubmit, "warn");
 }
 
-/** Gap A (TEAG-126): a background reconnect's own history reload just wiped
- *  the transcript and redrew it from what is actually persisted — the one
- *  place that can tell "delivered" from "never arrived" for a submit this
- *  client already put on the wire with no ack of its own. Called right
- *  after `loadAndRenderHistory` inside a `reconnecting` open, before
- *  anything else (a `ready` frame's `setStatus("")` in particular) can run.
- *
- *  `reloadedLastUserContent` is `loadAndRenderHistory`'s own reading of the
- *  reloaded transcript's last user turn — never the `lastUserText` module
- *  global, which `submitUserMessage` sets optimistically before this reload
- *  even runs and would therefore always "match", hiding the very gap this
- *  exists to catch. */
-function _recoverUndeliveredSubmitAfterReload(chatId, reloaded) {
-  const pending = _pendingUndeliveredSubmit;
-  if (!pending || pending.chatId !== chatId) return;
-  const r = typeof reloaded === "string" ? { lastUserContent: reloaded } : reloaded || {};
-  // Same text at the tail AND one more user turn than the composer had in
-  // front of it when this was sent — text alone would take an older
-  // identical prompt ("continue") for this one (Devin Review on #2701).
-  // Without a count on either side (an older reload shape, an echo-less
-  // submit) the text is all there is.
-  const countKnown = typeof r.userRows === "number" && typeof pending.userRowsBefore === "number";
-  const delivered = r.lastUserContent === pending.text && (!countKnown || r.userRows > pending.userRowsBefore);
-  if (delivered) {
-    // The reload's own persisted tail already has it — delivered.
-    _pendingUndeliveredSubmit = null;
+/** Forget a submit the server answered without a resend being wanted: an
+ *  ack (persisted), a nack (refused — its note is already on screen), a
+ *  persisted-but-undelivered failure (the bubble stays; a resend would land
+ *  a second copy). Without an id — an older server — every entry of the
+ *  chat is taken as answered. */
+function _settlePendingSubmit(chatId, clientMsgId) {
+  if (clientMsgId) {
+    _pendingUndeliveredSubmits.delete(clientMsgId);
     return;
   }
-  _restoreUndeliveredSubmit();
+  for (const [id] of _pendingSubmitsFor(chatId)) _pendingUndeliveredSubmits.delete(id);
+}
+
+/** Gap A (TEAG-126): after a reconnect — or any open of a chat with
+ *  outstanding submits — ask the server what it persisted after the last
+ *  message this tab had seen when the oldest of them was sent. The bounded
+ *  history page cannot answer that past 500 rows, and text equality alone
+ *  mistakes an older identical prompt ("continue") for this one (Devin
+ *  Review on #2701). Submits found among those rows, in order, are done;
+ *  the rest come back. A failed lookup restores everything: a resend the
+ *  reader controls beats a silent loss. */
+async function _reconcilePendingSubmitsAfterReload(chatId) {
+  const entries = _pendingSubmitsFor(chatId);
+  if (!entries.length) return;
+  const afterId = entries[0][1].afterMessageId;
+  let rows = null;
+  try {
+    const qs = afterId ? `?after_id=${encodeURIComponent(afterId)}` : "";
+    const res = await fetch(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages${qs}`, {
+      credentials: "same-origin",
+    });
+    if (res.ok) rows = await res.json();
+  } catch (_) {
+    rows = null;
+  }
+  if (Array.isArray(rows)) {
+    const persisted = rows.filter((m) => m && m.role === "user").map((m) => m.content || "");
+    let cursor = 0;
+    for (const [id, p] of entries) {
+      const at = persisted.indexOf(p.text, cursor);
+      if (at < 0) continue;
+      cursor = at + 1;
+      _pendingUndeliveredSubmits.delete(id);
+    }
+  }
+  _restoreUndeliveredSubmits(chatId);
 }
 
 /** The turn's running/stopped state, and the ONLY writer of it.
@@ -9159,11 +9174,15 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // so the reconciliation above must stay free to recover a genuinely
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
-  // How many user turns were on screen BEFORE this one: the reconnect
-  // recovery compares the reloaded transcript's tail against this submit's
-  // text, and an older identical prompt ("continue") must not pass for it
-  // (Devin Review on #2701) — the row count breaks that tie.
-  const userRowsBefore = $("chat-messages") ? $("chat-messages").querySelectorAll(".msg.msg-user").length : 0;
+  // The last persisted message this tab had on screen: the reconnect
+  // recovery asks the server what it persisted AFTER this one, which is how
+  // it tells this submit from an older identical prompt regardless of how
+  // long the conversation is (Devin Review on #2701).
+  const afterMessageId = (() => {
+    const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
+    const last = nodes[nodes.length - 1];
+    return last ? last.getAttribute("data-message-id") : null;
+  })();
   _localSubmitPending = true;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
@@ -9247,8 +9266,8 @@ async function submitUserMessage(text, { echo = true } = {}) {
   _recordNextActionAccept(nextActionSeed, rawText);
   // From here until we hear back, this submit's fate is unknown to the
   // client — there is no delivery ack on this wire. See
-  // `_pendingUndeliveredSubmit`'s own comment (TEAG-126).
-  _pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble, clientMsgId: submitId, userRowsBefore };
+  // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
+  _pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

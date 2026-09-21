@@ -566,6 +566,62 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
         assert frame["client_msg_id"] == "submit-def"
 
 
+def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701: a sender-limit refusal is the server's answer to
+    ONE submit; the broadcast error frame carries no id, so a small nack
+    names it and the client stops tracking exactly that submit."""
+    from app.chat.manager import SENDER_LIMIT_REASONS
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    reason = sorted(SENDER_LIMIT_REASONS)[0]
+
+    async def _refused(*args, **kwargs):
+        raise RuntimeError(reason)
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
+    from app.chat import inbound
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _after_persist(*args, **kwargs):
+        exc = inbound.InboundPublishFailed("redis said no")
+        exc.persisted_message_id = "msg-row-7"
+        exc.client_msg_id = kwargs.get("client_msg_id")
+        raise exc
+
+    monkeypatch.setattr(mgr, "send_user_message", _after_persist)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is True
+        assert frame["message_id"] == "msg-row-7"
+
+
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
     """The lifespan's session drain (#2480) refuses to make a session live
     from the moment it arms. A dedicated close code rather than letting this
