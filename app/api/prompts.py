@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal
+from typing import Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -619,3 +619,141 @@ async def preview_prompt(
         # matches what a real install prompt would send.
         rendered = rendered.replace("{server_url}", server_url)
     return {"content": rendered}
+
+
+# ---------------------------------------------------------------------------
+# Agent system-prompt bindings (2026-09-21 git-bound-agent-prompts design).
+#
+# Admin-only, like every other route in this module: an agent is owned by a
+# user, but the IWT repo is instance-level configuration only an admin
+# registers and syncs, and the binding follows the repo. The agent's OWNER
+# sees the consequence as a 409 on their own update route
+# (`app/api/agents_admin.py`), never as a binding control here.
+#
+# Binding-only by design: these routes never read or write prompt CONTENT.
+# Content authority stays with the owner on /api/v1/agents; this surface only
+# decides WHERE the effective prompt is read from.
+#
+# Admin-web-only (no analyst CLI/MCP analogue) -> EXEMPT in the
+# triple-surface gate, alongside the other admin prompt routes.
+# ---------------------------------------------------------------------------
+
+
+def _agent_exists(agent_id: str) -> bool:
+    """Indirection point for tests; also keeps the repo import local."""
+    from src.repositories import agents_repo
+
+    try:
+        return agents_repo().get(agent_id) is not None
+    except Exception:
+        return False
+
+
+def _iwt_is_configured() -> bool:
+    from src.initial_workspace import is_configured
+
+    return is_configured()
+
+
+def _blob_sha(rel_path: str):
+    from src.initial_workspace import blob_sha
+
+    return blob_sha(rel_path)
+
+
+def _agent_bindings():
+    from src.repositories import agent_prompt_bindings_repo
+
+    return agent_prompt_bindings_repo()
+
+
+class AgentPromptBindingResponse(BaseModel):
+    agent_id: str
+    source_mode: str
+    git_path: Optional[str]
+    base_sha: Optional[str]
+    #: True when the bound file's CURRENT blob sha differs from the one
+    #: recorded at bind time. What the prompt SERVES is never stale (a
+    #: git-mode prompt re-reads the file live) — this answers the different
+    #: question of whether the file moved under the operator.
+    drifted: bool
+
+
+class BindAgentPromptRequest(BaseModel):
+    git_path: str = Field(..., min_length=1, max_length=512)
+
+
+def _binding_response(agent_id: str, meta: dict) -> AgentPromptBindingResponse:
+    git_path = meta.get("git_path")
+    drifted = False
+    if (meta.get("source_mode") or "editor") == "git" and git_path:
+        drifted = _blob_sha(git_path) != meta.get("base_sha")
+    return AgentPromptBindingResponse(
+        agent_id=agent_id,
+        source_mode=meta.get("source_mode") or "editor",
+        git_path=git_path,
+        base_sha=meta.get("base_sha"),
+        drifted=drifted,
+    )
+
+
+def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: Optional[dict]) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(user_id=user.get("email"), action=action, resource=f"agent:{agent_id}", params=params)
+
+
+@router.get("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)
+async def get_agent_prompt_binding(agent_id: str, user: dict = Depends(require_admin)):
+    """Report an agent's prompt binding. An unbound agent is reported as
+    ``editor`` rather than 404 — "no binding" is a normal state, not a missing
+    resource. ``RequiresPostgresBackend`` is deliberately NOT caught: the
+    app-wide handler turns it into a typed 501."""
+    return _binding_response(agent_id, _agent_bindings().get(agent_id))
+
+
+@router.put("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)
+async def bind_agent_prompt(
+    agent_id: str,
+    payload: BindAgentPromptRequest,
+    user: dict = Depends(require_admin),
+):
+    if not _agent_exists(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
+    if not _iwt_is_configured():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "iwt_not_configured",
+                "message": "no Initial Workspace Template repo is registered on this instance",
+            },
+        )
+    if not _git_path_exists("agent", payload.git_path):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "git_path_not_in_iwt",
+                "message": f"{payload.git_path!r} does not resolve to a file in the template repo",
+            },
+        )
+
+    _agent_bindings().bind(
+        agent_id,
+        git_path=payload.git_path,
+        base_sha=_blob_sha(payload.git_path),
+        updated_by=user["email"],
+    )
+    _audit_prompt_binding(user, "agent_prompt.bind", agent_id, {"git_path": payload.git_path})
+    return _binding_response(agent_id, _agent_bindings().get(agent_id))
+
+
+@router.delete("/api/admin/agents/{agent_id}/prompt-binding", status_code=204)
+async def unbind_agent_prompt(agent_id: str, user: dict = Depends(require_admin)):
+    """Return the agent to editor mode. Idempotent — unbinding an unbound
+    agent is a 204, not a 404."""
+    _agent_bindings().unbind(agent_id, updated_by=user["email"])
+    _audit_prompt_binding(user, "agent_prompt.unbind", agent_id, None)
+    return Response(status_code=204)

@@ -99,3 +99,69 @@ def test_list_bound_ignores_the_sibling_managed_prompts(pg_engine, monkeypatch):
             )
         )
     assert repo.list_bound() == []
+
+
+# ---------------------------------------------------------------------------
+# HTTP round-trip. Uses ``seeded_app_both`` rather than ``seeded_app``: the
+# latter seeds its users into DuckDB, so flipping the backend underneath it
+# leaves the admin token authenticating against an empty user table (401
+# "User not found"). The parametrized fixture seeds whichever backend is
+# active, which also lets ONE test prove both halves of the A3 contract —
+# the feature works on Postgres, and fails CLEAN with a typed 501 on DuckDB
+# rather than a raw 500.
+# ---------------------------------------------------------------------------
+
+
+def _patch_bind_preconditions(monkeypatch, sha="sha-1"):
+    import app.api.prompts as prompts
+
+    monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+    monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+    monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+    monkeypatch.setattr(prompts, "_blob_sha", lambda path: sha)
+
+
+def test_http_round_trip_binds_and_unbinds(seeded_app_both, monkeypatch):
+    _patch_bind_preconditions(monkeypatch)
+    c = seeded_app_both["client"]
+    hdr = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    url = "/api/admin/agents/a1/prompt-binding"
+
+    if seeded_app_both["backend"] == "duckdb":
+        resp = c.get(url, headers=hdr)
+        assert resp.status_code == 501
+        assert resp.json()["error"] == "requires_postgres_backend"
+        put = c.put(url, json={"git_path": "agents/a.md"}, headers=hdr)
+        assert put.status_code == 501
+        assert put.json()["error"] == "requires_postgres_backend"
+        return
+
+    assert c.get(url, headers=hdr).json()["source_mode"] == "editor"
+
+    put = c.put(url, json={"git_path": "agents/a.md"}, headers=hdr)
+    assert put.status_code == 200, put.text
+    assert put.json()["source_mode"] == "git"
+    assert put.json()["base_sha"] == "sha-1"
+
+    got = c.get(url, headers=hdr).json()
+    assert got["git_path"] == "agents/a.md"
+    assert got["drifted"] is False
+
+    assert c.delete(url, headers=hdr).status_code == 204
+    assert c.get(url, headers=hdr).json()["source_mode"] == "editor"
+
+
+def test_get_reports_drift_when_the_bound_file_moved(seeded_app_both, monkeypatch):
+    if seeded_app_both["backend"] == "duckdb":
+        return  # covered by the 501 assertions above
+
+    import app.api.prompts as prompts
+
+    _patch_bind_preconditions(monkeypatch)
+    c = seeded_app_both["client"]
+    hdr = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    url = "/api/admin/agents/a1/prompt-binding"
+    c.put(url, json={"git_path": "agents/a.md"}, headers=hdr)
+
+    monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-2")
+    assert c.get(url, headers=hdr).json()["drifted"] is True
