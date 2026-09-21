@@ -1116,7 +1116,7 @@ function reasonFor(item) {
 // `bubble` is the optimistic user bubble chat.js drew for this prompt before
 // handing the turn over: it rides with THIS card and goes back into the
 // resubmit as the echo, so each card sends its own text against its own
-// bubble however many cards are open at once (Devin Review on #2701, rounds
+// bubble however many cards are open at once (review on #2701, rounds
 // 12-13) — a failed resend then marks that bubble "Not sent" instead of
 // drawing the text a second time, or marking another card's bubble.
 async function maybeShowGapResolver(text, composedText = text, bubble = null) {

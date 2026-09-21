@@ -1,5 +1,5 @@
 """``chat_messages.client_msg_id`` — the submit id the web client sent a user
-message under (TEAG-126, Devin Review on #2701, rounds 6 and 9).
+message under (TEAG-126, review on #2701, rounds 6 and 9).
 
 A tab that loses its socket while a submit is in flight asks the server what
 it persisted after the last row it had seen. Matching those rows by text

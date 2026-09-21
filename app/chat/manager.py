@@ -402,7 +402,7 @@ class UserMessageClaimBusy(Exception):
     another producer whose row is NOT confirmed yet — a replica (or this
     process) mid-insert. Not a duplicate: the other insert can still fail
     and release the claim, so acknowledging ``duplicate: true`` here would
-    make the client drop a submit that never landed (Devin Review on #2701,
+    make the client drop a submit that never landed (review on #2701,
     round 10). The caller waits and asks again: the row appears (a real
     duplicate), or the claim is released (the retry proceeds).
     """
@@ -6147,7 +6147,7 @@ class ChatManager:
                             client_msg_id=client_msg_id,
                         )
                         # The same-process dedup fallback the claim fails
-                        # open to (Devin Review on #2701): recorded after a
+                        # open to (review on #2701): recorded after a
                         # successful forward exactly as after a local persist.
                         self._note_accepted(chat_id, client_msg_id)
                         return message_id
@@ -6214,7 +6214,7 @@ class ChatManager:
             # hour-long lease, or a restart of the process cache), which a
             # Resend of a long-standing "Not sent" bubble can outlive. Dropped
             # like a claim-refused duplicate: the client is acknowledged with
-            # ``duplicate: true`` and keeps its bubble (Devin Review on #2701,
+            # ``duplicate: true`` and keeps its bubble (review on #2701,
             # round 9). The claim stays taken — it now tells the truth.
             logger.info(
                 "dropping duplicate user_msg for %s (client_msg_id=%s already persisted)",
@@ -6231,7 +6231,7 @@ class ChatManager:
         message_id = getattr(user_message, "id", None)
         # From here on the row EXISTS: anything that fails below is reported
         # as persisted-but-undelivered, never as a plain delivery failure the
-        # client would answer by resending (Devin Review on #2701).
+        # client would answer by resending (review on #2701).
         try:
             _unarchive_after_user_message(self._repo, chat_id)
             self._note_accepted(chat_id, client_msg_id)
@@ -6268,7 +6268,7 @@ class ChatManager:
         stands now — WITHOUT a fresh ``send_user_message``: every attempt of
         that re-runs the sender-limit accounting, so waiting by re-sending
         let one submit eat its sender's hourly quota and end in a false
-        refusal (Devin Review on #2701, round 11).
+        refusal (review on #2701, round 11).
 
         ``"landed"``: its row exists (or this process accepted it) — a
         confirmed duplicate. ``"released"``: nobody holds the claim any more
@@ -7902,7 +7902,7 @@ async def produce_inbound_user_message(
     # From here on the row EXISTS: a failed publish (or audit write) must
     # reach the caller as persisted-but-undelivered, never as a plain
     # failure a client would answer by resending — the resend is a new
-    # client_msg_id and a second copy of the row (Devin Review on #2701).
+    # client_msg_id and a second copy of the row (review on #2701).
     try:
         _unarchive_after_user_message(repo, chat_id)
         # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of

@@ -534,7 +534,7 @@ function _scheduleWsReconnect(chatId) {
         // this caller's, and a fourth try changes neither. No replacement
         // socket will open, so nothing this chat still had on the wire will
         // ever be answered here: shown as not sent, like the spent budget
-        // below (Devin Review on #2701, round 12). A 401 here is as often
+        // below (review on #2701, round 12). A 401 here is as often
         // the server restarting as a sign-in that expired, so it is not
         // sent to /login from a background recovery; the tracker's
         // sessionStorage mirror carries these submits through the sign-in
@@ -4854,7 +4854,7 @@ function handleFrame(frame) {
       // AFTER this tab's last history load (or the lookup would have found
       // it and nothing would have been restored), and no frame ever draws a
       // late user row, so the resend's own bubble is the only thing on
-      // screen standing for the message: it stays (Devin Review on #2701,
+      // screen standing for the message: it stays (review on #2701,
       // round 5 — taking it down left the message with no trace until the
       // next reload).
       _settlePendingSubmit(currentChatId, frame.client_msg_id);
@@ -4990,7 +4990,7 @@ function handleFrame(frame) {
       // answer to it — `delivery_failed` (an exception `reader_loop` used to
       // let unwind the WS handler, closing the socket silently, now answered
       // on the SAME socket) or `runner_not_ready` (the sandbox never came up
-      // for it; Devin Review on #2701, round 5). `chatErrorCopy` below still
+      // for it; review on #2701, round 5). `chatErrorCopy` below still
       // renders the note; this puts the text back where the reader can send
       // it again. An older server's `delivery_failed` carries no id and
       // answers every outstanding submit of the chat.
@@ -5006,7 +5006,7 @@ function handleFrame(frame) {
         }
       }
       // Any OTHER error frame is a broadcast about the turn, not an answer
-      // to a submit (Devin Review on #2701): it leaves the tracker alone.
+      // to a submit (review on #2701): it leaves the tracker alone.
       // A turn stopped because nobody answered resumes on the single word
       // "continue" — so the word goes behind a button rather than being
       // dictated to the reader, who is looking straight at a composer and a
@@ -6150,7 +6150,7 @@ let _localSubmitPending = false;
  *  every submit — `user_message_ack` once the row is persisted,
  *  `user_message_nack` for a refusal, an `error` frame naming it for a
  *  failure — and ONLY those answers, matched by id, take an entry out
- *  (Devin Review on #2701: a late `runner_ready`, another turn's tokens or a
+ *  (review on #2701: a late `runner_ready`, another turn's tokens or a
  *  co-driver's frames say nothing about THIS submit, and clearing on them
  *  lost the draft when the failure came later). An entry still here when
  *  the socket is lost is settled by `_reconcilePendingSubmitsAfterReload`
@@ -6166,7 +6166,7 @@ let _localSubmitPending = false;
 const _pendingUndeliveredSubmits = new Map();
 
 /** The tracker's entries for one conversation, kept in `sessionStorage` so a
- *  page refresh does not lose them (Devin Review on #2701, round 10): the
+ *  page refresh does not lose them (review on #2701, round 10): the
  *  next open of that conversation rehydrates them
  *  (`_rehydratePendingSubmits`) and the reconciliation that follows settles
  *  the ones whose rows landed and marks the rest "Not sent" again — under
@@ -6319,7 +6319,7 @@ function _ownRowsAfter(chatId, afterId) {
  *  still had comes down, the row itself is what the transcript shows).
  *
  *  Only this reader's own rows can be this tab's submits: a co-driver's
- *  identical prompt must not settle them (Devin Review on #2701). A row
+ *  identical prompt must not settle them (review on #2701). A row
  *  with no sender (an older server) is taken at face value. Exact where
  *  the server kept the submit id (`client_msg_id`, migration 0133): a row
  *  naming THIS id is this submit whatever its text, and a row naming
@@ -6354,7 +6354,7 @@ function _settleSubmitsAgainstRows(entries, rows) {
  *  lookup that found the row, and a row persisted between the two is in
  *  neither the transcript nor any frame (no frame draws a user row) —
  *  dropping the bubble made the message vanish until the next reload
- *  (Devin Review on #2701, round 8). Where the optimistic bubble is still
+ *  (review on #2701, round 8). Where the optimistic bubble is still
  *  on screen it becomes the row's representation (unmarked, stamped with
  *  the row id so a later draw of the same row is the duplicate
  *  `renderMessage` already skips); otherwise the row is drawn where the
@@ -6378,7 +6378,7 @@ function _showLandedRow(p, row) {
  *  `full_refresh` reload) — but first ask the server whether any of them
  *  landed after all: an original the client had given up on can still
  *  commit, and the reload then shows its row, so a stale "Not sent" bubble
- *  under that row would be a duplicate (Devin Review on #2701, round 7).
+ *  under that row would be a duplicate (review on #2701, round 7).
  *  Only the submits already waiting on the reader: one still in flight is
  *  never given up on by a refresh. A failed lookup redraws them all — a
  *  bubble the reader can discard beats a submit that vanished. */
@@ -6476,7 +6476,7 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
     // /login a beat from now, which the in-memory restore below does not
     // survive: stash the texts for the boot after sign-in first, and treat
     // the 401 here the same way in case this lookup was the one to see it
-    // (Devin Review on #2701, round 5).
+    // (review on #2701, round 5).
     if (err && err.status === 401) {
       signedOut = true;
       _stashDraftForSignIn(chatId, { lost: entries.map(([, p]) => p.text).filter(Boolean) });
@@ -6486,7 +6486,7 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
   // The reader may have opened another conversation while the lookup was
   // out: settling draws into the transcript on screen, so it must be THIS
   // chat's — the entries keep waiting for this chat's next open otherwise
-  // (Devin Review on #2701, round 10).
+  // (review on #2701, round 10).
   if (chatId !== currentChatId) return;
   if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
   // Only the entries this run snapshotted: a submit sent while the lookup
@@ -9322,9 +9322,15 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   //    dashboard when the (fresh, empty) session has no history; we
   //    hide it again after ensureWsReady so that side effect doesn't
   //    undo step 1.
+  // The conversation this submit belongs to, fixed the moment the socket is
+  // settled: everything after this point awaits, and `currentChatId` is
+  // whatever the reader has opened since (review on #2701, round 15) — the
+  // bubble, the tracker entry and the send all belong to THIS one.
+  let submitChatId = null;
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
+    submitChatId = currentChatId;
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -9352,7 +9358,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // workspace — only their chips die with the page — so their
       // references ride along; one still uploading cannot (its bytes are
       // in this page's memory). An attachment-only prompt has empty text
-      // and is still worth keeping (Devin Review on #2701).
+      // and is still worth keeping (review on #2701).
       const readyFiles = (pendingAttachments || [])
         .filter((a) => a.status === "ready" && a.path)
         .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
@@ -9469,7 +9475,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // The last persisted message this tab had on screen: the reconnect
   // recovery asks the server what it persisted AFTER this one, which is how
   // it tells this submit from an older identical prompt regardless of how
-  // long the conversation is (Devin Review on #2701).
+  // long the conversation is (review on #2701).
   const afterMessageId = (() => {
     const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
     const last = nodes[nodes.length - 1];
@@ -9484,12 +9490,16 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
-  // and shown as not sent at once (Devin Review on #2701, round 14): an
+  // and shown as not sent at once (review on #2701, round 14): an
   // ordinary-looking bubble over an empty composer implied it was sent, and
   // nothing offered a Resend. The status line says why; Resend keeps the id.
+  // Filed under the submit's own conversation: shown there at once when it
+  // is still the one on screen, kept for that conversation's next open
+  // (its reconciliation) when the reader has moved on.
   const _neverLeft = () => {
-    _pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });
-    _restoreUndeliveredSubmits(currentChatId, { only: submitId, note: false });
+    _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
+    _persistPendingSubmits(submitChatId);
+    _restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });
   };
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
@@ -9517,7 +9527,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the resolver's card — its resubmit hands it back in as the echo, so a
     // send that then fails marks THIS bubble not sent instead of drawing
     // the text a second time, and two cards open at once each keep their
-    // own (Devin Review on #2701, rounds 12-13).
+    // own (review on #2701, rounds 12-13).
     if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })) {
       setTurnInFlight(false);
       return;
@@ -9567,6 +9577,14 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _neverLeft();
     return;
   }
+  if (currentChatId !== submitChatId) {
+    // The reader opened another conversation while this one waited: `ws` is
+    // that conversation's socket now, and this text must not go down it.
+    // Kept for its own conversation's next open; the turn state on screen
+    // is the other conversation's and is left alone.
+    _neverLeft();
+    return;
+  }
   try {
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
   } catch (_) {
@@ -9585,8 +9603,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // From here until we hear back, this submit's fate is unknown to the
   // client — there is no delivery ack on this wire. See
   // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
-  _pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });
-  _persistPendingSubmits(currentChatId);
+  _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
+  _persistPendingSubmits(submitChatId);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

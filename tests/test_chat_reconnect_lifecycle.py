@@ -1232,7 +1232,7 @@ def test_the_tracker_survives_a_page_refresh():
     # The in-flight entry after the send (the last `.set`; the first is the
     # never-left helper's) is mirrored at once.
     after_set = submit[submit.rindex("_pendingUndeliveredSubmits.set(submitId, {") :]
-    assert "_persistPendingSubmits(currentChatId);" in after_set[:300]
+    assert "_persistPendingSubmits(submitChatId);" in after_set[:300]
 
 
 def _resend_harness_script(submit_stub: str, after: str) -> str:
@@ -1750,15 +1750,23 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     submit = js[js.index("async function submitUserMessage(text, {") :]
     send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
     pending_idx = submit.index(
-        "_pendingUndeliveredSubmits.set(submitId, { chatId: currentChatId, text, el: echoedBubble, afterMessageId });\n"
-        "  _persistPendingSubmits(currentChatId);"
+        "_pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });\n"
+        "  _persistPendingSubmits(submitChatId);"
     )
     assert send_idx < pending_idx
     helper = submit.index("const _neverLeft = () => {")
     assert submit.index("const echoedBubble = ") < helper < send_idx
-    assert "_restoreUndeliveredSubmits(currentChatId, { only: submitId, note: false });" in submit[helper:send_idx]
+    assert "_restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });" in submit[helper:send_idx]
     before_send = submit[submit.index('setStatus(`Runner did not become ready: ${err.message}`, "error");') : send_idx]
-    assert before_send.count("_neverLeft();") == 2, "readiness timeout and socket-gone exits"
+    assert before_send.count("_neverLeft();") == 3, "readiness timeout, socket gone, and the reader switched away"
+    # Round 15: the conversation is fixed once the socket is settled — the
+    # awaits after that can outlive a chat switch, and the tracker entry,
+    # the redraw and the send itself all follow the captured id, never
+    # `currentChatId` at exit time.
+    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    assert "submitChatId = currentChatId;" in submit[settled : settled + 200]
+    assert "if (currentChatId !== submitChatId) {" in before_send
+    assert "chatId: currentChatId" not in submit[helper:]
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
         submit.index("if (await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")

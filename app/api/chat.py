@@ -1966,7 +1966,7 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
     an ack stamped 11 could reach the socket before the turn frame stamped
     10, and the client's dedup guard (which drops anything at or below the
     highest seq it has applied) then discarded the turn frame — a ``done``
-    lost that way left the turn indicator spinning (Devin Review on #2701,
+    lost that way left the turn indicator spinning (review on #2701,
     round 9). The client applies a frame without a numeric ``seq`` as-is and
     its watermark does not move. Unstamped, the answer also needs no
     coordination backend: the very outage behind an ``InboundPublishFailed``
@@ -2161,7 +2161,7 @@ async def _deliver_user_msg(
     # through ChatManager._broadcast). The submit was never persisted, and
     # the frame says which submit: without the id the client kept waiting on
     # an answer that had already come, the composer empty and the text gone
-    # (Devin Review on #2701, round 5).
+    # (review on #2701, round 5).
     not_ready: dict[str, Any] = {
         "type": "error",
         "kind": "runner_not_ready",
