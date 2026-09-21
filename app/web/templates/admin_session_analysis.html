@@ -646,6 +646,32 @@
   // Every stored facet, grouped. The page previously showed none of these —
   // the aggregate said WHAT the categories were, never why any one
   // conversation landed where it did.
+  // `?thread=<id>&source=<corpus>` opens one conversation directly — what the
+  // sessions browser links to when an operator clicks a verdict there and
+  // wants the rest of the facets behind it. The page keeps no other URL
+  // state, so this reads the parameter once at load and does nothing after.
+  async function openDeepLinkedThread() {
+    const p = new URLSearchParams(location.search);
+    const thread = p.get('thread');
+    if (!thread) return;
+    const q = new URLSearchParams({ thread_id: thread, limit: '1' });
+    const src = p.get('source');
+    if (src === 'chat' || src === 'analyst') q.set('source', src);
+    try {
+      const resp = await fetch('/api/admin/session-analysis/facets?' + q.toString(), { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const row = (d.rows || [])[0];
+      if (row) {
+        renderDetail(row);
+        $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    } catch (e) {
+      // A dead link is not worth breaking the page for; the aggregate above
+      // is still the answer to every other question on it.
+    }
+  }
+
   function renderDetail(r) {
     const d = $('sa-detail');
     d.hidden = false;
@@ -686,7 +712,12 @@
         ['started', fmtTs(r.conversation_start)], ['ended', fmtTs(r.conversation_end)],
         ['extracted', fmtTs(r.extracted_at)],
       ])) +
-      sec('Identity', `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>`);
+      sec('Identity',
+        `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>` +
+        // The transcript itself. `q` matches session_id, which is what a
+        // thread id IS on both corpora — so a fork or resume that shares the
+        // id lands on every file it produced rather than a guessed one.
+        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`);
   }
 
   // -- audit --------------------------------------------------------------
@@ -900,6 +931,10 @@
   }
   bind('sa-days-native', 'days');
   bind('sa-source-native', 'source');
+
+  // One shot at load: a verdict linked from the sessions browser opens with
+  // its facets already on screen.
+  openDeepLinkedThread();
 
   document.querySelectorAll('.sa-view-tab').forEach((t) =>
     t.addEventListener('click', () => showView(t.dataset.view)));

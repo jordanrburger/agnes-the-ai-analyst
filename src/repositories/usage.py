@@ -566,6 +566,21 @@ class UsageRepository:
             where.append("(session_id LIKE ? OR session_file LIKE ?)")
             like = f"%{filters['q']}%"
             params.extend([like, like])
+        # A verdict filter resolves to session ids on the facets side first
+        # (session_facets is a different table, and Postgres-only), so it
+        # arrives here as a plain id set. An EMPTY set means "the filter
+        # matched nothing", which must return nothing — not everything.
+        session_ids = filters.get("session_ids")
+        if session_ids is not None:
+            if not session_ids:
+                where.append("1 = 0")
+            else:
+                where.append("session_id IN (" + ",".join("?" for _ in session_ids) + ")")
+                params.extend(list(session_ids))
+        exclude_ids = filters.get("exclude_session_ids")
+        if exclude_ids:
+            where.append("session_id NOT IN (" + ",".join("?" for _ in exclude_ids) + ")")
+            params.extend(list(exclude_ids))
         source = filters.get("source")
         if source == "chat":
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
@@ -591,12 +606,17 @@ class UsageRepository:
         "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
     )
 
-    # An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`
-    # (app/chat/session_export.py); everything else in this table came off an
-    # analyst's laptop. Anchored at the BASENAME — a bare `LIKE '%chat-%'`
-    # would also claim a Claude Code session whose own id contains the
-    # string. Mirrored in the sibling backend.
-    _CHAT_FILE_PREDICATE = "(session_file LIKE 'chat-%' OR session_file LIKE '%/chat-%')"
+    # An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`, and
+    # the exporter writes that same id as every turn's `sessionId`
+    # (app/chat/session_export.py::messages_to_turns). So the test is the
+    # export's SIGNATURE — basename == `chat-<session_id>.jsonl` — not the
+    # `chat-` prefix, which is a naming convention masquerading as
+    # provenance: the upload API accepts any safe filename, and an analyst
+    # who pushed `chat-quarterly-review.jsonl` off a laptop would otherwise
+    # be filed under Web chat and have their verdict looked up in the wrong
+    # corpus. This is the same test `services/session_processors/facets.py`
+    # applies when deciding which driver owns a file. Mirrored in the sibling.
+    _CHAT_FILE_PREDICATE = "regexp_replace(session_file, '^.*/', '') = 'chat-' || session_id || '.jsonl'"
 
     _SESSION_SORT_KEYS = {
         "started_at": "started_at",

@@ -29,6 +29,7 @@ def _seed_session(
     session_file: str,
     username: str = "alice@example.com",
     *,
+    session_id: str | None = None,
     model: str = "claude-sonnet-4-6",
     input_tokens: int = 0,
     output_tokens: int = 0,
@@ -49,7 +50,11 @@ def _seed_session(
         """,
         [
             session_file,
-            session_file,
+            # Default: the filename's own stem, which is what an uploaded
+            # Claude Code transcript carries. A chat export passes the chat
+            # id explicitly — the exporter names the file after it, and that
+            # pairing IS the provenance test the surface filter applies.
+            session_id or session_file.rsplit("/", 1)[-1].removesuffix(".jsonl"),
             username,
             model,
             input_tokens,
@@ -187,7 +192,7 @@ class TestSurfaceFilter:
     (`app/chat/session_export.py`); everything else came off a laptop."""
 
     def _seed_both(self, conn) -> None:
-        _seed_session(conn, "u-1/chat-abc123.jsonl", input_tokens=10)
+        _seed_session(conn, "u-1/chat-abc123.jsonl", session_id="abc123", input_tokens=10)
         _seed_session(conn, "u-1/1a2b3c4d-cli.jsonl", input_tokens=10)
 
     def test_source_chat_keeps_only_exported_chat_files(self, seeded_app):
@@ -715,3 +720,36 @@ class TestTheLoadersAreStructurallySound:
             for line in body.splitlines():
                 if "render" in line and "Error()" in line:
                     assert "isStale" in line, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"
+
+
+class TestTheOutcomeColumnIsWiredIntoThePage:
+    """Stage 2 of #2649. The verdict's server side is pinned in
+    `tests/db_pg/test_admin_sessions_outcome.py` (it needs Postgres); these
+    pin that the page renders it, and that it stays off the page entirely
+    where it cannot be read."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_column_and_filter_are_declared(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "outcomeCell" in text
+        assert 'id="sx-outcome"' in text
+        # Hidden until the listing response says verdicts are readable.
+        assert 'id="sx-outcome-cell" hidden' in text
+
+    def test_the_column_count_follows_the_outcome_column(self, seeded_app):
+        """A hard-coded colspan leaves the empty state short by one cell the
+        moment the column appears."""
+        text = self._page(seeded_app)
+        assert "function colSpan()" in text
+        assert "colspan=\"' + colSpan() + '\"" in text
+
+    def test_the_chip_links_to_the_rest_of_the_verdict(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "/admin/session-analysis?thread=" in text
+
+    def test_the_parked_todo_is_gone(self, seeded_app):
+        """It reserved red for a real outcome rather than an error-rate
+        threshold; this stage spends it."""
+        assert "TODO(future)" not in self._page(seeded_app)

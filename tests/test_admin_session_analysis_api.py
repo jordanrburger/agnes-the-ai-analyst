@@ -101,6 +101,9 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         "flag": "any",
         "limit": 50,
         "offset": 0,
+        # Unset here: the sessions browser sets it to deep-link ONE
+        # conversation's facets, and nothing else passes it.
+        "thread_id": None,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -278,6 +281,7 @@ class _FakeRepo:
         failure_type=None,
         since=None,
         flag=None,
+        thread_id=None,
     ):
         self.last_list = {
             "source": source,
@@ -289,6 +293,7 @@ class _FakeRepo:
             "failure_type": failure_type,
             "since": since,
             "flag": flag,
+            "thread_id": thread_id,
         }
         return []
 
@@ -302,6 +307,7 @@ class _FakeRepo:
         failure_type=None,
         since=None,
         flag=None,
+        thread_id=None,
     ):
         return 7
 

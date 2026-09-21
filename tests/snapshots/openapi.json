@@ -34322,6 +34322,25 @@
             }
           },
           {
+            "description": "One conversation by id \u2014 what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets.",
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One conversation by id \u2014 what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets.",
+              "title": "Thread Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -34898,6 +34917,43 @@
             }
           },
           {
+            "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analysed yet. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analysed yet. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+              "title": "Category"
+            }
+          },
+          {
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -35048,6 +35104,43 @@
               ],
               "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
               "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analysed yet. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analysed yet. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+              "title": "Category"
             }
           },
           {

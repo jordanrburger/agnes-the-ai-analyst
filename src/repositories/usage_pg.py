@@ -81,12 +81,14 @@ _TOKENS_SUM = (
     "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
 )
 
-#: An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`
-#: (app/chat/session_export.py); everything else came off an analyst's laptop.
-#: Anchored at the BASENAME — a bare `LIKE '%chat-%'` would also claim a
-#: Claude Code session whose own id contains the string. Mirrors the DuckDB
+#: The export's SIGNATURE: an exported web-chat session is named after the
+#: id its own turns carry (`app/chat/session_export.py`), so basename ==
+#: `chat-<session_id>.jsonl` identifies a file this instance generated. The
+#: bare `chat-` prefix is a naming convention, not provenance — the upload
+#: API accepts any safe filename. Same test `services/session_processors/
+#: facets.py` uses to decide which driver owns a file. Mirrors the DuckDB
 #: sibling.
-_CHAT_FILE_PREDICATE = "(session_file LIKE 'chat-%' OR session_file LIKE '%/chat-%')"
+_CHAT_FILE_PREDICATE = "regexp_replace(session_file, '^.*/', '') = 'chat-' || session_id || '.jsonl'"
 
 _SESSION_SORT_KEYS = {
     "started_at": "started_at",
@@ -645,6 +647,28 @@ class UsagePgRepository:
         if filters.get("q"):
             where.append("(session_id LIKE :q OR session_file LIKE :q)")
             params["q"] = f"%{filters['q']}%"
+        # Resolved on the facets side first (a different, Postgres-only
+        # table), so a verdict filter arrives as a plain id set. An EMPTY set
+        # means the filter matched nothing and must return nothing.
+        session_ids = filters.get("session_ids")
+        if session_ids is not None:
+            if not session_ids:
+                where.append("1 = 0")
+            else:
+                names = []
+                for i, sid in enumerate(session_ids):
+                    key = f"sid_{i}"
+                    params[key] = sid
+                    names.append(f":{key}")
+                where.append("session_id IN (" + ",".join(names) + ")")
+        exclude_ids = filters.get("exclude_session_ids")
+        if exclude_ids:
+            names = []
+            for i, sid in enumerate(exclude_ids):
+                key = f"xsid_{i}"
+                params[key] = sid
+                names.append(f":{key}")
+            where.append("session_id NOT IN (" + ",".join(names) + ")")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")

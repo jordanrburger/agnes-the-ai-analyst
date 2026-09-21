@@ -1,0 +1,283 @@
+"""The sessions browser's Outcome column — stage 2 of #2649.
+
+`usage_session_summary` knows how a session RAN (calls, errors, tokens);
+`session_facets` knows how it WENT (succeeded, why it failed, which rule
+decided). The listing joins the second onto the first so the page can answer
+"did this go well", which no error count can.
+
+Three properties this file exists to pin:
+
+- **Provenance, not filename.** An exported chat conversation is analysed by
+  the chat driver under `source='chat'`; an uploaded laptop session under
+  `source='analyst'`. Which one a listing row belongs to is decided by the
+  export's own signature — the file is named after the id its turns carry
+  (`app/chat/session_export.py`) — exactly as
+  `services/session_processors/facets.py` decides it. A file merely *named*
+  `chat-something.jsonl` is not provenance.
+- **Fail clean, never 500.** `session_facets` is Postgres-only under the A3
+  ratchet, but this page works on both backends. On DuckDB the listing must
+  still answer 200 and say outcomes are unavailable.
+- **Unknown is its own state.** A session with no facet row is neither
+  succeeded nor failed, and must not be swept into either filter.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_session(session_file: str, session_id: str, *, username: str = "alice@example.com") -> None:
+    """One `usage_session_summary` row, through the factory (both backends)."""
+    from src.repositories import usage_repo
+
+    now = datetime.now(UTC)
+    usage_repo().upsert_summary(
+        {
+            "session_file": session_file,
+            "session_id": session_id,
+            "username": username,
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "active_seconds": 60,
+            "wall_seconds": 90,
+            "user_messages": 3,
+            "tool_calls": 4,
+            "tool_errors": 0,
+            "primary_model": "claude-sonnet-4-6",
+            "input_tokens": 1_000,
+            "output_tokens": 200,
+        },
+        processor_version=2,
+    )
+
+
+def _seed_facet(
+    source: str,
+    thread_id: str,
+    *,
+    succeeded: bool = True,
+    failure_type: str | None = None,
+    category: str = "analysis",
+    confidence: float = 0.9,
+    signal: str = "explicit_user_feedback",
+    label: str = "Quarterly revenue pull",
+) -> None:
+    from src.repositories import session_facets_repo
+
+    now = datetime.now(UTC)
+    session_facets_repo().upsert(
+        {
+            "source": source,
+            "thread_id": thread_id,
+            "conversation_start": now - timedelta(minutes=10),
+            "conversation_end": now,
+            "extracted_at": now,
+            "model": "claude-haiku-4-5",
+            "prompt_version": 1,
+            "task_succeeded": succeeded,
+            "failure_type": failure_type,
+            "task_category": category,
+            "task_success_confidence": confidence,
+            "success_signal_source": signal,
+            "task_label": label,
+            "outcome_type": "delivered" if succeeded else "abandoned",
+        }
+    )
+
+
+def _rows(client, token, **params) -> list[dict]:
+    resp = client.get(
+        "/api/admin/sessions/list",
+        headers=_h(token),
+        params={"since_minutes": 600, **params},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+def _body(client, token, **params) -> dict:
+    resp = client.get(
+        "/api/admin/sessions/list",
+        headers=_h(token),
+        params={"since_minutes": 600, **params},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+class TestTheOutcomeRidesOnTheRow:
+    def test_an_analyst_session_carries_its_verdict(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only; the DuckDB path is pinned below")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-1/9f3c.jsonl", "9f3c-session")
+        _seed_facet("analyst", "9f3c-session", succeeded=False, failure_type="tool_error", confidence=0.72)
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "u-1/9f3c.jsonl")
+        assert row["outcome"] == {
+            "succeeded": False,
+            "outcome_type": "abandoned",
+            "failure_type": "tool_error",
+            "category": "analysis",
+            "confidence": 0.72,
+            "decided_by": "explicit_user_feedback",
+            "label": "Quarterly revenue pull",
+            "source": "analyst",
+        }
+
+    def test_an_exported_chat_session_reads_the_chat_corpus(self, seeded_app_both):
+        """The chat driver owns an exported conversation, keyed by chat id —
+        looking it up under `analyst` would find nothing forever."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-2/chat-abc123.jsonl", "abc123")
+        _seed_facet("chat", "abc123", succeeded=True, label="Slack question")
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "u-2/chat-abc123.jsonl")
+        assert row["outcome"]["source"] == "chat"
+        assert row["outcome"]["succeeded"] is True
+
+    def test_a_file_only_named_like_an_export_is_still_an_analyst_session(self, seeded_app_both):
+        """`chat-quarterly-review.jsonl` uploaded from a laptop carries its own
+        session id, so the export signature does not match and the row belongs
+        to the analyst corpus — the same test `facets.py` applies."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-3/chat-quarterly-review.jsonl", "7b21-real-session-id")
+        _seed_facet("analyst", "7b21-real-session-id", label="Uploaded, not exported")
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "u-3/chat-quarterly-review.jsonl")
+        assert row["outcome"]["source"] == "analyst"
+        assert row["outcome"]["label"] == "Uploaded, not exported"
+
+    def test_a_session_with_no_facet_has_no_outcome(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-4/unanalysed.jsonl", "unanalysed-id")
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "u-4/unanalysed.jsonl")
+        assert row["outcome"] is None
+
+
+class TestItFailsCleanWithoutPostgres:
+    def test_the_listing_still_answers_on_duckdb(self, seeded_app_both):
+        """`session_facets` cannot be read on the frozen DuckDB app-state
+        backend. The page is not a PG-only feature, so it must degrade — 200
+        with the column declared unavailable, never a 501 and never a 500."""
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("this is the DuckDB half of the contract")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-5/plain.jsonl", "plain-id")
+
+        body = _body(c, token)
+        assert body["outcomes"] == {
+            "available": False,
+            "reason": "requires_postgres",
+            "extraction_enabled": False,
+        }
+        assert next(r for r in body["rows"] if r["session_file"] == "u-5/plain.jsonl")["outcome"] is None
+
+    def test_an_outcome_filter_is_refused_rather_than_silently_ignored(self, seeded_app_both):
+        """Answering 200 with an unfiltered list would be a lie about what the
+        rows are — the caller asked for failures and got everything."""
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("this is the DuckDB half of the contract")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 600, "outcome": "failed"},
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_the_response_says_whether_extraction_is_on(self, seeded_app_both):
+        """Stored outcomes stay readable with the feature off, but they stop
+        updating — the page has to be able to say so."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("reads the store, which is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("u-6/any.jsonl", "any-id")
+
+        outcomes = _body(c, token)["outcomes"]
+        assert outcomes["available"] is True
+        # Off by default in tests; the flag mirrors `session_analysis.enabled`.
+        assert outcomes["extraction_enabled"] is False
+
+
+class TestFilteringByOutcome:
+    def _seed_three(self) -> None:
+        _seed_session("f-1/good.jsonl", "good-id")
+        _seed_facet("analyst", "good-id", succeeded=True, category="analysis")
+        _seed_session("f-2/bad.jsonl", "bad-id")
+        _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer", category="debugging")
+        _seed_session("f-3/unknown.jsonl", "unknown-id")
+
+    def test_failed_selects_only_the_failed_session(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        self._seed_three()
+
+        files = {r["session_file"] for r in _rows(c, token, outcome="failed")}
+        assert files == {"f-2/bad.jsonl"}
+
+    def test_succeeded_excludes_the_unanalysed_one(self, seeded_app_both):
+        """Unknown is a third state, not a quiet success."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        self._seed_three()
+
+        files = {r["session_file"] for r in _rows(c, token, outcome="succeeded")}
+        assert files == {"f-1/good.jsonl"}
+
+    def test_unanalysed_is_selectable_in_its_own_right(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        self._seed_three()
+
+        files = {r["session_file"] for r in _rows(c, token, outcome="unknown")}
+        assert files == {"f-3/unknown.jsonl"}
+
+    def test_category_narrows_to_that_kind_of_work(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        self._seed_three()
+
+        files = {r["session_file"] for r in _rows(c, token, category="debugging")}
+        assert files == {"f-2/bad.jsonl"}
+
+    def test_the_kpis_honour_the_same_filter(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        self._seed_three()
+
+        k = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_h(token),
+            params={"since_minutes": 600, "outcome": "failed"},
+        ).json()
+        assert k["sessions_total"] == 1
+
+    def test_an_unknown_outcome_value_is_refused(self, seeded_app_both):
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 600, "outcome": "probably-fine"},
+        )
+        assert resp.status_code == 422, resp.text

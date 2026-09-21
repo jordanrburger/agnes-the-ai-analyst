@@ -26,7 +26,9 @@ from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    session_facets_repo,
     usage_repo,
     users_repo,
 )
@@ -135,6 +137,93 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
 
 
+#: How many conversations a verdict filter may resolve to before the listing
+#: refuses. An outcome filter is answered by turning it into a set of session
+#: ids on the facets side; past this the set stops being a sane `IN` list and,
+#: for `unknown`, a truncated exclusion list would quietly re-admit analysed
+#: sessions. Refusing with a hint beats serving a subset that looks complete.
+_OUTCOME_FILTER_MAX_IDS = 10_000
+
+
+def _facet_key(row: dict) -> tuple[str, str] | None:
+    """``(corpus, thread_id)`` for one listing row, or ``None``.
+
+    An exported chat conversation is analysed by the chat driver under its
+    chat id; a session pushed off a laptop by the analyst driver under the id
+    its turns carry. The file tells us which: the exporter names it after the
+    very id its turns carry, so ``basename == chat-<session_id>.jsonl`` is the
+    export's signature (`app/chat/session_export.py`). That is the same test
+    `services/session_processors/facets.py` uses to decide which driver owns
+    the file, and it is deliberately NOT the bare `chat-` prefix — a laptop
+    session someone named `chat-notes.jsonl` belongs to the analyst corpus,
+    and looking it up in the other one would find nothing forever.
+    """
+    session_id = (row.get("session_id") or "").strip()
+    session_file = row.get("session_file") or ""
+    if not session_id:
+        return None
+    basename = session_file.rsplit("/", 1)[-1]
+    return ("chat" if basename == f"chat-{session_id}.jsonl" else "analyst", session_id)
+
+
+def _outcome_store() -> Any | None:
+    """The facets repo, or ``None`` when this instance cannot read it.
+
+    `session_facets` is Postgres-only (A3). The sessions browser is not a
+    PG-only feature, so on the frozen DuckDB backend it degrades — the column
+    is declared unavailable and every other number on the page still answers.
+    """
+    try:
+        return session_facets_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _outcome_availability(store: Any | None) -> dict:
+    from app.instance_config import get_session_analysis_config
+
+    return {
+        "available": store is not None,
+        "reason": None if store is not None else "requires_postgres",
+        # Stored verdicts stay readable with extraction off; they just stop
+        # being produced. The page says which of the two it is showing.
+        "extraction_enabled": get_session_analysis_config() is not None,
+    }
+
+
+def _outcome_id_filter(store: Any | None, *, outcome: str | None, category: str | None, since: datetime) -> dict:
+    """Turn a verdict filter into id terms for the sessions query.
+
+    `succeeded`/`failed` select the conversations with that verdict;
+    `unknown` selects the ones NOBODY has analysed, which is a third state
+    and not a quiet success.
+    """
+    if not outcome and not category:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session outcome filters")
+
+    succeeded = {"succeeded": True, "failed": False}.get(outcome or "")
+    ids, truncated = store.thread_ids_matching(
+        succeeded=succeeded,
+        category=category,
+        since=since,
+        limit=_OUTCOME_FILTER_MAX_IDS,
+    )
+    if truncated:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "outcome_filter_too_broad",
+                "hint": (
+                    f"More than {_OUTCOME_FILTER_MAX_IDS:,} analysed conversations match. "
+                    "Narrow the time range, or filter by user or model first."
+                ),
+            },
+        )
+    return {"exclude_session_ids": ids} if outcome == "unknown" else {"session_ids": ids}
+
+
 # ---------------------------------------------------------------------------
 # GET /api/admin/sessions/list
 # ---------------------------------------------------------------------------
@@ -154,6 +243,16 @@ def list_sessions(
         "conversation) or `cli` (a Claude Code session pushed from a laptop). "
         "Omit for both.",
     ),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analysed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -172,6 +271,8 @@ def list_sessions(
         "source": source,
         "anchor": anchor,
     }
+    store = _outcome_store()
+    filters.update(_outcome_id_filter(store, outcome=outcome, category=category, since=since))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -213,8 +314,24 @@ def list_sessions(
         d["priced_as"] = resolve_price_key(model)
         d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
+
+    # One batched lookup for the page, not one per row: how a session WENT
+    # lives in another table (and another corpus) from how it RAN.
+    verdicts: dict = {}
+    if store is not None and out:
+        keys = [k for k in (_facet_key(d) for d in out) if k]
+        try:
+            verdicts = store.outcomes_for(keys)
+        except Exception:
+            # An unreadable verdict store must not take the listing down.
+            logger.exception("sessions list: reading session outcomes failed; serving rows without them")
+    for d in out:
+        key = _facet_key(d)
+        d["outcome"] = verdicts.get(key) if key else None
+
     return {
         "rows": out,
+        "outcomes": _outcome_availability(store),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
@@ -235,6 +352,16 @@ def kpis(
     only_errors: bool = False,
     q: str | None = None,
     source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analysed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
@@ -248,6 +375,7 @@ def kpis(
         "source": source,
         "anchor": anchor,
     }
+    filters.update(_outcome_id_filter(_outcome_store(), outcome=outcome, category=category, since=since))
     repo = usage_repo()
     k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
@@ -283,9 +411,7 @@ def kpis(
     # here — as this did — said every token was charged at a session's own
     # model while `default_priced_sessions` said otherwise two lines down.
     window_basis = (
-        _COST_BASIS
-        if not default_priced
-        else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+        _COST_BASIS if not default_priced else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
     )
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
