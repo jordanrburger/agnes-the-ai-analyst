@@ -39,6 +39,28 @@
 {% block page %}
 <div id="iss-page" data-mode="admin"
      data-category="{{ 1 if support_tracker_categorizes else 0 }}">
+  {#
+    Server-rendered rather than toggled from issue_pages.js: it is a property
+    of the instance, not of the rows the current filter happened to return.
+    When it renders at all is `app/web/router.py::_support_mirror_gap`.
+  #}
+  {% if support_mirror_gap %}
+  {% call ds.info_panel_accent(title="Some reports here are waiting for a tracker", accent="info") %}
+    <p>Reports on this instance are waiting to reach an external support tracker and cannot, and
+    their reporters are not told so. Rows already carrying a tracker key are unaffected. Leaving
+    mirroring off is a valid choice; this only says which configuration is in force. Mirroring
+    needs each of these, and every one below is currently unset or unusable:</p>
+    <ul>
+      {% for name, why in support_mirror_gap %}
+      <li><code>{{ name }}</code> &mdash; {{ why }}</li>
+      {% endfor %}
+    </ul>
+    <p>These are read from this server's environment.
+    <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can live under
+    <code>support:</code> in <code>instance.yaml</code> instead; the secret is environment-only and
+    is not settable from this admin interface.</p>
+  {% endcall %}
+  {% endif %}
   <div id="iss-loading" class="iss-loading">Loading…</div>
   <div id="iss-empty" class="empty-state" hidden>
     <p>No reports yet.</p>

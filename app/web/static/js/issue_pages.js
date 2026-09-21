@@ -164,6 +164,25 @@
     target.textContent = text || "";
   }
 
+  // The destination for a link whose URL this page did not choose, or null
+  // when there is none to trust. `row.page_url` is the one such value the
+  // drawer renders, on both pages this script serves — `renderContext` sits
+  // outside the `IS_ADMIN` branch, so the reporter's own /me/issues gets the
+  // link too. The web dialog fills it from `window.location.href`, but
+  // it is client-supplied on every write path that reaches it, so a
+  // browser-captured value is a convention rather than a constraint.
+  //
+  // The allowlist is the renderer's `safeUrl`, the same one every link in a
+  // comment body goes through, read off `window` at call time for the reason
+  // `renderMarkdownInto` does. With issue_markdown.js absent there is no
+  // allowlist to consult, so there is no anchor either: the URL renders as
+  // the text it is, which is what the comment renderer does with a
+  // destination it refuses.
+  function safeHref(raw) {
+    var md = window.AgnesIssueMarkdown;
+    return md && md.safeUrl ? md.safeUrl(raw) : null;
+  }
+
   function badge(text, accent) {
     return el("span", { className: "badge" + (accent ? " badge--" + accent : ""), text: text });
   }
@@ -516,8 +535,13 @@
     }
 
     if (row.page_url) {
-      var a = el("a", { text: row.page_url, attrs: { href: row.page_url, target: "_blank", rel: "noopener" } });
-      pair("Page", a);
+      var href = safeHref(row.page_url);
+      pair(
+        "Page",
+        href
+          ? el("a", { text: row.page_url, attrs: { href: href, target: "_blank", rel: "noopener" } })
+          : document.createTextNode(row.page_url)
+      );
     }
     if (ctx.app_version) {
       pair("Version", document.createTextNode(ctx.app_version + (ctx.app_commit ? " (" + ctx.app_commit + ")" : "")));

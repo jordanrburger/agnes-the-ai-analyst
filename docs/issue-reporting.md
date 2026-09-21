@@ -81,7 +81,7 @@ The context envelope sent with every report:
 
 | Key | Source | Notes |
 |---|---|---|
-| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent |
+| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent; the server accepts only http, https, mailto or a relative path (`400 invalid_page_url` otherwise), because the issue drawer renders it as a link |
 | `app_version`, `app_commit` | the server | the server fills these in from its own build info if the client didn't send them |
 | `user_agent`, `viewport`, `language` | the browser | standard `navigator`/`window` values |
 | `chat_session_id` | the page URL's `?session=` | omitted when you weren't on a chat page |
@@ -211,7 +211,11 @@ Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
 Mattermost, Google Chat, Discord, or anything with that shape) and every
 filed report posts a one-message summary there — issue number, title, a
 short excerpt, the page and version, a login-gated link to the screenshot
-when there is one, and the CLI command to look it up.
+when there is one, and a `Show:` line carrying both ways to open the report:
+a direct link to it in the admin queue (`/admin/issues?report=<number>`) and
+the CLI command. The line is marked `(admin)` because neither route answers
+an arbitrary reader: the page requires the `Admin` group, and the command
+shows the caller's own report or, as an admin, any report.
 
 ```yaml
 # config/instance.yaml

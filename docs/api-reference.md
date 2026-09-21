@@ -1437,7 +1437,7 @@ synced IWT clone for the bind-git file picker.
 
 `POST /api/admin/doctor/new-instance` (admin-only) runs the new-instance
 deployment checks — `login-door`, `email-delivery`, `chat-grant`,
-`agent-scope`, `branding` — and returns
+`agent-scope`, `app-state-backend`, `support-mirror`, `branding` — and returns
 `{status, checks: [{name, status, audience, detail}]}` using the
 `agnes diagnose` status vocabulary (`ok`/`warning`/`error`/`info`).
 Optional body `{"email_to": "..."}` makes the email-delivery check send a
@@ -1445,14 +1445,40 @@ real test message through the same send path the login flows use. CLI:
 `agnes admin doctor --new-instance`; the host-side siblings live in
 `scripts/ops/post-deploy-smoke-test.sh`.
 
+A URL that is set but is not a usable `https://` URL — wrong scheme, or no
+host, or unparseable — counts as part-configured, not as configured: the
+send path refuses it (`support_sender._refuse_cleartext` on the scheme, the
+guarded transport on the host) rather than put the intake secret on the wire
+in cleartext, so an instance with one mirrors nothing. The check is
+structural only, never DNS: an unreachable host is an outage, not a
+misconfiguration, and a deploy verdict must not swing on name resolution.
+
+`support-mirror` is graded so that mirroring nowhere never marks a deploy:
+an instance with none of `AGNES_SUPPORT_INTAKE_URL` /
+`AGNES_SUPPORT_INTAKE_SECRET` / `AGNES_SUPPORT_CUTOVER_AT` set reports
+`info`, one with all three reports `ok`, and only the half-configured state
+— reports accepted, none forwarded, reporters told nothing is wrong —
+reports `warning`, naming each missing variable and what it is for. Never
+`error`, which the post-deploy smoke test maps to a FAIL of the whole gate.
+
 `GET /api/admin/doctor/support` (admin-only) collects the redacted
 support-bundle snapshot that feeds the server section of `agnes doctor`:
 `build` (version/channel/image tag/commit), `schema` (backend + migration
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
-`disk`, `process`, and `secrets` (env-var **presence booleans only —
-never values**). Each section is collected in isolation, so a crashing
-collector reports itself instead of failing the request.
+`disk`, `process`, `support_mirror` (whether issue reports leave this
+instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
+`{status, outbound_gap: [{variable, why}], inbound_configured}`, names and
+fixed reasons, never values; its `status` is the same `ok`/`info`/`warning`
+verdict the `support-mirror` deploy check grades, so the two cannot disagree
+about one instance, and it is never `error` — that is reserved for a crashed
+collector), and `secrets`
+(env-var **presence booleans only — never values**). The two are
+complementary: `secrets` says a secret is set, `support_mirror` says the
+sender refuses it — a secret under the 32-character floor reads as present
+in the first and is still named in the second. Each section is collected in
+isolation, so a crashing collector reports itself instead of failing the
+request.
 
 - /api/admin/doctor/new-instance
 - /api/admin/doctor/support
@@ -3132,6 +3158,13 @@ payload no longer carries it either, because reporters chose it unreliably
 and the classification that matters is the one triage applies in the tracker
 (`external_category`). It stays on the model, and the column stays
 `NOT NULL`, for programmatic callers that set it deliberately.
+`page_url` is validated on the way in: http, https, mailto, or a path
+relative to this instance, with anything else (a script scheme, a
+protocol-relative `//host` and its backslash spellings) refused as
+`400 invalid_page_url`. It is rendered as a link in the issue drawer — the
+admin queue and the reporter's own `/me/issues` alike — and the field is
+client-supplied on every write path, so a destination that cannot be a link
+is not stored.
 `context` is free-form JSON the client captured (browser, chat
 session id, recent client-side errors) — every string leaf is capped at 300
 chars and the whole payload at 32 KB server-side; the server merges in its

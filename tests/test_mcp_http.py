@@ -402,6 +402,13 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            # The metric REGISTRY (`metric_definitions`) — the canonical SQL
+            # and business rules an agent must adapt rather than invent.
+            # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
+            # `agnes catalog --metrics [--show <id>]`. Foundation-only: both
+            # are plain HTTP self-calls, and the stdio set is closed.
+            "metrics_list",
+            "metric_get",
             # Open semantic-layer contract (Task 12) — read-only search + get
             # over canonical Ossie semantic models, RBAC-filtered on the
             # linked Data Package's grant. Triple-surface with GET

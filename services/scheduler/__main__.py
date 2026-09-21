@@ -441,13 +441,21 @@ def _support_sync_schedule() -> "str | None":
         from app import support_config
         from src.repositories import use_pg
 
-        # Both halves of the config, and the backend. `issue_reports` is
-        # Postgres-only (A3), so on a DuckDB instance the handler can only
-        # skip — and a row that enqueues a job every interval to be told that
-        # is a standing red mark for nothing. A backend mismatch must not be
-        # attempted, the same reason `_session_facets_schedule` gates on
-        # `use_pg()`.
-        if not (support_config.intake_url() and support_config.intake_secret()):
+        # Both credentials, and the backend. ONE predicate, shared with the
+        # handler's own re-check, so the two cannot restate the condition
+        # differently and drift — which is what #2669 is really about.
+        #
+        # Not the cutover: the handler's comment phase never consults one,
+        # so an instance that lost its cutover still has deliverable
+        # reporter follow-ups and needs this row to retry them. See
+        # `support_config.outbound_can_reach_tracker`.
+        #
+        # `issue_reports` is Postgres-only (A3), so on a DuckDB instance the
+        # handler can only skip — and a row that enqueues a job every
+        # interval to be told that is a standing red mark for nothing. A
+        # backend mismatch must not be attempted, the same reason
+        # `_session_facets_schedule` gates on `use_pg()`.
+        if not support_config.outbound_can_reach_tracker():
             return None
         if not use_pg():
             return None

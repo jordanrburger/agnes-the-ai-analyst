@@ -35,6 +35,7 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
+from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 from src.session_analysis.llm_model import extractor_model
 
@@ -166,6 +167,7 @@ def _resolved_model(cfg: dict | None) -> str:
     # table deliberately charges at the most expensive tier.
     return pinned or "unknown"
 
+
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
     return session_facets_repo()
@@ -212,6 +214,12 @@ def facets(
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
     days: int | None = Query(default=None, ge=1, le=365, description="Only conversations started within N days."),
+    thread_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="One conversation by id — what the sessions browser deep-links to when an "
+        "operator clicks a verdict there and wants the rest of the facets.",
+    ),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
@@ -237,6 +245,7 @@ def facets(
         "failure_type": failure_type,
         "since": since,
         "flag": flag,
+        "thread_id": thread_id,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -304,10 +313,15 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    interval_minutes = (cfg or {}).get("interval_minutes")
     return {
         "enabled": cfg is not None,
         "corpora": list((cfg or {}).get("corpora") or []),
-        "interval_minutes": (cfg or {}).get("interval_minutes"),
+        "interval_minutes": interval_minutes,
+        # The same words the operator typed into `session_analysis.interval`,
+        # formatted here rather than in the page's JS so the duration
+        # vocabulary has exactly one home (src/scheduler.py).
+        "interval_label": format_duration_minutes(interval_minutes) if interval_minutes else None,
         "max_conversations_per_run": (cfg or {}).get("max_conversations_per_run"),
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),

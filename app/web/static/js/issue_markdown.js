@@ -66,7 +66,14 @@
   var SAFE_SCHEMES = { http: true, https: true, mailto: true };
 
   /** The destination to put in `href`, or null when the link must not be
-   *  built at all. */
+   *  built at all.
+   *
+   *  Exported on `AgnesIssueMarkdown` as well as used here. The drawer's
+   *  "Page" link (`renderContext` in issue_pages.js) renders a stored
+   *  `page_url` the reporter supplied, and needs exactly this answer about
+   *  it. One allowlist per page and not two: a second copy is the drift
+   *  where one of them keeps admitting a scheme the other has dropped.
+   */
   function safeUrl(raw) {
     var url = String(raw == null ? "" : raw).trim();
     if (!url) return null;
@@ -569,5 +576,5 @@
     return frag;
   }
 
-  global.AgnesIssueMarkdown = { render: render };
+  global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl };
 })(typeof window !== "undefined" ? window : globalThis);

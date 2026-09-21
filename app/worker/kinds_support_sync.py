@@ -79,12 +79,21 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     Returns a summary for the job row: how many of each kind went, and
     whether the deadline cut the batch short.
     """
-    # BOTH halves, not just the URL: `_post` needs the secret too and returns
-    # a silent no-result without it, so a URL-only instance would register the
-    # row, run every tick, read up to 150 rows and send nothing, with no log
-    # line after the boot warning. A configuration that cannot send is not
-    # configured.
-    if not (support_config.intake_url() and support_config.intake_secret()):
+    # BOTH credentials, not just the URL: `_post` needs the secret too and
+    # returns a silent no-result without it, so a URL-only instance would
+    # register the row, run every tick, read up to 150 rows and send nothing,
+    # with no log line after the boot warning. A configuration that cannot
+    # send is not configured.
+    #
+    # The CUTOVER is deliberately not part of this gate, and the comment
+    # phase below is why: it never consults one, so an instance that lost
+    # its cutover still has deliverable reporter follow-ups on reports that
+    # already filed. Gating the whole tick on the cutover would leave a
+    # transiently-failed comment unretried for ever. The report phase gates
+    # on it instead, where it belongs. `outbound_can_reach_tracker` is the
+    # one place that condition is written, shared with the scheduler row so
+    # the two cannot drift apart (#2669).
+    if not support_config.outbound_can_reach_tracker():
         # Belt to the scheduler's braces: the row is not registered at all on
         # an instance with no tracker, so this only catches a stale or manual
         # enqueue. Same posture as `_run_ducklake_maintenance`'s backend
@@ -128,11 +137,25 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     from app.services.support_sender import _SCREENSHOT_GIVE_UP_SECONDS
 
     screenshot_deadline = datetime.now(UTC) - timedelta(seconds=_SCREENSHOT_GIVE_UP_SECONDS)
-    for row in repo.list_pending_reports(
-        cutover_at=support_config.cutover_at(),
-        limit=_REPORT_BATCH,
-        screenshot_deadline=screenshot_deadline,
-    ):
+    # An absent cutover means "mirror no report" (`support_config.cutover_at`,
+    # and `list_pending_reports` selects NOTHING for None), so this query
+    # could only ever come back empty. Say so once in the summary — which
+    # lands on the job row an operator can read — instead of asking Postgres
+    # every tick for rows the configuration forbids (#2669). The comment
+    # phase below is untouched: it has no cutover to be switched off by.
+    cutover = support_config.cutover_at()
+    if cutover is None:
+        summary["reports_skipped"] = "no_cutover"
+    pending_reports = (
+        []
+        if cutover is None
+        else repo.list_pending_reports(
+            cutover_at=cutover,
+            limit=_REPORT_BATCH,
+            screenshot_deadline=screenshot_deadline,
+        )
+    )
+    for row in pending_reports:
         if time.monotonic() >= report_deadline:
             summary["deadline_reached"] = True
             break
