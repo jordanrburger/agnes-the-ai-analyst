@@ -598,12 +598,14 @@ class UsageRepository:
     # WHICH expression gives that total depends on who wrote the row:
     # `compute_summary` counted `tool_calls` as native-only until commit
     # 2f1ee29e8 widened it to {tool_use, mcp_call, subagent} and bumped
-    # USAGE_PROCESSOR_VERSION 9 -> 10, making the other two breakdowns of it
-    # rather than siblings. Adding all three double-counts every MCP and
+    # the version — but a second branch bumped 9 -> 10 at the same time for
+    # an unrelated change, and the merge that reconciled them (f1dad00e5,
+    # "one version bump for two v10s") landed the widened definition at 11.
+    # v10 rows therefore exist with EITHER meaning; only v11+ is inclusive. Adding all three double-counts every MCP and
     # subagent call on a row written since. A bump re-processes every
     # session whose file still exists, so reading the version keeps the
     # stragglers right too. Mirrored in the sibling backend.
-    _CALLS_NATIVE_ONLY_BELOW = 10
+    _CALLS_NATIVE_ONLY_BELOW = 11
     _CALLS_SUM = (
         f"CASE WHEN COALESCE(processor_version, 0) >= {_CALLS_NATIVE_ONLY_BELOW} "
         "THEN COALESCE(tool_calls, 0) "

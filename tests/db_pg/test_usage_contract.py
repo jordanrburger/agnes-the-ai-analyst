@@ -2368,6 +2368,24 @@ def test_the_call_total_follows_the_rows_processor_version(usage_repo):
         },
         processor_version=9,
     )
+    # A v10 row is ALSO native-only: two branches bumped 9 -> 10 at the same
+    # time and the merge that reconciled them landed the widened definition
+    # at 11, so v10 carries either meaning and only v11+ is inclusive.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/ambiguous.jsonl",
+            "session_id": "pv-ambiguous",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=10,
+    )
     # Current row: tool_calls already counts all three kinds.
     repo.upsert_summary(
         {
@@ -2392,8 +2410,9 @@ def test_the_call_total_follows_the_rows_processor_version(usage_repo):
     }
     # Both sessions really made 21 calls; only the bookkeeping differs.
     assert rows["pv/old.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/ambiguous.jsonl"]["tool_calls_total"] == 21
     assert rows["pv/new.jsonl"]["tool_calls_total"] == 21
 
-    # And the KPI denominator counts 42, not 60.
+    # And the KPI denominator counts 63, not 90.
     kpis = repo.sessions_kpis(window)
-    assert kpis["tool_calls_total"] == 42
+    assert kpis["tool_calls_total"] == 63

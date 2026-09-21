@@ -71,7 +71,11 @@ _GROUP_BY_COLUMNS = {
 # WHICH expression gives that total depends on who wrote the row.
 # `compute_summary` counted `tool_calls` as native-only until commit
 # 2f1ee29e8 (2026-08-31) widened it to `TOOL_EVENT_TYPES = {tool_use,
-# mcp_call, subagent}` and bumped USAGE_PROCESSOR_VERSION 9 -> 10, calling
+# mcp_call, subagent}` and bumped USAGE_PROCESSOR_VERSION to 10 — but a SECOND branch bumped
+# 9 -> 10 at the same time for an unrelated change, and the merge that
+# reconciled them (f1dad00e5, "one version bump for two v10s") landed the
+# widened definition at 11. So v10 rows exist with EITHER meaning, and only
+# v11+ is guaranteed inclusive. Calling
 # the other two columns "breakdowns of it, not siblings". Adding all three
 # was right before that bump and double-counts every MCP and subagent call
 # after it — inflating the denominator of the tool-error rate, the one
@@ -81,7 +85,7 @@ _GROUP_BY_COLUMNS = {
 # almost every row is v10+; a row whose file was removed before that pass
 # can still be sitting at v9 with the old meaning. Reading the version is
 # what makes both of them right, and costs one CASE.
-_CALLS_NATIVE_ONLY_BELOW = 10
+_CALLS_NATIVE_ONLY_BELOW = 11
 _CALLS_SUM = (
     f"CASE WHEN COALESCE(processor_version, 0) >= {_CALLS_NATIVE_ONLY_BELOW} "
     "THEN COALESCE(tool_calls, 0) "
