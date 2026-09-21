@@ -118,3 +118,29 @@ class TestTheListingFiltersReachTheApi:
         assert captured["review"] == "needs_review"
         assert captured["tag"] == "billing"
         assert captured["rating"] == "bad"
+
+
+class TestTheSearchTakesTheSameFilters:
+    """Review of #2688: the API accepts tag/review/rating on `/search` too,
+    and a filter that exists on the listing but not the search sends the
+    operator back to the page to do half the job."""
+
+    def test_the_annotation_filters_reach_the_search_endpoint(self, monkeypatch):
+        from cli.commands.admin_sessions import sessions_app
+
+        captured: dict = {}
+
+        def _fake_get(path, params=None, **kwargs):
+            captured["path"] = path
+            captured.update(params or {})
+            return _Resp({"rows": [], "search": {"complete": True, "candidates": 0}})
+
+        monkeypatch.setattr("cli.commands.admin_sessions.api_get", _fake_get)
+        result = runner.invoke(
+            sessions_app, ["search", "revenue", "--tag", "billing", "--review", "reviewed", "--rating", "good"]
+        )
+        assert result.exit_code == 0, result.output
+        assert captured["path"] == "/api/admin/sessions/search"
+        assert captured["tag"] == "billing"
+        assert captured["review"] == "reviewed"
+        assert captured["rating"] == "good"

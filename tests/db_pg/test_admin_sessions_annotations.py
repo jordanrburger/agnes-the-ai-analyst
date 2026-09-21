@@ -277,3 +277,110 @@ class TestItFailsCleanWithoutPostgres:
         r = c.put("/api/admin/sessions/d/s.jsonl/annotation", headers=_h(token), json={"rating": "good"})
         assert r.status_code == 501
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+class TestAnEmailReachesTheSameSessionAsItsDirectory:
+    """Review of #2688. The `{username}` segment is whatever the caller had
+    — the page sends the on-disk directory, an operator copying out of
+    `agnes admin sessions list` sends the display e-mail — but the listing
+    is keyed on the directory. Concatenating the segment verbatim filed an
+    e-mail-keyed annotation that could never join to a row: stored,
+    acknowledged, and invisible forever."""
+
+    def test_annotating_by_email_lands_on_the_listing_row(self, seeded_app_both, tmp_path, monkeypatch):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        root = tmp_path / "sessions"
+        (root / "alice").mkdir(parents=True)
+        (root / "alice" / "s.jsonl").write_text("{}\n")
+        monkeypatch.setenv("SESSION_DATA_DIR", str(root))
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("alice/s.jsonl", "email-one", username="alice@example.com")
+
+        r = _put(c, token, "alice@example.com", "s.jsonl", tags=["billing"])
+        assert r.status_code == 200, r.text
+        assert r.json()["session_file"] == "alice/s.jsonl"
+
+        row = next(x for x in _rows(c, token) if x["session_file"] == "alice/s.jsonl")
+        assert row["annotation"]["tags"] == ["billing"]
+
+    def test_the_second_spelling_updates_the_first_row(self, seeded_app_both, tmp_path, monkeypatch):
+        """Otherwise one session collects two annotations and the page shows
+        whichever the join happens to find."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        root = tmp_path / "sessions"
+        (root / "bob").mkdir(parents=True)
+        (root / "bob" / "t.jsonl").write_text("{}\n")
+        monkeypatch.setenv("SESSION_DATA_DIR", str(root))
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("bob/t.jsonl", "email-two", username="bob@example.com")
+
+        _put(c, token, "bob", "t.jsonl", tags=["first"])
+        second = _put(c, token, "bob@example.com", "t.jsonl", rating="bad").json()
+        assert second["session_file"] == "bob/t.jsonl"
+        assert second["tags"] == ["first"], "the e-mail spelling must find the row the directory made"
+
+    def test_a_session_whose_file_is_gone_can_still_be_annotated(self, seeded_app_both, tmp_path, monkeypatch):
+        """The fallback is the segment as typed: losing a reviewer's note to
+        a retention prune would be worse than an orphan."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "empty"))
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        r = _put(c, token, "vanished", "gone.jsonl", note="kept anyway")
+        assert r.status_code == 200
+        assert r.json()["session_file"] == "vanished/gone.jsonl"
+
+
+class TestTagInputIsEitherHonouredOrRefused:
+    """Review of #2688. Trimming, lowercasing and de-duplicating are
+    lossless — the caller meant the same tag either way. Dropping a
+    non-string, truncating an over-long tag or discarding the thirteenth is
+    not, and a 200 carrying a tag set nobody asked for is how a client ends
+    up believing in a tag that was never stored."""
+
+    def test_an_over_long_tag_is_refused_not_truncated(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("t1/s.jsonl", "t1")
+        assert _put(c, token, "t1", "s.jsonl", tags=["x" * 100]).status_code == 422
+
+    def test_too_many_tags_are_refused_not_dropped(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("t2/s.jsonl", "t2")
+        assert _put(c, token, "t2", "s.jsonl", tags=[f"t{i}" for i in range(20)]).status_code == 422
+
+    def test_a_non_string_tag_is_refused_not_skipped(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("t3/s.jsonl", "t3")
+        assert _put(c, token, "t3", "s.jsonl", tags=["ok", 7]).status_code == 422
+
+    def test_lossless_normalization_still_happens_quietly(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("t4/s.jsonl", "t4")
+        body = _put(c, token, "t4", "s.jsonl", tags=["  Billing ", "BILLING", "escalation"]).json()
+        assert body["tags"] == ["billing", "escalation"]
+
+
+class TestTheTagFilterFindsWhatTheWriteStored:
+    def test_a_mixed_case_filter_matches_the_normalized_tag(self, seeded_app_both):
+        """`--tag Billing` matched nothing: tags are stored lowercased and
+        the filter is exact."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("t5/s.jsonl", "t5")
+        _put(c, token, "t5", "s.jsonl", tags=["billing"])
+
+        assert [r["session_file"] for r in _rows(c, token, tag="Billing")] == ["t5/s.jsonl"]
+        assert [r["session_file"] for r in _rows(c, token, tag=" billing ")] == ["t5/s.jsonl"]

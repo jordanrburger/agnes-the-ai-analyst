@@ -83,3 +83,39 @@ class TestTheUnsupportedFilterRecoveryCoversBothFamilies:
         body = text[start : text.index("\n  }", start)]
         assert "state.outcome" in body
         assert "state.review" in body and "state.tag" in body
+
+
+class TestTheEditorDoesNotRewriteWhatItDidNotEdit:
+    def test_the_note_is_diffed_raw_and_sent_trimmed(self, seeded_app):
+        """Comparing a trimmed value against the stored one made a note with
+        trailing whitespace "changed" on every open, so saving a rating
+        rewrote somebody else's note to a trimmed copy of itself."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "const note = $('sx-annot-note').value;" in body
+        assert "if (note !== (before.note || '')) body.note = note.trim() || null;" in body
+
+
+class TestTheAnnotationWritesSitBehindTheAppWideCsrfGate:
+    """Review of #2688 raised CSRF on the cookie-authenticated PUT/DELETE.
+    The gate exists app-wide (`CsrfOriginMiddleware`) and covers exactly
+    these methods; this pins that rather than leaving it to inspection."""
+
+    def test_the_middleware_covers_the_annotation_methods(self, seeded_app):
+        from app.middleware.csrf_origin import _UNSAFE_METHODS
+
+        assert {"PUT", "DELETE"} <= set(_UNSAFE_METHODS)
+
+    def test_a_cross_origin_cookie_write_is_refused(self, seeded_app):
+        client = seeded_app["client"]
+        resp = client.put(
+            "/api/admin/sessions/d/s.jsonl/annotation",
+            json={"rating": "good"},
+            headers={
+                "Origin": "https://evil.example",
+                "Sec-Fetch-Site": "cross-site",
+                "Cookie": "access_token=whatever",
+            },
+        )
+        assert resp.status_code == 403, resp.text

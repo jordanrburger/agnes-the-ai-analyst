@@ -26,7 +26,7 @@ from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
-from src.models.session_annotations import MAX_NOTE_LENGTH, RATINGS, REVIEW_STATES
+from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -35,6 +35,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.repositories.session_annotations_pg import normalize_tags
 from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
@@ -375,6 +376,14 @@ def _annotation_filter_terms(
         return {}
     if store is None:
         raise RequiresPostgresBackend("session annotation filters")
+    # Normalized through the SAME helper the writes use: tags are stored
+    # lowercased and trimmed, so `--tag Billing` matched nothing at all —
+    # an exact filter against a normalized column has to normalize too.
+    # Server-side rather than in each client, so the page, the CLI and any
+    # other caller inherit it from one definition.
+    if tag:
+        normalized = normalize_tags([tag])
+        tag = normalized[0] if normalized else tag
     return {"tag": tag, "review": review, "rating": rating}
 
 
@@ -974,30 +983,61 @@ def facets(
 # ---------------------------------------------------------------------------
 
 
-def _annotation_key(session_dir: str, session_file: str) -> str:
+def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
     """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
 
-    Validated, not trusted: both segments pass the same allowlists the
-    transcript viewer applies, so nothing here can become a path or a
-    wildcard. Deliberately NOT checked against the filesystem or against
-    `usage_session_summary`: an annotation may outlive the file a retention
-    prune removed, and requiring the transcript to still exist would deny a
-    note to exactly the sessions somebody most wants to leave one on. A key
-    that matches no session is inert — it simply never joins to a row.
+    The `{username}` segment is whatever the caller had: the on-disk
+    DIRECTORY (what the page sends), or the display e-mail (what an operator
+    copies out of `agnes admin sessions list`, and what the transcript and
+    download routes already accept). The listing's key is always the
+    directory, so concatenating the segment verbatim filed an e-mail-keyed
+    annotation that could never join to a row — stored, acknowledged, and
+    invisible forever.
+
+    It resolves through the same `_resolve_dir_candidates` mapping the
+    transcript route uses, then picks, in order:
+
+    1. a candidate that ALREADY has an annotation, so re-annotating one
+       session by another spelling updates that row instead of forking a
+       second one;
+    2. a candidate whose transcript is on disk — the ordinary case;
+    3. the segment as typed, because an annotation may outlive the file a
+       retention prune removed, and requiring the transcript to still exist
+       would deny a note to exactly the sessions somebody most wants to
+       leave one on.
+
+    Validated, not trusted: every candidate passes the same allowlists the
+    transcript viewer applies before it can become part of a key. `.` and
+    `..` clear the character allowlist (dots are legal in a directory name)
+    and mean something else entirely; nothing here touches the filesystem to
+    BUILD the key, so the `resolve()`/`relative_to()` guard the transcript
+    viewer relies on has no equivalent — the explicit check below is it.
     """
-    if not _USERNAME_RE.match(session_dir):
-        raise HTTPException(status_code=400, detail="invalid session directory")
-    # `.` and `..` pass the character allowlist (dots are legal in a
-    # directory name) and mean something else entirely. Nothing here touches
-    # the filesystem, so the `resolve()`/`relative_to()` guard that catches
-    # them for the transcript viewer has no equivalent — this is that guard.
-    # An annotation keyed `../x.jsonl` would be inert rather than dangerous,
-    # but "inert rather than dangerous" is not a property worth relying on.
-    if session_dir.strip(".") == "":
-        raise HTTPException(status_code=400, detail="invalid session directory")
     if not _SESSION_FILE_RE.match(session_file):
         raise HTTPException(status_code=400, detail="invalid session_file")
-    return f"{session_dir}/{session_file}"
+
+    candidates = [
+        name
+        for name in _resolve_dir_candidates(username)
+        if _USERNAME_RE.match(name) and name.strip(".") != ""
+    ]
+    if not candidates:
+        raise HTTPException(status_code=400, detail="invalid session directory")
+
+    if store is not None and len(candidates) > 1:
+        for name in candidates:
+            try:
+                if store.get(f"{name}/{session_file}"):
+                    return f"{name}/{session_file}"
+            except Exception:
+                logger.exception("annotation key: reading an existing annotation failed")
+                break
+
+    for name in candidates:
+        if (_session_data_dir() / name / session_file).is_file():
+            return f"{name}/{session_file}"
+
+    return f"{candidates[0]}/{session_file}"
 
 
 @router.put("/{username}/{session_file}/annotation")
@@ -1019,14 +1059,30 @@ def put_annotation(
     something.
     """
     store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
-    key = _annotation_key(username, session_file)
+    key = _annotation_key(username, session_file, store=store)
 
     fields: dict[str, Any] = {}
     if "tags" in body:
         tags = body["tags"]
         if tags is not None and not isinstance(tags, list):
             raise HTTPException(status_code=422, detail="tags must be a list of strings")
-        fields["tags"] = tags or []
+        tags = tags or []
+        # The repository normalizes — trims, lowercases, de-duplicates —
+        # and that much is lossless: the caller meant the same tag either
+        # way. Dropping a non-string, truncating an over-long tag or
+        # silently discarding the thirteenth is NOT, and answering 200 with
+        # a tag set the caller did not ask for is how a client ends up
+        # believing in a tag nobody stored. Those are refused.
+        if any(not isinstance(t, str) for t in tags):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        if len(tags) > MAX_TAGS:
+            raise HTTPException(status_code=422, detail=f"at most {MAX_TAGS} tags")
+        for t in tags:
+            if len(t.strip()) > MAX_TAG_LENGTH:
+                raise HTTPException(
+                    status_code=422, detail=f"tag exceeds {MAX_TAG_LENGTH} characters: {t.strip()[:50]}"
+                )
+        fields["tags"] = tags
     if "note" in body:
         note = body["note"]
         if note is not None and not isinstance(note, str):
@@ -1069,7 +1125,7 @@ def delete_annotation(
     decided nothing"; deleting it says nobody has been here.
     """
     store = session_annotations_repo()
-    key = _annotation_key(username, session_file)
+    key = _annotation_key(username, session_file, store=store)
     removed = store.delete(key)
     log_safe(
         user_id=user.get("id"),

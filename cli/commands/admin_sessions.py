@@ -334,6 +334,11 @@ def search_sessions(
         None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
     ),
     errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
+    tag: str | None = typer.Option(None, "--tag", help="Only sessions carrying this reviewer tag. Needs Postgres."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed' or 'unreviewed'. Needs Postgres."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows to print (1–200)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -368,6 +373,12 @@ def search_sessions(
         ("source", source),
         ("outcome", outcome),
         ("category", category),
+        # The same filters the listing takes: a search is a narrowing of the
+        # same window, and a filter that exists on one and not the other
+        # sends the operator back to the page to do half the job.
+        ("tag", tag),
+        ("review", review),
+        ("rating", rating),
     ):
         if value:
             params[key] = value

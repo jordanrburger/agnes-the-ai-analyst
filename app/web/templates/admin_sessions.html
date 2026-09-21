@@ -1346,8 +1346,11 @@ remain in the table above either way.">Failing tools in this window</h3>
     const body = {};
     const tags = parseTags($('sx-annot-tags').value);
     if (JSON.stringify(tags) !== JSON.stringify(before.tags || [])) body.tags = tags;
-    const note = $('sx-annot-note').value.trim();
-    if (note !== (before.note || '')) body.note = note || null;
+    // Compared RAW, sent trimmed: a stored note with trailing whitespace
+    // was "changed" on every open, so saving a rating rewrote somebody
+    // else's note to a trimmed copy of itself.
+    const note = $('sx-annot-note').value;
+    if (note !== (before.note || '')) body.note = note.trim() || null;
     const review = readRadio('sx-annot-review');
     if (review !== (before.review_state || '')) body.review_state = review || null;
     const rating = readRadio('sx-annot-rating');
