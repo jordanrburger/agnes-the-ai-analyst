@@ -239,10 +239,16 @@ embeddings = [
 ```bash
 uv lock
 git diff --stat uv.lock
-grep -c 'name = "scikit-learn"' uv.lock
+# Count PACKAGE BLOCKS, not name occurrences: `name = "scikit-learn"` also
+# appears once per dependent, so its raw count changes even when no package
+# was added. The block count and the sorted package-name set are the claim.
+grep -c '^\[\[package\]\]' uv.lock
+git show HEAD:uv.lock | grep '^name = ' | sort > /tmp/lock-before.txt
+grep '^name = ' uv.lock | sort > /tmp/lock-after.txt
+diff /tmp/lock-before.txt /tmp/lock-after.txt && echo "no package added — as designed"
 ```
 
-Expected: `uv.lock` changes only in the project's own `requires-dist` metadata (scikit-learn gains an `extra == 'embeddings'` marker); `grep` still prints `1`. If a genuinely new package appears, stop and report — that contradicts the spec's premise.
+Expected: the package-block count is unchanged and the sorted package-name diff is EMPTY — `uv.lock` changes only in the project's own `requires-dist`/extra-member metadata, where scikit-learn gains an `extra == 'embeddings'` marker. If a genuinely new package appears, stop and report: that contradicts the spec's premise.
 
 - [ ] **Step 7: Commit**
 
