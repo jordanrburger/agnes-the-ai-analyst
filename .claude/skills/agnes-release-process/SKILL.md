@@ -178,6 +178,14 @@ investigate the tracking issue before any further push.
 Manual rollback, forced target, and weekly tag-pruning operator commands
 live in `docs/RELEASING.md`.
 
+## Infra module tags are not guaranteed to propagate
+
+`propagate-infra-tag.yml` only opens a PR bumping `keboola/agnes-infra-template`,
+and it skips with a warning when `TEMPLATE_REPO_TOKEN` is unset, leaving the
+update to Renovate. After publishing an `infra-vX.Y.Z` tag, check that the
+template's `?ref=infra-v…` pin moved. Deployments pinned outside the template
+need their own bump.
+
 ## Tests before push
 
 Run `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
