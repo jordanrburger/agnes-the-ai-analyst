@@ -892,21 +892,30 @@ async def bind_agent_prompt(
         updated_by=user["email"],
     )
 
-    # The existence check above and this write are separate transactions, and
-    # `instance_templates.key` has no foreign key to `agents`, so a delete
-    # landing in between would run its cleanup BEFORE this row existed and
-    # leave a pointer no live agent can resolve or reap. Same compensating
-    # re-check as the owner-update race rather than row locking: an orphan
-    # here is inert (nothing resolves a binding except a live agent's render
-    # path, and the admin listing only shows live agents), so the cost of
-    # serialising two rare admin actions is not worth paying.
-    if not _agent_exists(agent_id):
+    # The precondition above and this write are separate transactions, and
+    # `instance_templates.key` has no foreign key to `agents`, so a change
+    # landing in between would leave a pointer behind: a delete runs its
+    # cleanup BEFORE this row exists, and a flip to `scratch` hides the row
+    # from the admin inventory that would otherwise reveal it.
+    #
+    # Re-asks `_agent_is_bindable` — the SAME predicate as the precondition,
+    # not merely "does it still exist". The question is whether this is still
+    # a valid bind target, and checking a weaker one here would let exactly
+    # the transitions the precondition rejects slip through the window.
+    #
+    # Compensating re-check rather than row locking: a stranded pointer is
+    # inert (nothing resolves a binding except a live agent's render path),
+    # so serialising two rare admin actions is not worth paying for.
+    if not _agent_is_bindable(agent_id):
         _agent_bindings().delete(agent_id)
         raise HTTPException(
             status_code=404,
             detail={
                 "code": "agent_not_found",
-                "message": f"agent {agent_id!r} was deleted while the binding was being written",
+                "message": (
+                    f"agent {agent_id!r} stopped being a valid bind target while the binding "
+                    "was being written"
+                ),
             },
         )
 

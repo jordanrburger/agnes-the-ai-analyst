@@ -660,6 +660,46 @@ class TestDeleteRacingTheBind:
         assert calls["bind"] == 1
         assert calls["delete"] == ["doomed"], "the orphaned pointer must be removed"
 
+    def test_an_agent_turned_scratch_mid_bind_is_also_compensated(self, seeded_app, monkeypatch):
+        """The post-write check asks the SAME predicate as the precondition.
+        A weaker "does it still exist" would let a mid-write flip to scratch
+        through, leaving a binding the admin inventory never shows."""
+        import app.api.prompts as prompts
+
+        calls = {"delete": []}
+
+        class _Bindings:
+            def bind(self, agent_id, **kw):
+                pass
+
+            def delete(self, agent_id):
+                calls["delete"].append(agent_id)
+
+            def get(self, agent_id):
+                return {"source_mode": "editor", "git_path": None, "base_sha": None}
+
+        # Bindable at the precondition, scratch by the post-write re-check.
+        seen = {"n": 0}
+
+        def _bindable(aid):
+            seen["n"] += 1
+            return seen["n"] == 1
+
+        monkeypatch.setattr(prompts, "_agent_is_bindable", _bindable)
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_path_resolves", lambda path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(prompts, "_agent_bindings", lambda: _Bindings())
+
+        resp = seeded_app["client"].put(
+            "/api/admin/agents/turned-scratch/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404, resp.text
+        assert calls["delete"] == ["turned-scratch"], "the stranded pointer must be removed"
+
     def test_a_live_agent_is_not_deleted_by_the_recheck(self, seeded_app, monkeypatch):
         import app.api.prompts as prompts
 
