@@ -152,3 +152,39 @@ class TestTheEditorAssertsTheVersionItOpened:
         start = text.index("async function saveAnnotation()")
         body = text[start : text.index("\n  }", start)]
         assert "else body.expect_absent = true;" in body
+
+
+class TestTheClientDoesNotHideWhatTheOperatorTyped:
+    """Review of #2688, twice over: both findings are the page quietly
+    dropping or masking something the operator asked for, which is the same
+    class of lie the API stopped telling when it started refusing input it
+    would otherwise have silently altered."""
+
+    def test_the_tag_input_is_not_truncated_before_it_is_sent(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("function parseTags(text)")
+        body = text[start : text.index("\n  }", start)]
+        assert "slice(" not in body, "the API refuses over-cap input and says why; the client must let it"
+
+    def test_a_refused_save_shows_the_servers_own_reason(self, seeded_app):
+        """"at most 12 tags" is actionable where "could not save" is not."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "b && b.detail" in body
+        assert "typeof detail === 'string'" in body
+
+    def test_an_applied_tag_outside_the_vocabulary_still_shows(self, seeded_app):
+        """`known_tags()` returns the most-used 50. A deep link to a rarer
+        tag left the control reading "Any" beside a filtered table — a
+        filter nobody can see and nobody can clear."""
+        text = _page(seeded_app)
+        start = text.index("const tagOptions = ")
+        body = text[start : start + 400]
+        assert "tagOptions.unshift({ value: state.tag, count: null })" in body
+
+    def test_a_countless_option_renders_without_a_number(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("function fillSelect(sel, items, current, labels)")
+        body = text[start : text.index("\n  }", start)]
+        assert "it.count == null ? label" in body

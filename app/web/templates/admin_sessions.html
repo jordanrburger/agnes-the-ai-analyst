@@ -607,9 +607,16 @@ remain in the table above either way.">Failing tools in this window</h3>
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
     fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
-    // Tags come from the data (see /facets); the current selection survives
-    // a refresh even if nothing carries that tag in this window any more.
-    fillSelect(fTag, (d.tags || []).map(t => ({ value: t.tag, count: t.count })), state.tag);
+    // Tags come from the data (see /facets), which returns the most-used
+    // ones only. An applied tag outside that list would leave the control
+    // reading "Any" beside a filtered table — a filter nobody can see and
+    // nobody can clear — so it is added back, without a count, because the
+    // count is exactly what the vocabulary did not tell us.
+    const tagOptions = (d.tags || []).map(t => ({ value: t.tag, count: t.count }));
+    if (state.tag && !tagOptions.some(t => t.value === state.tag)) {
+      tagOptions.unshift({ value: state.tag, count: null });
+    }
+    fillSelect(fTag, tagOptions, state.tag);
   }
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
@@ -623,7 +630,11 @@ remain in the table above either way.">Failing tools in this window</h3>
     items.forEach(it => {
       const o = document.createElement('option');
       o.value = it.value;
-      o.textContent = ((labels && labels[it.value]) || it.value) + ' (' + it.count + ')';
+      // A null count means "in use, but the vocabulary did not say how
+      // often" — an applied tag outside the top 50. `(null)` would be worse
+      // than no number at all.
+      const label = (labels && labels[it.value]) || it.value;
+      o.textContent = it.count == null ? label : label + ' (' + it.count + ')';
       sel.appendChild(o);
     });
     if (current) sel.value = current;
@@ -1330,7 +1341,12 @@ remain in the table above either way.">Failing tools in this window</h3>
   }
 
   function parseTags(text) {
-    return text.split(',').map(t => t.trim().toLowerCase()).filter(Boolean).slice(0, 12);
+    // No client-side cap. Silently dropping the thirteenth tag and then
+    // reporting success is the same lie the API stopped telling when it
+    // started refusing over-long input: the server rejects it, the dialog
+    // stays open, and the operator sees WHY rather than a saved annotation
+    // missing tags they typed.
+    return text.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
   }
 
   function annotationUrl(r) {
@@ -1386,7 +1402,17 @@ remain in the table above either way.">Failing tools in this window</h3>
         err.hidden = false;
         return;
       }
-      if (!resp.ok) throw new Error('save failed: ' + resp.status);
+      if (!resp.ok) {
+        // The API's own sentence when it has one — "at most 12 tags" is
+        // actionable where "could not save" is not.
+        const detail = await resp.json().then(b => b && b.detail).catch(() => null);
+        const err = $('sx-annot-error');
+        err.textContent = typeof detail === 'string'
+          ? detail
+          : 'Could not save this annotation. It is still here — try again, or copy the note out.';
+        err.hidden = false;
+        return;
+      }
       annotDlg.close();
       annotEditing = null;
       // `refreshAll`, not `refreshOnFilter`: a tag invented just now belongs
