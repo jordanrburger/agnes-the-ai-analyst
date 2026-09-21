@@ -78,7 +78,7 @@ hand-written and breaks where history demanded it (`features.news_enabled` →
 |---|---|---|
 | `data_source.type` | overlay > `DATA_SOURCE` env > default | deliberate inversion in `get_data_source_type`, so a stale `.env` cannot shadow a UI edit |
 | `database.backend` | outside the chain | read straight from the overlay by `src/db_state_machine.py`, memoized for the process lifetime, owned by the backend state machine |
-| `chat.*` | overlay only | `app/main.py` boots `load_chat_config(<state>/instance.yaml)` — the static base is never read for the whole section |
+| `chat.*` | overlay only | `app/main.py` boots `load_chat_config(<state>/instance.yaml)` — the static base is never read for the section, with one exception: `chat.concurrency_per_user`, which `concurrency_cap` resolves from the merged config on every session create |
 
 **Footgun (documented in `CONFIGURATION.md`):** a knob pinned in `.env` can
 never be changed through `/admin/server-config`, because the UI writes the tier
@@ -207,7 +207,7 @@ in that section admin-writable.
 
 **Live vs restart** comes from `_SECTION_BASELINE_EFFECT` in `app/api/admin.py`,
 escalated per switch. Restart-bound today: `chat` (built once in
-`create_app()`), `auth` (OAuth clients), `server`, `corporate_memory.confidence`,
+`create_app()`; `chat.concurrency_per_user` is the exception, resolved live), `auth` (OAuth clients), `server`, `corporate_memory.confidence`,
 `session_analysis` (the scheduler builds its jobs once), `telegram` (a separate
 process that reads the file at import).
 
@@ -316,9 +316,8 @@ mode, documented only in its function's docstring (`app/secrets.py`).
 |---|---|
 | `/opt/agnes/.env`, admin overlay, `.env_overlay`, `agnes-vault.key` | plaintext, 0600 |
 | `system_secrets`, `mcp_secrets`, `mcp_user_secrets`, `connection_secrets`, `data_apps.secrets_enc`, `sso_config`, MCP OAuth tokens | Fernet with `AGNES_VAULT_KEY` |
-| `oauth_clients.client_secret` | Fernet with `AGNES_OAUTH_ENC_KEY` |
-| `personal_access_tokens`, `setup_tokens`, reset / magic-link tokens, broker tickets | SHA-256 digest |
-| `oauth_access_tokens.token`, `oauth_auth_codes.code` | **plaintext primary key** (finding S5) |
+| `oauth_clients.client_secret` | Fernet with `AGNES_OAUTH_ENC_KEY`; rows written before encryption (no `enc:v1:` prefix) stay plaintext and are read verbatim until the client re-registers |
+| `personal_access_tokens`, `setup_tokens`, reset / magic-link tokens, broker tickets, OAuth auth codes and access tokens | SHA-256 digest |
 
 **`*_env` indirection.** A field named `*_env` holds the *name* of an env var,
 resolved at use time. `src/orchestrator_security.py` keeps **six deliberately
@@ -334,8 +333,9 @@ by name. IAM is per secret on a dedicated VM service account, never
 project-wide. Critical fetches abort the boot before `.env` is written
 (Keboola token, JWT, session, Postgres, dispatcher key, kai-agent JWT);
 optional ones fall back to empty (Google OAuth, Datadog key). Multiline values
-are refused — sourced by `set -a; . .env`, their lines would run as commands —
-and single-line values are escaped for `\ " $` and backtick. Three secrets
+are refused — sourced by `set -a; . .env`, their lines would run as commands;
+a PEM or JSON value goes through the separate `runtime_secret_env_multiline`
+input instead, base64-encoded and decoded app-side — and single-line values are escaped for `\ " $` and backtick. Three secrets
 deliberately never enter `.env` because every container reads it: the Datadog
 key (substituted by bash expansion, not `sed`, to keep it off argv), the
 Vertex service-account JSON, and the E2B key.
@@ -491,7 +491,7 @@ the day-1 name and passes review.
 |---|---|---|---|
 | F1 | High | `DATA_DIR` has three different silent defaults across ~44 call sites (`./data` 22×, `/data` 21×, `data` 1×). Inside a container `DATA_DIR=/data` is always set, so it is invisible; outside one, `src/db.py` resolves `./data` while `src/db_state_machine.py` resolves `/data` in the same process and the state directory splits. | `src/db.py`, `src/db_state_machine.py`, `app/utils.py`, `src/profiler.py` |
 | F2 | High | On a Terraform-provisioned VM there is no static base at all: `config/instance.yaml` is gitignored, so it is not in the image, and nothing mounts it. The overlay is the only `instance.yaml`, built-in defaults fill every other section, and each process logs "serving BUILT-IN DEFAULTS" at ERROR at boot as normal operation. A genuinely failed static load looks the same, and `get_static_config_error()`, meant to surface it in the admin UI, has no caller. | `app/instance_config.py`, `config/loader.py` |
-| F3 | High | `chat.*` is loaded from the overlay alone. A chat setting in `config/instance.yaml` is invisible to the runtime while `switch_value()` reports it; only four switches carry `runtime_view`, and non-switch leaves (concurrency, timeouts, spend caps) are silently static-blind. | `app/main.py`, `app/chat/config.py`, `app/switches.py` |
+| F3 | High | `chat.*` is loaded from the overlay alone. A chat setting in `config/instance.yaml` is invisible to the runtime while `switch_value()` reports it; only four switches carry `runtime_view`, and the non-switch leaves (timeouts, spend caps, `max_session_tokens`, docker egress) are silently static-blind. The exception is `chat.concurrency_per_user`: `concurrency_cap` resolves it from the merged config on every session create. | `app/main.py`, `app/chat/config.py`, `app/switches.py` |
 | F4 | High | 240 of 291 env names read in production code are not in the template, including security-relevant ones: `AGNES_INSECURE_SKIP_TLS_VERIFY`, `AGNES_DEBUG_AUTH`, `AGNES_BOOTSTRAP_TOKEN`, `AGNES_ADMIN_TOKEN`, `AGNES_CSRF_ORIGIN_ENFORCE`, `LOCAL_DEV_MODE`. | `config/.env.template` |
 | F5 | Medium | The idiom `os.environ.get(X, "1").lower() not in {"0","false","no"}` makes every typo fall to the permissive side (`AGNES_CSRF_ORIGIN_ENFORCE`, `AGNES_DB_SELF_HEAL`, `AGNES_APPROVALS`). `app/switches.py` has the correct coercion and documents the trap. | `src/db.py`, `app/main.py`, `app/chat/runner.py` |
 | F6 | Medium | Two *different* entries for one field in `AGNES_CONFIG_ENDPOINT_LOCKS` withdraw the pin entirely, so a duplicated Terraform variable silently unlocks the field. The stored YAML value stays underneath the pin. | `src/orchestrator_security.py` |
@@ -515,7 +515,7 @@ the day-1 name and passes review.
 | S2 | Medium | The startup script's Datadog block forbids `sed -e "s/…/$KEY/"` because it puts the value on argv; the Postgres password is later substituted with exactly that pattern via `sed -i`. | `startup-script.sh.tpl` |
 | S3 | Medium | The write-path validator asserts every `*_env` reader re-checks the allowlist at use time; `distribution.object_store.{access,secret}_key_env` and `observability.conversation_export.headers_secret_env` use a bare `os.environ.get`. Safe today only because neither section is admin-editable. | `app/api/admin.py`, `app/instance_config.py`, `app/worker/kinds_conversation_export.py` |
 | S4 | Medium | `AGNES_OAUTH_ENC_KEY` is a second irreplaceable key absent from `SECURITY.md`, the deployment `.env` recipe and the support-bundle list. | `app/secrets.py` |
-| S5 | Medium | OAuth access tokens and auth codes are stored verbatim as primary keys, unlike every other token class. | `src/db.py` |
+| S5 | — | **Withdrawn after review.** OAuth auth codes and access tokens are stored as SHA-256 digests in both repositories, and lookups hash the presented value too. The earlier claim was read off the column type, not the code. | `src/repositories/oauth_clients.py`, `src/repositories/oauth_clients_pg.py` (`_hash`) |
 | S6 | Medium | `AGNES_VAULT_KEY` is not a boot gate, though the module says the next iteration should make it one; an instance boots and fails with 409 on its first secret write. | `app/startup_guards.py`, `app/secrets_vault.py` |
 | S7 | Low | `system_secrets` mixes prefixed names (`env_overlay/*`, `anonymization/*`) with bare ones in one keyspace; nothing validates against collision. | `app/secrets.py` |
 | S8 | Low | The support bundle's 20 secret names are hand-kept with nothing keeping them in sync. | `app/services/support_bundle.py` |

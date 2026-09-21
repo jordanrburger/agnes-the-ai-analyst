@@ -404,7 +404,7 @@ footer{
       <tr>
         <td class="k"><b>chat.*</b></td>
         <td>overlay only</td>
-        <td>Boots from <code>${STATE_DIR}/instance.yaml</code> on its own — the static base is not read for this section at all. See finding F3.</td>
+        <td>Boots from <code>${STATE_DIR}/instance.yaml</code> on its own — the static base is not read for this section, with one exception: <code>chat.concurrency_per_user</code>, which <code>concurrency_cap</code> resolves from the merged config on every session create. See finding F3.</td>
       </tr>
     </tbody>
   </table>
@@ -662,7 +662,7 @@ footer{
   <p>The effect of a save is not a guess — it is derived from the <code>_SECTION_BASELINE_EFFECT</code> table with per-switch escalation (an affected switch can move the section's verdict <em>up</em>, never down), and an unclassified section falls back to <code>restart</code> thanks to an import-time assert.</p>
   <ul class="plain">
     <li><b>Live:</b> instance, theme, ai, materialize, marketplace, connectors, studio, guardrails, library, features, mcp, access_policies, facts, sharepoint, acl_sync, extraction — plus every DB store, since those are read fresh on each call.</li>
-    <li><b>Requires a restart:</b> <code>chat</code> (the config is built once in <code>create_app()</code>), <code>auth</code> (OAuth clients), <code>server</code>, <code>corporate_memory.confidence</code>, <code>session_analysis</code> (the scheduler builds its jobs once, before the loop), <code>telegram</code> (a separate process that reads at import time).</li>
+    <li><b>Requires a restart:</b> <code>chat</code> (the config is built once in <code>create_app()</code>; <code>chat.concurrency_per_user</code> is the exception, resolved live), <code>auth</code> (OAuth clients), <code>server</code>, <code>corporate_memory.confidence</code>, <code>session_analysis</code> (the scheduler builds its jobs once, before the loop), <code>telegram</code> (a separate process that reads at import time).</li>
   </ul>
   <p>Between processes a change propagates without a restart thanks to the overlay fingerprint — the scheduler or the extraction worker sees a sibling's save within seconds.</p>
 
@@ -791,14 +791,14 @@ footer{
 
   <h3>Two keys, not one</h3>
   <p><strong><code>AGNES_VAULT_KEY</code></strong> is a Fernet key (AES-128-CBC + HMAC-SHA256), and it is read from the environment on every call, so a restart with a new value changes the cipher immediately. Its state is three-valued, not boolean: <em>missing</em> → the process generates an ephemeral key, logs a warning and refuses writes with 409 unless it runs in <code>LOCAL_DEV_MODE</code>; <em>invalid</em> → a hard exception; <em>rotated</em> → reads degrade value by value to <code>None</code> with a warning and never raise.</p>
-  <p><strong><code>AGNES_OAUTH_ENC_KEY</code></strong> is a second, separate key used only for <code>oauth_clients.client_secret</code>, derived via sha256, with an <code>enc:v1:</code> prefix and fail-closed behaviour when decryption fails. It is a separate, irreplaceable piece of state with its own loss mode — and it appears neither in <code>SECURITY.md</code>, nor in the <code>.env</code> recipe in <code>DEPLOYMENT.md</code>, nor in the support bundle. Only its own docstring documents it.</p>
+  <p><strong><code>AGNES_OAUTH_ENC_KEY</code></strong> is a second, separate key used only for <code>oauth_clients.client_secret</code>, derived via sha256, with an <code>enc:v1:</code> prefix and fail-closed behaviour when decryption fails. Rows written before encryption carry no prefix, stay plaintext and are read verbatim until the client re-registers. It is a separate, irreplaceable piece of state with its own loss mode — and it appears neither in <code>SECURITY.md</code>, nor in the <code>.env</code> recipe in <code>DEPLOYMENT.md</code>, nor in the support bundle. Only its own docstring documents it.</p>
 
   <h3>Delivery: Secret Manager → <code>.env</code></h3>
   <ul class="plain">
     <li><b>Terraform mints three secrets itself</b> (JWT, session, Postgres password) via <code>random_password</code> into Secret Manager, all with <code>special = false</code> so they never need shell quoting. The rest are only referenced by name and must exist beforehand.</li>
     <li><b>IAM is per secret</b>, never project-wide, granted to one instance's dedicated SA — with an explicit rationale in the code that another secret in the same project must stay unreadable.</li>
     <li><b>Critical fetches fail loudly</b> (Keboola token, JWT, session, PG password, dispatcher key, kai-agent JWT) — boot stops before <code>.env</code> is even written. <b>Optional ones fail silently</b> to an empty string: Google OAuth (so password and email login keep working) and the Datadog key, where the trade-off is spelled out in the code — an unmonitored VM is a degradation, a VM that does not come up is an outage.</li>
-    <li><b>Two layers of hardening</b> between Secret Manager and <code>.env</code>: multi-line values are rejected outright (they would break every following line, and since the script then runs <code>set -a; . .env</code>, their lines would execute as commands); single-line values are escaped for four metacharacters, <code>\ " $</code> and backtick — exactly the set that bash and the dotenv parser unescape identically.</li>
+    <li><b>Two layers of hardening</b> between Secret Manager and <code>.env</code>: multi-line values are rejected outright (they would break every following line, and since the script then runs <code>set -a; . .env</code>, their lines would execute as commands) — a PEM or JSON value goes through the separate <code>runtime_secret_env_multiline</code> input, base64-encoded and decoded app-side; single-line values are escaped for four metacharacters, <code>\ " $</code> and backtick — exactly the set that bash and the dotenv parser unescape identically.</li>
     <li><b>Three secrets deliberately never reach <code>.env</code>:</b> the Datadog key, the Vertex SA JSON and the E2B key. The reason is written in the module — every container reads <code>.env</code>. The Datadog key is also substituted by bash expansion rather than through <code>sed</code>, so it never lands on argv.</li>
     <li><b><code>runtime_secret_env</code> can now also be set per VM</b> (a field on <code>prod_instance</code> / <code>dev_instances</code>). It scopes which VM holds the value, not which may read the secret: every VM in a module call shares one service account, so the <code>secretAccessor</code> grant stays module-wide.</li>
   </ul>
@@ -853,7 +853,7 @@ footer{
 <!-- ============ 09 ============ -->
 <section id="findings">
   <h2><span class="num">09</span>Findings</h2>
-  <p class="sub">Thirty things that fell out of this map — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
+  <p class="sub">Thirty numbered findings from this map, one of them (S5) withdrawn after review — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
 
   <div class="finding hi">
     <div class="top"><span class="chip hi">high</span><b>F1 · DATA_DIR has three different silent defaults</b></div>
@@ -869,7 +869,7 @@ footer{
 
   <div class="finding hi">
     <div class="top"><span class="chip hi">high</span><b>F3 · chat.* reads a different file than the rest of the configuration</b></div>
-    <p><code>load_chat_config()</code> receives <code>${STATE_DIR}/instance.yaml</code> — <em>the overlay alone</em>, never the deep-merged base. A <code>chat.enabled</code> set only in <code>config/instance.yaml</code> is invisible to the runtime, while <code>switch_value()</code> reports it as on. Only 4 switches are protected through <code>runtime_view</code> (they raise instead of answering); <code>chat_broker_admin_reads</code> does not have it, and all the non-switch leaves (concurrency, timeouts, <code>daily_anthropic_spend_usd</code>, <code>max_session_tokens</code>, docker egress) are silently blind to the static base.</p>
+    <p><code>load_chat_config()</code> receives <code>${STATE_DIR}/instance.yaml</code> — <em>the overlay alone</em>, never the deep-merged base. A <code>chat.enabled</code> set only in <code>config/instance.yaml</code> is invisible to the runtime, while <code>switch_value()</code> reports it as on. Only 4 switches are protected through <code>runtime_view</code> (they raise instead of answering); <code>chat_broker_admin_reads</code> does not have it, and the non-switch leaves (timeouts, <code>daily_anthropic_spend_usd</code>, <code>max_session_tokens</code>, docker egress) are silently blind to the static base. The exception is <code>chat.concurrency_per_user</code>: <code>concurrency_cap</code> resolves it from the merged config on every session create.</p>
     <p class="src">app/main.py · app/chat/config.py · app/switches.py</p>
   </div>
 
@@ -978,10 +978,10 @@ footer{
     <p class="src">app/secrets.py</p>
   </div>
 
-  <div class="finding md">
-    <div class="top"><span class="chip md">medium</span><b>S5 · OAuth access tokens and auth codes are stored in plaintext</b></div>
-    <p>Every other token class — PATs, setup tokens, password resets, broker tickets — is stored as a SHA-256 digest, on the reasoning that anyone who reads the database could otherwise replay a live token. <code>oauth_access_tokens.token</code> and <code>oauth_auth_codes.code</code>, however, are stored verbatim, as the primary key. They are short-lived, but a read of the database or of a backup yields replayable tokens.</p>
-    <p class="src">src/db.py</p>
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">withdrawn</span><b>S5 · Withdrawn after review — OAuth tokens are hashed</b></div>
+    <p>OAuth auth codes and access tokens are stored as SHA-256 digests in both repositories, and lookups hash the presented value too — like every other token class. The earlier claim was read off the column type, not the code.</p>
+    <p class="src">src/repositories/oauth_clients.py · src/repositories/oauth_clients_pg.py (_hash)</p>
   </div>
 
   <div class="finding md">

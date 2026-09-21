@@ -18,7 +18,7 @@ shadow a YAML key — which drift independently. The
 fleet ships plain configuration through Secret Manager because the module
 offers no other channel into the app environment, and values such as the
 instance brand have two writers, one of which silently stops working after
-day 1. The map lists the 30 findings this produces.
+day 1. The map lists the 29 findings this produces.
 
 The problem is not that there are two places. It is that **both places can say
 the same thing, and one silently wins.**
@@ -71,6 +71,7 @@ the store, so they cannot live in it:
 | `AGNES_ROLE`, `AGNES_WORKER_LANES` | decide what the process is before it reads anything |
 | `AGNES_COORDINATION_BACKEND`, `AGNES_REDIS_URL` | the startup guard needs them before the app is built |
 | `JWT_SECRET_KEY`, `SESSION_SECRET` | must be shared and explicit across processes; checked at startup |
+| `AGNES_BOOTSTRAP_TOKEN` | lane C authenticates with it, so the instance must know it before anything is in the store |
 
 Written only by Terraform (or the operator on a self-hosted install), changed
 only by a deploy. Container-shape values that Agnes never reads —
@@ -259,5 +260,6 @@ fleet without re-applying every instance.
    cleaner option.
 3. **Registry shape.** Extend `app/switches.py` in place, or introduce a new
    module and migrate the 40 switches into it.
-4. **Self-hosted installs without Terraform.** Tier 0 is then a hand-written
+4. **What the bootstrap token may do.** Today `AGNES_BOOTSTRAP_TOKEN` only unlocks the one-time bootstrap (`app/auth/router.py`). Lane C would have it authorize ongoing writes to fleet-managed keys — a wider grant for a credential the seed admin can also read. The alternative is a dedicated fleet credential, scoped to fleet-managed keys only.
+5. **Self-hosted installs without Terraform.** Tier 0 is then a hand-written
    `.env`; the first-run flow covers the rest. Confirm that is sufficient.

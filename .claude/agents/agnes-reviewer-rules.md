@@ -57,7 +57,7 @@ read their diff instead and flag only a secret or a real customer instance slug
 Grep the diff against the **deployment-specific token list maintained in the
 operator's `CLAUDE.local.md`** (gitignored, never shipped):
 
-    # Both greps below scan only ADDED lines (`-U0` plus the `^+` filter), so a
+    # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
     # PR that removes a token is not flagged for the line it deleted; and only
     # shipped paths — the pathspec excludes every tracked path .dockerignore
     # excludes. Keep it literal: an unquoted variable would not word-split
@@ -73,7 +73,7 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
         git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
-            | grep -E '^\+' | grep -v '^+++' \
+            | grep '^+' | grep -v '^+++' \
             | grep -i -E "$tokens"
     fi
 
@@ -82,7 +82,7 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
     #    (`*.corp`, `*.internal`), specific SA emails.
     git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
-        | grep -E '^\+' | grep -v '^+++' \
+        | grep '^+' | grep -v '^+++' \
         | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
 Expected matches: zero (outside released `CHANGELOG.md` blocks, which are

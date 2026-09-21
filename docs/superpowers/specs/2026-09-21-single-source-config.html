@@ -374,6 +374,7 @@ footer{margin-top:58px;padding-top:20px;border-top:1px solid var(--line);font-si
         <tr><td class="k"><b>AGNES_ROLE</b>, <b>AGNES_WORKER_LANES</b></td><td>They decide what the process is before it reads anything.</td></tr>
         <tr><td class="k"><b>AGNES_COORDINATION_BACKEND</b>, <b>AGNES_REDIS_URL</b></td><td>The startup guard needs them before the application is assembled.</td></tr>
         <tr><td class="k"><b>JWT_SECRET_KEY</b>, <b>SESSION_SECRET</b></td><td>With multiple processes they must be shared and explicit; this is checked at startup.</td></tr>
+        <tr><td class="k"><b>AGNES_BOOTSTRAP_TOKEN</b></td><td>Lane C authenticates with it, so the instance must know it before anything is in the store.</td></tr>
       </tbody>
     </table>
   </div>
