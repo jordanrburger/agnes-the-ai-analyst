@@ -1,0 +1,542 @@
+<title>Single Source of Truth</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500&family=Source+Sans+3:wght@400;600;700&display=swap">
+
+<style>
+:root{
+  --ground:#eef1ef;
+  --surface:#ffffff;
+  --surface-2:#e3e8e4;
+  --ink:#121a15;
+  --ink-2:#3c4a42;
+  --ink-3:#6a7a71;
+  --line:#d0d8d2;
+  --line-2:#b5c0b9;
+  --green:#1d6647;
+  --green-soft:#dcece3;
+  --amber:#8a6210;
+  --amber-soft:#f4ead6;
+  --rust:#96382d;
+  --rust-soft:#f4dfdb;
+  --shadow:0 1px 2px rgba(18,26,21,.06), 0 6px 18px rgba(18,26,21,.05);
+  --r:10px;
+  --gutter:16px;
+  --mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans:"Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display:"Bricolage Grotesque", "Source Sans 3", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#0c110e;
+    --surface:#141a16;
+    --surface-2:#1c241f;
+    --ink:#e6ece8;
+    --ink-2:#b0bdb6;
+    --ink-3:#7c8c84;
+    --line:#28322c;
+    --line-2:#39453e;
+    --green:#5cb98a;
+    --green-soft:#12301f;
+    --amber:#d2a052;
+    --amber-soft:#302411;
+    --rust:#dd8a7e;
+    --rust-soft:#331a16;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.28);
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0c110e;
+  --surface:#141a16;
+  --surface-2:#1c241f;
+  --ink:#e6ece8;
+  --ink-2:#b0bdb6;
+  --ink-3:#7c8c84;
+  --line:#28322c;
+  --line-2:#39453e;
+  --green:#5cb98a;
+  --green-soft:#12301f;
+  --amber:#d2a052;
+  --amber-soft:#302411;
+  --rust:#dd8a7e;
+  --rust-soft:#331a16;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.28);
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:15.5px;
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:980px;margin:0 auto;padding-inline:var(--gutter);padding-block:0 72px}
+
+header.hero{padding-block:48px 32px}
+.eyebrow{
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--green);margin:0 0 14px;font-weight:500;
+}
+h1{
+  font-family:var(--display);font-weight:700;font-size:clamp(36px,7vw,62px);
+  line-height:1.0;letter-spacing:-.025em;margin:0 0 18px;text-wrap:balance;
+}
+.lede{font-size:18px;line-height:1.55;color:var(--ink-2);max-width:62ch;margin:0}
+.lede strong{color:var(--ink);font-weight:600}
+
+.tally{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:1px;background:var(--line);border:1px solid var(--line);
+  border-radius:var(--r);overflow:hidden;margin-block:32px 0;
+}
+.t{background:var(--surface);padding:14px 16px}
+.t b{
+  display:block;font-family:var(--display);font-weight:700;font-size:24px;
+  line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--green);
+}
+.t b s{color:var(--ink-3);text-decoration-thickness:1.5px;font-weight:600}
+.t span{display:block;font-size:12.5px;color:var(--ink-3);margin-top:4px;line-height:1.35}
+
+section{padding-block:46px 0;scroll-margin-top:20px}
+h2{
+  font-family:var(--display);font-weight:600;font-size:clamp(24px,3.6vw,32px);
+  letter-spacing:-.018em;margin:0 0 8px;text-wrap:balance;
+}
+h3{font-family:var(--display);font-weight:600;font-size:17px;letter-spacing:-.008em;margin:34px 0 10px}
+.sub{color:var(--ink-2);margin:0 0 24px;max-width:66ch}
+p{margin:0 0 15px}
+code{
+  font-family:var(--mono);font-size:.85em;
+  background:var(--surface-2);padding:1.5px 5px;border-radius:4px;border:1px solid var(--line);
+}
+
+.figure{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--shadow);padding:20px 18px 14px;margin:8px 0 20px;
+}
+.scroller{overflow-x:auto}
+.figure svg{display:block;min-width:600px;width:100%;height:auto}
+figcaption{
+  font-size:13px;color:var(--ink-3);margin-top:13px;padding-top:12px;
+  border-top:1px solid var(--line);line-height:1.5;
+}
+svg text{font-family:var(--sans)}
+svg .mono{font-family:var(--mono)}
+svg .cap{font-size:11px;fill:var(--ink-3)}
+svg .val{font-size:11.5px;fill:var(--ink-2)}
+svg .lbl{font-size:11px;fill:var(--ink-3);letter-spacing:.09em}
+svg .ttl{font-size:12.5px;font-weight:600;fill:var(--ink)}
+
+.tablebox{
+  border:1px solid var(--line);border-radius:var(--r);overflow-x:auto;
+  background:var(--surface);box-shadow:var(--shadow);margin:0 0 20px;
+}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{
+  text-align:left;font-family:var(--mono);font-size:11px;font-weight:500;
+  letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);
+  padding:11px 15px;background:var(--surface-2);border-bottom:1px solid var(--line);white-space:nowrap;
+}
+td{padding:11px 15px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5}
+tr:last-child td{border-bottom:0}
+td.k{font-family:var(--mono);font-size:12.5px}
+td.k b{font-weight:500}
+
+.note{
+  border-radius:var(--r);padding:15px 17px;margin:0 0 20px;font-size:14px;line-height:1.55;
+  background:var(--green-soft);border:1px solid color-mix(in srgb, var(--green) 26%, transparent);
+}
+.note.warn{background:var(--rust-soft);border-color:color-mix(in srgb, var(--rust) 30%, transparent)}
+.note b{font-weight:600}
+
+ul.plain{margin:0 0 18px;padding-left:20px}
+ul.plain li{margin-bottom:9px;line-height:1.55}
+
+.decisions{display:grid;grid-template-columns:repeat(auto-fit,minmax(216px,1fr));gap:12px;margin:0 0 20px}
+.d{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--green);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow)}
+.d b{display:block;font-family:var(--display);font-weight:600;font-size:14.5px;margin-bottom:5px}
+.d span{font-size:13px;color:var(--ink-2);line-height:1.5}
+
+footer{margin-top:58px;padding-top:20px;border-top:1px solid var(--line);font-size:13px;color:var(--ink-3);line-height:1.6}
+
+@media (max-width:560px){ .figure{padding:14px 12px 12px} body{font-size:15px} }
+</style>
+
+<div class="wrap">
+
+<header class="hero">
+  <p class="eyebrow">Agnes · target-state proposal</p>
+  <h1>Single Source of Truth</h1>
+  <p class="lede">Today Agnes configuration is read from seven layers and written through five paths, one of which silently overrides the rest. The proposal shrinks this to <strong>two tiers that do not overlap</strong>: bootstrap in the environment, everything else in one store, written through one API — by the UI, the CLI and the fleet alike.</p>
+
+  <div class="tally">
+    <div class="t"><b><s>7</s> → 2</b><span>configuration layers</span></div>
+    <div class="t"><b><s>5</s> → 1</b><span>write paths</span></div>
+    <div class="t"><b><s>5</s> → 2</b><span>precedence tiers</span></div>
+    <div class="t"><b><s>~440</s> → ~10</b><span>env variables</span></div>
+    <div class="t"><b><s>3</s> → 0</b><span>rule inversions</span></div>
+    <div class="t"><b><s>8</s> → 4</b><span>secrets per instance</span></div>
+  </div>
+</header>
+
+<section>
+  <h2>Architecture</h2>
+  <p class="sub">The key registry is the axis. One declaration per key serves four consumers at once — and it is the only reason everything else shrinks.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 720 548" role="img" aria-label="Target configuration architecture: key registry at the top, one write path, one store in Postgres, one read access point, the bootstrap tier off to the side">
+        <defs>
+          <marker id="tg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--line-2)"/>
+          </marker>
+        </defs>
+
+        <!-- registry spine -->
+        <rect x="14" y="16" width="692" height="60" rx="8" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="30" y="40" class="ttl" font-size="13.5">KEY REGISTRY</text>
+        <text x="30" y="60" class="mono cap">key → type · default · validator · secret? · rebuild hook</text>
+        <text x="420" y="40" class="cap">generates the UI</text>
+        <text x="420" y="56" class="cap">validates writes</text>
+        <text x="560" y="40" class="cap">supplies defaults</text>
+        <text x="560" y="56" class="cap">triggers rebuilds</text>
+
+        <!-- write band -->
+        <text x="14" y="104" class="lbl">WRITE — ONE PATH</text>
+        <g font-size="12.5">
+          <rect x="14" y="112" width="152" height="32" rx="6" fill="var(--surface)" stroke="var(--line-2)"/>
+          <text x="28" y="132" fill="var(--ink)">admin UI</text>
+          <rect x="178" y="112" width="162" height="32" rx="6" fill="var(--surface)" stroke="var(--line-2)"/>
+          <text x="192" y="132" class="mono" font-size="11.5" fill="var(--ink)">agnes admin config</text>
+          <rect x="352" y="112" width="156" height="32" rx="6" fill="var(--surface)" stroke="var(--line-2)"/>
+          <text x="366" y="132" fill="var(--ink)">first run</text>
+        </g>
+        <rect x="14" y="160" width="494" height="40" rx="7" fill="var(--surface)" stroke="var(--green)" stroke-width="2"/>
+        <text x="28" y="180" class="mono ttl">POST /api/admin/config</text>
+        <text x="28" y="194" class="cap">validated against the registry · audit · generation bump</text>
+
+        <!-- store band -->
+        <text x="14" y="230" class="lbl">STORE — JUST ONE</text>
+        <rect x="14" y="238" width="494" height="96" rx="8" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="28" y="258" class="ttl">Postgres</text>
+        <rect x="28" y="266" width="228" height="56" rx="5" fill="var(--surface)" stroke="var(--line-2)"/>
+        <text x="42" y="286" class="mono" font-size="11.5" fill="var(--ink)">config_values</text>
+        <text x="42" y="304" class="cap">key → value</text>
+        <text x="42" y="317" class="cap">only non-default values</text>
+        <rect x="266" y="266" width="228" height="56" rx="5" fill="var(--surface)" stroke="var(--line-2)"/>
+        <text x="280" y="286" class="mono" font-size="11.5" fill="var(--ink)">secrets</text>
+        <text x="280" y="304" class="cap">Fernet-encrypted</text>
+        <text x="280" y="317" class="cap">key comes from tier 0</text>
+
+        <!-- tier 0 rail -->
+        <rect x="528" y="238" width="178" height="96" rx="8" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+        <text x="542" y="258" class="ttl">TIER 0</text>
+        <text x="542" y="276" class="cap">~10 env variables</text>
+        <text x="542" y="291" class="cap">paths · DATABASE_URL</text>
+        <text x="542" y="306" class="cap">vault key · role · JWT</text>
+        <text x="542" y="325" class="val">set only by Terraform</text>
+
+        <!-- read band -->
+        <text x="14" y="364" class="lbl">READ — ONE ACCESS POINT</text>
+        <rect x="14" y="372" width="494" height="38" rx="7" fill="var(--surface)" stroke="var(--green)" stroke-width="2"/>
+        <text x="28" y="396" class="mono" font-size="13" fill="var(--ink)">config.get(Keys.INSTANCE_NAME)</text>
+
+        <g font-size="12">
+          <rect x="14" y="442" width="116" height="32" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="28" y="462" fill="var(--ink)">app</text>
+          <rect x="140" y="442" width="116" height="32" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="154" y="462" fill="var(--ink)">scheduler</text>
+          <rect x="266" y="442" width="116" height="32" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="280" y="462" fill="var(--ink)">worker</text>
+          <rect x="392" y="442" width="116" height="32" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="406" y="462" fill="var(--ink)">gateway</text>
+        </g>
+
+        <!-- change rail -->
+        <rect x="528" y="372" width="178" height="102" rx="8" fill="var(--surface)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="542" y="392" class="ttl">CHANGE</text>
+        <text x="542" y="410" class="cap">generation bump</text>
+        <text x="542" y="425" class="cap">pub/sub to all processes</text>
+        <text x="542" y="440" class="cap">cache invalidation</text>
+        <text x="542" y="455" class="cap">rebuild hooks</text>
+        <text x="542" y="469" class="val">no restart</text>
+
+        <g stroke="var(--line-2)" stroke-width="1.3" fill="none" marker-end="url(#tg)">
+          <path d="M120 76 L120 108"/>
+          <path d="M600 76 C 600 200, 640 300, 640 368"/>
+          <path d="M90 144 L90 158"/>
+          <path d="M259 144 L230 158"/>
+          <path d="M430 144 L370 158"/>
+          <path d="M261 200 L261 236"/>
+          <path d="M526 286 L510 286"/>
+          <path d="M261 334 L261 370"/>
+          <path d="M72 410 L72 440"/>
+          <path d="M198 410 L198 440"/>
+          <path d="M324 410 L324 440"/>
+          <path d="M450 410 L450 440"/>
+          <path d="M508 180 C 560 180, 586 200, 586 370"/>
+          <path d="M560 474 C 560 496, 300 492, 261 482"/>
+        </g>
+
+        <line x1="14" y1="506" x2="706" y2="506" stroke="var(--line)"/>
+        <text x="14" y="526" class="val">that is the whole precedence: default in code &lt; value in the store</text>
+        <text x="14" y="542" class="cap">tier 0 and the store hold disjoint sets of keys — they never say the same thing</text>
+      </svg>
+    </div>
+    <figcaption>The key change is not where the values live but that <strong>tier 0 and the store are disjoint</strong>. Today's confusion does not come from there being two places — it comes from both being able to say the same thing while one of them silently wins. Once the key sets do not overlap, the question "why doesn't my change stick?" stops making sense.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>Versus today</h2>
+  <p class="sub">On the left is what we mapped; on the right, the same thing after the rebuild. The upward arrow next to env is today's whole problem in a single symbol.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 720 330" role="img" aria-label="Comparison: today's five precedence tiers, where env overrides everything, versus the two disjoint target tiers">
+        <defs>
+          <marker id="cmp" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--rust)"/>
+          </marker>
+        </defs>
+
+        <text x="14" y="18" class="lbl">TODAY — 5 TIERS, ONE OVERRIDES THE REST</text>
+        <g font-size="12">
+          <rect x="14" y="30" width="300" height="34" rx="5" fill="var(--rust-soft)" stroke="var(--rust)" stroke-width="1.5"/>
+          <text x="28" y="51" fill="var(--ink)">env variable</text>
+          <rect x="14" y="70" width="300" height="34" rx="5" fill="var(--rust-soft)" stroke="var(--rust)"/>
+          <text x="28" y="91" fill="var(--ink)">deployment pin</text>
+          <rect x="14" y="110" width="300" height="34" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="28" y="131" fill="var(--ink)">admin overlay</text>
+          <rect x="14" y="150" width="300" height="34" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="28" y="171" fill="var(--ink)">static base</text>
+          <rect x="14" y="190" width="300" height="34" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="4 3"/>
+          <text x="28" y="211" fill="var(--ink-2)">built-in default</text>
+        </g>
+        <path d="M322 200 L322 52" stroke="var(--rust)" stroke-width="1.5" fill="none" marker-end="url(#cmp)"/>
+        <text x="332" y="120" class="cap" fill="var(--rust)">env wins</text>
+        <text x="332" y="134" class="cap" fill="var(--rust)">even over what</text>
+        <text x="332" y="148" class="cap" fill="var(--rust)">the admin saved</text>
+
+        <text x="14" y="252" class="cap">5 write paths · 3 rule exceptions · 49 sections, 24 editable</text>
+        <text x="14" y="270" class="cap">~290 hand-written env reads, ~35 shadowing a YAML key</text>
+        <text x="14" y="288" class="cap">82% of env variables read in code are documented nowhere</text>
+
+        <line x1="430" y1="14" x2="430" y2="300" stroke="var(--line)"/>
+
+        <text x="452" y="18" class="lbl">TARGET — 2 TIERS, DISJOINT</text>
+        <g font-size="12">
+          <rect x="452" y="30" width="254" height="60" rx="6" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <text x="466" y="52" class="ttl">tier 0 — environment</text>
+          <text x="466" y="70" class="cap">~10 keys: where the store is</text>
+          <text x="466" y="84" class="cap">and how to open it</text>
+
+          <rect x="452" y="104" width="254" height="60" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="466" y="126" class="ttl">store — Postgres</text>
+          <text x="466" y="144" class="cap">everything else, one write API</text>
+          <text x="466" y="158" class="cap">secrets encrypted alongside</text>
+        </g>
+        <text x="452" y="186" class="val">no arrow between them — no overlap</text>
+
+        <text x="452" y="252" class="cap">1 write path · 0 exceptions · per-key editability</text>
+        <text x="452" y="270" class="cap">1 typed read access point</text>
+        <text x="452" y="288" class="cap">the key registry doubles as documentation</text>
+      </svg>
+    </div>
+    <figcaption>Today's diagram has an arrow and the target one does not — that is the whole difference. As long as there is a tier that can override what the admin sees in the UI, configuration stays unpredictable no matter how many layers get merged.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>The five decisions it follows from</h2>
+  <div class="decisions">
+    <div class="d"><b>One store</b><span>Configuration and secrets both in Postgres. The vault already lives there, so a second store would be redundant. It also works where replicas share no filesystem.</span></div>
+    <div class="d"><b>Terraform does infra only</b><span>It provisions and writes tier 0. No branding, no home_route, no data_source, no theme. Day 1 is configured through the setup wizard.</span></div>
+    <div class="d"><b>The end of <code>*_env</code></b><span>Secrets are referenced by a vault key, not by the name of an env variable. Six allowlists and all of the <code>${VAR}</code> interpolation go away.</span></div>
+    <div class="d"><b>Rebuild hooks</b><span>A change bumps the generation and expensive objects are rebuilt on that event. Nothing in the UI says "requires restart".</span></div>
+    <div class="d"><b>Fleet writes through the API</b><span>Shared credentials stay in GitHub Actions, but they reach the instance through the same path as the UI, not through a side channel.</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>Tier 0 in full</h2>
+  <p class="sub">This is the complete list of what stays in the environment. It is not a compromise — it is the set of values used to locate and open the store in the first place, so by definition they cannot live in it.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Key</th><th>Why it cannot go into the store</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><b>DATA_DIR</b>, <b>STATE_DIR</b></td><td>They determine where on disk the instance lives at all.</td></tr>
+        <tr><td class="k"><b>DATABASE_URL</b></td><td>The address of the store itself.</td></tr>
+        <tr><td class="k"><b>AGNES_VAULT_KEY</b></td><td>Without it, the encrypted half of the store cannot be read.</td></tr>
+        <tr><td class="k"><b>AGNES_ROLE</b>, <b>AGNES_WORKER_LANES</b></td><td>They decide what the process is before it reads anything.</td></tr>
+        <tr><td class="k"><b>AGNES_COORDINATION_BACKEND</b>, <b>AGNES_REDIS_URL</b></td><td>The startup guard needs them before the application is assembled.</td></tr>
+        <tr><td class="k"><b>JWT_SECRET_KEY</b>, <b>SESSION_SECRET</b></td><td>With multiple processes they must be shared and explicit; this is checked at startup.</td></tr>
+        <tr><td class="k"><b>AGNES_BOOTSTRAP_TOKEN</b></td><td>Lane C authenticates with it, so the instance must know it before anything is in the store.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Outside this list one more group of env variables remains — but it leaves the Agnes surface entirely, because the application never reads it: <code>AGNES_PG_SHARED_BUFFERS</code>, <code>*_MEM_LIMIT</code>, <code>*_CPUS</code> and the like are consumed by Docker and Postgres, not by Agnes. They belong in compose, not in product configuration.</p>
+</section>
+
+<section>
+  <h2>What goes away</h2>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Mechanism</th><th>Why it is no longer needed</th><th>Goes with it</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><b>${VAR} interpolation</b></td><td>Secrets are referenced by key; there is nothing to substitute from the environment.</td><td class="k">AGNES_CONFIG_OVERLAY_ENV_REFS</td></tr>
+        <tr><td class="k"><b>6 <code>*_env</code> allowlists</b></td><td>The whole class of "a field holds the name of an env variable" disappears.</td><td class="k">S3</td></tr>
+        <tr><td class="k"><b>endpoint locks</b></td><td>There is no env tier left to pin against. A lock is a flag on the row.</td><td class="k">F6</td></tr>
+        <tr><td class="k"><b>static base + overlay</b></td><td>Collapses into "default in code + value in the store"; writes are validated before they land.</td><td class="k">deep-merge, fingerprint, F2, F17</td></tr>
+        <tr><td class="k"><b>.env_overlay, keyless mode</b></td><td>One secret store; the state of the key at write time no longer matters.</td><td class="k">F7</td></tr>
+        <tr><td class="k"><b>first-boot seed</b></td><td>Terraform no longer supplies application configuration.</td><td class="k">F10</td></tr>
+        <tr><td class="k"><b>restart_required</b></td><td>Rebuild hooks end the split into two classes of behavior.</td><td class="k">F3, F9</td></tr>
+        <tr><td class="k"><b>~290 hand-written env reads</b></td><td>Replaced by a single typed access point; docs derived from the registry.</td><td class="k">F1, F4, F5</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>Fleet</h2>
+  <p class="sub">Provisioning keeps five shared credentials in GitHub Actions. They stay there — they are fleet-wide credentials that no customer admin should be writing. The only change is <em>how</em> they reach the instance, and they stop carrying along parameters that are not secrets.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 720 386" role="img" aria-label="Three delivery lanes from the fleet to the instance: host credentials, the bootstrap tier, and application configuration through the API into the store">
+        <defs>
+          <marker id="fl" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--line-2)"/>
+          </marker>
+        </defs>
+
+        <text x="14" y="16" class="lbl">FLEET</text>
+        <text x="250" y="16" class="lbl">CHANNEL</text>
+        <text x="500" y="16" class="lbl">WHERE IT LANDS</text>
+
+        <rect x="14" y="26" width="196" height="76" rx="7" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+        <text x="28" y="47" class="ttl">GitHub Actions</text>
+        <text x="28" y="65" class="cap">5 shared credentials</text>
+        <text x="28" y="80" class="cap">none per-instance</text>
+        <text x="28" y="95" class="cap">unchanged</text>
+
+        <rect x="14" y="116" width="196" height="76" rx="7" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+        <text x="28" y="137" class="ttl">Terraform</text>
+        <text x="28" y="155" class="cap">generates per-instance</text>
+        <text x="28" y="170" class="cap">credentials in the project</text>
+        <text x="28" y="185" class="cap">unchanged</text>
+
+        <rect x="250" y="26" width="212" height="58" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+        <text x="264" y="46" class="ttl">A · host credentials</text>
+        <text x="264" y="63" class="cap">Secret Manager → the agent's</text>
+        <text x="264" y="77" class="cap">file, never into .env</text>
+        <rect x="500" y="26" width="206" height="58" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+        <text x="514" y="46" class="val">host, outside the app</text>
+        <text x="514" y="64" class="mono cap">datadog-api-key</text>
+
+        <rect x="250" y="96" width="212" height="58" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+        <text x="264" y="116" class="ttl">B · bootstrap</text>
+        <text x="264" y="133" class="cap">Secret Manager → .env</text>
+        <text x="264" y="147" class="cap">only what opens the DB</text>
+        <rect x="500" y="96" width="206" height="58" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+        <text x="514" y="116" class="val">tier 0</text>
+        <text x="514" y="134" class="mono cap">jwt · session · pg</text>
+        <text x="514" y="148" class="mono cap">vault key</text>
+
+        <rect x="250" y="166" width="212" height="72" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="264" y="186" class="ttl">C · application</text>
+        <text x="264" y="203" class="cap">POST /api/admin/config</text>
+        <text x="264" y="217" class="cap">with the bootstrap token</text>
+        <text x="264" y="231" class="cap">same path as the UI</text>
+        <rect x="500" y="166" width="206" height="72" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="514" y="186" class="val">store</text>
+        <text x="514" y="204" class="mono cap">smtp password → secrets</text>
+        <text x="514" y="218" class="mono cap">smtp host/user/from</text>
+        <text x="514" y="232" class="mono cap">→ config_values</text>
+
+        <g stroke="var(--line-2)" stroke-width="1.3" fill="none" marker-end="url(#fl)">
+          <path d="M210 55 L248 55"/>
+          <path d="M210 78 C 230 78, 232 112, 248 120"/>
+          <path d="M210 92 C 232 92, 230 190, 248 198"/>
+          <path d="M210 154 C 232 154, 230 130, 248 124"/>
+          <path d="M462 55 L498 55"/>
+          <path d="M462 125 L498 125"/>
+          <path d="M462 202 L498 202"/>
+        </g>
+
+        <line x1="14" y1="262" x2="706" y2="262" stroke="var(--line)"/>
+        <text x="14" y="284" class="ttl">Whoever declares a key owns it</text>
+        <rect x="14" y="296" width="336" height="66" rx="6" fill="var(--surface)" stroke="var(--green)"/>
+        <text x="28" y="316" class="val">fleet-managed</text>
+        <text x="28" y="333" class="cap">written by the fleet on every apply</text>
+        <text x="28" y="348" class="cap">shown in the UI, but read-only</text>
+        <rect x="370" y="296" width="336" height="66" rx="6" fill="var(--surface)" stroke="var(--line-2)"/>
+        <text x="384" y="316" class="val">admin-owned</text>
+        <text x="384" y="333" class="cap">the default for every key</text>
+        <text x="384" y="348" class="cap">the fleet never touches it</text>
+      </svg>
+    </div>
+    <figcaption>Lane C is the whole change. The fleet stops delivering application values through a side channel and starts using the same path as the admin — <code>POST /api/admin/config</code>, authenticated with the per-instance bootstrap token that already exists today. That also ends fleet secrets travelling through Terraform state, where the plan job of a pull request can see them.</figcaption>
+  </figure>
+
+  <h3>An ownership flag resolves the split-brain</h3>
+  <p>Today <code>brand</code>, <code>brand_short</code> and <code>theme</code> have two writers: a per-instance file in the fleet, which takes effect <em>only on first boot</em>, and after that the admin UI. The file still looks like the source of truth and goes through pull-request review, yet from day two on it does nothing. That is exactly the "instance name in several places" case.</p>
+  <p>The proposal resolves it with one flag per row in the store. A key is either <strong>fleet-managed</strong> — the fleet enforces it on every apply and the UI shows it read-only, with a note on where it is changed — or <strong>admin-owned</strong>, which is the default and which the fleet never touches. No key has two writers, and the UI never offers to edit something that is about to be overwritten.</p>
+  <p>Branding should be admin-owned: it is the customer's presentation choice, not a fleet parameter. Only what must be uniform across the fleet stays fleet-managed — the mail relay and telemetry.</p>
+
+  <h3>What stops being sent</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>In the instance's Secret Manager today</th><th>What it is</th><th>Where it belongs</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><b>&lt;instance&gt;-smtp-host</b></td><td>public hostname of the relay</td><td class="k">config_values, fleet-managed</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-smtp-user</b></td><td>the literal <code>apikey</code></td><td class="k">config_values, fleet-managed</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-smtp-from</b></td><td>sender address</td><td class="k">config_values, fleet-managed</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-kai-e2b-key</b></td><td>the string <em>placeholder-not-in-use</em></td><td class="k">goes away — validation should not require it</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-smtp-password</b></td><td><b>a real credential</b></td><td class="k">vault, via lane C</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-datadog-api-key</b></td><td><b>a real credential</b>, host-level</td><td class="k">stays in lane A</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-bootstrap-token</b></td><td><b>a real credential</b>, per-instance</td><td class="k">stays — lane C authenticates with it</td></tr>
+        <tr><td class="k"><b>&lt;instance&gt;-kai-jwt-secret</b></td><td><b>a real credential</b>, per-instance</td><td class="k">tier 0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Of the eight items, four remain, and all four are real credentials. Anyone reading the instance project can then tell from the shape alone what is a secret — which is not possible today, and the fleet repo records it as an accepted cost.</p>
+
+  <div class="note">
+    <b>Lane C has one prerequisite.</b> For the fleet to write through the API, the instance must be running and hold a valid bootstrap token — so provisioning is not just <code>terraform apply</code> but apply plus seed. I recommend making the seed idempotent and runnable on its own, not only as the last step of the pipeline: it then doubles as a tool for repairing an instance whose configuration has drifted, and for rotating the relay key across the fleet without re-applying every instance.
+  </div>
+</section>
+
+<section>
+  <h2>What it costs</h2>
+
+  <div class="note warn">
+    <b>Vault key rotation turns from deferred debt into a prerequisite.</b> Today only some of the secrets live in the vault. In the target state all of them do, so losing or rotating the key means losing the entire credential configuration — and because reads silently degrade to <code>None</code>, it would surface as a broken instance without a single error message. <code>MultiFernet</code> and a re-encrypt migration must be finished <strong>before</strong> secrets start moving, not after. By my reckoning it is the first step of the migration.
+  </div>
+
+  <ul class="plain">
+    <li><b>Configuration is not readable without the database.</b> Today it can be read on the VM with <code>cat</code>. I recommend replacing that with two things: an <code>agnes admin config dump</code> command, and a read-only snapshot that the server writes to disk after every change — <em>it is never read from</em>; it exists only for debugging and disaster recovery.</li>
+    <li><b>The first-run wizard becomes load-bearing.</b> Day 1 no longer comes from Terraform, so a fresh instance must have a usable default state and must refuse to operate until setup is complete.</li>
+    <li><b>Rebuild hooks are new machinery.</b> Rebuilding an OAuth client or an HTTP session must not break a request in flight — it needs a swap at the request boundary, not in the middle of one.</li>
+    <li><b>A database outage now also means a configuration outage.</b> Tier 0 must be enough for the process to start and state clearly what it is missing, instead of crashing on an unreadable exception.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Related work</h2>
+  <p>The current-state map this builds on is <a href="../../planning/configuration-surface-map.md">docs/planning/configuration-surface-map.md</a> (drawing: <a href="../../planning/configuration-surface-map.html">configuration-surface-map.html</a>).</p>
+  <ul class="plain">
+    <li><b>TEAG-52 — narrow what instance.yaml contains.</b> Related, not solved by this proposal. Recommended order: clean up resolution first, then narrow. Dead-key removal (#2532) was cheap and independent and is already merged. The remaining TEAG-52 steps — the scheduler rebuilding on an overlay change, restart-to-live fixes, live chat config — are resolution work: done under today's file-overlay-plus-fingerprint model they would be rewritten once the store moves to Postgres with a generation counter and pub/sub. Once the key registry exists, narrowing is deleting registry entries, which is mechanical and checkable — and TEAG-52's last acceptance criterion, the written list of keys that stay, is exactly what the registry is.</li>
+    <li><b>TEAG-63 — update instance.yaml on running instances from Terraform.</b> This proposal points the other way: Terraform stops writing application config, and the fleet writes through the same API as the UI (lane C), with fleet-managed keys shown read-only. Whether lane C replaces TEAG-63 is an open decision.</li>
+    <li><b>#193 — instance.yaml long-term direction: consolidate, shrink, or kill?</b> This proposal's answer: consolidate into one store, shrink through the registry, kill the overlay file.</li>
+  </ul>
+</section>
+
+<footer>
+  This is a proposal, not an approved design and not a description of the current state. It is measured against <code>main</code> at commit <code>e58050e15</code> on 2026-09-21. The numbers on the left of the comparison are measured against the code; the numbers on the right are targets, not effort estimates. Migration is not part of it yet — that is a separate plan, because running instances have to move over without downtime and without losing values set in the UI.
+</footer>
+
+</div>

@@ -532,6 +532,9 @@ Three URL variables with distinct jobs:
 
 ## Related docs
 
+- [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) —
+  the map around this reference: every configuration layer, how a value is
+  decided, where env vars and secrets come from, and where layers disagree.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — analyst
   workspace payload + init prompt (the IWT tier).
 - [`seed-repo-contract.md`](seed-repo-contract.md) — seed-repo layout +

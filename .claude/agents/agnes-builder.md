@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (TDD-first, PG-first app-state, CHANGELOG, vendor-agnostic, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (TDD-first, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -48,8 +48,11 @@ messages, and CHANGELOG stay English.
 5. **CHANGELOG.** Add a fragment `changelog.d/<slug>.md` (`### <Group>` +
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
    edit `CHANGELOG.md` itself.
-6. **Vendor-agnostic.** No customer-specific tokens (deployments, project IDs,
-   hostnames, private-repo references) in code, config, comments, or docs.
+6. **No customer-specific content in what ships.** No customer names, project
+   IDs, hostnames, service-account emails, instance slugs or secrets in code,
+   config defaults, comments, templates or root files — the Docker image carries
+   them to every customer. Internal private repos and Linear may be referenced
+   in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
 8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`.
