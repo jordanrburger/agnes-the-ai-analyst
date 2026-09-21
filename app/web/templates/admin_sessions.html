@@ -86,6 +86,29 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+/* The stat tile's trend: a recessive 12-point line with the current period
+   accented, per the dataviz stat-tile contract (value + trend). The line is
+   a MARK, so it carries the colour; the tile's number and label stay in text
+   tokens. */
+.obs-spark { display: block; width: 100%; height: 28px; margin-top: 2px; overflow: visible; }
+.obs-spark-line { fill: none; stroke: var(--ds-text-muted); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.obs-spark-now { fill: none; stroke: var(--ds-primary); stroke-width: 5; stroke-linecap: round; }
+.obs-spark.is-bad .obs-spark-now { stroke: var(--ds-accent-danger-ink); }
+.obs-spark-hit { fill: transparent; }
+.obs-spark-empty { font-size: 11px; color: var(--ds-text-secondary); }
+/* Failing tools: one series, magnitude by length — a bar, not a hue ramp. */
+.obs-tools { border: 1px solid var(--ds-border); border-radius: 8px;
+  background: var(--ds-surface); padding: 12px 14px; margin-bottom: 12px; }
+.obs-tools h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
+  color: var(--ds-text-secondary); margin: 0 0 8px; font-weight: 600; }
+.obs-tool-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  gap: 10px; align-items: center; font-size: 12px; padding: 3px 0; }
+.obs-tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-tool-track { background: var(--ds-surface-subtle); border-radius: 3px; height: 6px; }
+.obs-tool-fill { background: var(--ds-accent-danger-ink); border-radius: 3px; height: 6px; }
+.obs-tool-num { font-variant-numeric: tabular-nums; color: var(--ds-text-secondary); white-space: nowrap; }
 .obs-outcome { display: inline-block; padding: 1px 8px; border-radius: 12px;
   font-size: 11px; font-weight: 500; white-space: nowrap; text-decoration: none; }
 a.obs-outcome:hover { text-decoration: underline; }
@@ -138,6 +161,7 @@ a.obs-outcome:hover { text-decoration: underline; }
     <button class="obs-kpi" data-quick="" type="button">
       <span class="obs-kpi-label">Sessions</span>
       <span class="obs-kpi-value" id="skpi-sessions">—</span>
+      <span id="skpi-sessions-spark"></span>
     </button>
     <button class="obs-kpi" data-quick="users" type="button">
       <span class="obs-kpi-label">Distinct users</span>
@@ -152,13 +176,28 @@ a.obs-outcome:hover { text-decoration: underline; }
       <span class="obs-kpi-label">Tool error rate</span>
       <span class="obs-kpi-value" id="skpi-rate">—</span>
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
+      <span id="skpi-rate-spark"></span>
+    </button>
+    <button class="obs-kpi" data-quick="slowest" type="button"
+            title="Median and 95th-percentile active time. A mean would hide the one long session worth opening behind fifty short ones.">
+      <span class="obs-kpi-label">Session length</span>
+      <span class="obs-kpi-value" id="skpi-p50">—</span>
+      <span class="obs-kpi-sub" id="skpi-p95">—</span>
     </button>
     <button class="obs-kpi" data-quick="cost" type="button"
             title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model. Cache tokens are stored as 0 when a transcript never recorded them, so a cost here is a floor.">
       <span class="obs-kpi-label">Cost</span>
       <span class="obs-kpi-value" id="skpi-cost">—</span>
       <span class="obs-kpi-sub" id="skpi-tokens">—</span>
+      <span id="skpi-cost-spark"></span>
     </button>
+  </section>
+
+  <section class="obs-tools" id="sx-tools" hidden aria-label="Tools failing in this window">
+    <h3 title="Counted from retained tool events. Event retention prunes usage_events on its own
+schedule, so a window reaching past that horizon counts only what is still stored — the sessions
+remain in the table above either way.">Failing tools in this window</h3>
+    <div id="sx-tools-body"></div>
   </section>
 
   <section class="obs-filters" aria-label="Filter sessions">
@@ -507,6 +546,11 @@ a.obs-outcome:hover { text-decoration: underline; }
       + fmtN(d.tool_calls_total) + ' tool calls';
     $('skpi-cost').textContent   = fmtCost(d.cost_usd_total);
     $('skpi-tokens').textContent = costCoverageNote(d);
+    const dur = d.duration_seconds || {};
+    $('skpi-p50').textContent = dur.p50 == null ? '—' : fmtDuration(dur.p50);
+    $('skpi-p95').textContent = dur.p95 == null ? '—' : 'p95 ' + fmtDuration(dur.p95);
+    renderTrend(d);
+    renderFailingTools(d);
     renderNarrative(d);
   }
   // What the window's cost figure actually covers. `none` means no session in
@@ -529,6 +573,108 @@ a.obs-outcome:hover { text-decoration: underline; }
     const lead = d.session_coverage === 'partial' ? 'at least ' : '';
     return lead + '<b>' + fmtCost(d.cost_usd_total) + '</b> spent';
   }
+  // ---- the trend, drawn into the tiles it belongs to ---------------------
+  //
+  // A stat tile's contract is value + trend, so the sparkline lives INSIDE
+  // the tile whose number it explains rather than in a separate strip of
+  // charts nobody correlates back. One series each, so no legend: the tile's
+  // own label names it.
+
+  function sparkline(values, opts) {
+    // The whole window, not the last N points. The series used to arrive
+    // sparse — one row per period that HAD sessions — so keeping the last
+    // twelve silently dropped older history and, worse, spaced surviving
+    // points evenly as if they were adjacent. The server now materializes
+    // every period in the window, so drawing all of them is what makes the
+    // x-axis mean elapsed time.
+    const pts = values;
+    // `null` is "not measured", which is not a value and must not be drawn
+    // as one: it breaks the line rather than dipping it to zero.
+    const known = pts.filter(v => v != null);
+    if (known.length < 2 || known.every(v => v === known[0])) {
+      // Two points make a line; one, or a flat run, is not a trend and
+      // drawing one would invent a shape the window does not have.
+      return '<div class="obs-spark-empty">' + escapeHtml(opts.flatLabel || 'no change yet') + '</div>';
+    }
+    // The plot stretches to the tile's width (`preserveAspectRatio="none"`)
+    // so it uses the full 28px of height rather than letterboxing itself into
+    // 18. Non-uniform scaling would deform the marks, so BOTH are drawn with
+    // `vector-effect="non-scaling-stroke"`: the line stays an even 2px, and
+    // the current-period marker is a zero-length path with a round cap — a
+    // true circle at any scale, where a <circle> would render as an ellipse.
+    const w = 100, h = 28, pad = 3;
+    const max = Math.max(...known), min = Math.min(...known);
+    const span = (max - min) || 1;
+    const x = i => (pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - pad * 2) + pad);
+    const y = v => h - pad - ((v - min) / span) * (h - pad * 2);
+    // A gap starts a new sub-path: joining across it would draw a straight
+    // line through periods nobody measured.
+    let pen = 'M';
+    const line = pts.map((v, i) => {
+      if (v == null) { pen = 'M'; return ''; }
+      const seg = pen + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+      pen = 'L';
+      return seg;
+    }).filter(Boolean).join(' ');
+    // Hover is a native <title> per point: the cheapest honest tooltip, and
+    // it survives keyboard focus and screen readers without a JS layer.
+    const hits = pts.map((v, i) =>
+      '<rect class="obs-spark-hit" x="' + (x(i) - 4).toFixed(1) + '" y="0" width="8" height="' + h + '">'
+      + '<title>' + escapeHtml(opts.labels[i] + ': ' + (v == null ? 'not measured' : opts.fmt(v)))
+      + '</title></rect>').join('');
+    // The marker sits on the last period that HAS a value.
+    let lastIdx = pts.length - 1;
+    while (lastIdx >= 0 && pts[lastIdx] == null) lastIdx -= 1;
+    const marker = lastIdx < 0 ? '' :
+      '<path class="obs-spark-now" vector-effect="non-scaling-stroke" d="M '
+      + x(lastIdx).toFixed(1) + ' ' + y(pts[lastIdx]).toFixed(1) + ' l 0 0"/>';
+    const aria = opts.label + ' over the last ' + pts.length + ' ' + opts.unit + 's, '
+      + opts.fmt(known[0]) + ' to ' + opts.fmt(known[known.length - 1])
+      + (opts.note ? ' (' + opts.note + ')' : '');
+    return '<svg class="obs-spark ' + (opts.bad ? 'is-bad' : '') + '" viewBox="0 0 ' + w + ' ' + h + '"'
+      + ' preserveAspectRatio="none" role="img" aria-label="' + escapeHtml(aria) + '">'
+      + '<path class="obs-spark-line" vector-effect="non-scaling-stroke" d="' + line + '"/>'
+      + marker + hits + '</svg>';
+  }
+
+  function renderTrend(d) {
+    const t = (d.trend && d.trend.points) || [];
+    const unit = (d.trend && d.trend.bucket) || 'day';
+    const labels = t.map(p => p.t.replace('T', ' ').slice(0, unit === 'hour' ? 16 : 10));
+    const spark = (id, values, opts) => {
+      const host = $(id);
+      if (host) host.innerHTML = t.length ? sparkline(values, Object.assign({ labels, unit }, opts)) : '';
+    };
+    spark('skpi-sessions-spark', t.map(p => p.sessions),
+          { label: 'Sessions', fmt: fmtN });
+    spark('skpi-rate-spark', t.map(p => (p.tool_calls ? p.tool_errors / p.tool_calls : 0)),
+          { label: 'Tool error rate', bad: true, fmt: v => (v * 100).toFixed(1) + '%' });
+    // `cost_usd: null` means the period's sessions were never measured —
+    // distinct from a quiet period, which really did cost nothing. Drawing
+    // the unmeasured one as zero is the dip that never happened, so those
+    // periods are left out of the line entirely and the tile says how many.
+    const costs = t.map(p => p.cost_usd);
+    const unmeasured = costs.filter(v => v == null).length;
+    spark('skpi-cost-spark', costs,
+          { label: 'Cost', fmt: fmtCost,
+            note: unmeasured ? unmeasured + ' period(s) not measured' : '' });
+  }
+
+  function renderFailingTools(d) {
+    const rows = d.failing_tools || [];
+    $('sx-tools').hidden = rows.length === 0;
+    if (!rows.length) return;
+    const worst = Math.max(...rows.map(r => r.errors));
+    $('sx-tools-body').innerHTML = rows.map(r =>
+      '<div class="obs-tool-row">'
+      + '<span class="obs-tool-name" title="' + escapeHtml(r.tool_name) + '">' + escapeHtml(r.tool_name) + '</span>'
+      + '<span class="obs-tool-track"><span class="obs-tool-fill" style="width:'
+      + ((r.errors / worst) * 100).toFixed(1) + '%"></span></span>'
+      + '<span class="obs-tool-num">' + fmtN(r.errors) + ' of ' + fmtN(r.invocations)
+      + ' · ' + (r.rate * 100).toFixed(1) + '%</span>'
+      + '</div>').join('');
+  }
+
   function renderNarrative(d) {
     const win = winLabel(state.window);
     const bits = [];
@@ -672,10 +818,18 @@ a.obs-outcome:hover { text-decoration: underline; }
       const whenTitle = r.uploaded_at
         ? ' title="uploaded ' + escapeHtml(fmtTime(r.uploaded_at)) + '"'
         : '';
-      // Total of ALL call kinds — errors count across all of them, so the
-      // native-only count would show more errors than calls on MCP-heavy rows.
-      const callsTotal = (r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0);
-      const callsTitle = (r.tool_calls || 0) + ' native · ' + (r.mcp_calls || 0)
+      // ALL call kinds — errors count across all of them, so a native-only
+      // count would show more errors than calls on MCP-heavy rows. That
+      // total is `tool_calls` by itself: the processor counts it over
+      // {tool_use, mcp_call, subagent} and stores the other two as
+      // BREAKDOWNS of it (see `compute_summary`). Adding the three counted
+      // every MCP and subagent call twice.
+      // The server's own figure: which columns add up to "all tool calls"
+      // depends on the row's processor version, which this projection does
+      // not even carry (see `_CALLS_SUM`).
+      const callsTotal = r.tool_calls_total != null ? r.tool_calls_total : (r.tool_calls || 0);
+      const nativeCalls = Math.max(0, callsTotal - (r.mcp_calls || 0) - (r.subagent_dispatches || 0));
+      const callsTitle = nativeCalls + ' native · ' + (r.mcp_calls || 0)
                        + ' MCP · ' + (r.subagent_dispatches || 0) + ' subagent';
       // The split matters for reading the cost beside it: a cache read is a
       // tenth of an input token's price and a cache write a multiple of it.
@@ -735,9 +889,22 @@ a.obs-outcome:hover { text-decoration: underline; }
   }
   function renderKpiError() {
     narrative.textContent = 'Could not load the summary for this window.';
-    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost'].forEach(id => {
-      $(id).textContent = '—';
+    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost',
+     'skpi-p50', 'skpi-p95'].forEach(id => {
+      const el = $(id);
+      if (el) el.textContent = '—';
     });
+    // Everything the KPI response draws, not only the five headline numbers.
+    // The sparklines, the percentiles and the failing-tools panel all come
+    // from the same read, so leaving them up next to five dashes shows the
+    // PREVIOUS window's shape under the current window's label — which is
+    // the one reading worse than no data at all.
+    ['skpi-sessions-spark', 'skpi-rate-spark', 'skpi-cost-spark'].forEach(id => {
+      const el = $(id);
+      if (el) el.innerHTML = '';
+    });
+    const tools = $('sx-tools');
+    if (tools) tools.hidden = true;
   }
 
   // The verdict, and what decided it. `succeeded` is a measurement from
@@ -786,6 +953,8 @@ a.obs-outcome:hover { text-decoration: underline; }
       if (k === 'errors' || k === 'errrate') {
         state.only_errors = true; fErr.checked = true;
         state.sort = 'tool_errors:desc';
+      } else if (k === 'slowest') {
+        state.sort = 'active_seconds:desc';
       } else if (k === 'cost') {
         // Tokens, not cost: the sort runs in SQL and only tokens exist
         // there (see the Cost header comment). It is the same order for

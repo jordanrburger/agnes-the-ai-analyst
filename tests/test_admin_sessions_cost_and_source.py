@@ -939,3 +939,229 @@ class TestAPinnedDeepLinkKeepsItsCorpus:
         start = text.index("function unpinThread()")
         body = text[start : text.index("\n  }", start)]
         assert "convState.pinnedSource = null" in body
+
+
+class TestTheWindowsTrend:
+    """Stage 3 of #2649 — "is this getting worse?" needs a shape, not a
+    single total. The series rides on the KPI response so the page draws
+    both from one read of one window."""
+
+    def _kpis(self, seeded_app, **params) -> dict:
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"since_minutes": 60, **params},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_the_bucket_matches_the_window_length(self, seeded_app):
+        """A day bucketed by day is one point; a year by day is 365 in 90px."""
+        assert self._kpis(seeded_app, since_minutes=60)["trend"]["bucket"] == "hour"
+        assert self._kpis(seeded_app, since_minutes=60 * 24 * 7)["trend"]["bucket"] == "day"
+        assert self._kpis(seeded_app, since_minutes=525_600)["trend"]["bucket"] == "week"
+
+    def test_a_point_prices_each_model_on_its_own_rates(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "tr/opus.jsonl", model="claude-opus-5", input_tokens=10_000)
+            _seed_session(conn, "tr/haiku.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+        finally:
+            conn.close()
+
+        points = self._kpis(seeded_app)["trend"]["points"]
+        # The window materializes every bucket, so find the one the seeded
+        # sessions landed in rather than assuming it is the only one.
+        populated = [p for p in points if p["sessions"]]
+        assert len(populated) == 1, points
+        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+            model="claude-haiku-4-5", input_tokens=10_000
+        )
+        assert populated[0]["sessions"] == 2
+        assert populated[0]["cost_usd"] == pytest.approx(expected)
+        assert populated[0]["tokens"] == 20_000
+
+    def test_the_trend_totals_agree_with_the_headline(self, seeded_app):
+        """A sparkline that sums to something other than the number above it
+        is worse than no sparkline."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "tr/a.jsonl", input_tokens=500)
+            _seed_session(conn, "tr/b.jsonl", input_tokens=700)
+        finally:
+            conn.close()
+
+        d = self._kpis(seeded_app)
+        assert sum(p["sessions"] for p in d["trend"]["points"]) == d["sessions_total"]
+        assert sum(p["tokens"] for p in d["trend"]["points"]) == d["tokens_total"]
+
+    def test_percentiles_describe_the_spread_and_stay_null_when_empty(self, seeded_app):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            for i in range(5):
+                _seed_session(conn, f"pc/{i}.jsonl", input_tokens=10)
+        finally:
+            conn.close()
+
+        d = self._kpis(seeded_app)
+        assert d["duration_seconds"]["p50"] == 10  # the fixture's active_seconds
+        empty = self._kpis(seeded_app, since_minutes=1, username="nobody@example.com")
+        assert empty["duration_seconds"] == {"p50": None, "p95": None}
+
+    def test_failing_tools_are_scoped_to_the_filter(self, seeded_app):
+        """The panel sits beside a filtered table; ranking the whole window
+        there would describe a different population than the rows on screen."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "ftw/mine.jsonl", username="mine@example.com", input_tokens=10)
+            conn.execute(
+                """INSERT INTO usage_events
+                   (id, session_id, session_file, username, event_type, tool_name,
+                    is_error, source, occurred_at, processor_version)
+                   VALUES ('ev1', 'mine', 'ftw/mine.jsonl', 'mine@example.com',
+                           'tool_use', 'Bash', TRUE, 'jsonl', current_timestamp, 2)"""
+            )
+        finally:
+            conn.close()
+
+        mine = self._kpis(seeded_app, username="mine@example.com")["failing_tools"]
+        assert mine and mine[0]["tool_name"] == "Bash" and mine[0]["errors"] == 1
+        assert mine[0]["rate"] == 1.0
+        assert self._kpis(seeded_app, username="someone-else@example.com")["failing_tools"] == []
+
+
+class TestTheTrendDrawsTheWholeWindow:
+    """Review of #2683. SQL returns no row for a quiet period, so the line
+    joined non-adjacent points as if they were neighbours: a month with
+    activity on the 1st and the 30th drew two points side by side, reading
+    as two consecutive periods of steady use. Quiet periods are data — they
+    are the shape of the window."""
+
+    def _kpis(self, seeded_app, **params) -> dict:
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"since_minutes": 60 * 24 * 7, **params},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_every_period_in_the_window_has_a_point(self, seeded_app):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "gap/one.jsonl", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        points = self._kpis(seeded_app)["trend"]["points"]
+        # A seven-day window buckets daily: eight edges (today included).
+        assert len(points) >= 7, points
+        assert sum(1 for p in points if p["sessions"]) == 1
+
+    def test_the_points_are_contiguous_and_in_utc(self, seeded_app):
+        """A generated bucket that did not match a queried one would double
+        the period instead of filling it."""
+        from datetime import datetime, timedelta
+
+        points = self._kpis(seeded_app)["trend"]["points"]
+        stamps = [datetime.fromisoformat(p["t"]) for p in points]
+        assert all(s.tzinfo is None for s in stamps), "buckets are naive UTC on both backends"
+        assert stamps == sorted(stamps)
+        for earlier, later in zip(stamps, stamps[1:], strict=False):
+            assert later - earlier == timedelta(days=1), (earlier, later)
+
+    def test_a_quiet_period_is_a_real_zero(self, seeded_app):
+        points = self._kpis(seeded_app)["trend"]["points"]
+        quiet = [p for p in points if not p["sessions"]]
+        assert quiet, points
+        # No sessions ran, so nothing was spent — that IS a measurement.
+        assert all(p["cost_usd"] == 0.0 for p in quiet)
+        assert all(p["tokens"] == 0 for p in quiet)
+
+    def test_an_unmeasured_period_is_not_a_zero(self, seeded_app):
+        """A bucket whose sessions have no token counters prices to None:
+        the headline already withholds an unmeasured window's cost, and a
+        sparkline dipping to zero where the processor has not run yet is a
+        measurement the data does not support."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "unmeasured/one.jsonl")  # no token counters at all
+        finally:
+            conn.close()
+
+        points = self._kpis(seeded_app)["trend"]["points"]
+        populated = [p for p in points if p["sessions"]]
+        assert populated, points
+        assert populated[0]["measured_sessions"] == 0
+        assert populated[0]["cost_usd"] is None
+
+
+class TestAFailedKpiLoadClearsEverythingItDraws:
+    """Review of #2683: the error path blanked the five headline numbers and
+    left the sparklines, percentiles and failing-tools panel showing the
+    PREVIOUS window's shape under the current window's label — a reading
+    worse than no data at all, because nothing says it is stale."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_percentiles_are_cleared_too(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function renderKpiError()")
+        body = text[start : text.index("\n  }", start)]
+        assert "'skpi-p50', 'skpi-p95'" in body
+
+    def test_the_sparklines_are_cleared_too(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function renderKpiError()")
+        body = text[start : text.index("\n  }", start)]
+        for spark in ("skpi-sessions-spark", "skpi-rate-spark", "skpi-cost-spark"):
+            assert spark in body
+
+    def test_the_failing_tools_panel_is_hidden(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function renderKpiError()")
+        body = text[start : text.index("\n  }", start)]
+        assert "tools.hidden = true" in body
+
+
+class TestTheSparklineDrawsGapsRatherThanZeroes:
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_whole_window_is_drawn(self, seeded_app):
+        """Keeping the last twelve returned buckets dropped older history
+        AND spaced survivors evenly, as if they were adjacent periods."""
+        text = self._page(seeded_app)
+        assert "SPARK_POINTS" not in text
+        start = text.index("function sparkline(values, opts)")
+        body = text[start : text.index("\n  }", start)]
+        assert "const pts = values;" in body
+
+    def test_an_unmeasured_period_breaks_the_line(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function sparkline(values, opts)")
+        body = text[start : text.index("\n  }", start)]
+        # A null starts a new sub-path instead of plotting as zero.
+        assert "if (v == null) { pen = 'M'; return ''; }" in body
+        assert "'not measured'" in body
+
+    def test_the_scale_ignores_the_gaps(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function sparkline(values, opts)")
+        body = text[start : text.index("\n  }", start)]
+        assert "const known = pts.filter(v => v != null);" in body
+        assert "Math.max(...known)" in body

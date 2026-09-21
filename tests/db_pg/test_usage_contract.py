@@ -2164,3 +2164,255 @@ def test_a_verdict_filter_is_supported_on_pg_and_refused_on_duckdb(usage_repo):
     assert repo.sessions_count(filters) == 0
     assert repo.sessions_count({"since": now - timedelta(days=1), "outcome": "unknown"}) == 1
 
+# ---------------------------------------------------------------------------
+# Stage 3 of #2649 — the trend, the spread and the failing tools behind the
+# window's headline numbers. All three read the SAME filter set as the
+# listing, or the panels would describe a different window than the table.
+# ---------------------------------------------------------------------------
+
+
+def test_the_bucketed_series_groups_by_period_and_model(usage_repo):
+    """Grouped by model as well as period for the same reason the KPI is:
+    the caller prices each group on its own model, and a pooled token count
+    per day would charge a mixed day at one rate."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    _seed_summary(repo, session_file="t/a.jsonl", username="a@x", started_at=now,
+                  session_id="a", primary_model="claude-opus-5", input_tokens=100, tool_calls=4, tool_errors=1)
+    _seed_summary(repo, session_file="t/b.jsonl", username="a@x", started_at=now,
+                  session_id="b", primary_model="claude-haiku-4-5", input_tokens=200, tool_calls=6)
+    _seed_summary(repo, session_file="t/old.jsonl", username="a@x", started_at=now - timedelta(days=3),
+                  session_id="old", primary_model="claude-opus-5", input_tokens=50, tool_calls=2)
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=7)}, unit="day")
+    by_key = {(str(r["bucket"])[:10], r["model"]): r for r in rows}
+    today = str(now.date())
+    assert by_key[(today, "claude-opus-5")]["sessions"] == 1
+    assert by_key[(today, "claude-opus-5")]["tool_errors"] == 1
+    assert by_key[(today, "claude-haiku-4-5")]["input_tokens"] == 200
+    # The older day is its own bucket, not folded into today.
+    assert len({k[0] for k in by_key}) == 2
+
+
+def test_the_series_honours_the_listing_filters(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="t/keep.jsonl", username="keep@x", started_at=now, session_id="keep")
+    _seed_summary(repo, session_file="t/drop.jsonl", username="drop@x", started_at=now, session_id="drop")
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=1), "username": "keep@x"}, unit="day")
+    assert sum(r["sessions"] for r in rows) == 1
+
+
+def test_duration_percentiles_describe_the_spread(usage_repo):
+    """A mean hides the long session that is actually worth opening."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    for i, secs in enumerate([10, 20, 30, 40, 1000]):
+        _seed_summary(repo, session_file=f"p/{i}.jsonl", username="a@x", started_at=now,
+                      session_id=f"p{i}", active_seconds=secs)
+
+    p = repo.sessions_duration_percentiles({"since": now - timedelta(days=1)})
+    assert p["p50"] == 30
+    assert 40 < p["p95"] <= 1000
+
+    # An empty window has no spread to report — None, never 0, which would
+    # read as "every session was instant".
+    empty = repo.sessions_duration_percentiles({"since": now + timedelta(days=1)})
+    assert empty["p50"] is None and empty["p95"] is None
+
+
+def test_failing_tools_rank_by_failures_within_the_filtered_sessions(usage_repo):
+    """Scoped to the sessions the listing is showing, via `session_file` —
+    a window-wide tool ranking beside a filtered table describes a different
+    population than the one on screen."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="ft/keep.jsonl", username="keep@x", started_at=now, session_id="keep")
+    _seed_summary(repo, session_file="ft/other.jsonl", username="other@x", started_at=now, session_id="other")
+    repo.upsert_events(
+        [
+            # (session, tool, errored) — Bash fails twice in the kept session,
+            # Read once; the other user's failures must not be counted.
+            {"id": "e1", "session_id": "keep", "session_file": "ft/keep.jsonl", "username": "keep@x",
+             "event_type": "tool_use", "tool_name": "Bash", "is_error": True, "source": "jsonl",
+             "occurred_at": now},
+            {"id": "e2", "session_id": "keep", "session_file": "ft/keep.jsonl", "username": "keep@x",
+             "event_type": "tool_use", "tool_name": "Bash", "is_error": True, "source": "jsonl",
+             "occurred_at": now},
+            {"id": "e3", "session_id": "keep", "session_file": "ft/keep.jsonl", "username": "keep@x",
+             "event_type": "tool_use", "tool_name": "Bash", "is_error": False, "source": "jsonl",
+             "occurred_at": now},
+            {"id": "e4", "session_id": "keep", "session_file": "ft/keep.jsonl", "username": "keep@x",
+             "event_type": "tool_use", "tool_name": "Read", "is_error": True, "source": "jsonl",
+             "occurred_at": now},
+            {"id": "e5", "session_id": "other", "session_file": "ft/other.jsonl", "username": "other@x",
+             "event_type": "tool_use", "tool_name": "Grep", "is_error": True, "source": "jsonl",
+             "occurred_at": now},
+        ],
+        processor_version=2,
+    )
+
+    tools = repo.sessions_failing_tools({"since": now - timedelta(days=1), "username": "keep@x"}, limit=5)
+    assert [t["tool_name"] for t in tools] == ["Bash", "Read"]
+    assert tools[0] == {"tool_name": "Bash", "invocations": 3, "errors": 2}
+    assert "Grep" not in {t["tool_name"] for t in tools}
+
+    # A tool that never failed is not in a list of failing tools.
+    clean = repo.sessions_failing_tools({"since": now + timedelta(days=1)}, limit=5)
+    assert clean == []
+
+
+def test_the_bucket_boundary_is_utc_on_both_engines(usage_repo):
+    """Review of #2683. `date_trunc` reads the SESSION time zone, and the
+    two backends store this column differently — naive UTC in DuckDB,
+    `timestamptz` in Postgres — so the expression that gives UTC on one
+    gives local time on the other. Both must land on the same naive-UTC
+    boundary, or the API's generated empty buckets match neither.
+    """
+    repo, _raw, _backend = usage_repo
+    # 23:30 UTC: in any zone east of UTC this is already "tomorrow" locally,
+    # so a session-zone truncation lands on a different day.
+    when = datetime(2026, 3, 10, 23, 30, tzinfo=timezone.utc)
+    _seed_summary(repo, session_file="tz/one.jsonl", username="a@x", started_at=when, session_id="tz-one")
+
+    rows = repo.sessions_bucketed_series(
+        {"since": when - timedelta(days=1), "anchor": "started"}, unit="day"
+    )
+    assert rows, "the seeded session must land in a bucket"
+    bucket = rows[0]["bucket"]
+    assert bucket.tzinfo is None, f"buckets are naive UTC; got {bucket!r}"
+    assert (bucket.year, bucket.month, bucket.day) == (2026, 3, 10)
+    assert (bucket.hour, bucket.minute) == (0, 0)
+
+
+def test_every_bucket_carries_its_measured_count(usage_repo):
+    """A bucket of unprocessed sessions prices to $0 without this, which is
+    a measurement the data does not support — the API draws a gap."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="mc/measured.jsonl", username="a@x", started_at=now, session_id="mc-1")
+    _seed_summary(repo, session_file="mc/unmeasured.jsonl", username="a@x", started_at=now, session_id="mc-2")
+    repo.upsert_summary(
+        {
+            "session_file": "mc/measured.jsonl",
+            "session_id": "mc-1",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "primary_model": "claude-sonnet-4-6",
+            "input_tokens": 500,
+        },
+        processor_version=2,
+    )
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=1)}, unit="day")
+    assert rows
+    assert sum(r["sessions"] for r in rows) == 2
+    assert sum(r["measured_sessions"] for r in rows) == 1
+
+
+def test_a_closed_window_excludes_what_arrives_after_it(usage_repo):
+    """Review of #2683: the KPI endpoint makes four reads, each on its own
+    connection, so a session arriving between them was counted by the later
+    ones only and the trend stopped summing to the headline. Pinning the
+    upper edge once per request makes all four describe one interval."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="cw/before.jsonl", username="a@x", started_at=now - timedelta(hours=1),
+                  session_id="cw-before")
+    _seed_summary(repo, session_file="cw/after.jsonl", username="a@x", started_at=now + timedelta(minutes=5),
+                  session_id="cw-after")
+
+    window = {"since": now - timedelta(days=1), "anchor": "started"}
+    assert repo.sessions_count(window) == 2, "an open window sees both"
+
+    closed = {**window, "until": now}
+    assert repo.sessions_count(closed) == 1
+    files = {
+        r["session_file"]
+        for r in repo.sessions_list(closed, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    assert files == {"cw/before.jsonl"}
+    # And every read that takes the same filters agrees with it.
+    series = repo.sessions_bucketed_series(closed, unit="day")
+    assert sum(r["sessions"] for r in series) == 1
+
+
+def test_the_call_total_follows_the_rows_processor_version(usage_repo):
+    """Review of #2683. `compute_summary` counted `tool_calls` as native-only
+    until 2f1ee29e8 widened it to {tool_use, mcp_call, subagent} and bumped
+    USAGE_PROCESSOR_VERSION 9 -> 10, making the other two BREAKDOWNS of it.
+    Adding all three is right for a row written before that and double-counts
+    every MCP and subagent call on one written after — which inflates the
+    denominator of the tool-error rate, the direction that makes a failing
+    instance look healthier than it is.
+    """
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+
+    # Old row: tool_calls is native-only, so the breakdowns add to it.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/old.jsonl",
+            "session_id": "pv-old",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=9,
+    )
+    # A v10 row is ALSO native-only: two branches bumped 9 -> 10 at the same
+    # time and the merge that reconciled them landed the widened definition
+    # at 11, so v10 carries either meaning and only v11+ is inclusive.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/ambiguous.jsonl",
+            "session_id": "pv-ambiguous",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=10,
+    )
+    # Current row: tool_calls already counts all three kinds.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/new.jsonl",
+            "session_id": "pv-new",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 21,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=11,
+    )
+
+    window = {"since": now - timedelta(days=1)}
+    rows = {
+        r["session_file"]: r
+        for r in repo.sessions_list(window, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    # Both sessions really made 21 calls; only the bookkeeping differs.
+    assert rows["pv/old.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/ambiguous.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/new.jsonl"]["tool_calls_total"] == 21
+
+    # And the KPI denominator counts 63, not 90.
+    kpis = repo.sessions_kpis(window)
+    assert kpis["tool_calls_total"] == 63

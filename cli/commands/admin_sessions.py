@@ -203,8 +203,12 @@ def list_sessions(
         when = _fmt_ts(r.get("started_at"))
         uname = (r.get("username") or "—")[:20]
         active = _fmt_duration(r.get("active_seconds"))
-        # ALL call kinds (native + MCP + subagent), same total the web list shows.
-        tools = str((r.get("tool_calls") or 0) + (r.get("mcp_calls") or 0) + (r.get("subagent_dispatches") or 0))
+        # ALL call kinds, from the server's own derived figure: which
+        # columns add up to that depends on the row's processor version
+        # (see `_CALLS_SUM`), so adding them here counted every MCP and
+        # subagent call twice on any row written since v10.
+        total = r.get("tool_calls_total")
+        tools = str(total if total is not None else (r.get("tool_calls") or 0))
         errs = str(r.get("tool_errors") or 0)
         model_s = (r.get("primary_model") or "—")[:28]
         fname = (r.get("session_file") or "").split("/")[-1][:24]
@@ -407,6 +411,13 @@ def kpis(
     typer.echo(f"Tool calls total:   {data.get('tool_calls_total', 0):,}")
     typer.echo(f"Tool errors total:  {data.get('tool_errors_total', 0):,}")
     typer.echo(f"Tool error rate:    {data.get('tool_error_rate', 0) * 100:.2f}%")
+    # Which tools actually failed, inside THIS filter — the rate above says
+    # how much failed, never what.
+    for tool in data.get("failing_tools") or []:
+        typer.echo(
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
+            f"({tool['rate'] * 100:.1f}%)"
+        )
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
     # `session_coverage` says how much of the window was measured: `none` -> the server
     # withheld it because no session in the window has usage recorded, and
@@ -431,6 +442,9 @@ def kpis(
             f"                    ({guessed} session(s) on an unrecognized model, "
             "charged at the fallback guardrail rate — an upper bound)"
         )
+    dur = data.get("duration_seconds") or {}
+    if dur.get("p50") is not None:
+        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number
