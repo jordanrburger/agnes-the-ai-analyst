@@ -1071,6 +1071,17 @@ class TestParseDurationMinutes:
     def test_unparsable_returns_none(self, text: object) -> None:
         assert parse_duration_minutes(text) is None
 
+    def test_an_absurd_number_of_digits_is_unparsable_not_an_exception(self) -> None:
+        """CPython refuses ``int()`` on a string of more than 4300 digits.
+
+        The callers' whole contract is that malformed input degrades — the
+        config resolver runs on a scheduler tick and the admin validator owes
+        a 422 — so this has to come back as "not a duration", never as a
+        ValueError escaping into either.
+        """
+        assert parse_duration_minutes("9" * 5000) is None
+        assert parse_duration_minutes("9" * 5000 + " days") is None
+
 
 class TestFormatDurationMinutes:
     """Tests for format_duration_minutes() — the inverse, so a resolved

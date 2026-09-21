@@ -2624,7 +2624,11 @@ def _resolve_session_analysis_interval() -> int:
     """
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
     raw = get_value("session_analysis", "interval", default=None)
-    if raw is not None and str(raw).strip():
+    # Emptiness is a string question, and only strings are asked it: `str()`
+    # on a large enough int raises the same 4300-digit ValueError as `int()`
+    # on a long enough string, so stringifying an arbitrary YAML scalar just
+    # to test it for blankness would raise before the parser was reached.
+    if raw is not None and (not isinstance(raw, str) or raw.strip()):
         parsed = parse_duration_minutes(raw)
         if parsed is not None:
             return max(lo, min(hi, parsed))

@@ -149,3 +149,18 @@ def test_unparsable_interval_does_not_shadow_interval_minutes(monkeypatch):
     # A typo in the new key must not throw away a valid value in the old one.
     _patch_config(monkeypatch, {"enabled": True, "interval": "soon", "interval_minutes": 120})
     assert get_session_analysis_config()["interval_minutes"] == 120
+
+
+def test_an_absurdly_large_yaml_number_does_not_raise(monkeypatch):
+    """A YAML scalar that huge arrives as a Python int, and ``str()`` on one
+    hits the same 4300-digit ceiling as ``int()`` — so stringifying it to test
+    for emptiness would raise before the parser was ever reached. It has to
+    clamp like any other oversized cadence.
+    """
+    _patch_config(monkeypatch, {"enabled": True, "interval": 10**5000})
+    assert get_session_analysis_config()["interval_minutes"] == 10080
+
+
+def test_an_absurdly_long_interval_string_falls_back(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": True, "interval": "9" * 5000, "interval_minutes": 120})
+    assert get_session_analysis_config()["interval_minutes"] == 120
