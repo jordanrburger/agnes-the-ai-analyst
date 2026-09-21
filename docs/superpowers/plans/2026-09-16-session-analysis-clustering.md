@@ -25,6 +25,9 @@ Every task's requirements implicitly include this section.
 - **Vendor-agnostic.** No customer-specific names, project ids, hostnames or brands in code, comments, docs, commit messages or the PR body.
 - **AI attribution:** the `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>` commit trailer only. Nothing else advertises AI authorship.
 - **Test lane discipline:** run `--lane impacted` per task; run `--lane fast` once before pushing. Always include `connectors/` in the path list.
+- **HTTP tests for this feature use `seeded_app_both`** (`tests/db_pg/conftest.py:449`) and live under `tests/db_pg/`. The plain `seeded_app` seeds users into DuckDB, so a PG-only feature's test gets `401 "User not found"` when the backend flips — an error that reads as an auth bug and is not one.
+- **Two endpoint guards are blocking in CI but invisible to a plain lane run:** `tests/test_documentation_api_triple_surface.py` and `tests/test_api_docs_coverage.py`. Any task adding a route runs both by hand.
+- **The PostToolUse quality hook reformats whole edited files.** If ruff rewrites lines your diff never touched, revert that churn before committing — CI gates neither lint nor format, and the noise makes review harder.
 - **Constants fixed by this plan** (use these exact values and names):
   - `EMBED_DIM = 384` (import from `src.ingest.embeddings`)
   - `EMBEDDING_VERSION = 1` (new, in `src/session_analysis/facet_text.py`)
@@ -2803,7 +2806,7 @@ git commit -m "feat(session-analysis): register clustering job kinds on the LIGH
 - Modify: `app/api/admin_session_analysis.py`
 - Modify: `src/audit_events.py` (CATALOG), `src/audit_posture.py` (three route postures)
 - Modify: the parity sweep's `_PG_ONLY_ROUTE_EXEMPTIONS`
-- Test: `tests/test_session_topics_api.py`
+- Test: `tests/db_pg/test_session_topics_api.py` (NOT `tests/` — see Step 1)
 
 **Interfaces:**
 - Consumes: both repos (Task 5), `get_session_analysis_clustering_config` (Task 6), `FIT_IDEMPOTENCY_KEY` and `degradation_state` (Task 7).
@@ -2815,18 +2818,47 @@ git commit -m "feat(session-analysis): register clustering job kinds on the LIGH
 - [ ] **Step 1: Write the failing test**
 
 ```python
-# tests/test_session_topics_api.py
-"""Uses the shared_app fixture — NEVER create_app(), which costs ~430ms a test
-(see CLAUDE.md -> 'Writing tests: never build the app per test')."""
+# tests/db_pg/test_session_topics_api.py
+"""Lives in tests/db_pg/ and uses seeded_app_both, NOT the plain seeded_app.
+
+seeded_app (tests/conftest.py) seeds its users into DuckDB. This feature is
+PG-only, so a test that flips the backend under that fixture gets 401 "User
+not found" rather than the behaviour it meant to assert. seeded_app_both
+(tests/db_pg/conftest.py:449) is parametrized on state_backend, seeds users
+into whichever backend is active, and returns a dict — client, tokens, env,
+plus a `backend` key — which is also what lets one test body assert the
+DuckDB side degrades cleanly and the Postgres side works.
+
+Never create_app() in a fixture: it costs ~430ms a test (CLAUDE.md ->
+"Writing tests: never build the app per test")."""
 
 import pytest
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, seeded_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    return TestClient(seeded_app)
+def client(seeded_app_both):
+    return seeded_app_both["client"]
+
+
+@pytest.fixture
+def tokens(seeded_app_both):
+    return seeded_app_both
+
+
+def test_duckdb_backend_degrades_cleanly_rather_than_500(seeded_app_both):
+    """On DuckDB this PG-only feature must answer a readable empty state or a
+    typed 501 — never an unhandled 500."""
+    if seeded_app_both["backend"] != "duckdb":
+        pytest.skip("DuckDB-side behaviour")
+    r = seeded_app_both["client"].get(
+        "/api/admin/session-analysis/topics",
+        headers={"Authorization": f"Bearer {seeded_app_both['admin']}"},
+    )
+    assert r.status_code in (200, 501)
+    if r.status_code == 501:
+        assert r.json()["error"] == "requires_postgres_backend"
+    else:
+        assert r.json()["available"] is False
 
 
 def test_topics_requires_admin(client, tokens):
@@ -2927,7 +2959,7 @@ Read `src/audit_posture.py` for the real name and shape of its route mapping (th
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/bin/pytest tests/test_session_topics_api.py -v`
+Run: `.venv/bin/pytest tests/db_pg/test_session_topics_api.py -v`
 Expected: FAIL with 404s on the three routes.
 
 - [ ] **Step 3: Write the endpoints**
@@ -3072,21 +3104,52 @@ Both GETs are backed by PG-only repos, so the DuckDB side legitimately diverges.
 
 `assert_pg_only_exemptions_fail_clean` must then prove the DuckDB side answers a typed `501` (`body["error"] == "requires_postgres_backend"`), not a raw 500 and not an unrelated 4xx. If these endpoints return a 200 empty-state on DuckDB instead of raising (as written above, they do), they do **not** belong in the exemption list at all — verify which behavior the sweep observes and only add the ones that genuinely diverge.
 
-- [ ] **Step 6: Run the tests**
+- [ ] **Step 6: Declare the three routes in the triple-surface guard**
+
+New endpoints are classified by `tests/test_documentation_api_triple_surface.py`
+(REST x CLI x MCP coverage). Increment 1's endpoints each carry an entry with a
+written reason — see `/api/admin/session-analysis/summary` around line 889 of
+that file — and these three belong in the same dict for the same reason: admin
+console reads plus one admin action, with no analyst-facing surface by design.
+
+```python
+    "/api/admin/session-analysis/topics": (
+        "admin-console read behind /admin/session-analysis: the topic mix for "
+        "the active clustering run, same posture as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/topics/{topic_id}": (
+        "admin-console read behind /admin/session-analysis: per-topic "
+        "drill-through, same posture as /api/admin/session-analysis/facets above"
+    ),
+    "/api/admin/session-analysis/topics/refit": (
+        "admin-console action behind /admin/session-analysis: enqueues the "
+        "clustering fit job, same posture as the backfill estimate above"
+    ),
+```
+
+Also check `tests/test_api_docs_coverage.py` — if it requires an API-reference
+entry per route, add one there too.
+
+- [ ] **Step 7: Run the tests, INCLUDING the two guards a lane run skips**
 
 ```bash
-.venv/bin/pytest tests/test_session_topics_api.py -v
+.venv/bin/pytest tests/db_pg/test_session_topics_api.py -v
 .venv/bin/pytest tests/test_audit_catalog.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py -v
 .venv/bin/pytest tests/db_pg/ -k parity -v
 .venv/bin/pytest tests/test_shared_app_contract.py -v
+# BLOCKING in CI, but NOT selected by a plain --lane run. Run them here or
+# they fail after the push instead of before it.
+.venv/bin/pytest tests/test_documentation_api_triple_surface.py -v
+.venv/bin/pytest tests/test_api_docs_coverage.py -v
 ```
 
 Expected: all PASS.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add app/api/admin_session_analysis.py src/audit_events.py src/audit_posture.py tests/ 
+git add app/api/admin_session_analysis.py src/audit_events.py src/audit_posture.py tests/
 git commit -m "feat(session-analysis): topics API with five distinct availability states"
 ```
 
@@ -3096,7 +3159,7 @@ git commit -m "feat(session-analysis): topics API with five distinct availabilit
 
 **Files:**
 - Modify: `app/web/templates/admin_session_analysis.html`
-- Test: `tests/test_session_topics_page.py`
+- Test: `tests/db_pg/test_session_topics_page.py`
 
 **Interfaces:**
 - Consumes: the three endpoints from Task 9.
@@ -3107,15 +3170,20 @@ No new page and no nav change: the topic mix belongs beside the category mix it 
 - [ ] **Step 1: Write the failing test**
 
 ```python
-# tests/test_session_topics_page.py
+# tests/db_pg/test_session_topics_page.py
+"""seeded_app_both for the same reason as the API test — see its docstring."""
+
 import pytest
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, seeded_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    return TestClient(seeded_app)
+def client(seeded_app_both):
+    return seeded_app_both["client"]
+
+
+@pytest.fixture
+def tokens(seeded_app_both):
+    return seeded_app_both
 
 
 def test_page_renders_a_topics_section(client, tokens):
@@ -3148,7 +3216,7 @@ Adjust `ADMIN_NAV`'s real structure by reading `app/web/admin_nav.py` — the sh
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/bin/pytest tests/test_session_topics_page.py -v`
+Run: `.venv/bin/pytest tests/db_pg/test_session_topics_page.py -v`
 Expected: FAIL — no `id="topics"` in the rendered page.
 
 - [ ] **Step 3: Add the section**
@@ -3170,7 +3238,7 @@ Constraints (enforced by `tests/test_design_system_contract.py`):
 - [ ] **Step 4: Run the tests**
 
 ```bash
-.venv/bin/pytest tests/test_session_topics_page.py tests/test_design_system_contract.py tests/test_web_admin_nav.py -v
+.venv/bin/pytest tests/db_pg/test_session_topics_page.py tests/test_design_system_contract.py tests/test_web_admin_nav.py -v
 ```
 
 Expected: all PASS.
@@ -3182,7 +3250,7 @@ Follow `.claude/skills/local-chat-ui/SKILL.md` to start the server without real 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add app/web/templates/admin_session_analysis.html tests/test_session_topics_page.py
+git add app/web/templates/admin_session_analysis.html tests/db_pg/test_session_topics_page.py
 git commit -m "feat(session-analysis): topics section on the admin page"
 ```
 
