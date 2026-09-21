@@ -1767,6 +1767,16 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     assert "submitChatId = currentChatId;" in submit[settled : settled + 200]
     assert "if (currentChatId !== submitChatId) {" in before_send
     assert "chatId: currentChatId" not in submit[helper:]
+    # Round 16: the awaits before the bubble (attachments, the history
+    # reconciliation) can outlive a chat switch too — the last persisted id
+    # is read with the conversation, and the draw is refused for another
+    # one: the submit is kept for its own conversation, waiting on the reader.
+    assert "afterMessageId = (() => {" in submit[settled : settled + 800]
+    draw = submit.index('if (echo) renderMessage({ role: "user", content: text });')
+    recheck = submit[submit.index("await _historyRecheckInFlight.promise;") : draw]
+    assert "if (currentChatId !== submitChatId) {" in recheck
+    assert "{ chatId: submitChatId, text, el: null, afterMessageId, unsent: true }" in recheck
+    assert "const afterMessageId" not in submit
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
         submit.index("if (await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")

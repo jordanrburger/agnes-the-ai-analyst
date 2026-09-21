@@ -9327,10 +9327,22 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // whatever the reader has opened since (review on #2701, round 15) — the
   // bubble, the tracker entry and the send all belong to THIS one.
   let submitChatId = null;
+  // The last persisted message this tab had on screen in THAT conversation:
+  // the reconnect recovery asks the server what it persisted AFTER this one,
+  // which is how it tells this submit from an older identical prompt
+  // regardless of how long the conversation is (review on #2701). Read here,
+  // with the conversation, not later — the transcript on screen after the
+  // awaits below may be another conversation's (round 16).
+  let afterMessageId = null;
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
+    afterMessageId = (() => {
+      const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
+      const last = nodes[nodes.length - 1];
+      return last ? last.getAttribute("data-message-id") : null;
+    })();
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -9466,21 +9478,22 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // hides it again.
     hideCapabilities();
   }
+  // The awaits above — attachments settling, the history reconciliation —
+  // can outlive a chat switch: the transcript on screen would then be
+  // another conversation's, and nothing of this submit may be drawn into
+  // it (round 16). Kept for its own conversation's next open instead, as
+  // waiting on the reader; there is no bubble to keep, it was never drawn.
+  if (currentChatId !== submitChatId) {
+    _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
+    _persistPendingSubmits(submitChatId);
+    return;
+  }
   // Armed here, immediately before the bubble it protects — not any earlier:
   // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,
   // settling attachments above) has nothing of THIS submit's on screen yet,
   // so the reconciliation above must stay free to recover a genuinely
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
-  // The last persisted message this tab had on screen: the reconnect
-  // recovery asks the server what it persisted AFTER this one, which is how
-  // it tells this submit from an older identical prompt regardless of how
-  // long the conversation is (review on #2701).
-  const afterMessageId = (() => {
-    const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
-    const last = nodes[nodes.length - 1];
-    return last ? last.getAttribute("data-message-id") : null;
-  })();
   _localSubmitPending = true;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
