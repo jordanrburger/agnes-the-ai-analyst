@@ -140,8 +140,34 @@ def _raw_prefilter_is_safe(needle: str) -> bool:
     return all(32 <= ord(c) < 127 and c not in '"\\' for c in needle)
 
 
-def scan_file(path: Path, needle: str, *, key: str) -> tuple[Hit | None, int]:
-    """Search one transcript. Returns `(first hit or None, bytes read)`.
+#: How often a long file checks the clock. Checking every line costs a
+#: syscall per line; checking never means one 50 MiB transcript can outlive
+#: the whole request's deadline.
+_CLOCK_EVERY_LINES = 512
+
+
+def scan_file(
+    path: Path,
+    needle: str,
+    *,
+    key: str,
+    max_bytes: int | None = None,
+    deadline_at: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[Hit | None, int, str | None]:
+    """Search one transcript. Returns `(hit or None, bytes read, stop reason)`.
+
+    The budgets are enforced INSIDE the file, not only between files: an
+    upload may be tens of megabytes, so a scan that only checked its limits
+    between transcripts could read most of another one past a budget it had
+    already spent — and a single slow file could outlive the deadline
+    entirely. `max_bytes` is what this file may still read; `deadline_at` is
+    a `clock()` reading, not a duration.
+
+    Bytes are counted as bytes. The file is read binary and decoded per line
+    precisely so `len()` is not a count of decoded characters, which
+    understates every multi-byte UTF-8 transcript — the budget would then be
+    a promise the reader cannot keep for a Japanese or emoji-heavy session.
 
     Never raises for content: a truncated or non-JSON line is skipped, on the
     grounds that one bad line in a transcript is not a reason to refuse the
@@ -150,9 +176,14 @@ def scan_file(path: Path, needle: str, *, key: str) -> tuple[Hit | None, int]:
     folded = needle.casefold()
     prefilter = _raw_prefilter_is_safe(needle)
     read = 0
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        for line_no, line in enumerate(fh, start=1):
-            read += len(line)
+    with path.open("rb") as fh:
+        for line_no, raw in enumerate(fh, start=1):
+            if max_bytes is not None and read >= max_bytes:
+                return None, read, "byte_cap"
+            if deadline_at is not None and line_no % _CLOCK_EVERY_LINES == 0 and clock() >= deadline_at:
+                return None, read, "deadline"
+            read += len(raw)
+            line = raw.decode("utf-8", errors="replace")
             if prefilter and folded not in line.casefold():
                 continue
             try:
@@ -162,8 +193,9 @@ def scan_file(path: Path, needle: str, *, key: str) -> tuple[Hit | None, int]:
             for role, text in _texts(obj):
                 at = text.casefold().find(folded)
                 if at >= 0:
-                    return Hit(key=key, snippet=_snippet(text, at, len(needle)), role=role, line_no=line_no), read
-    return None, read
+                    hit = Hit(key=key, snippet=_snippet(text, at, len(needle)), role=role, line_no=line_no)
+                    return hit, read, None
+    return None, read, None
 
 
 def scan(
@@ -194,14 +226,26 @@ def scan(
             report.stopped = "deadline"
             break
         try:
-            hit, read = scan_file(path, needle, key=key)
+            hit, read, stopped_in_file = scan_file(
+                path,
+                needle,
+                key=key,
+                max_bytes=max(0, limits.max_bytes - report.scanned_bytes),
+                deadline_at=started + limits.deadline_seconds,
+                clock=clock,
+            )
         except OSError:
             # A missing or unreadable file is not "no match" — it is an
             # answer nobody gave, and the count says so.
             report.unreadable += 1
             continue
-        report.scanned_files += 1
         report.scanned_bytes += read
+        if stopped_in_file:
+            # The file ran out of budget part-way: it was NOT searched, so it
+            # does not count as scanned and the reason travels up.
+            report.stopped = stopped_in_file
+            break
+        report.scanned_files += 1
         if hit is not None:
             report.hits[key] = hit
     return report

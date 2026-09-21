@@ -318,7 +318,11 @@ def search_sessions(
         typer.echo(f"{when:<17} {uname:<20} {kind:<11} {fname:<24} {snippet}")
 
     typer.echo("")
-    typer.echo(f"{info.get('matched', len(rows))} match(es). {_coverage_line(info)}")
+    matched = info.get("matched", len(rows))
+    # One page, no cursor: matches are recomputed per request, so an offset
+    # would re-read the same transcripts only to skip them.
+    more = f" Only the first {len(rows)} are listed — narrow --since or a filter." if matched > len(rows) else ""
+    typer.echo(f"{matched} match(es). {_coverage_line(info)}{more}")
 
 
 def _coverage_line(info: dict) -> str:

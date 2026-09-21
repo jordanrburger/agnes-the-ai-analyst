@@ -590,6 +590,7 @@ def search_sessions(
     matched: list[dict] = []
     to_scan: list[tuple[str, Path]] = []
     by_key: dict[str, dict] = {}
+    unresolved = 0
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
@@ -604,10 +605,17 @@ def search_sessions(
             matched.append(d)
             continue
         path = _search_path(d.get("session_file") or "")
-        if path is not None:
-            key = str(d.get("session_file"))
-            by_key[key] = d
-            to_scan.append((key, path))
+        if path is None:
+            # A row whose stored path cannot be resolved — a legacy
+            # basename-only `session_file`, or one the containment check
+            # refuses — is exactly as unread as a file that will not open.
+            # Dropping it silently let `complete` certify an answer for a
+            # session nobody ever looked at.
+            unresolved += 1
+            continue
+        key = str(d.get("session_file"))
+        by_key[key] = d
+        to_scan.append((key, path))
 
     report = scan_transcripts(to_scan, q)
     for key, hit in report.hits.items():
@@ -657,13 +665,17 @@ def search_sessions(
             "considered": considered,
             "scanned": report.scanned_files,
             "scanned_bytes": report.scanned_bytes,
-            "unreadable": report.unreadable,
+            # Files that would not open PLUS rows whose stored path could not
+            # be resolved at all: one number, because they answer the reader's
+            # question identically — this session's text was not examined, so
+            # its silence is not evidence of anything.
+            "unreadable": report.unreadable + unresolved,
             # Sessions whose text was never examined at all. A row matched by
             # id or summary is NOT one of these: it has its answer already.
             "unsearched": unsearched,
             "matched": len(matched),
             # True only when every candidate was actually answered.
-            "complete": not unsearched and not report.unreadable,
+            "complete": not unsearched and not report.unreadable and not unresolved,
             "stopped": report.stopped or ("candidate_cap" if over_cap else None),
         },
         "limit": limit,

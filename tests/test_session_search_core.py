@@ -35,14 +35,14 @@ def _assistant(blocks: list[dict]) -> dict:
 class TestWhatCountsAsAMatch:
     def test_a_plain_user_message_matches_case_insensitively(self, tmp_path):
         p = _write(tmp_path, "a.jsonl", [_user("Where did Q3 REVENUE land?")])
-        hit, _ = scan_file(p, "revenue", key="a")
+        hit, _, _ = scan_file(p, "revenue", key="a")
         assert hit and hit.role == "user"
         assert "REVENUE" in hit.snippet
         assert hit.line_no == 1
 
     def test_an_assistant_text_block_matches(self, tmp_path):
         p = _write(tmp_path, "a.jsonl", [_assistant([{"type": "text", "text": "The margin fell in June."}])])
-        hit, _ = scan_file(p, "margin", key="a")
+        hit, _, _ = scan_file(p, "margin", key="a")
         assert hit and hit.role == "assistant"
 
     def test_a_tool_result_body_matches(self, tmp_path):
@@ -51,37 +51,37 @@ class TestWhatCountsAsAMatch:
             "a.jsonl",
             [_user([{"type": "tool_result", "content": [{"type": "text", "text": "permission denied"}]}])],
         )
-        hit, _ = scan_file(p, "permission denied", key="a")
+        hit, _, _ = scan_file(p, "permission denied", key="a")
         assert hit is not None
 
     def test_the_json_plumbing_is_not_searchable(self, tmp_path):
         """Every line carries `"type":"user"`; a search for it must not hit
         all of them. This is the whole reason the scanner parses."""
         p = _write(tmp_path, "a.jsonl", [_user("nothing to see"), _assistant([{"type": "text", "text": "quiet"}])])
-        hit, _ = scan_file(p, "assistant", key="a")
+        hit, _, _ = scan_file(p, "assistant", key="a")
         assert hit is None
 
     def test_a_needle_that_json_would_escape_still_matches(self, tmp_path):
         """The raw-line prefilter is only correct for characters JSON leaves
         alone; a quoted needle must fall back to parsing, not silently miss."""
         p = _write(tmp_path, "a.jsonl", [_user('she said "ship it" and left')])
-        hit, _ = scan_file(p, '"ship it"', key="a")
+        hit, _, _ = scan_file(p, '"ship it"', key="a")
         assert hit is not None
 
     def test_an_accented_needle_still_matches(self, tmp_path):
         p = _write(tmp_path, "a.jsonl", [_user("dépenses par région")])
-        hit, _ = scan_file(p, "région", key="a")
+        hit, _, _ = scan_file(p, "région", key="a")
         assert hit is not None
 
     def test_a_corrupt_line_does_not_end_the_file(self, tmp_path):
         p = tmp_path / "a.jsonl"
         p.write_text("{not json at all\n" + json.dumps(_user("found me")) + "\n")
-        hit, _ = scan_file(p, "found me", key="a")
+        hit, _, _ = scan_file(p, "found me", key="a")
         assert hit and hit.line_no == 2
 
     def test_the_snippet_is_one_readable_line(self, tmp_path):
         p = _write(tmp_path, "a.jsonl", [_user("a\n\n   b   \n" + "x" * 500 + " needle " + "y" * 500)])
-        hit, _ = scan_file(p, "needle", key="a")
+        hit, _, _ = scan_file(p, "needle", key="a")
         assert hit and "\n" not in hit.snippet
         assert len(hit.snippet) <= 240 and "needle" in hit.snippet
         assert hit.snippet.startswith("…") and hit.snippet.endswith("…")
@@ -133,3 +133,49 @@ class TestTheScanStaysInsideItsBudget:
         items = [("s", _write(tmp_path, "a.jsonl", [_user("hello")]))]
         report = scan(items, "")
         assert report.scanned_files == 0 and not report.hits
+
+
+class TestABudgetIsEnforcedInsideAFileToo:
+    """Review of #2686. The caps were checked only BETWEEN transcripts, so a
+    scan sitting at 63 MiB of a 64 MiB budget could still read most of a
+    50 MiB upload before the next check — and one slow file could outlive
+    the deadline entirely. And `len()` over decoded text is not a count of
+    bytes: every multi-byte transcript spent more budget than it reported."""
+
+    def test_a_single_file_cannot_exceed_the_remaining_budget(self, tmp_path):
+        big = _write(tmp_path, "big.jsonl", [_user("x" * 2000) for _ in range(50)])
+        hit, read, stopped = scan_file(big, "nothing-here", key="big", max_bytes=5000)
+        assert stopped == "byte_cap"
+        assert hit is None
+        # A couple of lines of overshoot is the granularity; a whole file is not.
+        assert read < 10_000 < big.stat().st_size
+
+    def test_the_deadline_interrupts_a_long_file(self, tmp_path):
+        big = _write(tmp_path, "big.jsonl", [_user("hello") for _ in range(4000)])
+        ticks = iter([0.0] + [99.0] * 50)
+        hit, _, stopped = scan_file(
+            big, "not-in-here", key="big", deadline_at=1.0, clock=lambda: next(ticks)
+        )
+        assert stopped == "deadline" and hit is None
+
+    def test_bytes_are_counted_as_bytes_not_characters(self, tmp_path):
+        """A file of multi-byte text must report its real size, or the cap is
+        a promise the reader cannot keep."""
+        p = _write(tmp_path, "jp.jsonl", [_user("これは日本語のセッションです")])
+        _, read, _ = scan_file(p, "no-match", key="jp")
+        assert read == p.stat().st_size
+
+    def test_a_file_stopped_part_way_does_not_count_as_scanned(self, tmp_path):
+        """It was not searched: counting it would let `complete` certify an
+        answer nobody looked for."""
+        small = _write(tmp_path, "a.jsonl", [_user("hello")])
+        big = _write(tmp_path, "b.jsonl", [_user("y" * 3000) for _ in range(20)])
+        report = scan([("a", small), ("b", big)], "hello", SearchLimits(max_bytes=4000))
+        assert report.scanned_files == 1  # only the small one
+        assert report.stopped == "byte_cap"
+        assert not report.complete
+
+    def test_the_whole_scan_still_stops_between_files_on_the_file_cap(self, tmp_path):
+        items = [(f"s{i}", _write(tmp_path, f"{i}.jsonl", [_user("hello")])) for i in range(4)]
+        report = scan(items, "hello", SearchLimits(max_files=2))
+        assert report.stopped == "file_cap" and report.scanned_files == 2

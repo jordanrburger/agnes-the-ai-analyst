@@ -1329,9 +1329,20 @@ the owner route does.
 
 ### `/api/admin/sessions` — Session management (admin)
 
+`GET /list`, `/kpis` and `/facets` read `usage_session_summary`; `/search`
+also reads the transcripts themselves. It matches the session id, the
+session-analysis task label/summary, and then the file's own text — on
+demand, never indexed — for the sessions the other filters select, and
+reports what it could NOT read (`candidates`, `scanned`, `unsearched`,
+`unreadable`, `complete`, `stopped`) so a bounded scan cannot pass for an
+exhaustive one. `q` needs two characters. See
+[`observability.md`](observability.md) → *Finding a session by what it was
+about*.
+
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
 - /api/admin/sessions/list
+- /api/admin/sessions/search
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 

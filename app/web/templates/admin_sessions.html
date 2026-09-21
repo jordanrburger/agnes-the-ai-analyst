@@ -493,6 +493,10 @@ remain in the table above either way.">Failing tools in this window</h3>
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
   const SOURCE_LABELS = { chat: 'Web chat', cli: 'Claude Code' };
+  //  Mirrors the endpoint's own `q` minimum (`min_length=2`). Below it the
+  //  page must not call /search at all: the API answers 422 and the debounce
+  //  fires on the first keystroke.
+  const MIN_SEARCH_CHARS = 2;
   function fillSelect(sel, items, current, labels) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
@@ -701,10 +705,15 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.model)       bits.push('model: ' + escapeHtml(state.model));
     if (state.source)      bits.push('surface: ' + escapeHtml(SOURCE_LABELS[state.source] || state.source));
     if (state.only_errors) bits.push('errors only');
-    if (state.q)           bits.push('search: "' + escapeHtml(state.q) + '"');
+    // NOT the search term. These totals come from `/kpis`, which is asked
+    // WITHOUT `q` on purpose (SQL aggregates cannot match inside a
+    // transcript) — listing it as a filter would put the whole window's
+    // numbers under a label claiming they describe the matches, while the
+    // search note three lines below says the opposite.
     const f = bits.length ? ' · filters: ' + bits.join(', ') : '';
+    const scope = state.q ? ' · whole window, not the text search' : '';
     if (d.sessions_total === 0) {
-      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + '.';
+      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + scope + '.';
       return;
     }
     narrative.innerHTML =
@@ -712,7 +721,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       ' · <b>' + fmtN(d.distinct_users) + '</b> users' +
       ' · <b>' + fmtN(d.error_sessions) + '</b> with errors' +
       ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' +
-      ' · ' + costPhrase(d) + f + '.';
+      ' · ' + costPhrase(d) + f + scope + '.';
   }
 
   async function loadTable() {
@@ -721,7 +730,14 @@ remain in the table above either way.">Failing tools in this window</h3>
     // A search term routes to /search, which reads the transcripts as well as
     // the ids — /list's own `q` is an id/filename predicate in SQL and would
     // answer without ever opening a file.
-    const searching = !!state.q;
+    //
+    // Below the endpoint's own minimum the page must NOT call it: one
+    // character is a 422, and the debounce fires on the first keystroke, so
+    // every search began by replacing the rows with "Could not load these
+    // sessions". A one-character term falls back to the id/filename listing,
+    // which is what it can honestly answer, and the note says so.
+    const term = state.q || '';
+    const searching = term.length >= MIN_SEARCH_CHARS;
     const p = buildBase();
     p.set('sort', state.sort);
     p.set('limit', '50');
@@ -741,15 +757,22 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (searching) {
       d = Object.assign({}, d, { total: d.search.matched, next_offset: null });
     }
-    renderSearchNote(searching ? d.search : null);
+    renderSearchNote(searching ? d.search : (term ? { tooShort: true } : null), d.rows.length);
     renderTable(d);
   }
 
   // What was read, and what was not. A window too large to scan looks exactly
   // like a window with nothing in it unless the page says which one it is.
-  function renderSearchNote(info) {
+  function renderSearchNote(info, shown) {
     const el = $('sx-search-note');
     if (!info) { el.hidden = true; el.className = 'sx-search-note'; el.textContent = ''; return; }
+    if (info.tooShort) {
+      el.textContent = 'Matching session ids and filenames only — type at least '
+        + MIN_SEARCH_CHARS + ' characters to search summaries and transcripts.';
+      el.className = 'sx-search-note';
+      el.hidden = false;
+      return;
+    }
     const bits = [];
     bits.push(fmtN(info.matched) + (info.matched === 1 ? ' session matches ' : ' sessions match ')
               + '“' + escapeHtml(info.q) + '”');
@@ -773,6 +796,12 @@ remain in the table above either way.">Failing tools in this window</h3>
         bits.push(fmtN(info.unreadable) + ' transcript(s) could not be read — those sessions are unanswered, not empty');
       }
       bits.push(fmtN(info.scanned) + ' transcript(s) read');
+    }
+    // One page, no cursor: the matches are recomputed per request, so an
+    // offset would re-read the same files to skip them. Say which ones are
+    // on screen instead of implying these are all of them.
+    if (shown != null && info.matched > shown) {
+      bits.push('only the first ' + fmtN(shown) + ' are listed — narrow the filters to see the rest');
     }
     // Tiles above describe the window, never the text match: the counters
     // behind them are SQL aggregates and cannot see inside a transcript.
@@ -839,12 +868,12 @@ remain in the table above either way.">Failing tools in this window</h3>
     wireSort();
 
     if (!d.rows.length) {
-      const empty = state.q
+      const empty = (state.q || '').length >= MIN_SEARCH_CHARS
         ? 'No session in this window mentions “' + escapeHtml(state.q) + '”.'
         : 'No sessions match these filters.';
       tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">' + empty + '</td></tr>';
       rowCount.textContent = '0 of 0';
-      prevBtn.hidden = !!state.q || state.offset === 0;
+      prevBtn.hidden = (state.q || '').length >= MIN_SEARCH_CHARS || state.offset === 0;
       nextBtn.hidden = true;
       return;
     }
@@ -956,7 +985,7 @@ remain in the table above either way.">Failing tools in this window</h3>
 
     // A search answers in one page: its own note carries the totals, and a
     // pager over a set the server did not page would lie about both ends.
-    const searching = !!state.q;
+    const searching = (state.q || '').length >= MIN_SEARCH_CHARS;
     rowCount.textContent = searching
       ? 'Showing ' + fmtN(d.rows.length) + ' of ' + fmtN(d.total) + ' matched'
       : 'Showing ' + (state.offset + 1) + '–' + (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
@@ -1070,7 +1099,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   let qDebounce;
   fQ.addEventListener('input', () => {
     clearTimeout(qDebounce);
-    qDebounce = setTimeout(() => { state.q = fQ.value; state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
+    qDebounce = setTimeout(() => { state.q = fQ.value.trim(); state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
     Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'', offset:0 });

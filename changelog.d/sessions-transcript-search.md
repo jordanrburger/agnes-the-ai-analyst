@@ -7,6 +7,10 @@
 
 - The KPI tiles on `/admin/sessions` now always describe the whole window, never the text search. Their counters are SQL aggregates that cannot see inside a transcript, so narrowing them by a term matched in file content would have put two different populations on one screen; the search line under them says so.
 
+### Changed
+
+- The KPI narrative on `/admin/sessions` no longer lists the search term among its filters. The tiles are asked for the whole window on purpose (SQL aggregates cannot match inside a transcript), so naming the term there put whole-window totals under a label claiming they described the matches — it now says "whole window, not the text search" instead.
+
 ### Internal
 
 - Transcript search is **on demand, never indexed** (`src/session_search.py`, a pure scanner with no DB/HTTP/config): an index would copy conversation text into app-state, which is a privacy decision this feature should not make on its own, plus a second copy to keep current. Nothing is read unless somebody searches. Reads are admin-gated, path-contained to the session root (a stored `session_file` still reaches the filesystem, so it is validated, not trusted), and audited as `admin.sessions_search` — distinct from `admin.sessions_browse` because this one returns snippets of conversation text.

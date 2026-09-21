@@ -208,6 +208,25 @@ class TestTheFilesystemStaysContained:
         assert d["rows"] == []
         assert d["search"]["scanned"] == 3  # the three legitimate transcripts
 
+    def test_an_unresolvable_row_is_counted_not_dropped(self, searchable):
+        """Review of #2686: a legacy basename-only `session_file` entered
+        neither the scan nor any counter, so `complete` could certify an
+        answer for a session nobody had looked at."""
+        from src.db import get_system_db
+
+        _seed_session(get_system_db(), "legacy.jsonl")  # no directory component
+
+        d = _search(searchable, "reconcile")
+        assert d["search"]["unreadable"] == 1
+        assert d["search"]["complete"] is False
+        assert [r["session_file"] for r in d["rows"]] == ["dir-a/revenue.jsonl"]
+
+    def test_a_path_escape_is_counted_the_same_way(self, searchable, tmp_path):
+        from src.db import get_system_db
+
+        _seed_session(get_system_db(), "dir-a/../../outside.jsonl")
+        assert _search(searchable, "reconcile")["search"]["complete"] is False
+
     def test_the_resolver_refuses_what_the_root_does_not_contain(self, tmp_path, monkeypatch):
         import app.api.admin_sessions as mod
 
@@ -216,3 +235,50 @@ class TestTheFilesystemStaysContained:
         assert mod._search_path("dir/ok.jsonl") is not None
         assert mod._search_path("no-directory.jsonl") is None
         assert mod._search_path("dir/not-a-transcript.txt") is None
+
+
+class TestThePageHandlesATermTooShortToSearch:
+    """Review of #2686: the debounce fires on the first keystroke and
+    `/search` requires two characters, so typing anything began by replacing
+    the table with "Could not load these sessions."."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_page_knows_the_endpoints_minimum(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "const MIN_SEARCH_CHARS = 2;" in text
+
+    def test_a_short_term_does_not_reach_the_search_endpoint(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("async function loadTable()")
+        body = text[start : text.index("\n  }", start)]
+        assert "term.length >= MIN_SEARCH_CHARS" in body
+        assert "'search' : 'list'" in body, "the endpoint choice must hang off that check"
+
+    def test_a_short_term_says_what_it_is_matching_instead(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "Matching session ids and filenames only" in text
+
+    def test_the_endpoint_still_enforces_its_own_minimum(self, seeded_app):
+        """The client check is a courtesy; the API stays the boundary."""
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/search",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"q": "x", "since_minutes": 60},
+        )
+        assert resp.status_code == 422
+
+
+class TestTheTilesAreNotLabelledAsTheSearch:
+    """Review of #2686: `/kpis` is deliberately asked without `q`, but the
+    narrative listed the term among its filters — so whole-window totals sat
+    under a label claiming they described the matches, contradicting the
+    search note directly below them."""
+
+    def test_the_narrative_does_not_list_the_term_as_a_filter(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        start = text.index("function renderNarrative")
+        body = text[start : text.index("\n  }", start)]
+        assert "'search: \"'" not in body
+        assert "whole window, not the text search" in body
