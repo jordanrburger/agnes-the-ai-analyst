@@ -113,6 +113,18 @@ class AgentPromptBindingsPgRepository:
                 {"now": now, "ub": updated_by, "k": _key(agent_id)},
             )
 
+    def delete(self, agent_id: str) -> None:
+        """Remove the row entirely — for a DELETED agent, where ``unbind``'s
+        editor-mode row would be a permanent orphan nothing reaps (the key
+        has no foreign key to ``agents``). Distinct from ``unbind``, which
+        keeps the row because the agent is still alive and its
+        ``updated_at``/``updated_by`` remain an audit breadcrumb."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM instance_templates WHERE key = :k"),
+                {"k": _key(agent_id)},
+            )
+
     def list_bound(self) -> list[dict[str, Any]]:
         """Every git-bound agent, for the IWT drift probe. Ordered by key so
         the probe's output is stable."""

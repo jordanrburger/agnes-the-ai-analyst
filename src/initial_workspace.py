@@ -673,8 +673,9 @@ def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
     ``None`` to use ``agents.system_prompt``.
 
     ``None`` is returned for every non-git outcome — unbound, editor mode, no
-    IWT clone, file absent, path escaping the clone, or a DuckDB app-state
-    backend with no bindings table to consult. The caller always has
+    IWT clone, file absent, unreadable, empty after trimming, path escaping
+    the clone, or a DuckDB app-state backend with no bindings table to
+    consult. The caller always has
     ``agents.system_prompt`` to fall back to, and an agent spawned with a
     stale prompt beats one spawned with no persona at all.
 
@@ -708,7 +709,34 @@ def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
         return None
     target = iwt_root / rel_path
     if _is_within(iwt_root, target) and target.is_file():
-        return target.read_text(encoding="utf-8")
+        # Bind-time validation proved the file READABLE then, not now: a later
+        # sync can replace it with invalid UTF-8 or something unreadable. An
+        # escaping exception would surface far from here — the chat manager
+        # catches it around the whole profile build and ships a static
+        # profile, Kai ships no overlay — so the persona would be lost by a
+        # route that never mentions prompts. Funnel it into the fallback.
+        try:
+            content = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            logger.warning(
+                "resolve_agent_prompt(%s): git-bound to %r but the file could not be read — "
+                "falling back to the stored prompt",
+                agent_id,
+                rel_path,
+            )
+            return None
+        # A blank bound file is not a persona. Returning it would be truthy
+        # at the callsite, suppress the stored fallback, and then strip to
+        # empty — leaving the agent with no profile at all.
+        if not content.strip():
+            logger.warning(
+                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — "
+                "falling back to the stored prompt",
+                agent_id,
+                rel_path,
+            )
+            return None
+        return content
 
     logger.warning(
         "resolve_agent_prompt(%s): git-bound to %r but the file is absent from the IWT clone — "

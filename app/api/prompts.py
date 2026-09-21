@@ -640,13 +640,23 @@ async def preview_prompt(
 
 
 def _agent_exists(agent_id: str) -> bool:
-    """Indirection point for tests; also keeps the repo import local."""
+    """True for a LIVE agent. Indirection point for tests; also keeps the
+    repo import local.
+
+    ``get_by_id`` (NOT ``get`` — that method does not exist on either
+    repository) deliberately includes soft-deleted rows so slug tombstoning
+    stays inspectable, which makes the ``deleted_at`` check load-bearing:
+    binding a tombstoned agent would strand a row nothing resolves.
+
+    Repository failures PROPAGATE. A lookup that could not run is not
+    evidence the agent is missing, and returning False would disguise an
+    outage as a 404 — which is exactly how the original version of this
+    helper turned an AttributeError into "no such agent" for every bind.
+    """
     from src.repositories import agents_repo
 
-    try:
-        return agents_repo().get(agent_id) is not None
-    except Exception:
-        return False
+    row = agents_repo().get_by_id(agent_id)
+    return row is not None and row.get("deleted_at") is None
 
 
 def _iwt_is_configured() -> bool:

@@ -266,8 +266,11 @@ the agent's owner experiences it only as that `409`.
 
 If the bound file is deleted from the repo, the agent falls back to its last
 stored prompt and the server logs a warning — it is never spawned without a
-persona. After a sync, a bound file whose content changed is reported as
-`agent:<agent_id>` in the sync response's `diverged_prompts`.
+persona. After a sync, a bound file whose content changed is recorded as
+`agent:<agent_id>` in the sync's `initial_workspace.sync` **audit event**
+(`diverged_prompts`), alongside the `install`/`workspace` entries. It is not
+part of the sync response body — that has always been audit-only for the two
+managed prompts, and agent bindings follow the same contract.
 
 Requires the Postgres app-state backend. On a DuckDB-backed instance the
 binding routes answer a typed `501` and agents use their stored prompts.

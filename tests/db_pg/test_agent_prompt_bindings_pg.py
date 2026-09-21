@@ -165,3 +165,101 @@ def test_get_reports_drift_when_the_bound_file_moved(seeded_app_both, monkeypatc
 
     monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-2")
     assert c.get(url, headers=hdr).json()["drifted"] is True
+
+
+def test_delete_removes_the_row_entirely(pg_engine, monkeypatch):
+    """``delete`` (agent gone) vs ``unbind`` (agent alive): the former must
+    leave nothing behind, since the key has no FK to reap it."""
+    import sqlalchemy as sa
+
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.bind("agent-1", git_path="agents/a.md", base_sha="aaa", updated_by="admin@example.com")
+    repo.delete("agent-1")
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-1'")
+        ).first()
+    assert row is None
+
+    repo.bind("agent-2", git_path="agents/b.md", base_sha="bbb", updated_by="admin@example.com")
+    repo.unbind("agent-2", updated_by="admin@example.com")
+    with db_pg.get_engine().connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-2'")
+        ).first()
+    assert row is not None, "unbind keeps the row for a live agent (audit breadcrumb)"
+
+
+# ---------------------------------------------------------------------------
+# Regression: the real `_agent_exists`.
+#
+# Every other route test patches `_agent_exists`, which is precisely how the
+# original version — calling a method neither repository has — shipped a bind
+# path that answered 404 for EVERY agent. These tests must never patch it.
+# ---------------------------------------------------------------------------
+
+
+def _create_agent_via_api(app, slug: str) -> dict:
+    resp = app["client"].post(
+        "/api/v1/agents",
+        json={"name": slug, "slug": slug, "system_prompt": "stored"},
+        headers={"Authorization": f"Bearer {app['analyst_token']}"},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def test_binding_a_real_live_agent_succeeds(seeded_app_both, monkeypatch):
+    if seeded_app_both["backend"] == "duckdb":
+        return  # bindings are PG-only; the 501 path is covered elsewhere
+
+    import app.api.prompts as prompts
+
+    # NOTE: `_agent_exists` is deliberately NOT patched.
+    monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+    monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+    monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+
+    agent = _create_agent_via_api(seeded_app_both, "real-bind")
+    resp = seeded_app_both["client"].put(
+        f"/api/admin/agents/{agent['id']}/prompt-binding",
+        json={"git_path": "agents/a.md"},
+        headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["source_mode"] == "git"
+
+
+def test_binding_a_soft_deleted_agent_404s(seeded_app_both, monkeypatch):
+    """`get_by_id` includes tombstones, so the deleted_at check is what stops
+    a binding being stranded on a dead agent."""
+    if seeded_app_both["backend"] == "duckdb":
+        return
+
+    import app.api.prompts as prompts
+
+    monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+    monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: True)
+    monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+
+    agent = _create_agent_via_api(seeded_app_both, "dead-bind")
+    assert (
+        seeded_app_both["client"]
+        .delete(
+            f"/api/v1/agents/{agent['id']}",
+            headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+        )
+        .status_code
+        == 204
+    )
+
+    resp = seeded_app_both["client"].put(
+        f"/api/admin/agents/{agent['id']}/prompt-binding",
+        json={"git_path": "agents/a.md"},
+        headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+    )
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "agent_not_found"

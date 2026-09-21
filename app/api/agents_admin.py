@@ -219,12 +219,15 @@ def _prompt_binding_git_path(agent_id: str) -> str | None:
     """
     from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
 
+    # ONLY RequiresPostgresBackend is swallowed: a DuckDB instance has no
+    # bindings table, so "unbound" is the truth there. Any other repository
+    # error is NOT evidence the agent is unbound — swallowing it would let a
+    # transient Postgres failure disable this ownership guard and allow the
+    # owner to overwrite a repo-owned prompt's stored fallback. A lock fails
+    # CLOSED: the error propagates and the update aborts before it writes.
     try:
         meta = agent_prompt_bindings_repo().get(agent_id)
     except RequiresPostgresBackend:
-        return None
-    except Exception:
-        logger.exception("agent %s: prompt-binding lookup failed", agent_id)
         return None
     if (meta.get("source_mode") or "editor") != "git":
         return None
@@ -837,17 +840,19 @@ async def delete_agent(
 
 
 def _unbind_agent_prompt(agent_id: str) -> None:
-    """Drop a deleted agent's prompt binding.
+    """Drop a deleted agent's prompt binding ROW.
 
     ``instance_templates.key`` has no foreign key to ``agents``, so nothing
-    reaps this row on its own. An orphan is inert — only a live agent's render
-    path resolves a binding — so this is hygiene, and best-effort like the
-    rest of the cascade.
+    reaps this row on its own. ``delete`` rather than ``unbind``: unbinding
+    would leave an editor-mode row behind for an agent that no longer exists,
+    which is the orphan this is supposed to prevent. An orphan is inert —
+    only a live agent's render path resolves a binding — so this stays
+    best-effort like the rest of the cascade.
     """
     from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
 
     try:
-        agent_prompt_bindings_repo().unbind(agent_id, updated_by="system:agent-delete")
+        agent_prompt_bindings_repo().delete(agent_id)
     except RequiresPostgresBackend:
         return
     except Exception:

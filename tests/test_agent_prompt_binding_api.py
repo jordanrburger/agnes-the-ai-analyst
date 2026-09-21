@@ -190,3 +190,46 @@ class TestDeleteCleanup:
         )
         assert resp.status_code == 204, resp.text
         assert calls == [agent["id"]]
+
+
+class TestLockFailsClosed:
+    """A lock that cannot read its own state must not silently unlock."""
+
+    def test_a_binding_repo_outage_does_not_let_the_prompt_through(self, seeded_app, monkeypatch):
+        import pytest
+        import src.repositories as repos
+
+        agent = _create_agent(seeded_app, "failclosed-1")
+
+        def _boom():
+            raise RuntimeError("postgres is unreachable")
+
+        monkeypatch.setattr(repos, "agent_prompt_bindings_repo", _boom)
+
+        # The error propagates (TestClient re-raises) instead of being
+        # swallowed into "unbound" — the update never reaches agents_repo().
+        with pytest.raises(RuntimeError, match="postgres is unreachable"):
+            seeded_app["client"].put(
+                f"/api/v1/agents/{agent['id']}",
+                json={"instructions": "rewritten"},
+                headers=_auth(seeded_app["analyst_token"]),
+            )
+
+    def test_duckdb_backend_still_means_unbound(self, seeded_app, monkeypatch):
+        """The ONE error that legitimately means 'no binding here'."""
+        import src.repositories as repos
+        from src.repository_errors import RequiresPostgresBackend
+
+        agent = _create_agent(seeded_app, "failclosed-2")
+
+        def _pg_only():
+            raise RequiresPostgresBackend("agent_prompt_bindings")
+
+        monkeypatch.setattr(repos, "agent_prompt_bindings_repo", _pg_only)
+
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "rewritten"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
