@@ -697,3 +697,57 @@ def test_a_private_entity_nobody_granted_stays_invisible(client):
     listing = client["client"].get("/api/library", params={"section": "skill"}, headers=auth)
     assert "ungranted-private-skill" not in {r["id"] for r in _rows(listing.json())}
     assert client["client"].get("/api/library/skill/ungranted-private-skill", headers=auth).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# TEAG-128 — the API row's own `sharing.kind` must follow a `resource_grants`
+# share on a store entity, not just `visibility_status`. The sharing dialog's
+# own PUT/GET response already got this right; the Library row (this file's
+# whole reason to exist) did not, and repainted "Private" on the very next
+# poll.
+# ---------------------------------------------------------------------------
+
+
+def test_a_privately_shared_store_entity_reads_shared_with_me_not_private(client):
+    """The recipient's row must say `shared_with_me`, not fall back to the
+    unapproved entity's own `visibility_status` default of private."""
+    entity_id = "granted-private-skill-sharing-kind"
+    _seed_private_entity_granted_to("analyst1", entity_id=entity_id)
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+
+    listing = client["client"].get("/api/library", params={"section": "skill"}, headers=auth)
+    assert listing.status_code == 200, listing.text
+    row = next(r for r in _rows(listing.json()) if r["id"] == entity_id)
+    assert row["sharing"]["kind"] == "shared_with_me", row["sharing"]
+
+
+def test_an_everyone_shared_store_entity_reads_everyone_on_the_owners_own_row(client):
+    """Sharing the caller's OWN unapproved entity with Everyone via the real
+    sharing endpoint must repaint the API row too — the exact regression:
+    the badge read "Private" again on the very next `/api/library` poll,
+    even though the PUT's own response already said `workspace`."""
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import store_entities_repo
+
+    entity_id = "owner-everyone-shared-skill"
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id="analyst1",
+        owner_username="analyst1",
+        type="skill",
+        name="Owner Everyone Shared",
+        description="fixture",
+        category=None,
+        version="v1",
+        visibility_status="hidden",
+    )
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+    put = client["client"].put(
+        f"/api/sharing/store_entity/{entity_id}", json={"group_ids": [EVERYONE_TARGET_ID]}, headers=auth
+    )
+    assert put.status_code == 200, put.text
+
+    listing = client["client"].get("/api/library", params={"section": "skill"}, headers=auth)
+    assert listing.status_code == 200, listing.text
+    row = next(r for r in _rows(listing.json()) if r["id"] == entity_id)
+    assert row["sharing"]["kind"] == "everyone", row["sharing"]

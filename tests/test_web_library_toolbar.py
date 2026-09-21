@@ -10,10 +10,10 @@ classification.
 
 from __future__ import annotations
 
-import pathlib
-import pytest
-
 import io
+import pathlib
+
+import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -46,9 +46,9 @@ def _share_collection_with_user(collection_id: str, user_id: str, group_name: st
     """Add ``user_id`` to a group and grant that group the collection — the
     minimal path to a "shared with me" artifact."""
     from src.db import get_system_db
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
 
     conn = get_system_db()
     groups = UserGroupsRepository(conn)
@@ -164,6 +164,49 @@ def test_shared_collection_is_shared_with_me_for_grantee(seeded_app):
     # The owner sees the SAME collection as shared_by_me (it now carries a grant).
     owner_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
     assert 'data-ownership="shared_by_me"' in owner_text
+
+
+def test_shared_store_entity_is_shared_with_me_for_grantee(seeded_app):
+    """TEAG-128: a private (hidden) store entity the owner shared into the
+    analyst's group shows on the analyst's Library as shared_with_me — the
+    same ownership/visibility contract a shared collection gets above, now
+    also true after a page reload (the sweep used to re-derive the badge
+    from `visibility_status` alone and lose the grant)."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.store_entities import StoreEntitiesRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    eid = "toolbar-shared-skill"
+    StoreEntitiesRepository(get_system_db()).create(
+        id=eid,
+        owner_user_id="admin1",
+        owner_username="admin",
+        type="skill",
+        name="Toolbar Shared Skill",
+        description="fixture",
+        category=None,
+        version="v1",
+        visibility_status="hidden",
+    )
+    conn = get_system_db()
+    grp = UserGroupsRepository(conn).create(name="toolbar-store-share-grp")
+    UserGroupMembersRepository(conn).add_member("analyst1", grp["id"], source="admin", added_by="test")
+    ResourceGrantsRepository(conn).create(group_id=grp["id"], resource_type="store_entity", resource_id=eid)
+    conn.close()
+
+    # Analyst sees it, tagged shared_with_me, owned by "Admin".
+    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    assert "Toolbar Shared Skill" in text
+    assert 'data-ownership="shared_with_me"' in text
+    assert "Admin" in text  # owner label
+    assert "lib-vis--shared" in text
+
+    # The owner sees the SAME entity as shared_by_me (it now carries a grant).
+    owner_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    assert 'data-ownership="shared_by_me"' in owner_text
+    assert "lib-vis--shared" in owner_text
 
 
 def test_unshared_collection_stays_private_to_owner(seeded_app):
@@ -710,8 +753,7 @@ def test_definitions_is_one_row_and_keeps_its_explanation():
     assert "lib-defs__info" in macro
     assert "what counts as revenue" in macro, "the explanation is one hover away, not lost"
     assert "data-tip=" in macro, (
-        "the page's fast tooltip, never `title` — the OS delay is far too slow "
-        "for the affordance that explains a word"
+        "the page's fast tooltip, never `title` — the OS delay is far too slow for the affordance that explains a word"
     )
     assert "aria-label=" in macro, "the bubble is not what a screen reader reads"
 
