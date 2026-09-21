@@ -93,11 +93,19 @@ def test_owner_proposal_is_sanitized_and_echoed(env):
     assert "Save" in body["note"]
 
 
-def test_plugin_ids_pass_through_for_the_page_to_gate(env):
+def test_plugin_ids_are_reported_unverified_not_accepted(env):
+    """The tool has no picker list to check capability ids against; the page
+    gates them on its own pass. Calling them accepted here would let the
+    model tell the owner a capability is on when the panel dropped it."""
     body = env["call_tool"](
-        "agent_builder_propose", as_token=env["owner_token"], agent_id=env["agent_id"], patch={"plugins": ["p-1"]}
+        "agent_builder_propose",
+        as_token=env["owner_token"],
+        agent_id=env["agent_id"],
+        patch={"plugins": ["p-1"], "tone": "formal"},
     )
-    assert body["accepted"] == {"plugins": ["p-1"]}
+    assert body["accepted"] == {"tone": "formal"}
+    assert body["unverified"] == {"plugins": ["p-1"]}
+    assert "picker" in body["note"]
 
 
 def test_nothing_is_written(env):

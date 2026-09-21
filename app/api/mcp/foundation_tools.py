@@ -5422,10 +5422,22 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             body = r.json()
+            accepted = dict(body.get("patch") or {})
+            # Capability ids cannot be verified on this call: the picker list
+            # they are checked against lives on the page, which gates them on
+            # its own pass. Reporting them as accepted would let the model tell
+            # the owner a capability is on when the panel dropped it.
+            unverified: dict = {}
+            if "plugins" in accepted:
+                unverified["plugins"] = accepted.pop("plugins")
+            note = "Shown to the owner in the configuration panel; nothing is saved until they click Save."
+            if unverified:
+                note += " Capability ids are checked by the page against its picker; the panel shows the result."
             return {
-                "accepted": body.get("patch") or {},
+                "accepted": accepted,
+                "unverified": unverified,
                 "slots": body.get("slots") or [],
-                "note": "Shown to the owner in the configuration panel; nothing is saved until they click Save.",
+                "note": note,
             }
 
     @tool(read_only=False, open_world=True)

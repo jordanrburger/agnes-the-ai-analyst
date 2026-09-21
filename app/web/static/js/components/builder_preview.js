@@ -48,7 +48,11 @@
                 (`question_request`) or a tool the engine will not run unasked
                 (`approval_request`). One of each at most: the engine raises
                 the next only once this one is answered. */
-             question: null, approval: null };
+             question: null, approval: null,
+             /* True while `onAssistant` is turning the final reply into what
+                the transcript shows — the turn's `done` must not unlock the
+                pane under a reply that is still being processed. */
+             processing: false };
   }
 
   /* Engine errors arrive as internal kinds (`kai_integration_not_configured`,
@@ -225,15 +229,24 @@
                 var raw = frame.content || state.stream || '';
                 state.stream = '';
                 if (onAssistant) {
+                  state.processing = true;
                   Promise.resolve(onAssistant(raw)).then(function (shown) {
                     state.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
                   }, function (e) {
                     console.error(label + ': reply processing failed', e);
                     state.msgs.push({ role: 'assistant', text: raw });
-                  }).then(function () { state.busy = false; onUpdate(); });
+                  }).then(function () { state.processing = false; state.busy = false; onUpdate(); });
                 } else {
                   state.msgs.push({ role: 'assistant', text: raw });
                   state.busy = false; onUpdate();
+                }
+              } else if (frame.type === 'done') {
+                /* The turn's terminal frame. Normally the assistant_message
+                   before it already unlocked the pane; a turn stopped before
+                   its first token ends with `done` alone, and without this
+                   the composer stayed locked until a reload. */
+                if (state.busy && !state.processing) {
+                  state.busy = false; state.stream = ''; onUpdate();
                 }
               } else if (frame.type === 'tool_call') {
                 /* The builder conversation reads its patch off the
@@ -265,10 +278,32 @@
                 state.stream = ''; state.busy = false; onUpdate();
               }
             };
+            /* A socket that dies BEFORE it opens has to fail the open, not
+               just paint an error: the pending `send` would otherwise never
+               settle (no fallback, no retry), and the dead socket would sit
+               under the session key looking reusable. A socket that dies
+               after opening clears itself so the next send opens afresh. */
+            var opened = false, failed = false;
+            function failOpen() {
+              if (opened || failed) return;
+              failed = true;
+              closeSocket();
+              var e = new Error(state.err || ((opts.noun || 'The preview') + ' could not connect.'));
+              e.kind = 'socket';
+              if (onFail) onFail(e);
+            }
             ws.onerror = function () {
-              state.err = (opts.noun || 'The preview') + ' lost its connection.'; state.busy = false; onUpdate();
+              state.err = (opts.noun || 'The preview') + ' lost its connection.'; state.busy = false;
+              failOpen(); onUpdate();
             };
-            ws.onopen = function () { state.busy = false; then(); };
+            ws.onclose = function () {
+              if (state.socket === ws && opened) {
+                state.socket = null; state.session = null; state.key = null;
+                if (state.busy) { state.busy = false; state.stream = ''; }
+              }
+              failOpen(); onUpdate();
+            };
+            ws.onopen = function () { opened = true; state.busy = false; then(); };
           });
         })
         .catch(function (err) {

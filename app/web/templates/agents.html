@@ -1532,9 +1532,13 @@
       engineReplyPatch(args.patch);
     },
     onUpdate: function () {
-      /* An engine error ends the turn on the service's side; the pane's own
-         busy flag has to follow, or the composer stays dead. */
-      if (convBusy && !be.busy && be.err) { convBusy = false; convErr = be.err; }
+      /* A turn that ended on the service's side — an engine error, a stop
+         before the first token, a dropped socket — must end here too, or
+         the composer stays dead. A parked card is not an ended turn. */
+      if (convBusy && !be.busy && !be.question && !be.approval) {
+        convBusy = false;
+        if (be.err) convErr = be.err;
+      }
       renderConvPane();
     },
   });
@@ -1543,6 +1547,7 @@
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
+  var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
 
   /* One final reply from the engine → the builder's turn envelope. The
      trailer is model output, so the SERVER parses it: `engine-reply` strips
@@ -1607,7 +1612,7 @@
     builderEngine.reset();
     be = builderEngine.state;
     engineTransport = true; fallbackShown = false;
-    qSel = { selected: {}, other: {} }; lastSentCfg = null;
+    qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {};
   }
 
 
@@ -1928,6 +1933,9 @@
     var kept = [];
     EDITABLE.forEach(function (k) {
       if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+      /* A hand edit the session was never shown in full (see handEditNote)
+         is the owner's until they send the next message. */
+      if (handKept[k]) { kept.push(k); delete handKept[k]; return; }
       var el = document.querySelector('[data-ag-field="' + k + '"]');
       var mine = (el && document.activeElement === el) ||
         JSON.stringify(a[k] === undefined ? null : a[k]) !==
@@ -1955,14 +1963,24 @@
      the last message — visibly, in the message, so the owner can see that
      the assistant saw it. Values are clipped; the panel holds the whole. */
   var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
+  /* A value the note relays in FULL is one the model can preserve; a value
+     it cannot (longer than this) is not relayed at all and the field is
+     kept as the owner wrote it on the next merge — a prefix would have let
+     the model "update" text it never saw. */
+  var HAND_EDIT_RELAY_MAX = 2000;
   function handEditNote(a) {
     if (!lastSentCfg) return '';
     var now = agentPayload(a), changed = [];
     EDITABLE.forEach(function (k) {
       var cur = now[k] === undefined ? null : now[k], was = lastSentCfg[k] === undefined ? null : lastSentCfg[k];
       if (JSON.stringify(cur) === JSON.stringify(was)) return;
-      var v = typeof cur === 'string' ? cur : JSON.stringify(cur);
-      changed.push(k + ' → "' + String(v == null ? '' : v).slice(0, 120) + '"');
+      var v = String(typeof cur === 'string' ? cur : JSON.stringify(cur));
+      if (v.length > HAND_EDIT_RELAY_MAX) {
+        handKept[k] = true;
+        changed.push(k + ' → (edited by hand; too long to relay here, so it stays exactly as the owner wrote it — do not propose it)');
+      } else {
+        changed.push(k + ' → "' + v + '"');
+      }
     });
     return changed.length ? '\n\n(' + HAND_EDIT_NOTE + ': ' + changed.join('; ') + ')' : '';
   }
