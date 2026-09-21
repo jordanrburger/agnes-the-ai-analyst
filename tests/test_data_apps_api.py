@@ -1171,9 +1171,10 @@ class TestOpLeaseSerialization:
 
     def test_deploy_409s_when_op_lease_held_elsewhere(self, client_as_user, fake_runner, seeded_repo_with_commit):
         """Simulates another in-flight operation (e.g. the proxy's
-        `_trigger_wake`, which never explicitly releases the lease — see
-        that function's docstring) already holding the lease for this
-        slug. `deploy_data_app` must not proceed to `redeploy_current`."""
+        `_trigger_wake`, which only releases the lease once its own wake
+        work completes — see that function's docstring) already holding
+        the lease for this slug. `deploy_data_app` must not proceed to
+        `redeploy_current`."""
         from app.api.data_apps import release_op_lease, try_acquire_op_lease
 
         acquired, holder = try_acquire_op_lease("sapp")
@@ -2350,8 +2351,9 @@ class TestOpLeaseCoversTheUpTimeout:
     same name. A flat 120 s TTL was fine when every runner call was capped at
     60 s; with ``up`` now budgeted at 600 s for a cold image pull, the lease
     would expire mid-deploy and let exactly the concurrent operation it exists
-    to prevent through — and the wake path (``_trigger_wake``) never releases
-    it explicitly at all, relying on the TTL alone.
+    to prevent through — and the wake path (``_trigger_wake``) only releases
+    it explicitly once its own work completes, so for the duration of the
+    wake itself the TTL is still the only thing holding it.
     """
 
     def test_ttl_exceeds_the_up_timeout(self):

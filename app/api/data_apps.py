@@ -280,9 +280,11 @@ def _release_create_lease(lease_name: str, holder: str) -> None:
 # would lapse mid-deploy and let a concurrent deploy/stop/delete/wake in on
 # exactly the app whose container is still being created: the unlocked
 # check-then-act race in `services/apps_runner/api.py::up()` that this lease
-# exists to prevent. The wake path (`_trigger_wake`) never releases the lease
-# explicitly at all — it relies on the TTL alone — so an under-sized TTL is
-# not merely a narrow window there but the whole guarantee.
+# exists to prevent. The wake path (`_trigger_wake`) releases the lease
+# explicitly once its own work completes (see that function's docstring),
+# but only THEN — for as long as the wake is actually in flight, the TTL
+# is still the only thing holding the lease, so an under-sized TTL is not
+# merely a narrow window there but the whole guarantee.
 #
 # The margin covers everything `deploy_data_app` does around the runner call
 # (token mint, spec build, state writes) inside the same lease.

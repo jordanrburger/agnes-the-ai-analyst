@@ -42,15 +42,18 @@ def _inline_spawn_wake(monkeypatch):
     non-blocking behavior (`test_sleeping_recreate_wake_does_not_block_response`,
     which overrides this patch itself) gets `_spawn_wake` replaced with a
     version that `await`s `_run_wake_fn` directly, making its effects
-    (`fake_runner.up_calls`, the row's new state) observable synchronously.
+    (`fake_runner.up_calls`, the row's new state, the lease being released)
+    observable synchronously.
+
+    Calls the real `_run_wake_fn` — including its own internal
+    `release_op_lease` inside the threadpool worker — rather than
+    releasing the lease here itself, so this fixture exercises the exact
+    same release path production uses instead of a stand-in for it.
     """
     import app.api.data_apps_proxy as proxy_api
 
     async def _inline(fn, row, slug, holder):
-        try:
-            await proxy_api._run_wake_fn(fn, row)
-        finally:
-            proxy_api.release_op_lease(slug, holder)
+        await proxy_api._run_wake_fn(fn, row, slug, holder)
 
     monkeypatch.setattr(proxy_api, "_spawn_wake", _inline)
 
