@@ -22,8 +22,16 @@
  * and returning its slug.
  *
  * `preview.state` is the pane's model: {session, msgs, busy, err, stream,
- * draft, slug}. Read it, render it, never write it — every mutation happens
- * here and is followed by `onUpdate`.
+ * draft, slug, question, approval}. Read it, render it, never write it —
+ * every mutation happens here and is followed by `onUpdate`.
+ *
+ * The same service also carries the /agents builder CONVERSATION, which is
+ * a session too — on the caller's default agent with the `agent-builder`
+ * profile (`sessionExtras` carries the profile and its context, `sessionKey`
+ * keeps one session per agent, `onAssistant` hands each final reply to the
+ * page for server-side parsing). That is why it knows the two card
+ * round-trips: an AskUserQuestion (`question_request` → `answerQuestion`)
+ * and a tool approval (`approval_request` → `decideApproval`).
  *
  * Answers are rendered by the CALLER, as text. Neither builder page has an
  * HTML sanitizer and an engine answer is model output; see the note in
@@ -35,7 +43,12 @@
 
   function blankState() {
     return { session: null, socket: null, msgs: [], busy: false, err: null,
-             stream: '', draft: '', slug: null, key: null };
+             stream: '', draft: '', slug: null, key: null,
+             /* The card the turn is parked on, if any — an AskUserQuestion
+                (`question_request`) or a tool the engine will not run unasked
+                (`approval_request`). One of each at most: the engine raises
+                the next only once this one is answered. */
+             question: null, approval: null };
   }
 
   /* Engine errors arrive as internal kinds (`kai_integration_not_configured`,
@@ -115,6 +128,17 @@
     var sessionExtras = opts.sessionExtras || function () { return {}; };
     var onUpdate = opts.onUpdate || function () {};
     var label = opts.label || 'preview';
+    /* `sessionKey`, when given, decides on its own when a session is
+       reusable — instead of the slug + extras key below. The builder
+       conversation sends its whole unsaved draft as a session extra, and a
+       key derived from that would open a NEW session on every turn. */
+    var sessionKey = opts.sessionKey || null;
+    /* `onAssistant(raw)` turns the engine's final reply into what the
+       transcript shows — a Promise of text, or null to show the raw reply.
+       The builder conversation posts the reply to the server, which strips
+       its trailers and returns the patch; a turn is not over until that has
+       happened, so the service stays busy until the promise settles. */
+    var onAssistant = opts.onAssistant || null;
 
     function closeSocket() {
       if (state.socket) {
@@ -133,8 +157,12 @@
 
     /* Open (or reuse) a session, then run `then`. A session is reusable only
        while it is bound to the SAME slug — otherwise the author would be
-       talking to the previous draft under the new one's name. */
-    function open(then) {
+       talking to the previous draft under the new one's name. `onFail`, when
+       given, receives the error AFTER the pane state has been set from it —
+       for a caller that has somewhere else to go (the builder conversation
+       falls back to its one-shot transport) rather than a caller that only
+       renders. */
+    function open(then, onFail) {
       Promise.resolve()
         .then(function () { return resolveSlug(); })
         .then(function (slug) {
@@ -148,7 +176,7 @@
              editing it and reusing the session would answer with the previous
              version under the new one's name — the failure is silent, which
              is what makes it worth a key rather than a comment. */
-          var key = slug + '|' + JSON.stringify(sessionExtras() || {});
+          var key = sessionKey ? String(sessionKey()) : slug + '|' + JSON.stringify(sessionExtras() || {});
           if (state.session && state.socket && state.key === key) { then(); return null; }
           closeSocket();
           state.err = null; state.busy = true; onUpdate();
@@ -166,9 +194,15 @@
             if (!r.ok) {
               return r.json().catch(function () { return {}; }).then(function (b) {
                 var d = (b && b.detail) || {};
-                throw new Error(d.hint || (r.status === 403 || r.status === 401
+                var e = new Error(d.hint || (r.status === 403 || r.status === 401
                   ? 'Chat is not enabled on your account — an admin grants it to your group.'
                   : 'Could not start a preview session (HTTP ' + r.status + ').'));
+                /* The status and the server's kind ride on the error: a
+                   caller with a fallback has to tell "you may not chat" and
+                   "chat is off here" (fall back) from "the engine is down"
+                   (say so, keep the transport). */
+                e.status = r.status; e.kind = d.kind || '';
+                throw e;
               });
             }
             return r.json();
@@ -183,8 +217,35 @@
               if (frame.type === 'token') {
                 state.stream += (frame.text || ''); onUpdate();
               } else if (frame.type === 'assistant_message') {
-                state.msgs.push({ role: 'assistant', text: frame.content || state.stream || '' });
-                state.stream = ''; state.busy = false; onUpdate();
+                var raw = frame.content || state.stream || '';
+                state.stream = '';
+                if (onAssistant) {
+                  Promise.resolve(onAssistant(raw)).then(function (shown) {
+                    state.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
+                  }, function (e) {
+                    console.error(label + ': reply processing failed', e);
+                    state.msgs.push({ role: 'assistant', text: raw });
+                  }).then(function () { state.busy = false; onUpdate(); });
+                } else {
+                  state.msgs.push({ role: 'assistant', text: raw });
+                  state.busy = false; onUpdate();
+                }
+              } else if (frame.type === 'question_request') {
+                /* AskUserQuestion. Drawn only with something to draw — the
+                   chat page drops a frame with no questions the same way. */
+                if (frame.request_id && Array.isArray(frame.questions) && frame.questions.length) {
+                  state.question = frame; onUpdate();
+                }
+              } else if (frame.type === 'question_resolved') {
+                if (state.question && state.question.request_id === frame.request_id) {
+                  state.question = null; onUpdate();
+                }
+              } else if (frame.type === 'approval_request') {
+                if (frame.request_id) { state.approval = frame; onUpdate(); }
+              } else if (frame.type === 'approval_resolved') {
+                if (state.approval && state.approval.request_id === frame.request_id) {
+                  state.approval = null; onUpdate();
+                }
               } else if (frame.type === 'error') {
                 // Logged as well as shown: the console keeps the whole frame
                 // for whoever has devtools open, and the pane no longer needs
@@ -203,6 +264,7 @@
         .catch(function (err) {
           console.error(label + ': preview session failed', err);
           state.err = err.message; state.busy = false; onUpdate();
+          if (onFail) onFail(err);
         });
     }
 
@@ -211,20 +273,55 @@
        never sent when the session fails to start — and the failure renders
        right below it, which reads as "it answered with an error" rather than
        "it never got there". */
+    /* Returns a Promise: resolved once the frame is on the socket, rejected
+       with the open error (its `status`/`kind` set, see above) when no
+       session could be started. A caller that only renders can ignore it —
+       the pane state already says what happened. */
     function send(text) {
-      if (!text || state.busy) return;
-      open(function () {
-        if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
-          state.err = 'The preview is not connected.'; state.busy = false; onUpdate();
-          return;
-        }
-        // Frame shape is the web-chat protocol's, not this module's — see
-        // app/api/notifications_ws.py and the chat page's own sender.
-        state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
-        state.msgs.push({ role: 'user', text: text });
-        state.draft = ''; state.busy = true; state.err = null; state.stream = '';
-        onUpdate();
+      if (!text || state.busy) return Promise.resolve(false);
+      return new Promise(function (resolve, reject) {
+        open(function () {
+          if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+            state.err = 'The preview is not connected.'; state.busy = false; onUpdate();
+            reject(new Error(state.err));
+            return;
+          }
+          // Frame shape is the web-chat protocol's, not this module's — see
+          // app/api/notifications_ws.py and the chat page's own sender.
+          state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
+          state.msgs.push({ role: 'user', text: text });
+          state.draft = ''; state.busy = true; state.err = null; state.stream = '';
+          onUpdate();
+          resolve(true);
+        }, reject);
       });
+    }
+
+    function sendFrame(frame) {
+      if (!state.socket || state.socket.readyState !== WebSocket.OPEN) return false;
+      state.socket.send(JSON.stringify(frame));
+      return true;
+    }
+
+    /* The two card round-trips, in the web-chat protocol's own frames
+       (app/api/chat.py's WebSocket handler accepts exactly these). The card
+       is cleared here rather than on the engine's `*_resolved` — that frame
+       follows, but a card that stays clickable until it does invites a
+       second answer. */
+    function answerQuestion(requestId, payload) {
+      var ok = sendFrame(Object.assign({ type: 'question_answer', request_id: requestId }, payload || {}));
+      if (ok) { state.question = null; onUpdate(); }
+      return ok;
+    }
+    function decideApproval(requestId, decision) {
+      var ok = sendFrame({ type: 'approval_decision', request_id: requestId, decision: decision });
+      if (ok) { state.approval = null; onUpdate(); }
+      return ok;
+    }
+    /* Stop the turn in flight. The engine answers with its own end-of-turn
+       frames; the pane clears on those, not here. */
+    function cancel() {
+      return sendFrame({ type: 'cancel' });
     }
 
     return {
@@ -232,6 +329,9 @@
       setDraft: function (v) { state.draft = v; },
       open: open,
       send: send,
+      answerQuestion: answerQuestion,
+      decideApproval: decideApproval,
+      cancel: cancel,
       reset: reset,
       close: closeSocket,
     };

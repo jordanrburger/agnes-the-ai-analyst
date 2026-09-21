@@ -197,8 +197,79 @@
     var html = o.about
       ? (msgs.length ? msgs[0] + o.about + msgs.slice(1).join('') : o.about)
       : msgs.join('');
+    /* `cards` is pre-built markup (question / approval, below) that sits
+       after the last message — where the turn is parked, and where the
+       reader's eye already is. */
+    if (o.cards) html += o.cards;
     if (o.err) html += '<div class="ag-conv-err">' + esc(o.err) + '</div>';
     return '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' + html + '</div></div>';
+  }
+
+  /* Which part of a streaming reply to show. The engine-backed builders'
+     trailers (`builder_patch`, `next_actions`) stream after the prose; a
+     half-open fence would draw as a code block that then vanishes, and the
+     patch is for the panel, not the transcript. Cut at the first opener of
+     either, then at a lone half-open fence at the end — the same rule the
+     chat page applies (`_streamingSafeText`). */
+  function visibleStream(text) {
+    var s = String(text == null ? '' : text);
+    var i = s.search(/```(builder_patch|next_actions)/i);
+    if (i >= 0) s = s.slice(0, i);
+    var lastFence = s.lastIndexOf('```');
+    if (lastFence >= 0 && (s.split('```').length - 1) % 2 === 1) s = s.slice(0, lastFence);
+    return s;
+  }
+
+  /* An AskUserQuestion card. `sel` is the page's answer state —
+     { selected: {qi: [labels]}, other: {qi: text} } — because the shell is
+     pure: it draws the picks the host holds, and the host delegates on the
+     data-* attributes here. One card per turn at most (the engine raises the
+     next only once this one is answered), so the ids are per question index. */
+  function question(frame, sel) {
+    sel = sel || { selected: {}, other: {} };
+    var qs = (frame && frame.questions) || [];
+    var html = '<div class="ag-q" data-ag-q="' + esc(frame.request_id) + '" role="group" aria-label="The assistant has a question">';
+    qs.forEach(function (q, qi) {
+      var picked = sel.selected[qi] || [];
+      html += '<div class="ag-q-one">' +
+        (q.header ? '<div class="ag-q-head">' + esc(q.header) + '</div>' : '') +
+        '<div class="ag-q-text">' + esc(q.question || '') + '</div><div class="ag-q-opts">';
+      (q.options || []).forEach(function (o) {
+        var on = picked.indexOf(o.label) >= 0;
+        html += '<button type="button" class="ag-q-opt' + (on ? ' is-on' : '') + '" aria-pressed="' + on + '" ' +
+          'data-ag-qopt="' + esc(qi) + '" data-ag-qlabel="' + esc(o.label) + '">' + esc(o.label) +
+          (o.description ? '<span class="ag-q-desc">' + esc(o.description) + '</span>' : '') + '</button>';
+      });
+      html += '<input type="text" class="ag-q-other" maxlength="2000" placeholder="Other…" ' +
+        'data-ag-qother="' + esc(qi) + '" value="' + esc(sel.other[qi] || '') + '"></div></div>';
+    });
+    html += '<div class="ag-q-acts">' +
+      '<button type="button" class="cc-btn cc-btn--primary" data-ag-qsubmit>Answer</button>' +
+      '<button type="button" class="cc-btn" data-ag-qdismiss>Skip</button></div></div>';
+    return html;
+  }
+
+  /* An approval card — a tool the engine will not run unasked. The builder
+     profile only needs read-only tools, so this is rare; but a turn parked
+     on a card nobody can see would be worse than a card. */
+  function approval(frame) {
+    return '<div class="ag-appr" data-ag-appr="' + esc(frame.request_id) + '" role="group" aria-label="Approval needed">' +
+      '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' +
+      (frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '') +
+      (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '') +
+      '<div class="ag-q-acts">' +
+      '<button type="button" class="cc-btn cc-btn--primary" data-ag-approve="allow">Allow once</button>' +
+      '<button type="button" class="cc-btn" data-ag-approve="allow_session">Allow for this session</button>' +
+      '<button type="button" class="cc-btn" data-ag-approve="deny">Deny</button></div></div>';
+  }
+
+  /* Shown once when a page could not open a chat session and switched to
+     its one-shot transport. Says what changes for the reader, not why —
+     the why (no grant, chat off, engine down) is in the console and is the
+     admin's to fix. */
+  function fallbackNotice() {
+    return '<div class="ag-note">Answering without the chat engine — replies will not stream and the ' +
+      'assistant cannot ask you questions. Everything else works the same.</div>';
   }
 
   /* Run a full re-render without throwing away where the reader was in the
@@ -701,6 +772,10 @@
     keepCfgScroll: keepCfgScroll,
     conversation: conversation,
     conversationEmpty: conversationEmpty,
+    visibleStream: visibleStream,
+    question: question,
+    approval: approval,
+    fallbackNotice: fallbackNotice,
     composer: composer,
     prefillComposer: prefillComposer,
     abortTurn: abortTurn,

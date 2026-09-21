@@ -1483,11 +1483,99 @@
   });
   var pv = preview.state;
 
+  /* ── Builder conversation on the chat engine ──
+     A REAL session too — the same service as the preview — opened AS THE
+     OWNER on the owner's default agent, never as the agent being edited
+     (`resolveSlug` returns ''). That is the point, not a shortcut: the
+     server-side MCP tools then run under exactly the grants the server's
+     sanitizer accepts ids from, and a draft's scope never binds the
+     conversation. The `agent-builder` profile gets the agent, its unsaved
+     draft and the picker's candidates as session context; each final reply
+     goes to `engineReply`, which has the SERVER parse and sanitize it. Save
+     stays the only write.
+
+     When no session can be opened — chat off on this instance, no chat
+     grant, an older server — `engineTransport` flips and `sendOneShotTurn`
+     (the structured one-call builder) answers for the rest of the page's
+     life. Pinned by tests/test_agent_builder_engine_transport.py. */
+  function pluginCandidates() {
+    /* The picker's own ids, so the assistant can only choose capabilities
+       this page is actually offering (the server validates against this
+       same list before returning a patch). */
+    return (plugins || []).slice(0, 60).map(function (p) {
+      return { id: String(p.id), name: String(p.name || ''), description: String(p.description || '').slice(0, 400) };
+    });
+  }
+  var builderEngine = BuilderPreview({
+    label: 'agent-builder',
+    resolveSlug: function () { return ''; },
+    sessionKey: function () { var a = current(); return a ? a.id : ''; },
+    sessionExtras: function () {
+      var a = current(); if (!a) return {};
+      return {
+        profile: 'agent-builder',
+        title: 'Agent builder · ' + (a.name || 'New agent'),
+        profile_context: { agent_id: a.id, config: agentPayload(a), plugin_candidates: pluginCandidates() }
+      };
+    },
+    onAssistant: function (raw) { return engineReply(raw); },
+    onUpdate: function () {
+      /* An engine error ends the turn on the service's side; the pane's own
+         busy flag has to follow, or the composer stays dead. */
+      if (convBusy && !be.busy && be.err) { convBusy = false; convErr = be.err; }
+      renderConvPane();
+    },
+  });
+  var be = builderEngine.state;
+  var engineTransport = true;   // false after a fallback; the one-shot turn takes over
+  var fallbackShown = false;    // the notice renders once, above the transcript
+  var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
+
+  /* One final reply from the engine → the builder's turn envelope. The
+     trailer is model output, so the SERVER parses it: `engine-reply` strips
+     `builder_patch` + `next_actions`, runs the same sanitizer as the one-shot
+     turn, and returns the same shape. Nothing here can write. */
+  function engineReply(raw) {
+    var a = current(); if (!a) return Promise.resolve(raw);
+    var sent = lastSentCfg || {};
+    return window.fetch('/api/agents/' + encodeURIComponent(a.id) + '/builder/engine-reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ text: raw, config: agentPayload(a), plugin_candidates: pluginCandidates() }),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok) throw new Error('engine-reply ' + r.status + ((body.detail || {}).kind ? ' ' + body.detail.kind : ''));
+        return body;
+      });
+    }).then(function (body) {
+      convEngine = body.engine || null;
+      var shown = BuilderShell.clipMsg(body.reply || '');
+      conv.push({ role: 'assistant', text: shown });
+      conv = BuilderShell.trimHistory(conv);
+      mergePatch(a, body.patch || {}, sent);
+      lastSentCfg = agentPayload(a);
+      convBusy = false;
+      return shown;
+    }, function (err) {
+      /* The reply reached the page and only its parsing failed: show it as
+         text rather than lose it, and say the panel did not move. */
+      console.error('agents: engine-reply failed', err);
+      var shown = BuilderShell.clipMsg(raw);
+      conv.push({ role: 'assistant', text: shown, note: 'The configuration could not be read from this reply.' });
+      convBusy = false;
+      return shown;
+    });
+  }
+
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = '';
     builderTab = 'create'; touched = {};
     preview.reset();
     pv = preview.state;
+    builderEngine.reset();
+    be = builderEngine.state;
+    engineTransport = true; fallbackShown = false;
+    qSel = { selected: {}, other: {} }; lastSentCfg = null;
   }
 
 
@@ -1539,10 +1627,17 @@
       return BuilderShell.noModelNotice('configuration on the right') +
         BuilderShell.conversation({ id: 'ag-conv', rows: conv, busy: false, err: null, about: aboutHtml() });
     }
-    return BuilderShell.conversation({
+    /* A parked card replaces the busy row: the turn is waiting on the
+       reader, not on the model. The streaming text shows in the busy row
+       with a half-open fence withheld (the trailer is for the panel). */
+    var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
+                (be.approval ? BuilderShell.approval(be.approval) : '');
+    return (fallbackShown ? BuilderShell.fallbackNotice() : '') + BuilderShell.conversation({
       id: 'ag-conv',
       rows: [{ role: 'assistant', text: openingMessage() }].concat(conv),
-      busy: convBusy,
+      busy: convBusy && !be.question && !be.approval,
+      busyText: BuilderShell.visibleStream(be.stream) || 'Thinking…',
+      cards: cards,
       about: aboutHtml(),
       err: convErr,
     }) + keptNote();
@@ -1776,9 +1871,95 @@
     touched = {};
   }
 
+  /* Merge a turn's sanitized patch into the working copy. This is the one
+     place the old "re-render from the server's row, never the patch" rule
+     had to give: with `apply:false` there IS no updated row, because nothing
+     was written. The safety it bought — never showing a scope the agent does
+     not have — is not lost, only moved: an unsaved patch grants nothing at
+     all, and Save re-derives the enforced scope server-side and returns the
+     row the panel then reflects. Shared by both transports so they cannot
+     disagree about whose field is whose.
+
+     Skip what the owner owns: a field they are focused in, or one they
+     changed since this turn went out (`sent` is the draft as dispatched).
+     Writing over it took their caret and, for Instructions, their words. */
+  function mergePatch(a, patch, sent) {
+    if (!Object.keys(patch).length) return;
+    touched = {};
+    var kept = [];
+    EDITABLE.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+      var el = document.querySelector('[data-ag-field="' + k + '"]');
+      var mine = (el && document.activeElement === el) ||
+        JSON.stringify(a[k] === undefined ? null : a[k]) !==
+        JSON.stringify(sent[k] === undefined ? null : sent[k]);
+      if (mine) { kept.push(k); return; }
+      a[k] = patch[k];
+      touched[k] = true;
+    });
+    convKept = kept;
+    touch();
+    renderCfgPane();
+    syncPreview();
+  }
+
   /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
      model's output is untrusted and this page has no HTML sanitizer. */
   function sendBuilderTurn(text) {
+    if (engineTransport) return sendEngineTurn(text);
+    return sendOneShotTurn(text);
+  }
+
+  /* The one-shot builder replayed the whole transcript AND the page's draft
+     on every call, so a hand edit was always visible to it. A session
+     remembers its own transcript, so the page has to say what changed since
+     the last message — visibly, in the message, so the owner can see that
+     the assistant saw it. Values are clipped; the panel holds the whole. */
+  var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
+  function handEditNote(a) {
+    if (!lastSentCfg) return '';
+    var now = agentPayload(a), changed = [];
+    EDITABLE.forEach(function (k) {
+      var cur = now[k] === undefined ? null : now[k], was = lastSentCfg[k] === undefined ? null : lastSentCfg[k];
+      if (JSON.stringify(cur) === JSON.stringify(was)) return;
+      var v = typeof cur === 'string' ? cur : JSON.stringify(cur);
+      changed.push(k + ' → "' + String(v == null ? '' : v).slice(0, 120) + '"');
+    });
+    return changed.length ? '\n\n(' + HAND_EDIT_NOTE + ': ' + changed.join('; ') + ')' : '';
+  }
+
+  /* Which failures to fall back on: the ones a retry cannot fix from this
+     page. A missing grant, chat switched off, a server too old to know the
+     profile, the concurrency cap. An engine that is merely down keeps the
+     transport and says so, like the preview does. */
+  function shouldFallBack(err) {
+    var s = err && err.status;
+    if (s === 401 || s === 403 || s === 503 || s === 429) return true;
+    return s === 400 && /profile/.test(err.kind || '');
+  }
+
+  function sendEngineTurn(text) {
+    var a = current(); if (!a || convBusy) return;
+    var note = handEditNote(a);
+    conv.push({ role: 'user', text: text });
+    convBusy = true; convErr = null; convDraft = '';
+    lastSentCfg = agentPayload(a);
+    renderConvPane();
+    builderEngine.send(text + note).catch(function (err) {
+      convBusy = false;
+      if (conv.length && conv[conv.length - 1].role === 'user') conv.pop();
+      if (shouldFallBack(err)) {
+        console.warn('agents: builder session unavailable, answering without the engine', err);
+        engineTransport = false; fallbackShown = true;
+        return sendOneShotTurn(text);
+      }
+      /* Hand the message back, as the one-shot path does on a failure. */
+      convErr = err.message; convDraft = text;
+      renderConvPane();
+    });
+  }
+
+  function sendOneShotTurn(text) {
     var a = current(); if (!a || convBusy) return;
     conv.push({ role: 'user', text: text });
     convBusy = true; convErr = null; convDraft = '';
@@ -1806,43 +1987,13 @@
         // The picker's own ids, so the assistant can only choose capabilities
         // this page is actually offering (the server validates against this
         // same list before returning a patch).
-        plugin_candidates: (plugins || []).slice(0, 60).map(function (p) {
-          return { id: String(p.id), name: String(p.name || ''), description: String(p.description || '').slice(0, 400) };
-        })
+        plugin_candidates: pluginCandidates()
       },
     }).then(function (body) {
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      var patch = body.patch || {};
-      if (Object.keys(patch).length) {
-        /* Merge into the working copy. This is the one place the old
-           "re-render from the server's row, never the patch" rule had to
-           give: with `apply:false` there IS no updated row, because nothing
-           was written. The safety it bought — never showing a scope the
-           agent does not have — is not lost, only moved: an unsaved patch
-           grants nothing at all, and Save re-derives the enforced scope
-           server-side and returns the row the panel then reflects. */
-        /* Skip what the owner owns: a field they are focused in, or one they
-           changed since this turn went out. Writing over it took their caret
-           and, for Instructions, their words. */
-        touched = {};
-        var kept = [];
-        EDITABLE.forEach(function (k) {
-          if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
-          var el = document.querySelector('[data-ag-field="' + k + '"]');
-          var mine = (el && document.activeElement === el) ||
-            JSON.stringify(a[k] === undefined ? null : a[k]) !==
-            JSON.stringify(sent[k] === undefined ? null : sent[k]);
-          if (mine) { kept.push(k); return; }
-          a[k] = patch[k];
-          touched[k] = true;
-        });
-        convKept = kept;
-        touch();
-        renderCfgPane();
-        syncPreview();
-      }
+      mergePatch(a, body.patch || {}, sent);
     }).catch(function (err) {
       console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
@@ -1988,9 +2139,43 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop]');
+    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
     if (!t) return;
     var a = current();
+    /* The engine's cards. The shell drew them; the answers go back on the
+       builder session's own socket. */
+    if (t.hasAttribute('data-ag-qopt') && be.question) {
+      var qi = t.getAttribute('data-ag-qopt'), label = t.getAttribute('data-ag-qlabel');
+      var q = (be.question.questions || [])[qi] || {};
+      var cur = qSel.selected[qi] || [];
+      if (q.multiSelect) {
+        qSel.selected[qi] = cur.indexOf(label) >= 0 ? cur.filter(function (l) { return l !== label; }) : cur.concat([label]);
+      } else {
+        qSel.selected[qi] = cur[0] === label ? [] : [label];
+        qSel.other[qi] = '';   // free text and a pick are one answer on single-select
+      }
+      renderConvPane();
+      return;
+    }
+    if (t.hasAttribute('data-ag-qsubmit') && be.question) {
+      var answers = {};
+      (be.question.questions || []).forEach(function (q2, i) {
+        var other = (qSel.other[i] || '').trim(), picked = qSel.selected[i] || [];
+        var val = other || picked.join(', ');   // the AskUserQuestion output shape: comma-joined
+        if (val) answers[q2.question] = val;
+      });
+      if (!Object.keys(answers).length) return;
+      if (builderEngine.answerQuestion(be.question.request_id, { answers: answers })) qSel = { selected: {}, other: {} };
+      return;
+    }
+    if (t.hasAttribute('data-ag-qdismiss') && be.question) {
+      if (builderEngine.answerQuestion(be.question.request_id, { dismissed: true })) qSel = { selected: {}, other: {} };
+      return;
+    }
+    if (t.hasAttribute('data-ag-approve') && be.approval) {
+      builderEngine.decideApproval(be.approval.request_id, t.getAttribute('data-ag-approve'));
+      return;
+    }
     if (t.hasAttribute('data-ag-tab')) {
       var tab = t.getAttribute('data-ag-tab');
       if (tab !== builderTab) {
@@ -2004,8 +2189,15 @@
       return;
     }
     if (t.hasAttribute('data-ag-stop')) {
-      /* The shell rejects the in-flight promise with kind `stopped`; the
-         catch hands the message back like any other failure. */
+      /* On the engine transport the turn is the session's: `cancel` asks
+         the engine to stop and the pane clears on its end-of-turn frames.
+         On the one-shot transport the shell rejects the in-flight promise
+         with kind `stopped`; the catch hands the message back like any
+         other failure. */
+      if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
+        builderEngine.cancel();
+        return;
+      }
       BuilderShell.abortTurn();
       return;
     }
@@ -2259,6 +2451,10 @@
   });
 
   document.addEventListener('input', function (e) {
+    // The question card's free-text answer. Held, not rendered: a re-render
+    // would take the caret.
+    var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
+    if (qo !== null && qo !== undefined) { qSel.other[qo] = e.target.value; return; }
     // Ingredient search — partial-render only the rows + count so the input
     // keeps focus and caret while typing (a full renderBuilder would not).
     var sk = e.target.getAttribute && e.target.getAttribute('data-ag-search');
