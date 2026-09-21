@@ -459,9 +459,16 @@ auth:
 #                          # Facet extraction is a bounded JSON task; a
 #                          # small model does it well and costs roughly a
 #                          # tenth of a frontier one across a full backfill.
-#   interval_minutes: 60   # how often the scheduler runs a pass, 5-1440.
+#   interval: 1 hour       # how often the scheduler runs a pass, as a
+#                          # duration: "1 day", "1 week", "12h", "90m", or a
+#                          # bare number meaning minutes. Clamped 5 minutes
+#                          # to 1 week — past a week the per-tick
+#                          # max_conversations_per_run cap means a busy
+#                          # instance can build a backlog it never drains.
+#                          # `interval_minutes: 60` is the older spelling,
+#                          # still honored; `interval` wins if both are set.
 #                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
-#                          # overrides it for one deployment without a
+#                          # overrides both for one deployment without a
 #                          # config edit. The scheduler reads its job list
 #                          # once at start-up, so a change here — including
 #                          # turning `enabled` on — takes effect at the next

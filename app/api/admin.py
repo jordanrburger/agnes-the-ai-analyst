@@ -62,7 +62,7 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import is_valid_schedule
+from src.scheduler import is_valid_schedule, parse_duration_minutes
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -801,6 +801,33 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: nothing on screen would explain the difference, so the write is rejected
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Reject a cadence the resolver would not be able to read.
+
+    `get_session_analysis_config` is deliberately forgiving — it runs on a
+    scheduler tick, where a typo must degrade the cadence rather than take
+    the tick down, so an unreadable `interval` silently becomes the default.
+    That makes the save the only moment a typo can be caught while the
+    operator is still looking at it. Same split as `extraction.schedule`
+    above: loud here, forgiving at read time.
+    """
+    patch = sections.get("session_analysis")
+    if not isinstance(patch, dict):
+        return
+
+    interval = patch.get("interval")
+    if interval is None or interval == "":
+        return
+    if parse_duration_minutes(interval) is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "session_analysis.interval must be a duration like '1 day', "
+                f"'1 week', '12h' or '90m' (a bare number means minutes), got {interval!r}"
+            ),
+        )
 
 
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1699,13 +1726,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "enabled corpus registers its own scheduler row."
             ),
         },
+        "interval": {
+            "kind": "string",
+            "hint": (
+                "How often each enabled corpus is swept, as a duration: "
+                "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
+                "minutes. Clamped 5 minutes to 1 week; the default is "
+                "hourly. Wins over `interval_minutes` when both are set. "
+                "Read at scheduler start, so a change needs a scheduler "
+                "restart to take effect."
+            ),
+        },
         "interval_minutes": {
             "kind": "int",
             "default": _session_analysis_default("interval_minutes"),
             "hint": (
-                "How often each enabled corpus is swept, in minutes. "
-                "Clamped 5-1440; the default is hourly. Read at scheduler "
-                "start, so a change needs a scheduler restart to take effect."
+                "The same cadence as `interval`, in minutes — kept working "
+                "for configs that predate the duration vocabulary. Prefer "
+                "`interval`, which can say `1 week`. Clamped 5-10080."
             ),
         },
         "max_conversations_per_run": {
@@ -4337,6 +4375,11 @@ async def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+
+    # session_analysis.interval: a duration the resolver can actually read.
+    # The resolver falls back silently by design, so this is the only place a
+    # typo surfaces to the operator who made it.
+    _validate_session_analysis_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
