@@ -9251,6 +9251,14 @@ function _recordNextActionAccept(seed, sentText) {
   }).catch(() => {});
 }
 
+/** The id of the last persisted message on screen — the recovery's anchor:
+ *  after a reconnect the server is asked what it persisted AFTER this one. */
+function _lastPersistedMessageId() {
+  const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
+  const last = nodes[nodes.length - 1];
+  return last ? last.getAttribute("data-message-id") : null;
+}
+
 /** `submitId` / `el` / `keepComposer` are the Resend of a not-sent submit
  *  (`_resendUnsentSubmit`): the ORIGINAL id, so a server that persisted the
  *  original after this tab gave up on it drops the resend as the duplicate
@@ -9338,11 +9346,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
-    afterMessageId = (() => {
-      const nodes = $("chat-messages") ? $("chat-messages").querySelectorAll("[data-message-id]") : [];
-      const last = nodes[nodes.length - 1];
-      return last ? last.getAttribute("data-message-id") : null;
-    })();
+    afterMessageId = _lastPersistedMessageId();
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -9488,6 +9492,12 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _persistPendingSubmits(submitChatId);
     return;
   }
+  // Still this conversation: read the anchor again from the transcript as
+  // it stands NOW (round 17). The awaits above may have redrawn rows that
+  // were absent when it was first read, and on a backend that keeps no
+  // message identity the recovery matches by text — an older identical row
+  // the redraw brought in would have settled a submit that never left.
+  afterMessageId = _lastPersistedMessageId();
   // Armed here, immediately before the bubble it protects — not any earlier:
   // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,
   // settling attachments above) has nothing of THIS submit's on screen yet,

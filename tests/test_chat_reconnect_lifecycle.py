@@ -1235,6 +1235,31 @@ def test_the_tracker_survives_a_page_refresh():
     assert "_persistPendingSubmits(submitChatId);" in after_set[:300]
 
 
+def test_a_row_the_reconciliation_redrew_before_the_send_is_not_this_submit():
+    """Round 17: the transcript ended at m10 when "continue" was submitted;
+    while its attachment settled, the history reconciliation redrew an OLDER
+    persisted "continue" as m11, and the send never happened. On a backend
+    that keeps no message identity the recovery matches by text among the
+    rows after the anchor — with the anchor left at m10 the older row
+    settled the new submit; read again before the draw, the anchor is m11
+    and the submit comes back for a Resend."""
+    stale = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m10"}},
+        fetch_rows=[
+            {"id": "m11", "role": "user", "content": "continue", "sender_email": "alice@x", "client_msg_id": None}
+        ],
+    )
+    assert stale["pending"] == [], "the stale anchor lets the older row pass for this submit"
+    refreshed = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m11"}},
+        fetch_rows=[],  # nothing after m11: the older "continue" is before the anchor
+    )
+    assert refreshed["unsent"] == ["s1"]
+    assert refreshed["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m11"]
+
+
 def _resend_harness_script(submit_stub: str, after: str) -> str:
     return (
         "const sent = [];\n" + submit_stub + "composer.value = 'the next question';\n"
@@ -1771,12 +1796,21 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # reconciliation) can outlive a chat switch too — the last persisted id
     # is read with the conversation, and the draw is refused for another
     # one: the submit is kept for its own conversation, waiting on the reader.
-    assert "afterMessageId = (() => {" in submit[settled : settled + 800]
+    assert "afterMessageId = _lastPersistedMessageId();" in submit[settled : settled + 400]
     draw = submit.index('if (echo) renderMessage({ role: "user", content: text });')
     recheck = submit[submit.index("await _historyRecheckInFlight.promise;") : draw]
     assert "if (currentChatId !== submitChatId) {" in recheck
     assert "{ chatId: submitChatId, text, el: null, afterMessageId, unsent: true }" in recheck
     assert "const afterMessageId" not in submit
+    # Round 17: for the conversation still on screen the anchor is read
+    # AGAIN after the awaits, from the transcript as it stands — a row the
+    # history reconciliation redrew meanwhile must sit before the anchor,
+    # or a backend without message identity matches the new submit against
+    # it by text (see test_a_row_the_reconciliation_redrew_before_the_send_
+    # is_not_this_submit).
+    switched_exit = recheck.index("if (currentChatId !== submitChatId) {")
+    refreshed = recheck.index("afterMessageId = _lastPersistedMessageId();")
+    assert switched_exit < refreshed
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
         submit.index("if (await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
