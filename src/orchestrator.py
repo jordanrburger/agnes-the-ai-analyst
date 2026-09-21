@@ -30,8 +30,6 @@ analytics connection is opened.
 import contextlib
 import hashlib
 import logging
-
-from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 import os
 import threading
 from collections.abc import Iterator
@@ -53,6 +51,7 @@ from src.orchestrator_security import (
 from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
 from src.remote_attach_gate import RemoteAttachGate
 from src.sql_ident import quote_ident
+from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +125,10 @@ def _capture_orchestrator_exception(exc: BaseException, **props) -> None:
 # orchestrator and the extractors share the same regex (#81 Group D).
 # The local names are kept as aliases so existing call sites need no
 # rename — they import from a single source of truth now.
-from src.identifier_validation import (  # noqa: E402
-    _SAFE_IDENTIFIER,  # noqa: F401  (re-exported for any historical caller)
+from src.identifier_validation import (
+    _SAFE_IDENTIFIER,
 )
-from src.identifier_validation import (  # noqa: E402
+from src.identifier_validation import (
     validate_identifier as _validate_identifier,
 )
 
@@ -1669,6 +1668,7 @@ class SyncOrchestrator:
         # scope, and the orchestrator must stay importable on an instance that
         # has no Databricks configured at all.
         from connectors.databricks.attach import UC_EXTENSION, attach_unity_catalog
+        from connectors.keboola.remote_attach import GLOBAL_ALIAS as KEBOOLA_GLOBAL_ALIAS
         from connectors.snowflake.attach import (
             SF_EXTENSION,
             attach_snowflake,
@@ -1728,6 +1728,20 @@ class SyncOrchestrator:
                 from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                 token = resolve_snowflake_token_for_token_env(token_env)
+            elif token_env and extension == "keboola" and alias != KEBOOLA_GLOBAL_ALIAS:
+                # #2624: a connection-scoped Keboola alias (`kbc_<connection_
+                # id>`, never the legacy global `kbc`) has no credential the
+                # generic resolver below can see — that one only reads the
+                # process env and the INSTANCE-WIDE named-secret vault,
+                # never a connection's own vault slot
+                # (`connection_secrets_repo`, keyed by `connection_id`). The
+                # connection is recovered by matching this alias against the
+                # instance's registered Keboola connections (the
+                # `_remote_attach` row itself carries no `connection_id`
+                # column — an extract-contract change out of scope here).
+                from connectors.keboola.remote_attach import resolve_token_for_alias
+
+                token = resolve_token_for_alias(alias)
             if not token:
                 token = resolve_remote_attach_token(token_env)
             if token_env and not token:
@@ -2098,8 +2112,7 @@ class SyncOrchestrator:
                         # a frozen entry for a corrupt file is not
                         # (2026-09-08 review finding).
                         reason = (
-                            f"{len(rejected)} partition file(s) failed verification this pass "
-                            f"(first: {rejected[0]})"
+                            f"{len(rejected)} partition file(s) failed verification this pass (first: {rejected[0]})"
                             if rejected
                             else "the directory published nothing this pass"
                         )
