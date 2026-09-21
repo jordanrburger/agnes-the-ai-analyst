@@ -180,10 +180,11 @@ live in `docs/RELEASING.md`.
 
 ## Infra module tags are not guaranteed to propagate
 
-`propagate-infra-tag.yml` skips with a warning when `TEMPLATE_REPO_TOKEN` is
-unset and leaves the update to Renovate. After publishing an `infra-vX.Y.Z`
-tag, check the `?ref=infra-v…` pin in each `agnes-infra-*` repo's
-`terraform/main.tf` and bump it by hand if it did not move.
+`propagate-infra-tag.yml` only opens a PR bumping `keboola/agnes-infra-template`,
+and it skips with a warning when `TEMPLATE_REPO_TOKEN` is unset, leaving the
+update to Renovate. After publishing an `infra-vX.Y.Z` tag, check that the
+template's `?ref=infra-v…` pin moved. Deployments pinned outside the template
+need their own bump.
 
 ## Tests before push
 
