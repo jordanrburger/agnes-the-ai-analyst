@@ -336,6 +336,24 @@ def test_the_editor_loads_after_the_page_script_on_both_pages(name: str):
     assert scripts.index("js/issue_pages.js") < scripts.index("js/issue_editor.js"), name
 
 
+@pytest.mark.parametrize("name", ["me_issues.html", "admin_issues.html"])
+def test_the_bundle_url_is_stamped_on_the_pages_that_use_it(name: str):
+    html = (ROOT / "app" / "web" / "templates" / name).read_text(encoding="utf-8")
+    assert "window._agCodeMirrorUrl" in html, name
+
+
+def test_the_bundle_url_is_not_stamped_on_every_page():
+    """The other two lazy vendor URLs live in `_app_scripts.html` because
+    their callers are on every page. This one has exactly two, and a global
+    stamp is not merely wasteful: `/admin/tables` carries a guard that its
+    access-policy box is a plain textarea with no syntax-highlighting
+    dependency, and that guard looks for the string "codemirror" in the
+    rendered page — which a global stamp put there on a page that loads no
+    editor at all."""
+    partial = (ROOT / "app" / "web" / "templates" / "_app_scripts.html").read_text(encoding="utf-8")
+    assert "codemirror" not in partial.lower()
+
+
 def test_the_reply_box_keeps_the_cap_the_editor_reads():
     """One number, in one place. The editor reads `maxlength` off the
     textarea rather than carrying its own copy, so this attribute is what
