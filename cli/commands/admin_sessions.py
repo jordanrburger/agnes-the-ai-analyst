@@ -407,6 +407,13 @@ def kpis(
     typer.echo(f"Tool calls total:   {data.get('tool_calls_total', 0):,}")
     typer.echo(f"Tool errors total:  {data.get('tool_errors_total', 0):,}")
     typer.echo(f"Tool error rate:    {data.get('tool_error_rate', 0) * 100:.2f}%")
+    # Which tools actually failed, inside THIS filter — the rate above says
+    # how much failed, never what.
+    for tool in data.get("failing_tools") or []:
+        typer.echo(
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
+            f"({tool['rate'] * 100:.1f}%)"
+        )
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
     # `session_coverage` says how much of the window was measured: `none` -> the server
     # withheld it because no session in the window has usage recorded, and
@@ -431,6 +438,9 @@ def kpis(
             f"                    ({guessed} session(s) on an unrecognized model, "
             "charged at the fallback guardrail rate — an upper bound)"
         )
+    dur = data.get("duration_seconds") or {}
+    if dur.get("p50") is not None:
+        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number

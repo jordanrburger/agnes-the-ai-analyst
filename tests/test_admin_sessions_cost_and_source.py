@@ -939,3 +939,98 @@ class TestAPinnedDeepLinkKeepsItsCorpus:
         start = text.index("function unpinThread()")
         body = text[start : text.index("\n  }", start)]
         assert "convState.pinnedSource = null" in body
+
+
+class TestTheWindowsTrend:
+    """Stage 3 of #2649 — "is this getting worse?" needs a shape, not a
+    single total. The series rides on the KPI response so the page draws
+    both from one read of one window."""
+
+    def _kpis(self, seeded_app, **params) -> dict:
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"since_minutes": 60, **params},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_the_bucket_matches_the_window_length(self, seeded_app):
+        """A day bucketed by day is one point; a year by day is 365 in 90px."""
+        assert self._kpis(seeded_app, since_minutes=60)["trend"]["bucket"] == "hour"
+        assert self._kpis(seeded_app, since_minutes=60 * 24 * 7)["trend"]["bucket"] == "day"
+        assert self._kpis(seeded_app, since_minutes=525_600)["trend"]["bucket"] == "week"
+
+    def test_a_point_prices_each_model_on_its_own_rates(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "tr/opus.jsonl", model="claude-opus-5", input_tokens=10_000)
+            _seed_session(conn, "tr/haiku.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+        finally:
+            conn.close()
+
+        points = self._kpis(seeded_app)["trend"]["points"]
+        assert len(points) == 1, points
+        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+            model="claude-haiku-4-5", input_tokens=10_000
+        )
+        assert points[0]["sessions"] == 2
+        assert points[0]["cost_usd"] == pytest.approx(expected)
+        assert points[0]["tokens"] == 20_000
+
+    def test_the_trend_totals_agree_with_the_headline(self, seeded_app):
+        """A sparkline that sums to something other than the number above it
+        is worse than no sparkline."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "tr/a.jsonl", input_tokens=500)
+            _seed_session(conn, "tr/b.jsonl", input_tokens=700)
+        finally:
+            conn.close()
+
+        d = self._kpis(seeded_app)
+        assert sum(p["sessions"] for p in d["trend"]["points"]) == d["sessions_total"]
+        assert sum(p["tokens"] for p in d["trend"]["points"]) == d["tokens_total"]
+
+    def test_percentiles_describe_the_spread_and_stay_null_when_empty(self, seeded_app):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            for i in range(5):
+                _seed_session(conn, f"pc/{i}.jsonl", input_tokens=10)
+        finally:
+            conn.close()
+
+        d = self._kpis(seeded_app)
+        assert d["duration_seconds"]["p50"] == 10  # the fixture's active_seconds
+        empty = self._kpis(seeded_app, since_minutes=1, username="nobody@example.com")
+        assert empty["duration_seconds"] == {"p50": None, "p95": None}
+
+    def test_failing_tools_are_scoped_to_the_filter(self, seeded_app):
+        """The panel sits beside a filtered table; ranking the whole window
+        there would describe a different population than the rows on screen."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "ftw/mine.jsonl", username="mine@example.com", input_tokens=10)
+            conn.execute(
+                """INSERT INTO usage_events
+                   (id, session_id, session_file, username, event_type, tool_name,
+                    is_error, source, occurred_at, processor_version)
+                   VALUES ('ev1', 'mine', 'ftw/mine.jsonl', 'mine@example.com',
+                           'tool_use', 'Bash', TRUE, 'jsonl', current_timestamp, 2)"""
+            )
+        finally:
+            conn.close()
+
+        mine = self._kpis(seeded_app, username="mine@example.com")["failing_tools"]
+        assert mine and mine[0]["tool_name"] == "Bash" and mine[0]["errors"] == 1
+        assert mine[0]["rate"] == 1.0
+        assert self._kpis(seeded_app, username="someone-else@example.com")["failing_tools"] == []

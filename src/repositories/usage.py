@@ -743,6 +743,99 @@ class UsageRepository:
             for r in rows
         ]
 
+    #: Bucket units the trend accepts. A window of hours needs hourly points
+    #: and a year needs weekly ones; the caller picks, and anything else is
+    #: refused rather than silently reinterpreted as a day.
+    _BUCKET_UNITS = ("hour", "day", "week")
+
+    def sessions_bucketed_series(self, filters: dict, *, unit: str = "day") -> list[dict]:
+        """The window's sessions per period, GROUPED BY period and model.
+
+        By model as well as period for the same reason
+        `sessions_token_totals_by_model` is: the caller turns tokens into USD,
+        and a day that ran two models priced at one rate is wrong by whatever
+        the tiers differ by.
+
+        Buckets on the SAME anchor and filters as the listing — a trend drawn
+        over a different window than the table under it invites exactly the
+        wrong conclusion.
+        """
+        if unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        anchor_col = self._anchor_col(filters.get("anchor"))
+        rows = self.conn.execute(
+            f"""SELECT date_trunc('{unit}', {anchor_col}) AS bucket,
+                      primary_model,
+                      COUNT(*),
+                      SUM({self._CALLS_SUM}),
+                      SUM(COALESCE(tool_errors, 0)),
+                      SUM(COALESCE(input_tokens, 0)),
+                      SUM(COALESCE(output_tokens, 0)),
+                      SUM(COALESCE(cache_read_tokens, 0)),
+                      SUM(COALESCE(cache_creation_tokens, 0))
+               FROM usage_session_summary WHERE {where_sql}
+               GROUP BY 1, 2 ORDER BY 1""",
+            params,
+        ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "sessions": int(r[2] or 0),
+                "tool_calls": int(r[3] or 0),
+                "tool_errors": int(r[4] or 0),
+                "input_tokens": int(r[5] or 0),
+                "output_tokens": int(r[6] or 0),
+                "cache_read_tokens": int(r[7] or 0),
+                "cache_creation_tokens": int(r[8] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_duration_percentiles(self, filters: dict) -> dict:
+        """``{p50, p95}`` of active seconds — ``None`` on an empty window.
+
+        A mean would hide the one four-hour session worth opening behind
+        fifty two-minute ones. Zero is not the answer for "no sessions": it
+        would read as "every session was instant".
+        """
+        where_sql, params = self._sessions_where(filters)
+        row = self.conn.execute(
+            f"""SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY active_seconds),
+                      PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY active_seconds)
+               FROM usage_session_summary
+               WHERE {where_sql} AND active_seconds IS NOT NULL""",
+            params,
+        ).fetchone()
+        p50, p95 = (row or (None, None))[:2]
+        return {"p50": float(p50) if p50 is not None else None, "p95": float(p95) if p95 is not None else None}
+
+    def sessions_failing_tools(self, filters: dict, *, limit: int = 5) -> list[dict]:
+        """Which tools failed, inside the sessions the listing is showing.
+
+        Scoped by `session_file` against the same filtered set rather than by
+        time alone: a window-wide ranking displayed beside a filtered table
+        describes a different population than the rows on screen, and the
+        reader has no way to tell.
+        """
+        where_sql, params = self._sessions_where(filters)
+        rows = self.conn.execute(
+            f"""SELECT tool_name,
+                      COUNT(*) AS invocations,
+                      SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
+               FROM usage_events
+               WHERE tool_name IS NOT NULL
+                 AND session_file IN (
+                       SELECT session_file FROM usage_session_summary WHERE {where_sql})
+               GROUP BY tool_name
+               HAVING SUM(CASE WHEN is_error THEN 1 ELSE 0 END) > 0
+               ORDER BY errors DESC, invocations DESC, tool_name
+               LIMIT ?""",
+            params + [limit],
+        ).fetchall()
+        return [{"tool_name": r[0], "invocations": int(r[1] or 0), "errors": int(r[2] or 0)} for r in rows]
+
     def session_file_basenames_since(self, since: datetime) -> set[str]:
         """Basenames of ``session_file`` for summaries whose arrival
         (``COALESCE(uploaded_at, started_at)``) is at/after *since* — the

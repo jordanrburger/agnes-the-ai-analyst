@@ -781,6 +781,90 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    #: Mirrors the DuckDB sibling's accepted bucket units.
+    _BUCKET_UNITS = ("hour", "day", "week")
+
+    def sessions_bucketed_series(self, filters: dict, *, unit: str = "day") -> list[dict]:
+        """Mirror of ``UsageRepository.sessions_bucketed_series`` — the
+        window's sessions per period, grouped by period AND model so the
+        caller can price each group on its own rate card."""
+        if unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        anchor_col = self._anchor_col(filters.get("anchor"))
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT date_trunc('{unit}', {anchor_col}) AS bucket,
+                              primary_model,
+                              COUNT(*),
+                              SUM({_CALLS_SUM}),
+                              SUM(COALESCE(tool_errors, 0)),
+                              SUM(COALESCE(input_tokens, 0)),
+                              SUM(COALESCE(output_tokens, 0)),
+                              SUM(COALESCE(cache_read_tokens, 0)),
+                              SUM(COALESCE(cache_creation_tokens, 0))
+                       FROM usage_session_summary WHERE {where_sql}
+                       GROUP BY 1, 2 ORDER BY 1"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "sessions": int(r[2] or 0),
+                "tool_calls": int(r[3] or 0),
+                "tool_errors": int(r[4] or 0),
+                "input_tokens": int(r[5] or 0),
+                "output_tokens": int(r[6] or 0),
+                "cache_read_tokens": int(r[7] or 0),
+                "cache_creation_tokens": int(r[8] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_duration_percentiles(self, filters: dict) -> dict:
+        """Mirror of ``UsageRepository.sessions_duration_percentiles`` —
+        ``None`` on an empty window, never 0."""
+        where_sql, params = self._sessions_where(filters)
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"""SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY active_seconds),
+                              PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY active_seconds)
+                       FROM usage_session_summary
+                       WHERE {where_sql} AND active_seconds IS NOT NULL"""
+                ),
+                params,
+            ).fetchone()
+        p50, p95 = (row or (None, None))[:2]
+        return {"p50": float(p50) if p50 is not None else None, "p95": float(p95) if p95 is not None else None}
+
+    def sessions_failing_tools(self, filters: dict, *, limit: int = 5) -> list[dict]:
+        """Mirror of ``UsageRepository.sessions_failing_tools`` — scoped to
+        the filtered sessions by `session_file`, ranked by failures."""
+        where_sql, params = self._sessions_where(filters)
+        params = dict(params, tool_limit=limit)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT tool_name,
+                              COUNT(*) AS invocations,
+                              SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
+                       FROM usage_events
+                       WHERE tool_name IS NOT NULL
+                         AND session_file IN (
+                               SELECT session_file FROM usage_session_summary WHERE {where_sql})
+                       GROUP BY tool_name
+                       HAVING SUM(CASE WHEN is_error THEN 1 ELSE 0 END) > 0
+                       ORDER BY errors DESC, invocations DESC, tool_name
+                       LIMIT :tool_limit"""
+                ),
+                params,
+            ).fetchall()
+        return [{"tool_name": r[0], "invocations": int(r[1] or 0), "errors": int(r[2] or 0)} for r in rows]
+
     def session_file_basenames_since(self, since: datetime) -> set[str]:
         """Mirror of ``UsageRepository.session_file_basenames_since``."""
         with self._engine.connect() as conn:

@@ -137,6 +137,47 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
 
 
+def _trend_unit(since_minutes: int) -> str:
+    """The bucket a window of this length should be drawn in.
+
+    A sparkline wants on the order of a dozen points: bucketing a 24-hour
+    window by day gives one or two (a line through nothing), and a year by
+    day gives 365 crammed into 90 pixels. Hours up to two days, days up to
+    four months, weeks beyond.
+    """
+    if since_minutes <= 60 * 48:
+        return "hour"
+    if since_minutes <= 60 * 24 * 120:
+        return "day"
+    return "week"
+
+
+def _trend_points(groups: list[dict]) -> list[dict]:
+    """Per-model bucket rows -> one point per bucket, cost priced per model.
+
+    Same rule as the window total: each model's tokens are priced on its own
+    rate card and only then summed, because a bucket that ran two models is
+    otherwise charged at whichever one the caller picked.
+    """
+    by_bucket: dict[Any, dict] = {}
+    for g in groups:
+        bucket = g.get("bucket")
+        key = bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+        point = by_bucket.setdefault(
+            key,
+            {"t": key, "sessions": 0, "tool_calls": 0, "tool_errors": 0, "tokens": 0, "cost_usd": 0.0},
+        )
+        counts = _token_counts(g)
+        point["sessions"] += int(g.get("sessions") or 0)
+        point["tool_calls"] += int(g.get("tool_calls") or 0)
+        point["tool_errors"] += int(g.get("tool_errors") or 0)
+        point["tokens"] += sum(counts.values())
+        point["cost_usd"] += _cost_of(g.get("model"), counts)
+    points = [dict(p, cost_usd=round(p["cost_usd"], 6)) for p in by_bucket.values()]
+    points.sort(key=lambda p: p["t"])
+    return points
+
+
 def _facet_key(row: dict) -> tuple[str, str] | None:
     """``(corpus, thread_id)`` for one listing row, or ``None``.
 
@@ -411,6 +452,19 @@ def kpis(
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
+    # The trend, the spread and the failing tools ride along with the
+    # aggregate rather than living behind their own endpoints: the page draws
+    # them in one render, and two round trips for one view is a slower page
+    # and a second chance for the halves to disagree about the window. Same
+    # reasoning as `/api/admin/session-analysis/summary`.
+    trend_unit = _trend_unit(since_minutes)
+    trend = _trend_points(repo.sessions_bucketed_series(filters, unit=trend_unit))
+    percentiles = repo.sessions_duration_percentiles(filters)
+    failing_tools = [
+        dict(t, rate=round(t["errors"] / t["invocations"], 4) if t["invocations"] else 0.0)
+        for t in repo.sessions_failing_tools(filters, limit=5)
+    ]
+
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -426,6 +480,9 @@ def kpis(
         "cost_basis": window_basis,
         "default_priced_sessions": default_priced,
         "cache_accounting": _CACHE_ACCOUNTING,
+        "duration_seconds": percentiles,
+        "trend": {"bucket": trend_unit, "points": trend},
+        "failing_tools": failing_tools,
     }
 
 

@@ -86,6 +86,29 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+/* The stat tile's trend: a recessive 12-point line with the current period
+   accented, per the dataviz stat-tile contract (value + trend). The line is
+   a MARK, so it carries the colour; the tile's number and label stay in text
+   tokens. */
+.obs-spark { display: block; width: 100%; height: 28px; margin-top: 2px; overflow: visible; }
+.obs-spark-line { fill: none; stroke: var(--ds-text-muted, #6b7280); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.obs-spark-now { fill: none; stroke: var(--ds-primary); stroke-width: 5; stroke-linecap: round; }
+.obs-spark.is-bad .obs-spark-now { stroke: var(--ds-accent-danger-ink); }
+.obs-spark-hit { fill: transparent; }
+.obs-spark-empty { font-size: 11px; color: var(--text-secondary, #6b7280); }
+/* Failing tools: one series, magnitude by length — a bar, not a hue ramp. */
+.obs-tools { border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
+  background: var(--surface, #fff); padding: 12px 14px; margin-bottom: 12px; }
+.obs-tools h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
+  color: var(--text-secondary, #6b7280); margin: 0 0 8px; font-weight: 600; }
+.obs-tool-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  gap: 10px; align-items: center; font-size: 12px; padding: 3px 0; }
+.obs-tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-tool-track { background: var(--border-light, #f3f4f6); border-radius: 3px; height: 6px; }
+.obs-tool-fill { background: var(--ds-accent-danger-ink); border-radius: 3px; height: 6px; }
+.obs-tool-num { font-variant-numeric: tabular-nums; color: var(--text-secondary, #6b7280); white-space: nowrap; }
 .obs-outcome { display: inline-block; padding: 1px 8px; border-radius: 12px;
   font-size: 11px; font-weight: 500; white-space: nowrap; text-decoration: none; }
 a.obs-outcome:hover { text-decoration: underline; }
@@ -138,6 +161,7 @@ a.obs-outcome:hover { text-decoration: underline; }
     <button class="obs-kpi" data-quick="" type="button">
       <span class="obs-kpi-label">Sessions</span>
       <span class="obs-kpi-value" id="skpi-sessions">—</span>
+      <span id="skpi-sessions-spark"></span>
     </button>
     <button class="obs-kpi" data-quick="users" type="button">
       <span class="obs-kpi-label">Distinct users</span>
@@ -152,13 +176,26 @@ a.obs-outcome:hover { text-decoration: underline; }
       <span class="obs-kpi-label">Tool error rate</span>
       <span class="obs-kpi-value" id="skpi-rate">—</span>
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
+      <span id="skpi-rate-spark"></span>
+    </button>
+    <button class="obs-kpi" data-quick="slowest" type="button"
+            title="Median and 95th-percentile active time. A mean would hide the one long session worth opening behind fifty short ones.">
+      <span class="obs-kpi-label">Session length</span>
+      <span class="obs-kpi-value" id="skpi-p50">—</span>
+      <span class="obs-kpi-sub" id="skpi-p95">—</span>
     </button>
     <button class="obs-kpi" data-quick="cost" type="button"
             title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model. Cache tokens are stored as 0 when a transcript never recorded them, so a cost here is a floor.">
       <span class="obs-kpi-label">Cost</span>
       <span class="obs-kpi-value" id="skpi-cost">—</span>
       <span class="obs-kpi-sub" id="skpi-tokens">—</span>
+      <span id="skpi-cost-spark"></span>
     </button>
+  </section>
+
+  <section class="obs-tools" id="sx-tools" hidden aria-label="Tools failing in this window">
+    <h3>Failing tools in this window</h3>
+    <div id="sx-tools-body"></div>
   </section>
 
   <section class="obs-filters" aria-label="Filter sessions">
@@ -507,6 +544,11 @@ a.obs-outcome:hover { text-decoration: underline; }
       + fmtN(d.tool_calls_total) + ' tool calls';
     $('skpi-cost').textContent   = fmtCost(d.cost_usd_total);
     $('skpi-tokens').textContent = costCoverageNote(d);
+    const dur = d.duration_seconds || {};
+    $('skpi-p50').textContent = dur.p50 == null ? '—' : fmtDuration(dur.p50);
+    $('skpi-p95').textContent = dur.p95 == null ? '—' : 'p95 ' + fmtDuration(dur.p95);
+    renderTrend(d);
+    renderFailingTools(d);
     renderNarrative(d);
   }
   // What the window's cost figure actually covers. `none` means no session in
@@ -529,6 +571,80 @@ a.obs-outcome:hover { text-decoration: underline; }
     const lead = d.session_coverage === 'partial' ? 'at least ' : '';
     return lead + '<b>' + fmtCost(d.cost_usd_total) + '</b> spent';
   }
+  // ---- the trend, drawn into the tiles it belongs to ---------------------
+  //
+  // A stat tile's contract is value + trend, so the sparkline lives INSIDE
+  // the tile whose number it explains rather than in a separate strip of
+  // charts nobody correlates back. One series each, so no legend: the tile's
+  // own label names it.
+  const SPARK_POINTS = 12;
+
+  function sparkline(values, opts) {
+    const pts = values.slice(-SPARK_POINTS);
+    if (pts.length < 2 || pts.every(v => v === pts[0])) {
+      // Two points make a line; one, or a flat run, is not a trend and
+      // drawing one would invent a shape the window does not have.
+      return '<div class="obs-spark-empty">' + escapeHtml(opts.flatLabel || 'no change yet') + '</div>';
+    }
+    // The plot stretches to the tile's width (`preserveAspectRatio="none"`)
+    // so it uses the full 28px of height rather than letterboxing itself into
+    // 18. Non-uniform scaling would deform the marks, so BOTH are drawn with
+    // `vector-effect="non-scaling-stroke"`: the line stays an even 2px, and
+    // the current-period marker is a zero-length path with a round cap — a
+    // true circle at any scale, where a <circle> would render as an ellipse.
+    const w = 100, h = 28, pad = 3;
+    const max = Math.max(...pts), min = Math.min(...pts);
+    const span = (max - min) || 1;
+    const x = i => (pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - pad * 2) + pad);
+    const y = v => h - pad - ((v - min) / span) * (h - pad * 2);
+    const line = pts.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
+    // Hover is a native <title> per point: the cheapest honest tooltip, and
+    // it survives keyboard focus and screen readers without a JS layer.
+    const hits = pts.map((v, i) =>
+      '<rect class="obs-spark-hit" x="' + (x(i) - 4).toFixed(1) + '" y="0" width="8" height="' + h + '">'
+      + '<title>' + escapeHtml(opts.labels[opts.labels.length - pts.length + i] + ': ' + opts.fmt(v))
+      + '</title></rect>').join('');
+    return '<svg class="obs-spark ' + (opts.bad ? 'is-bad' : '') + '" viewBox="0 0 ' + w + ' ' + h + '"'
+      + ' preserveAspectRatio="none" role="img" aria-label="'
+      + escapeHtml(opts.label + ' over the last ' + pts.length + ' ' + opts.unit + 's, '
+                   + opts.fmt(pts[0]) + ' to ' + opts.fmt(pts[pts.length - 1])) + '">'
+      + '<path class="obs-spark-line" vector-effect="non-scaling-stroke" d="' + line + '"/>'
+      + '<path class="obs-spark-now" vector-effect="non-scaling-stroke" d="M '
+      + x(pts.length - 1).toFixed(1) + ' ' + y(pts[pts.length - 1]).toFixed(1) + ' l 0 0"/>'
+      + hits + '</svg>';
+  }
+
+  function renderTrend(d) {
+    const t = (d.trend && d.trend.points) || [];
+    const unit = (d.trend && d.trend.bucket) || 'day';
+    const labels = t.map(p => p.t.replace('T', ' ').slice(0, unit === 'hour' ? 16 : 10));
+    const spark = (id, values, opts) => {
+      const host = $(id);
+      if (host) host.innerHTML = t.length ? sparkline(values, Object.assign({ labels, unit }, opts)) : '';
+    };
+    spark('skpi-sessions-spark', t.map(p => p.sessions),
+          { label: 'Sessions', fmt: fmtN });
+    spark('skpi-rate-spark', t.map(p => (p.tool_calls ? p.tool_errors / p.tool_calls : 0)),
+          { label: 'Tool error rate', bad: true, fmt: v => (v * 100).toFixed(1) + '%' });
+    spark('skpi-cost-spark', t.map(p => p.cost_usd || 0),
+          { label: 'Cost', fmt: fmtCost });
+  }
+
+  function renderFailingTools(d) {
+    const rows = d.failing_tools || [];
+    $('sx-tools').hidden = rows.length === 0;
+    if (!rows.length) return;
+    const worst = Math.max(...rows.map(r => r.errors));
+    $('sx-tools-body').innerHTML = rows.map(r =>
+      '<div class="obs-tool-row">'
+      + '<span class="obs-tool-name" title="' + escapeHtml(r.tool_name) + '">' + escapeHtml(r.tool_name) + '</span>'
+      + '<span class="obs-tool-track"><span class="obs-tool-fill" style="width:'
+      + ((r.errors / worst) * 100).toFixed(1) + '%"></span></span>'
+      + '<span class="obs-tool-num">' + fmtN(r.errors) + ' of ' + fmtN(r.invocations)
+      + ' · ' + (r.rate * 100).toFixed(1) + '%</span>'
+      + '</div>').join('');
+  }
+
   function renderNarrative(d) {
     const win = winLabel(state.window);
     const bits = [];
@@ -786,6 +902,8 @@ a.obs-outcome:hover { text-decoration: underline; }
       if (k === 'errors' || k === 'errrate') {
         state.only_errors = true; fErr.checked = true;
         state.sort = 'tool_errors:desc';
+      } else if (k === 'slowest') {
+        state.sort = 'active_seconds:desc';
       } else if (k === 'cost') {
         // Tokens, not cost: the sort runs in SQL and only tokens exist
         // there (see the Cost header comment). It is the same order for
