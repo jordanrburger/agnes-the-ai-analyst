@@ -215,6 +215,290 @@ def test_a_soft_line_break_stays_a_newline_in_the_text():
     assert "white-space: pre-wrap" in PAGES_CSS.read_text(encoding="utf-8")
 
 
+# ── The dialect table, one fixture per construct ──────────────────────────
+#
+# docs/superpowers/specs/2026-09-21-issue-comment-formatting-design.md is the
+# contract, and this is the renderer's half of it: markdown in, DOM out, one
+# case per tier-1 row. The emitter on the other side of the push asserts the
+# same table against its own output, and neither side asserts anything about
+# the other's code — which is what makes the two agreeing a fact rather than a
+# hope. A row added there without a case here is the drift the table exists to
+# stop.
+
+
+def test_a_heading_of_any_level_is_one_visual_step():
+    """Six scales inside a comment card would put page-scale type in a drawer,
+    and the level the agent picked in the tracker carries nothing the reporter
+    needs. h4 and not h1 is also the right outline: the drawer is h2 (the
+    report title) then h3 (Comments), so a comment's heading sits one step
+    under the section holding it."""
+    for source in ("# One", "## Two", "###### Six"):
+        tree_ = render(source)
+        assert tags(tree_) == ["h4"], source
+    assert text_of(render("## Steps to reproduce")) == "Steps to reproduce"
+
+
+def test_a_closing_run_of_hashes_is_decoration_and_not_content():
+    assert text_of(render("## Steps ##")) == "Steps"
+    assert text_of(render("### ###")) == ""
+
+
+def test_hashes_without_a_space_are_not_a_heading():
+    """Every "#2643" in a bug report would otherwise become one."""
+    assert tags(render("#2643 is the issue")) == ["p"]
+    assert text_of(render("#2643 is the issue")) == "#2643 is the issue"
+
+
+def test_a_heading_interrupts_a_paragraph():
+    """A tracker emits its heading on the line after the prose as often as
+    after a blank one, and a heading a paragraph swallowed is invisible."""
+    assert tags(render("some prose\n## Steps")) == ["p", "h4"]
+
+
+def test_a_blockquote_becomes_a_blockquote_and_keeps_its_blocks():
+    tree_ = render("> quoted line\n> second line")
+    assert tags(tree_) == ["blockquote", "p"]
+    assert text_of(tree_) == "quoted line\nsecond line"
+
+
+def test_a_panel_arrives_as_a_quote_led_by_a_bold_label():
+    """Tier 2: a panel is not a construct of its own here. It arrives already
+    spelled as a blockquote whose first inline is bold, and rendering it as a
+    box would put a second card inside a comment card."""
+    tree_ = render("> **Info**: the export runs nightly.")
+    assert tags(tree_) == ["blockquote", "p", "strong"]
+    assert text_of(elements(tree_, "strong")[0]) == "Info"
+
+
+def test_a_line_without_a_marker_ends_the_quote_rather_than_joining_it():
+    """No lazy continuation: every line of a quote carries its own `>`, which
+    is what the emitter on the other side writes."""
+    tree_ = render("> quoted\nloose line")
+    assert tags(tree_) == ["blockquote", "p", "p"]
+    assert text_of(elements(tree_, "blockquote")[0]) == "quoted"
+
+
+@pytest.mark.parametrize("source", ["---", "***", "___", "- - -", "  ---"])
+def test_a_thematic_break_becomes_an_hr(source: str):
+    assert tags(render(source)) == ["hr"]
+
+
+def test_a_rule_between_two_paragraphs_separates_them():
+    assert tags(render("before\n\n---\n\nafter")) == ["p", "hr", "p"]
+
+
+def test_words_over_dashes_are_a_paragraph_and_a_rule_not_a_heading():
+    """Setext headings are not in the dialect. The emitter writes ATX, so this
+    shape only arrives from someone typing it by hand — and `---` is read as
+    the thematic break it also is, which draws a line under the words that is
+    close enough to what they meant."""
+    tree_ = render("Steps\n---")
+    assert tags(tree_) == ["p", "hr"]
+    assert text_of(tree_) == "Steps"
+
+
+def test_strikethrough_becomes_del():
+    tree_ = render("~~was wrong~~ now right")
+    assert tags(tree_) == ["p", "del"]
+    assert text_of(elements(tree_, "del")[0]) == "was wrong"
+    assert text_of(tree_) == "was wrong now right"
+
+
+@pytest.mark.parametrize("source", ["~one~", "a ~~~three~~~ b", "~~unclosed", "a ~~ b"])
+def test_a_tilde_run_that_is_not_a_pair_of_two_stays_literal(source: str):
+    """GFM's tilde run is EXACTLY two: one is not a mark and three is not a
+    longer one. Anything else is the renderer's usual answer — its own text.
+
+    The three-tilde case is written mid-line on purpose: at the start of one,
+    `~~~` is a code FENCE and was long before strikethrough existed. That
+    ordering is CommonMark's and is not disturbed here."""
+    tree_ = render(source)
+    assert "del" not in tags(tree_)
+    assert text_of(tree_) == source
+
+
+def test_a_tilde_fence_still_opens_a_code_block():
+    """Strikethrough must not have quietly taken `~~~` away from the fence it
+    already was: a block opener wins over an inline mark, as CommonMark has
+    it, and a tracker emits tilde fences for code containing backticks."""
+    tree_ = render("~~~\nnot ~~struck~~\n~~~")
+    assert tags(tree_) == ["pre", "code"]
+    assert text_of(tree_) == "not ~~struck~~"
+
+
+def test_a_task_list_renders_a_mark_and_never_a_control():
+    """Ticking a box here would reach nothing: there is no write path back to
+    the tracker for it, and a control that does nothing is worse than a mark
+    that says nothing. So no <input>, no `checked`, and no `disabled` either —
+    a disabled checkbox still looks clickable."""
+    tree_ = render("- [ ] not yet\n- [x] done")
+    assert "input" not in tags(tree_)
+    marks = [e for e in walk(tree_) if (e.get("attrs") or {}).get("class") == "iss-task-mark"]
+    assert [text_of(m) for m in marks] == ["\u2610", "\u2611"]
+    # The glyph IS the state, so a screen reader must be told what it means
+    # rather than left to read "ballot box" aloud.
+    assert [m["attrs"]["aria-label"] for m in marks] == ["not done", "done"]
+    assert [m["attrs"]["role"] for m in marks] == ["img", "img"]
+    assert text_of(tree_).endswith("done")
+
+
+def test_the_task_marker_is_taken_off_the_text():
+    """The whole defect this row fixes: `ITEM` matched `- `, so a checklist
+    rendered as bullets with a stray `[ ]` glued to every line."""
+    assert "[ ]" not in text_of(render("- [ ] verify the export"))
+    assert "verify the export" in text_of(render("- [ ] verify the export"))
+
+
+def test_an_ordinary_bullet_among_the_boxes_keeps_its_bullet():
+    """GFM lets one list carry both, and reading the flag off the first item
+    would put a glyph on a row that never had one."""
+    tree_ = render("- [x] done\n- just a bullet")
+    items = elements(tree_, "li")
+    assert len(items) == 2
+    assert (items[0].get("attrs") or {}).get("class") == "iss-task"
+    assert "class" not in (items[1].get("attrs") or {})
+
+
+def test_a_bracket_without_a_space_after_it_is_not_a_task():
+    """GFM requires the space, and `- [x]y` is an ordinary bullet whose text
+    happens to start that way."""
+    tree_ = render("- [x]not a task")
+    assert elements(tree_, "li")[0].get("attrs") is None
+    assert text_of(tree_) == "[x]not a task"
+
+
+def test_a_loose_checklist_keeps_its_glyph_beside_its_text():
+    """A blank line between items makes every item a <p>, and a block-level
+    <p> after the span puts the glyph on the line ABOVE its own label. The
+    mark goes inside that paragraph instead — the tight case looks right
+    either way, which is exactly why it hid this."""
+    items = elements(tree_ := render("- [ ] not yet\n\n- [x] done"), "li")
+    assert len(items) == 2
+    for item in items:
+        # A blank line between items makes every one of them a <p>, so this
+        # is asserted flatly rather than as one of two shapes: the glyph is
+        # the paragraph's own first child, never a sibling of it.
+        assert [c["tag"] for c in item["children"]] == ["p"]
+        assert item["children"][0]["children"][0]["attrs"]["class"] == "iss-task-mark"
+    assert text_of(tree_) == "\u2610not yet\u2611done"
+
+
+def test_an_item_with_no_prose_to_sit_beside_keeps_its_glyph_on_top():
+    """A task item whose first block is a nested list or a code fence has
+    nothing to put the mark inside, so it stays where it was."""
+    tree_ = render("- [x]\n  - nested")
+    item = elements(tree_, "li")[0]
+    assert item["children"][0]["attrs"]["class"] == "iss-task-mark"
+
+
+def test_a_checklist_item_wrapping_onto_a_second_line_is_not_ragged():
+    """A continuation aligned under the item's TEXT sits past the bullet by
+    the width of the `[ ] ` the first line lost, and this renderer keeps
+    indentation verbatim — so without the marker-width strip the second line
+    hangs four spaces to the right of the first."""
+    assert text_of(render("- [ ] first line\n      second line")) == "\u2610first line\nsecond line"
+
+
+def test_a_continuation_indented_less_is_still_part_of_the_item():
+    """The strip is bounded by the marker's width and never ends the item."""
+    tree_ = render("- [ ] first line\n  second line")
+    assert len(elements(tree_, "li")) == 1
+    assert "second line" in text_of(tree_)
+
+
+def test_a_rule_inside_a_list_is_a_rule_and_not_a_nested_bullet():
+    """`- - -` matches the list-item pattern as well as being a thematic
+    break, and `parseBlocks` settles that in the break's favour — so the
+    list's own continuation loop has to settle it the same way. Otherwise
+    the same three characters are an <hr> at the top of a comment and a
+    nested bullet reading "-" three lines into it."""
+    tree_ = render("- one\n- - -\n- two")
+    assert tags(tree_) == ["ul", "li", "hr", "ul", "li"]
+    assert "-" not in text_of(tree_)
+
+
+def test_the_same_holds_for_the_asterisk_spelling():
+    assert tags(render("* one\n* * *\n* two")) == ["ul", "li", "hr", "ul", "li"]
+
+
+def test_a_pipe_table_becomes_a_table_inside_the_canonical_scroller():
+    """A drawer is narrow and a table from a tracker is not, so the honest
+    answer is a horizontal scroller — which is why the <table> is wrapped at
+    all. Both classes are the CANONICAL ones rather than a private pair:
+    `.data-table-wrap` is what carries the always-visible scrollbar and the
+    "there is more this way" edge fade, and it is also what switches
+    `.ds-table`'s sticky header off, which inside a drawer would otherwise
+    pin to the page header. `.ds-table --dense` is what chat.js already puts
+    on a markdown-emitted table, so one table reads the same way in both
+    places."""
+    tree_ = render("| Env | Rows |\n| --- | --- |\n| prod | 12 |\n| dev | 3 |")
+    wrap = elements(tree_, "div")
+    assert len(wrap) == 1
+    assert wrap[0]["attrs"]["class"].split() == ["iss-md-table-wrap", "data-table-wrap"]
+    assert tags(tree_)[:4] == ["div", "table", "thead", "tr"]
+    assert elements(tree_, "table")[0]["attrs"]["class"].split() == ["ds-table", "ds-table--dense"]
+    assert [text_of(c) for c in elements(tree_, "th")] == ["Env", "Rows"]
+    assert [text_of(c) for c in elements(tree_, "td")] == ["prod", "12", "dev", "3"]
+    shared = (ROOT / "app" / "web" / "static" / "style-custom.css").read_text(encoding="utf-8")
+    assert ".data-table-wrap {\n    overflow-x: auto;" in shared, "the scroller is the shared one"
+    assert ".data-table-wrap thead th {\n    position: static;" in shared, "and it is what unpins the header"
+
+
+def test_a_table_cell_still_renders_inline_markup():
+    tree_ = render("| What | How |\n| --- | --- |\n| pull | `agnes pull` |")
+    assert [text_of(c) for c in elements(tree_, "code")] == ["agnes pull"]
+
+
+def test_a_ragged_table_stays_rectangular():
+    """GFM pads a short row and truncates a long one, so no cell lands under
+    no column and no column silently loses its last cell."""
+    tree_ = render("| a | b |\n| --- | --- |\n| 1 |\n| 2 | 3 | 4 |")
+    rows = [r for r in elements(tree_, "tr")][1:]
+    assert [len(r["children"]) for r in rows] == [2, 2]
+    assert text_of(rows[0]) == "1"
+    assert text_of(rows[1]) == "23"
+
+
+def test_alignment_colons_are_recognised_but_not_acted_on():
+    """Enough to read the delimiter row, and no further: a column that is not
+    right-aligned loses no information, and a per-cell `style` attribute on
+    tracker-authored content is a door this file does not open."""
+    tree_ = render("| a | b |\n| :-- | --: |\n| 1 | 2 |")
+    assert tags(tree_)[:2] == ["div", "table"]
+    for cell in elements(tree_, "th") + elements(tree_, "td"):
+        assert "style" not in (cell.get("attrs") or {})
+
+
+def test_a_rule_is_not_read_as_a_one_column_table():
+    """"---" over "---" splits into one matching cell on each row, so without
+    requiring a pipe in the header the thematic break below a rule would have
+    become a table with the heading "---"."""
+    assert tags(render("---\n---")) == ["hr", "hr"]
+
+
+def test_a_line_with_a_pipe_and_no_delimiter_row_is_a_paragraph():
+    source = "run this | that and see"
+    assert tags(render(source)) == ["p"]
+    assert text_of(render(source)) == source
+
+
+def test_a_second_delimiter_row_does_not_split_the_table_in_two():
+    """A body row is followed by a line that would be a delimiter row, and
+    `tableAt` looks at the line AFTER the one it is asked about — so asking
+    it about a body row made that row the HEADER of a second table, leaving
+    the first with an empty body. A row ends the table only on a construct
+    decided by its own line."""
+    tree_ = render("| a | b |\n| --- | --- |\n| 1 | 2 |\n| --- | --- |")
+    assert len(elements(tree_, "table")) == 1
+    assert [text_of(c) for c in elements(tree_, "td")] == ["1", "2", "---", "---"]
+
+
+def test_a_construct_ends_the_table_rather_than_being_eaten_as_a_row():
+    tree_ = render("| a |\n| --- |\n| 1 |\n## After")
+    assert tags(tree_)[-1] == "h4"
+    assert [text_of(c) for c in elements(tree_, "td")] == ["1"]
+
+
 # ── A javascript: link is neutralised ─────────────────────────────────────
 
 
@@ -426,6 +710,21 @@ def test_no_scan_in_the_renderer_is_superlinear():
         "_" * 32000,
         "[a](" * 32000,
         "![" * 32000,
+        "~" * 32000,  # the strikethrough run, same shape as the emphasis ones
+        "~~a" * 10000,
+        # BOTH of these have to be tables the renderer actually RECOGNISES,
+        # or the scan they exist to bound is never entered. The first pair
+        # written here were a single line of pipes and 16 000 copies of one
+        # header row: neither has a delimiter row, so `tableAt` returned null
+        # at its `lines[i + 1]` check and the whole corpus entry measured an
+        # ordinary paragraph. A delimiter row is a REPEATED group and the one
+        # regex for it nests quantifiers, which is why it is split-and-check
+        # instead — this is the input that would find that out.
+        "|" + " a |" * 8000 + "\n|" + " --- |" * 8000,  # 8 000 columns
+        "| a |\n| --- |\n" + "| x |\n" * 16000,  # 16 000 rows
+        "#" * 32000,
+        "-" * 32000,  # a thematic break measured without a regex
+        ">" * 32000,
     ]
     # Reaching the assertion at all means node finished inside the timeout.
     # Before the bounds these six took about 150 s between them; they now
@@ -433,6 +732,30 @@ def test_no_scan_in_the_renderer_is_superlinear():
     # the first number rather than close to the second.
     timings = _render_timed(hostile, timeout_s=120)
     assert sum(timings) < 30000, f"the hostile corpus took {sum(timings):.0f} ms: {timings}"
+
+
+def test_a_deeply_nested_blockquote_does_not_blow_the_stack():
+    """`parseQuote` and `parseBlocks` recurse into each other exactly as
+    `parseList` does, so they share one depth budget. They also ALTERNATE —
+    `> > > - x` — which is why giving blockquotes a cap of their own would
+    have left the real recursion twice as deep as either number."""
+    tree_ = render("> " * 2000 + "x")
+
+    def depth(node, seen=0):
+        if isinstance(node, str):
+            return seen
+        here = seen + 1 if node["tag"] == "blockquote" else seen
+        return max([here] + [depth(child, here) for child in node["children"]])
+
+    assert depth(tree_) <= 8, "quote nesting must be capped"
+    assert "x" in text_of(tree_), "the content itself must still be on screen"
+
+
+def test_lists_and_quotes_share_one_nesting_budget():
+    """The alternating case, which is the one that actually overflowed."""
+    source = "".join(("> " if level % 2 else "  " * (level // 2) + "- ") for level in range(400)) + "x"
+    tree_ = render(source)
+    assert "x" in text_of(tree_)
 
 
 def test_a_deeply_nested_list_does_not_blow_the_stack():

@@ -284,3 +284,76 @@
   background: none;
   border: none;
 }
+
+/* Heading — ONE visual step, whatever level the tracker's author picked.
+   The body is `--text-sm`, so a heading is the next size up and semibold,
+   and that is the whole difference between `#` and `######`. Six scales
+   inside a comment card would put page-scale type in a drawer. */
+.iss-md h4 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.35;
+  color: var(--ds-text-primary);
+}
+.iss-md > h4:first-child {
+  margin-top: 0;
+}
+
+/* Blockquote — a rule down the side, not a box. A panel from the tracker
+   arrives as one of these (led by a bold label), and a box inside a comment
+   card reads as a second card. */
+.iss-md blockquote {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+}
+.iss-md blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* The same rule the chat thread draws (chat.css's `.msg-body hr`) — one
+   markdown construct should not pick a different weight per surface. */
+.iss-md hr {
+  margin: var(--space-3) 0;
+  border: 0;
+  border-top: 1px solid var(--ds-border);
+}
+
+.iss-md del {
+  color: var(--ds-text-muted);
+}
+
+/* Task list. The glyph is a <span>, never a checkbox — see issue_markdown.js
+   — so the only thing CSS has to do is take the bullet off the rows that
+   carry one and give the mark some air. Per ITEM and not per list: GFM lets
+   an ordinary bullet sit among the boxes, and that row keeps its bullet. */
+.iss-md li.iss-task {
+  list-style: none;
+}
+.iss-md .iss-task-mark {
+  margin-right: var(--space-2);
+  color: var(--ds-text-secondary);
+}
+
+/* Table. The look, the scrollbar and the edge fade are all the canonical
+   `.ds-table --dense` inside `.data-table-wrap` (style-custom.css), which
+   issue_markdown.js puts on directly — the same pair chat.js gives a
+   markdown-emitted table, so one table reads the same way in both places.
+   What is left here is the two things that ARE local: the margin, and
+   opting cells out of the `pre-wrap` they inherit from `.iss-comment-body`,
+   which would otherwise keep every stray space a cell was padded with. */
+.iss-md-table-wrap {
+  margin: 0 0 var(--space-2);
+}
+.iss-md th,
+.iss-md td {
+  white-space: normal;
+  vertical-align: top;
+}
+/* A quote sets secondary text, and a header inside one should still read as
+   a header. */
+.iss-md th {
+  color: var(--ds-text-primary);
+}
