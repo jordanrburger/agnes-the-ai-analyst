@@ -19,16 +19,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
+from src.models.session_annotations import MAX_NOTE_LENGTH, RATINGS, REVIEW_STATES
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
+    session_annotations_repo,
     session_facets_repo,
     usage_repo,
     users_repo,
@@ -304,6 +306,78 @@ def _outcome_availability(store: Any | None, *, read_failed: bool = False) -> di
     }
 
 
+def _iso(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def _annotation_store() -> Any | None:
+    """The annotations repo, or ``None`` where it cannot be read.
+
+    `session_annotations` is Postgres-only (A3), and the sessions browser is
+    not a PG-only feature: on the frozen DuckDB backend the listing still
+    answers, with the annotation column declared unavailable — the same
+    degradation the Outcome column makes, for the same reason.
+    """
+    try:
+        return session_annotations_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _attach_annotations(store: Any | None, out: list[dict]) -> bool:
+    """Join each row's human annotation on in ONE read; True if that failed.
+
+    Returned rather than swallowed for the same reason the verdict read's
+    failure is: an absent annotation and an unreadable store look identical
+    on the row, and only one of them means "nobody has said anything".
+    """
+    found: dict = {}
+    read_failed = False
+    if store is not None and out:
+        keys = [d.get("session_file") for d in out if d.get("session_file")]
+        try:
+            found = store.get_many(keys)
+        except Exception:
+            read_failed = True
+            logger.exception("sessions: reading session annotations failed; serving rows without them")
+    for d in out:
+        annotation = found.get(d.get("session_file") or "")
+        if annotation:
+            # `updated_at` rides the row: an annotation without its signature
+            # is a rumour (see src/models/session_annotations.py).
+            annotation = {**annotation, "updated_at": _iso(annotation.get("updated_at"))}
+        d["annotation"] = annotation or None
+    return read_failed
+
+
+def _annotation_availability(store: Any | None, *, read_failed: bool = False) -> dict:
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
+    return {"available": available, "reason": reason}
+
+
+def _annotation_filter_terms(
+    store: Any | None, *, tag: str | None, review: str | None, rating: str | None
+) -> dict:
+    """The annotation filters, as terms the sessions query applies itself.
+
+    Nothing is pre-resolved: `session_annotations` lives in the same database
+    as the listing wherever it exists, so these become a JOIN inside the one
+    statement that already carries the window and every other filter — the
+    lesson the verdict filter learned the hard way (see `_sessions_where` in
+    `src/repositories/usage_pg.py`).
+    """
+    if not tag and not review and not rating:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session annotation filters")
+    return {"tag": tag, "review": review, "rating": rating}
+
+
 def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: str | None) -> dict:
     """The verdict filter, as terms the sessions query applies itself.
 
@@ -417,6 +491,22 @@ def list_sessions(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
+    tag: str | None = Query(
+        default=None,
+        max_length=40,
+        description="Only sessions a reviewer tagged with this tag (normalized lowercase). Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review` (flagged for a look), `reviewed` (somebody "
+        "signed off) or `unreviewed` (nobody has said either way). Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -437,6 +527,8 @@ def list_sessions(
     }
     store = _outcome_store()
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -451,10 +543,12 @@ def list_sessions(
     )
     out = _decorate_rows(rows)
     verdict_read_failed = _attach_verdicts(store, out)
+    annotation_read_failed = _attach_annotations(annotations, out)
 
     return {
         "rows": out,
         "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
@@ -538,6 +632,21 @@ def search_sessions(
         default=None,
         description="Filter by the analyzed task category before searching. Postgres-only.",
     ),
+    tag: str | None = Query(
+        default=None,
+        max_length=40,
+        description="Only sessions a reviewer tagged with this tag. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb. Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -570,6 +679,8 @@ def search_sessions(
     }
     store = _outcome_store()
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -585,6 +696,7 @@ def search_sessions(
         )
     )
     verdict_read_failed = _attach_verdicts(store, rows)
+    annotation_read_failed = _attach_annotations(annotations, rows)
 
     folded = q.casefold()
     matched: list[dict] = []
@@ -657,6 +769,7 @@ def search_sessions(
     return {
         "rows": matched[:limit],
         "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
         "search": {
             "q": q,
             # How many sessions the filters selected, how many this request
@@ -712,6 +825,15 @@ def kpis(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
+    tag: str | None = Query(default=None, max_length=40, description="Reviewer tag. Postgres-only."),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
@@ -736,6 +858,7 @@ def kpis(
         "anchor": anchor,
     }
     filters.update(_outcome_filter_terms(_outcome_store(), outcome=outcome, category=category))
+    filters.update(_annotation_filter_terms(_annotation_store(), tag=tag, review=review, rating=rating))
     repo = usage_repo()
     k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
@@ -828,7 +951,136 @@ def facets(
     anchor (arrival by default), so a value can never be missing from a
     dropdown while its sessions are in the table below it."""
     since = _window_since(since_minutes)
-    return usage_repo().sessions_facets(since, anchor=anchor)
+    facets = usage_repo().sessions_facets(since, anchor=anchor)
+    # Tags come from the data, not a fixed vocabulary: one somebody invented
+    # yesterday should be offered, one nobody uses should not. Deliberately
+    # NOT windowed — a tag is a standing label on a session, and hiding it
+    # because its sessions fell out of the window would make the filter
+    # blink in and out as the operator changes the window.
+    store = _annotation_store()
+    if store is not None:
+        try:
+            facets["tags"] = store.known_tags()
+        except Exception:
+            logger.exception("sessions facets: reading the tag vocabulary failed")
+            facets["tags"] = []
+    else:
+        facets["tags"] = []
+    return facets
+
+
+# ---------------------------------------------------------------------------
+# PUT/DELETE /api/admin/sessions/{username}/{session_file}/annotation
+# ---------------------------------------------------------------------------
+
+
+def _annotation_key(session_dir: str, session_file: str) -> str:
+    """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
+
+    Validated, not trusted: both segments pass the same allowlists the
+    transcript viewer applies, so nothing here can become a path or a
+    wildcard. Deliberately NOT checked against the filesystem or against
+    `usage_session_summary`: an annotation may outlive the file a retention
+    prune removed, and requiring the transcript to still exist would deny a
+    note to exactly the sessions somebody most wants to leave one on. A key
+    that matches no session is inert — it simply never joins to a row.
+    """
+    if not _USERNAME_RE.match(session_dir):
+        raise HTTPException(status_code=400, detail="invalid session directory")
+    # `.` and `..` pass the character allowlist (dots are legal in a
+    # directory name) and mean something else entirely. Nothing here touches
+    # the filesystem, so the `resolve()`/`relative_to()` guard that catches
+    # them for the transcript viewer has no equivalent — this is that guard.
+    # An annotation keyed `../x.jsonl` would be inert rather than dangerous,
+    # but "inert rather than dangerous" is not a property worth relying on.
+    if session_dir.strip(".") == "":
+        raise HTTPException(status_code=400, detail="invalid session directory")
+    if not _SESSION_FILE_RE.match(session_file):
+        raise HTTPException(status_code=400, detail="invalid session_file")
+    return f"{session_dir}/{session_file}"
+
+
+@router.put("/{username}/{session_file}/annotation")
+def put_annotation(
+    username: str,
+    session_file: str,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Set what a human thinks of this session. Partial by design.
+
+    Only the fields present in the body are written: rating a session must
+    not silently drop the tags somebody else put there. `null` is a value —
+    it CLEARS that field — which is why "absent" and "null" cannot mean the
+    same thing here.
+
+    `session_annotations` is Postgres-only (A3); on the frozen DuckDB
+    backend this answers the typed `501` rather than pretending to store
+    something.
+    """
+    store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
+    key = _annotation_key(username, session_file)
+
+    fields: dict[str, Any] = {}
+    if "tags" in body:
+        tags = body["tags"]
+        if tags is not None and not isinstance(tags, list):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        fields["tags"] = tags or []
+    if "note" in body:
+        note = body["note"]
+        if note is not None and not isinstance(note, str):
+            raise HTTPException(status_code=422, detail="note must be a string")
+        if isinstance(note, str) and len(note) > MAX_NOTE_LENGTH:
+            raise HTTPException(status_code=422, detail=f"note exceeds {MAX_NOTE_LENGTH} characters")
+        fields["note"] = note
+    if "review_state" in body:
+        state = body["review_state"]
+        if state not in (None, "", *REVIEW_STATES):
+            raise HTTPException(status_code=422, detail=f"review_state must be one of {REVIEW_STATES}")
+        fields["review_state"] = state
+    if "rating" in body:
+        rating = body["rating"]
+        if rating not in (None, "", *RATINGS):
+            raise HTTPException(status_code=422, detail=f"rating must be one of {RATINGS}")
+        fields["rating"] = rating
+    if not fields:
+        raise HTTPException(status_code=422, detail="nothing to set: send tags, note, review_state or rating")
+
+    saved = store.upsert(key, actor_id=user.get("id"), actor_email=user.get("email"), **fields)
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotated",
+        resource=f"sessions/{key}",
+        params={"fields": sorted(fields), "review_state": saved.get("review_state"), "rating": saved.get("rating")},
+    )
+    return {**saved, "updated_at": _iso(saved.get("updated_at")), "created_at": _iso(saved.get("created_at"))}
+
+
+@router.delete("/{username}/{session_file}/annotation", status_code=204)
+def delete_annotation(
+    username: str,
+    session_file: str,
+    user: dict = Depends(require_admin),
+) -> Response:
+    """Remove the annotation entirely — not the same as clearing its fields.
+
+    A row with every field empty still says "somebody looked at this and
+    decided nothing"; deleting it says nobody has been here.
+    """
+    store = session_annotations_repo()
+    key = _annotation_key(username, session_file)
+    removed = store.delete(key)
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotation_cleared",
+        resource=f"sessions/{key}",
+        # Whether there was anything to remove belongs in the audit row, not
+        # in a body: a DELETE answers 204 here (tests/test_api_design_rules.py),
+        # and "already gone" is success either way.
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------

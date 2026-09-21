@@ -2397,3 +2397,163 @@ def test_the_call_total_follows_the_rows_processor_version(usage_repo):
     # And the KPI denominator counts 42, not 60.
     kpis = repo.sessions_kpis(window)
     assert kpis["tool_calls_total"] == 42
+
+
+# ---------------------------------------------------------------------------
+# Stage 4 of #2649 — what a HUMAN decided about a session. `session_annotations`
+# is Postgres-only (0129), so these follow the verdict filter's contract: PG
+# applies them, DuckDB refuses rather than answering an unfiltered list.
+# ---------------------------------------------------------------------------
+
+
+def _annotate(session_file: str, **fields):
+    from src.repositories import session_annotations_repo
+
+    return session_annotations_repo().upsert(session_file, actor_id="u1", actor_email="a@x", **fields)
+
+
+def test_annotation_filters_are_supported_on_pg_and_refused_on_duckdb(usage_repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _raw, backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="an/one.jsonl", username="a@x", started_at=now, session_id="an-one")
+    since = now - timedelta(days=1)
+
+    if backend == "duckdb":
+        for filters in (
+            {"since": since, "tag": "billing"},
+            {"since": since, "review": "needs_review"},
+            {"since": since, "rating": "bad"},
+        ):
+            with pytest.raises(RequiresPostgresBackend):
+                repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+            with pytest.raises(RequiresPostgresBackend):
+                repo.sessions_count(filters)
+        return
+
+    _annotate("an/one.jsonl", tags=["billing", "escalation"], rating="bad", review_state="reviewed")
+    assert repo.sessions_count({"since": since, "tag": "billing"}) == 1
+    assert repo.sessions_count({"since": since, "tag": "bill"}) == 0, "a tag match is exact, not a prefix"
+    assert repo.sessions_count({"since": since, "rating": "bad"}) == 1
+    assert repo.sessions_count({"since": since, "rating": "good"}) == 0
+    assert repo.sessions_count({"since": since, "review": "reviewed"}) == 1
+    assert repo.sessions_count({"since": since, "review": "unreviewed"}) == 0
+
+
+def test_unreviewed_covers_the_session_nobody_has_touched(usage_repo):
+    """Two different absences — no annotation at all, and one that says
+    nothing about review — are the same answer to "has anybody looked"."""
+    repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_annotations is Postgres-only")
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="un/none.jsonl", username="a@x", started_at=now, session_id="un-none")
+    _seed_summary(repo, session_file="un/tagged.jsonl", username="a@x", started_at=now, session_id="un-tagged")
+    _annotate("un/tagged.jsonl", tags=["noise"])  # tagged, but never reviewed
+    since = now - timedelta(days=1)
+
+    files = {
+        r["session_file"]
+        for r in repo.sessions_list(
+            {"since": since, "review": "unreviewed"}, sort_col="started_at", direction="DESC", limit=10, offset=0
+        )
+    }
+    assert files == {"un/none.jsonl", "un/tagged.jsonl"}
+
+
+def test_the_review_queue_holds_what_the_extraction_flagged(usage_repo):
+    """The queue is not merely a stored flag: a conversation the extraction
+    itself flagged is waiting for a human whether or not anyone pressed a
+    button, and what removes it is somebody saying "reviewed"."""
+    repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_facets and session_annotations are Postgres-only")
+    from src.repositories import session_facets_repo
+
+    now = datetime.now(timezone.utc)
+    for name, thread in (("flagged", "q-flagged"), ("clean", "q-clean"), ("asked", "q-asked")):
+        _seed_summary(repo, session_file=f"q/{name}.jsonl", username="a@x", started_at=now, session_id=thread)
+
+    def _facet(thread_id: str, *, confidence: float, label: str | None):
+        session_facets_repo().upsert(
+            {
+                "source": "analyst",
+                "thread_id": thread_id,
+                "conversation_start": now,
+                "conversation_end": now,
+                "extracted_at": now,
+                "model": "claude-haiku-4-5",
+                "prompt_version": 1,
+                "task_succeeded": True,
+                "task_category": "analysis",
+                "task_label": label,
+                "task_summary": "something",
+                "task_success_confidence": confidence,
+                "success_signal_source": "llm_verdict",
+            }
+        )
+
+    _facet("q-flagged", confidence=0.2, label="Low confidence one")  # trips low_confidence
+    _facet("q-clean", confidence=0.95, label="Clean one")
+    _facet("q-asked", confidence=0.95, label="Clean but asked about")
+    _annotate("q/asked.jsonl", review_state="needs_review")
+
+    since = now - timedelta(days=1)
+
+    def _queue():
+        return {
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": since, "review": "needs_review"},
+                sort_col="started_at",
+                direction="DESC",
+                limit=10,
+                offset=0,
+            )
+        }
+
+    # The machine flagged one; a human asked about another; the clean one waits for nobody.
+    assert _queue() == {"q/flagged.jsonl", "q/asked.jsonl"}
+
+    # Signing off takes the machine-flagged one out — without editing the facet.
+    _annotate("q/flagged.jsonl", review_state="reviewed")
+    assert _queue() == {"q/asked.jsonl"}
+
+
+def test_the_queue_uses_the_audit_pages_own_definition_of_flagged(usage_repo):
+    """One definition, compiled — not restated. If these drift, the queue
+    and /admin/session-analysis disagree about which rows are flagged and
+    nothing says which is right."""
+    repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_facets is Postgres-only")
+    from src.repositories import session_facets_repo
+    from src.repositories.session_facets_pg import SessionFacetsPgRepository, any_flag_sql
+
+    now = datetime.now(timezone.utc)
+    session_facets_repo().upsert(
+        {
+            "source": "analyst",
+            "thread_id": "flagsql-1",
+            "conversation_start": now,
+            "conversation_end": now,
+            "extracted_at": now,
+            "model": "claude-haiku-4-5",
+            "prompt_version": 1,
+            "task_succeeded": True,
+            "task_category": "analysis",
+            "task_label": "Labeled",
+            "task_summary": "summarized",
+            "task_success_confidence": SessionFacetsPgRepository.LOW_CONFIDENCE_BELOW - 0.1,
+            "success_signal_source": "llm_verdict",
+        }
+    )
+    sql = any_flag_sql()
+    # The compiled predicate carries the same thresholds the audit page uses…
+    assert str(SessionFacetsPgRepository.LOW_CONFIDENCE_BELOW) in sql
+    # …and selects the row the drill-through's own `flag='any'` selects.
+    rows = session_facets_repo().list_facets(
+        source=None, category=None, succeeded=None, flag="any", limit=50, offset=0
+    )
+    assert "flagsql-1" in {r["thread_id"] for r in rows}

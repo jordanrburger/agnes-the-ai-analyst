@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get
+from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
 sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
@@ -137,6 +137,16 @@ def list_sessions(
         "-q",
         help="Search session_id or filename",
     ),
+    tag: str | None = typer.Option(None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."),
+    review: str | None = typer.Option(
+        None,
+        "--review",
+        help="Review queue: 'needs_review' (the extraction flagged it, or somebody asked), "
+        "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
+    ),
+    rating: str | None = typer.Option(
+        None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."
+    ),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset"),
     sort: str = typer.Option(
@@ -176,6 +186,12 @@ def list_sessions(
         params["only_errors"] = "true"
     if q:
         params["q"] = q
+    if tag:
+        params["tag"] = tag
+    if review:
+        params["review"] = review
+    if rating:
+        params["rating"] = rating
 
     resp = api_get("/api/admin/sessions/list", params=params)
     _handle_error(resp, "sessions list")
@@ -235,6 +251,70 @@ def list_sessions(
         f"Showing {shown_lo}–{shown_hi} of {total}."
         + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
     )
+
+
+@sessions_app.command("annotate")
+def annotate(
+    user: str = typer.Argument(..., help="The e-mail in the User column, or the on-disk session directory"),
+    session_file: str = typer.Argument(..., help="The session's filename, e.g. 8b1d-claude.jsonl"),
+    tag: list[str] = typer.Option(
+        None, "--tag", help="Set the tags (repeatable). Passing none leaves existing tags alone; --tag '' clears them."
+    ),
+    note: str | None = typer.Option(None, "--note", help="Free-text note. Pass '' to clear it."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed', or '' to say nothing either way."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="Your own call: 'good', 'bad', or '' for none."),
+    remove: bool = typer.Option(False, "--remove", help="Delete the annotation entirely."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Record what a human thinks of one session.
+
+    Partial by design: what you do not pass is left as it is, so adding a
+    rating never drops somebody else's tags. An empty string CLEARS a field
+    — that is a different instruction from leaving it out.
+
+    Needs the Postgres app-state backend (`session_annotations` is PG-only);
+    on a DuckDB instance this refuses with a typed 501 rather than
+    pretending to have stored something.
+    """
+    path = f"/api/admin/sessions/{_seg(user)}/{_seg(session_file)}/annotation"
+
+    if remove:
+        resp = api_delete(path)
+        _handle_error(resp, "session annotation")
+        # 204, no body: "already gone" and "just removed" are the same success.
+        typer.echo("Annotation removed.")
+        return
+
+    body: dict = {}
+    if tag:
+        # `--tag ''` is the clear; anything else is the new set.
+        body["tags"] = [t for t in tag if t]
+    if note is not None:
+        body["note"] = note or None
+    if review is not None:
+        body["review_state"] = review or None
+    if rating is not None:
+        body["rating"] = rating or None
+    if not body:
+        typer.echo("Nothing to set. Pass --tag, --note, --review, --rating, or --remove.", err=True)
+        raise typer.Exit(2)
+
+    resp = api_put(path, json=body)
+    _handle_error(resp, "session annotation")
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"{data.get('session_file')}")
+    typer.echo(f"  tags    {', '.join(data.get('tags') or []) or '—'}")
+    typer.echo(f"  review  {data.get('review_state') or '—'}")
+    typer.echo(f"  rating  {data.get('rating') or '—'}")
+    if data.get("note"):
+        typer.echo(f"  note    {data['note']}")
+    # Who and when, always: an annotation nobody owns is a rumour.
+    typer.echo(f"  by      {data.get('updated_by_email') or '—'} at {data.get('updated_at') or '—'}")
 
 
 @sessions_app.command("search")

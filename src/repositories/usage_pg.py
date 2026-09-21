@@ -717,6 +717,59 @@ class UsagePgRepository:
                     params["facet_succeeded"] = outcome == "succeeded"
                 exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
+        # A human's own reading of the session: tag, review state, thumb.
+        # Same shape as the verdict filter above and for the same reasons —
+        # a correlated EXISTS inside the one statement that already carries
+        # the window, rather than a pre-resolved list of session ids.
+        tag = filters.get("tag")
+        review = filters.get("review")
+        rating = filters.get("rating")
+        if tag or review or rating:
+            ann = "SELECT 1 FROM session_annotations a WHERE a.session_file = usage_session_summary.session_file"
+            if tag:
+                # The tags are one JSON array per row; expanding it in the
+                # EXISTS keeps the match exact (a `LIKE '%billing%'` would
+                # also match `billing-escalation`).
+                where.append(
+                    f"EXISTS ({ann} AND EXISTS (SELECT 1 FROM json_array_elements_text(a.tags) t "
+                    "WHERE t.value = :ann_tag))"
+                )
+                params["ann_tag"] = tag
+            if rating:
+                where.append(f"EXISTS ({ann} AND a.rating = :ann_rating)")
+                params["ann_rating"] = rating
+            if review == "reviewed":
+                where.append(f"EXISTS ({ann} AND a.review_state = 'reviewed')")
+            elif review == "unreviewed":
+                # No annotation at all, or one that says nothing about review
+                # — "nobody has said either way", which is not the same as
+                # "somebody looked and moved on".
+                where.append(f"NOT EXISTS ({ann} AND a.review_state IS NOT NULL)")
+            elif review == "needs_review":
+                # The QUEUE, and the reason it is not just a stored flag:
+                # a conversation the extraction itself flagged (low
+                # confidence, self-contradiction, no category, no label) is
+                # waiting for a human whether or not anyone has pressed a
+                # button on it. What takes it OUT of the queue is a human
+                # saying "reviewed" — so the two halves are "somebody asked
+                # for a look" and "the machine asked for one and nobody has
+                # answered".
+                #
+                # The flag predicate is compiled from its single definition
+                # in `session_facets_pg`, never restated here: the queue and
+                # the audit page must not disagree about what "flagged"
+                # means.
+                from src.repositories.session_facets_pg import any_flag_sql
+
+                corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
+                flagged = (
+                    "EXISTS (SELECT 1 FROM session_facets WHERE "
+                    "session_facets.thread_id = usage_session_summary.session_id AND "
+                    f"session_facets.source = {corpus} AND ({any_flag_sql()}))"
+                )
+                signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
+                asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
+                where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")

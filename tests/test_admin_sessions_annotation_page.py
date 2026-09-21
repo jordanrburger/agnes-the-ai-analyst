@@ -1,0 +1,85 @@
+"""The annotation editor on /admin/sessions — stage 4 of #2649.
+
+The server side is pinned in `tests/db_pg/test_admin_sessions_annotations.py`
+(it needs Postgres). These pin the page: that it degrades where annotations
+cannot be read, that clicking the cell edits instead of navigating, and that
+the editor sends a PARTIAL write — the property a form naturally gets wrong,
+because a form knows every field and is happy to send them all.
+"""
+
+from __future__ import annotations
+
+from tests.test_admin_sessions_cost_and_source import _auth
+
+
+def _page(seeded_app) -> str:
+    return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+
+class TestTheColumnAndFiltersAreDeclared:
+    def test_the_review_column_and_its_editor_exist(self, seeded_app):
+        text = _page(seeded_app)
+        assert "annotationCell" in text
+        assert 'id="sx-annot"' in text
+
+    def test_both_filters_start_hidden(self, seeded_app):
+        """Annotations are Postgres-only; an always-empty filter is worse
+        than no filter, so the controls are absent until the listing says
+        they can be served."""
+        text = _page(seeded_app)
+        assert 'id="sx-review-cell" hidden' in text
+        assert 'id="sx-tag-cell" hidden' in text
+
+    def test_the_column_count_follows_both_optional_columns(self, seeded_app):
+        """A hard-coded colspan leaves the empty state short by a cell the
+        moment either optional column appears."""
+        text = _page(seeded_app)
+        assert "return 9 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0)" in text
+
+
+class TestTheEditorWritesOnlyWhatChanged:
+    def test_the_save_diffs_against_what_it_opened_with(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        # Every field is compared with the value the dialog opened with…
+        for field in ("before.tags", "before.note", "before.review_state", "before.rating"):
+            assert field in body, f"{field} must be diffed, not sent unconditionally"
+        # …and an unchanged form sends nothing at all.
+        assert "if (!Object.keys(body).length)" in body
+
+    def test_a_failed_save_keeps_the_dialog_open(self, seeded_app):
+        """A dialog that closes on a failed save loses what was typed."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        catch = body[body.index("catch (e)") :]
+        assert "close()" not in catch
+        assert "sx-annot-error" in catch
+
+    def test_a_write_refreshes_the_tag_vocabulary(self, seeded_app):
+        """Tagging a session and then not finding the tag in the filter is
+        the obvious bug here: the dropdown is built from a separate read."""
+        text = _page(seeded_app)
+        start = text.index("async function saveAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "refreshAll()" in body and "refreshOnFilter()" not in body
+
+
+class TestClickingTheCellEditsRatherThanNavigates:
+    def test_the_row_click_defers_to_the_annotation_button(self, seeded_app):
+        text = _page(seeded_app)
+        assert "e.target.closest('[data-annot]')" in text
+        assert "openAnnotation(r); return;" in text
+
+
+class TestTheUnsupportedFilterRecoveryCoversBothFamilies:
+    def test_a_link_carrying_either_postgres_only_filter_recovers(self, seeded_app):
+        """A 501 can come from the verdict filter, the annotation filters, or
+        a link carrying both — dropping only one would re-issue the same
+        doomed request forever."""
+        text = _page(seeded_app)
+        start = text.index("function recoverFromUnsupportedOutcome")
+        body = text[start : text.index("\n  }", start)]
+        assert "state.outcome" in body
+        assert "state.review" in body and "state.tag" in body

@@ -1,0 +1,279 @@
+"""Human annotations on a session — stage 4 of #2649.
+
+Everything else the sessions browser shows was measured or inferred:
+counters from the transcript, a verdict from the facet pipeline. This is the
+only surface carrying a PERSON's reading of a session, and the properties
+worth pinning are about honesty rather than storage:
+
+- **A partial write is partial.** Rating a session must not silently drop
+  the tags somebody else put there, and `null` (clear it) must not mean the
+  same thing as absent (leave it alone).
+- **Unreviewed is its own state.** "Nobody has looked" is neither reviewed
+  nor needing review, and it is never folded into either.
+- **The queue is fed by the extraction, not only by buttons.** A flagged
+  conversation is waiting for a human whether or not anyone pressed
+  anything; a human saying "reviewed" is what takes it out.
+- **Fail clean, never 500.** `session_annotations` is Postgres-only (A3);
+  the browser is not a PG-only feature, so on DuckDB the listing still
+  answers 200 with the column declared unavailable, and only an explicit
+  annotation filter or a write refuses — typed `501`.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_session(session_file: str, session_id: str, *, username: str = "alice@example.com") -> None:
+    from src.repositories import usage_repo
+
+    now = datetime.now(UTC)
+    usage_repo().upsert_summary(
+        {
+            "session_file": session_file,
+            "session_id": session_id,
+            "username": username,
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "primary_model": "claude-sonnet-4-6",
+            "input_tokens": 10,
+        },
+        processor_version=2,
+    )
+
+
+def _put(client, token, session_dir: str, name: str, **body):
+    return client.put(
+        f"/api/admin/sessions/{session_dir}/{name}/annotation",
+        headers=_h(token),
+        json=body,
+    )
+
+
+def _rows(client, token, **params) -> list[dict]:
+    resp = client.get(
+        "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, **params}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+class TestWritingAnAnnotation:
+    def test_a_tag_and_a_note_ride_the_listing_row(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d1/s.jsonl", "s1")
+
+        r = _put(c, token, "d1", "s.jsonl", tags=["Billing", "billing ", "escalation"], note="ask Dana")
+        assert r.status_code == 200, r.text
+        # Normalized on the way in: one `billing`, lowercased and trimmed.
+        assert r.json()["tags"] == ["billing", "escalation"]
+
+        row = next(x for x in _rows(c, token) if x["session_file"] == "d1/s.jsonl")
+        assert row["annotation"]["tags"] == ["billing", "escalation"]
+        assert row["annotation"]["note"] == "ask Dana"
+        # The signature travels with it — an annotation nobody owns is a rumour.
+        assert row["annotation"]["updated_by_email"]
+        assert row["annotation"]["updated_at"]
+
+    def test_a_later_write_leaves_untouched_fields_alone(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d2/s.jsonl", "s2")
+        _put(c, token, "d2", "s.jsonl", tags=["billing"], note="keep me")
+
+        body = _put(c, token, "d2", "s.jsonl", rating="bad").json()
+        assert body["rating"] == "bad"
+        assert body["tags"] == ["billing"], "rating a session must not drop somebody else's tags"
+        assert body["note"] == "keep me"
+
+    def test_null_clears_where_absent_leaves_alone(self, seeded_app_both):
+        """Two different intentions that a single "empty" would conflate."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d3/s.jsonl", "s3")
+        _put(c, token, "d3", "s.jsonl", note="temporary", rating="good")
+
+        body = _put(c, token, "d3", "s.jsonl", note=None).json()
+        assert body["note"] is None
+        assert body["rating"] == "good"
+
+    def test_an_empty_body_is_refused_rather_than_stamped(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d4/s.jsonl", "s4")
+        assert _put(c, token, "d4", "s.jsonl").status_code == 422
+
+    def test_the_vocabularies_are_closed(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d5/s.jsonl", "s5")
+        assert _put(c, token, "d5", "s.jsonl", rating="excellent").status_code == 422
+        assert _put(c, token, "d5", "s.jsonl", review_state="maybe").status_code == 422
+
+    def test_a_path_segment_cannot_become_a_path(self, seeded_app_both):
+        """The key is built from URL segments, so it is validated, not
+        trusted — and nothing that fails the check reaches storage."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        from fastapi import HTTPException
+
+        import app.api.admin_sessions as mod
+        from src.repositories import session_annotations_repo
+
+        for bad_dir, bad_file in (("..", "s.jsonl"), ("d", "../escape.jsonl"), ("d", "notes.txt")):
+            with pytest.raises(HTTPException) as caught:
+                mod._annotation_key(bad_dir, bad_file)
+            assert caught.value.status_code == 400
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        r = c.put(
+            "/api/admin/sessions/d6/..%2Fescape.jsonl/annotation",
+            headers=_h(token),
+            json={"rating": "good"},
+        )
+        assert r.status_code >= 400, r.text
+        assert session_annotations_repo().get("d6/../escape.jsonl") is None
+
+    def test_deleting_is_not_the_same_as_clearing(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("d7/s.jsonl", "s7")
+        _put(c, token, "d7", "s.jsonl", review_state="reviewed")
+
+        # 204, no body — the repo's DELETE rule (tests/test_api_design_rules.py).
+        r = c.delete("/api/admin/sessions/d7/s.jsonl/annotation", headers=_h(token))
+        assert r.status_code == 204 and not r.content
+        row = next(x for x in _rows(c, token) if x["session_file"] == "d7/s.jsonl")
+        assert row["annotation"] is None
+
+
+class TestTheFiltersAndTheQueue:
+    def test_the_tag_filter_matches_whole_tags(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("f1/a.jsonl", "f1a")
+        _seed_session("f1/b.jsonl", "f1b")
+        _put(c, token, "f1", "a.jsonl", tags=["billing"])
+        _put(c, token, "f1", "b.jsonl", tags=["billing-escalation"])
+
+        assert [r["session_file"] for r in _rows(c, token, tag="billing")] == ["f1/a.jsonl"]
+
+    def test_unreviewed_is_its_own_state(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("f2/untouched.jsonl", "f2a")
+        _seed_session("f2/tagged.jsonl", "f2b")
+        _seed_session("f2/done.jsonl", "f2c")
+        _put(c, token, "f2", "tagged.jsonl", tags=["noise"])
+        _put(c, token, "f2", "done.jsonl", review_state="reviewed")
+
+        unreviewed = {r["session_file"] for r in _rows(c, token, review="unreviewed")}
+        assert unreviewed == {"f2/untouched.jsonl", "f2/tagged.jsonl"}
+        assert {r["session_file"] for r in _rows(c, token, review="reviewed")} == {"f2/done.jsonl"}
+
+    def test_the_queue_is_fed_by_the_extractions_own_flags(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        from src.repositories import session_facets_repo
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        now = datetime.now(UTC)
+        _seed_session("f3/flagged.jsonl", "f3-flagged")
+        _seed_session("f3/clean.jsonl", "f3-clean")
+        for thread, confidence in (("f3-flagged", 0.2), ("f3-clean", 0.98)):
+            session_facets_repo().upsert(
+                {
+                    "source": "analyst",
+                    "thread_id": thread,
+                    "conversation_start": now - timedelta(minutes=5),
+                    "conversation_end": now,
+                    "extracted_at": now,
+                    "model": "claude-haiku-4-5",
+                    "prompt_version": 1,
+                    "task_succeeded": True,
+                    "task_category": "analysis",
+                    "task_label": "Something",
+                    "task_summary": "Something happened",
+                    "task_success_confidence": confidence,
+                    "success_signal_source": "llm_verdict",
+                }
+            )
+
+        queued = {r["session_file"] for r in _rows(c, token, review="needs_review")}
+        assert queued == {"f3/flagged.jsonl"}, "a low-confidence verdict is waiting for a human"
+
+        _put(c, token, "f3", "flagged.jsonl", review_state="reviewed")
+        assert {r["session_file"] for r in _rows(c, token, review="needs_review")} == set()
+
+    def test_the_kpis_honour_the_same_filter(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("f4/a.jsonl", "f4a")
+        _seed_session("f4/b.jsonl", "f4b")
+        _put(c, token, "f4", "a.jsonl", tags=["billing"])
+
+        body = c.get(
+            "/api/admin/sessions/kpis", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
+        ).json()
+        assert body["sessions_total"] == 1
+
+    def test_the_search_carries_the_annotation_too(self, seeded_app_both, tmp_path, monkeypatch):
+        """A searched row renders with the same code as a listed one."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sessions"))
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("f5/needle.jsonl", "f5-needle")
+        _put(c, token, "f5", "needle.jsonl", tags=["billing"])
+
+        body = c.get(
+            "/api/admin/sessions/search", headers=_h(token), params={"q": "needle", "since_minutes": 1440}
+        ).json()
+        assert body["rows"][0]["annotation"]["tags"] == ["billing"]
+        assert body["annotations"]["available"] is True
+
+
+class TestItFailsCleanWithoutPostgres:
+    def test_the_listing_still_answers_on_duckdb(self, seeded_app_both):
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("this is the DuckDB half of the contract")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        body = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}
+        ).json()
+        assert body["annotations"] == {"available": False, "reason": "requires_postgres"}
+
+    def test_a_filter_refuses_with_the_typed_501(self, seeded_app_both):
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("this is the DuckDB half of the contract")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        r = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
+        )
+        assert r.status_code == 501
+        assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_a_write_refuses_with_the_typed_501(self, seeded_app_both):
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("this is the DuckDB half of the contract")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        r = c.put("/api/admin/sessions/d/s.jsonl/annotation", headers=_h(token), json={"rating": "good"})
+        assert r.status_code == 501
+        assert r.json()["error"] == "requires_postgres_backend"

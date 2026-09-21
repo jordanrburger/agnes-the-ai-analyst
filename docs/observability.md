@@ -333,6 +333,35 @@ describing the whole window: their counters are SQL aggregates that cannot
 see inside a transcript, and narrowing them by a text match would put two
 different populations on one screen.
 
+### What a human decided about a session
+
+Counters say what a session did; `session_facets` says what a model
+concluded about it. `session_annotations` (Postgres-only, migration `0129`)
+is the only place a PERSON's reading lands: tags, a note, a review state and
+a plain good/bad `rating`, one row per session, each write stamped with who
+and when and audited as `admin.session_annotated`. `PUT
+/api/admin/sessions/{username}/{session_file}/annotation` (`agnes admin
+sessions annotate`, and the Review cell on the page) writes only the fields
+it is given — `null` clears one, absent leaves it alone — so rating a
+session cannot drop somebody else's tags.
+
+`rating` is deliberately not called a verdict. A session already has one,
+from the facet pipeline, and "the model said it succeeded, the reviewer said
+it was bad" is a finding worth being able to state rather than a
+contradiction to paper over.
+
+**The review queue** (`?review=needs_review`) is not just a stored flag. It
+holds a session when either the extraction flagged the conversation — low
+confidence, self-contradiction, no category, no label, the same four checks
+`/admin/session-analysis` audits — or a human asked for a look; what takes
+it out is a human saying `reviewed`. The flag predicate is COMPILED from its
+single definition in `src/repositories/session_facets_pg.py`
+(`any_flag_sql()`), never restated in the listing's SQL, so the queue and the
+audit page cannot disagree about which conversations are flagged. The
+companion states are `reviewed` and `unreviewed`, and `unreviewed` means
+nobody has said either way — a session somebody tagged without reviewing is
+still unreviewed.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —
