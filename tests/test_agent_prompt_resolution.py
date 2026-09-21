@@ -215,3 +215,56 @@ def test_config_hash_is_stable_for_an_unbound_agent(monkeypatch):
 
     agent = {"id": "a1", "slug": "a", "system_prompt": "STORED", "model": "m"}
     assert agent_config_hash(agent) == agent_config_hash(agent)
+
+
+def test_resolvable_and_the_resolver_agree_on_a_bundled_only_path(monkeypatch, tmp_path):
+    """`resolvable` must report the SAME source the runtime resolver reads.
+
+    `resolve_seed_file` searches the IWT clone and then the bundled seed, but
+    agent prompts resolve from the clone ONLY. The status check stays honest
+    because `_git_path_exists` constrains the result to the ``iwt`` tier — a
+    path that survives only in the bundle is not bindable and must not be
+    reported as resolvable. Locked in here so a future edit to that helper
+    cannot silently make the two disagree.
+    """
+    import app.api.prompts as prompts
+    import src.initial_workspace as iw
+
+    iwt_root = tmp_path / "iwt"
+    iwt_root.mkdir()
+    bundled = tmp_path / "bundled"
+    (bundled / "workspace").mkdir(parents=True)
+    (bundled / "workspace" / "CLAUDE.md").write_text("BUNDLED DEFAULT", encoding="utf-8")
+
+    monkeypatch.setattr(iw, "_iwt_snapshot", lambda: iwt_root)
+    monkeypatch.setattr(iw, "_BUNDLED_SEED_DIR", bundled)
+
+    # The bundle really does have it — otherwise this test proves nothing.
+    assert iw.resolve_seed_file("workspace/CLAUDE.md") == ("BUNDLED DEFAULT", "bundled")
+
+    # ...and both the status check and the runtime resolver say "no".
+    assert prompts._git_path_exists("agent", "workspace/CLAUDE.md") is False
+
+    _patch_bindings(
+        monkeypatch, {"source_mode": "git", "git_path": "workspace/CLAUDE.md", "base_sha": "x"}
+    )
+    assert iw.resolve_agent_prompt({"id": "a1"}) is None
+
+
+def test_resolvable_and_the_resolver_agree_on_an_iwt_path(monkeypatch, tmp_path):
+    """Control: present in the clone — both say yes."""
+    import app.api.prompts as prompts
+    import src.initial_workspace as iw
+
+    iwt_root = tmp_path / "iwt"
+    (iwt_root / "agents").mkdir(parents=True)
+    (iwt_root / "agents" / "a.md").write_text("REPO PERSONA", encoding="utf-8")
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+
+    monkeypatch.setattr(iw, "_iwt_snapshot", lambda: iwt_root)
+    monkeypatch.setattr(iw, "_BUNDLED_SEED_DIR", bundled)
+
+    assert prompts._git_path_exists("agent", "agents/a.md") is True
+    _patch_bindings(monkeypatch, {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "x"})
+    assert iw.resolve_agent_prompt({"id": "a1"}) == "REPO PERSONA"
