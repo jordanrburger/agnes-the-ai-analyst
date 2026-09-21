@@ -108,6 +108,8 @@
 .sa-chip.bad{ background:var(--ds-accent-danger-bg); color:var(--ds-accent-danger-ink); border-color:var(--ds-accent-danger-line); }
 .sa-chip.warn{ background:var(--ds-accent-warn-bg); color:var(--ds-accent-warn-ink); border-color:var(--ds-accent-warn-line); }
 
+.sa-linklike{ background:none; border:0; padding:0; color:var(--ds-primary);
+  font:inherit; cursor:pointer; text-decoration:underline; }
 .sa-detail{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
   position:sticky; top:12px; max-height:calc(100vh - 40px); overflow:auto; }
 .sa-detail h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border);
@@ -491,6 +493,7 @@
     el.querySelectorAll('.sa-cat-row').forEach((row) => {
       const go = () => {
         $('f-category').value = row.dataset.category;
+        unpinThread();
         convState.offset = 0;
         showView('conversations');
         loadConversations();
@@ -532,12 +535,31 @@
 
   // -- conversations ------------------------------------------------------
 
-  const convState = { offset: 0, limit: 20, rows: [], total: 0 };
+  const convState = {
+    pinnedThread: null, offset: 0, limit: 20, rows: [], total: 0 };
 
   // The toolbar's window governs EVERY view. Omitting it here put a list of
   // all history beside overview and audit numbers scoped to the window, so
   // the same page disagreed with itself about what it was showing.
+  // Every control that asks a broader question releases the pin — a toolbar
+  // that silently kept answering about one conversation would look broken.
+  function unpinThread() {
+    if (!convState.pinnedThread) return;
+    convState.pinnedThread = null;
+    convState.offset = 0;
+    history.replaceState(null, '', location.pathname);
+  }
+
   function convFilters() {
+    // A deep link pins ONE conversation, and pins it ALONE: the ordinary
+    // windowed first page may not contain it at all (older than the window,
+    // or three pages down), which leaves the reader comparing an open detail
+    // to a list that excludes it. The window goes too — the link carries no
+    // window, and a conversation older than the toolbar's would come back
+    // empty for the same reason.
+    if (convState.pinnedThread) {
+      return new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+    }
     const p = new URLSearchParams({
       days: state.days,
       limit: String(convState.limit),
@@ -596,8 +618,14 @@
 
   function renderConversations() {
     const el = $('sa-convs');
-    $('sa-conv-count').textContent = convState.total
-      ? `${convState.total.toLocaleString()} conversation(s) match` : '';
+    $('sa-conv-count').innerHTML = convState.pinnedThread
+      ? 'One conversation, opened from a link — '
+        + '<button type="button" class="sa-linklike" id="sa-unpin">show the whole window</button>'
+      : (convState.total ? `${convState.total.toLocaleString()} conversation(s) match` : '');
+    const unpin = $('sa-unpin');
+    if (unpin) {
+      unpin.addEventListener('click', () => { unpinThread(); loadConversations(); });
+    }
     if (!convState.rows.length) {
       el.innerHTML = `<div class="sa-panel"><div class="sa-empty">No conversations match these filters</div></div>`;
       $('sa-detail').hidden = true;
@@ -668,6 +696,7 @@
       // the answer somewhere nobody can see. Switch first, fill the list,
       // and only then open the row, so nothing arrives later and closes it.
       showView('conversations', { autoLoad: false });
+      convState.pinnedThread = thread;
       await loadConversations();
       renderDetail(row);
       $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -924,6 +953,7 @@
   // window change shows the previous window's conversations beside the new
   // window's totals.
   function reloadAll() {
+    unpinThread();
     convState.offset = 0;
     convState.rows = [];
     auditState.offset = 0;
@@ -950,13 +980,15 @@
     t.addEventListener('click', () => showView(t.dataset.view)));
 
   ['f-category', 'f-succeeded', 'f-sentiment', 'f-failure', 'f-flagged'].forEach((id) =>
-    $(id).addEventListener('change', () => { convState.offset = 0; loadConversations(); }));
+    $(id).addEventListener('change', () => { unpinThread(); convState.offset = 0; loadConversations(); }));
 
   $('sa-prev').addEventListener('click', () => {
+    unpinThread();
     convState.offset = Math.max(0, convState.offset - convState.limit);
     loadConversations();
   });
   $('sa-next').addEventListener('click', () => {
+    unpinThread();
     convState.offset += convState.limit;
     loadConversations();
   });

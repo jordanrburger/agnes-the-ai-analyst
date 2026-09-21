@@ -140,7 +140,7 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
 def _facet_key(row: dict) -> tuple[str, str] | None:
     """``(corpus, thread_id)`` for one listing row, or ``None``.
 
-    An exported chat conversation is analysed by the chat driver under its
+    An exported chat conversation is analyzed by the chat driver under its
     chat id; a session pushed off a laptop by the analyst driver under the id
     its turns carry. The file tells us which: the exporter names it after the
     very id its turns carry, so ``basename == chat-<session_id>.jsonl`` is the
@@ -171,12 +171,23 @@ def _outcome_store() -> Any | None:
         return None
 
 
-def _outcome_availability(store: Any | None) -> dict:
+def _outcome_availability(store: Any | None, *, read_failed: bool = False) -> dict:
     from app.instance_config import get_session_analysis_config
 
+    # `read_failed` matters because the alternative is a lie: if the batch
+    # verdict read throws, every row carries `outcome: null`, which is the
+    # exact shape of "nobody has analyzed this conversation". Declaring the
+    # column unavailable hides it instead of filling it with dashes that
+    # claim a measurement was taken and came back empty.
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
     return {
-        "available": store is not None,
-        "reason": None if store is not None else "requires_postgres",
+        "available": available,
+        "reason": reason,
         # Stored verdicts stay readable with extraction off; they just stop
         # being produced. The page says which of the two it is showing.
         "extraction_enabled": get_session_analysis_config() is not None,
@@ -228,11 +239,11 @@ def list_sessions(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
         description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
-        "`unknown` for conversations nobody has analysed yet. Postgres-only.",
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
@@ -299,12 +310,15 @@ def list_sessions(
     # One batched lookup for the page, not one per row: how a session WENT
     # lives in another table (and another corpus) from how it RAN.
     verdicts: dict = {}
+    verdict_read_failed = False
     if store is not None and out:
         keys = [k for k in (_facet_key(d) for d in out) if k]
         try:
             verdicts = store.outcomes_for(keys)
         except Exception:
-            # An unreadable verdict store must not take the listing down.
+            # An unreadable verdict store must not take the listing down —
+            # but it must not pass for "these were all unanalyzed" either.
+            verdict_read_failed = True
             logger.exception("sessions list: reading session outcomes failed; serving rows without them")
     for d in out:
         key = _facet_key(d)
@@ -312,7 +326,7 @@ def list_sessions(
 
     return {
         "rows": out,
-        "outcomes": _outcome_availability(store),
+        "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
@@ -337,11 +351,11 @@ def kpis(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
         description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
-        "`unknown` for conversations nobody has analysed yet. Postgres-only.",
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analysed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),

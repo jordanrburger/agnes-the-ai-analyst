@@ -7,7 +7,7 @@ decided). The listing joins the second onto the first so the page can answer
 
 Three properties this file exists to pin:
 
-- **Provenance, not filename.** An exported chat conversation is analysed by
+- **Provenance, not filename.** An exported chat conversation is analyzed by
   the chat driver under `source='chat'`; an uploaded laptop session under
   `source='analyst'`. Which one a listing row belongs to is decided by the
   export's own signature — the file is named after the id its turns carry
@@ -163,9 +163,9 @@ class TestTheOutcomeRidesOnTheRow:
         if seeded_app_both["backend"] != "pg":
             pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        _seed_session("u-4/unanalysed.jsonl", "unanalysed-id")
+        _seed_session("u-4/unanalyzed.jsonl", "unanalyzed-id")
 
-        row = next(r for r in _rows(c, token) if r["session_file"] == "u-4/unanalysed.jsonl")
+        row = next(r for r in _rows(c, token) if r["session_file"] == "u-4/unanalyzed.jsonl")
         assert row["outcome"] is None
 
 
@@ -232,7 +232,7 @@ class TestFilteringByOutcome:
         files = {r["session_file"] for r in _rows(c, token, outcome="failed")}
         assert files == {"f-2/bad.jsonl"}
 
-    def test_succeeded_excludes_the_unanalysed_one(self, seeded_app_both):
+    def test_succeeded_excludes_the_unanalyzed_one(self, seeded_app_both):
         """Unknown is a third state, not a quiet success."""
         if seeded_app_both["backend"] != "pg":
             pytest.skip("session_facets is Postgres-only")
@@ -242,7 +242,7 @@ class TestFilteringByOutcome:
         files = {r["session_file"] for r in _rows(c, token, outcome="succeeded")}
         assert files == {"f-1/good.jsonl"}
 
-    def test_unanalysed_is_selectable_in_its_own_right(self, seeded_app_both):
+    def test_unanalyzed_is_selectable_in_its_own_right(self, seeded_app_both):
         if seeded_app_both["backend"] != "pg":
             pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
@@ -375,16 +375,61 @@ class TestTheVerdictFilterIsAJoin:
         assert [r["session_file"] for r in rows] == ["mine/one.jsonl"]
 
     def test_unknown_and_a_category_select_nothing(self, seeded_app_both):
-        """"Nobody analysed it" and "its analysed category is X" have an
+        """"Nobody analyzed it" and "its analyzed category is X" have an
         empty intersection — the category lives on the row whose absence
         `unknown` asserts."""
         if seeded_app_both["backend"] != "pg":
             pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        _seed_session("mix/analysed.jsonl", "analysed", username="x@example.com")
-        _seed_facet("analyst", "analysed", category="analysis")
+        _seed_session("mix/analyzed.jsonl", "analyzed", username="x@example.com")
+        _seed_facet("analyst", "analyzed", category="analysis")
         _seed_session("mix/other.jsonl", "other-cat", username="x@example.com")
         _seed_facet("analyst", "other-cat", category="debugging")
-        _seed_session("mix/none.jsonl", "unanalysed-one", username="x@example.com")
+        _seed_session("mix/none.jsonl", "unanalyzed-one", username="x@example.com")
 
         assert _rows(c, token, outcome="unknown", category="analysis") == []
+
+
+class TestAnUnreadableVerdictStoreIsDeclared:
+    """Review of #2679. The batch verdict read is wrapped so a failing store
+    cannot take the listing down — but `outcome: null` on every row is the
+    exact shape of "nobody has analyzed this conversation". Serving that
+    silently turns an outage into a measurement."""
+
+    def test_a_failed_read_hides_the_column_instead_of_dashing_it(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("boom/one.jsonl", "boom-one")
+        _seed_facet("analyst", "boom-one", succeeded=True)
+
+        import app.api.admin_sessions as mod
+
+        real = mod.session_facets_repo
+
+        class Broken:
+            def __getattr__(self, name):
+                return getattr(real(), name)
+
+            def outcomes_for(self, keys):
+                raise RuntimeError("verdict store is down")
+
+        monkeypatch.setattr(mod, "session_facets_repo", lambda: Broken())
+
+        body = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}).json()
+
+        # The rows still answer — everything but the verdict is still true.
+        assert "boom/one.jsonl" in {r["session_file"] for r in body["rows"]}
+        # …and the page is told not to draw a column it could not read.
+        assert body["outcomes"]["available"] is False
+        assert body["outcomes"]["reason"] == "read_failed"
+
+    def test_a_readable_store_stays_available(self, seeded_app_both):
+        """The failure path must not be the only path that sets a reason."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_facets is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("fine/one.jsonl", "fine-one")
+        body = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}).json()
+        assert body["outcomes"]["available"] is True
+        assert body["outcomes"]["reason"] is None

@@ -669,7 +669,7 @@ class UsagePgRepository:
         facet_category = filters.get("facet_category")
         if outcome or facet_category:
             if outcome == "unknown" and facet_category:
-                # "Nobody analysed it" and "its analysed category is X" have
+                # "Nobody analyzed it" and "its analyzed category is X" have
                 # an empty intersection: the category lives on the facet row
                 # whose absence `unknown` asserts.
                 where.append("1 = 0")

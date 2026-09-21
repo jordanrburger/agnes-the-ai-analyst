@@ -294,6 +294,16 @@ a.obs-outcome:hover { text-decoration: underline; }
   // the paired native <select> — URL-state hydration below sets `.value =`
   // directly, so the paper-theme dropdown needs an explicit re-sync or it
   // keeps showing whatever was picked last time.
+  // Setting `.value` on the native select leaves the paper-theme dropdown's
+  // button label showing whatever was picked last — the control then
+  // contradicts the results beside it. Every programmatic change goes
+  // through here so the pair cannot drift.
+  function setSelect(sel, value) {
+    if (!sel) return;
+    sel.value = value;
+    syncDropdownFromSelect(sel);
+  }
+
   function syncDropdownFromSelect(sel) {
     const dd = document.querySelector('.ds-dropdown[data-ds-dropdown-target="' + sel.id + '"]');
     if (!dd) return;
@@ -307,10 +317,8 @@ a.obs-outcome:hover { text-decoration: underline; }
     if (label && opt) label.textContent = opt.textContent.trim();
   }
 
-  winSel.value = String(state.window);
-  syncDropdownFromSelect(winSel);
-  fOutcome.value = state.outcome;
-  syncDropdownFromSelect(fOutcome);
+  setSelect(winSel, String(state.window));
+  setSelect(fOutcome, state.outcome);
   fErr.checked = state.only_errors;
   fQ.value = state.q;
 
@@ -339,8 +347,33 @@ a.obs-outcome:hover { text-decoration: underline; }
 
   async function get(url) {
     const r = await fetch(url, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+    if (!r.ok) {
+      const err = new Error(r.status + ' ' + r.statusText);
+      err.status = r.status;
+      // The one refusal the page can answer for itself: a verdict filter on
+      // an instance whose app-state backend cannot read `session_facets`.
+      try { err.body = await r.json(); } catch (e) { err.body = null; }
+      throw err;
+    }
     return r.json();
+  }
+
+  // A link carrying `?outcome=` can reach an instance that has no verdicts
+  // at all, and the API is right to refuse rather than serve an unfiltered
+  // list as if it were filtered. The PAGE can recover, though: drop the
+  // filter it cannot honour, hide the control, and load the sessions —
+  // which is what the reader wanted to see. Returns true when it retried.
+  function recoverFromUnsupportedOutcome(err) {
+    const unsupported = err && err.status === 501
+      && err.body && err.body.error === 'requires_postgres_backend';
+    if (!unsupported || !state.outcome) return false;
+    state.outcome = '';
+    setSelect(fOutcome, '');
+    $('sx-outcome-cell').hidden = true;
+    outcomesAvailable = false;
+    writeUrl();
+    refreshOnFilter();
+    return true;
   }
   function escapeHtml(s) {
     if (s == null) return '';
@@ -458,7 +491,9 @@ a.obs-outcome:hover { text-decoration: underline; }
       // Only the newest request may paint — an ERROR included. An older
       // request failing after a newer one succeeded would otherwise wipe
       // out data that is on screen and correct.
-      if (!isStale('kpis', seq)) renderKpiError();
+      if (isStale('kpis', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderKpiError();
       return;
     }
     if (isStale('kpis', seq)) return;
@@ -525,7 +560,9 @@ a.obs-outcome:hover { text-decoration: underline; }
     try {
       d = await get('/api/admin/sessions/list?' + p.toString());
     } catch (e) {
-      if (!isStale('table', seq)) renderTableError();
+      if (isStale('table', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderTableError();
       return;
     }
     if (isStale('table', seq)) return;
@@ -540,7 +577,9 @@ a.obs-outcome:hover { text-decoration: underline; }
     outcomesAvailable = !!meta.available;
     $('sx-outcome-cell').hidden = !outcomesAvailable;
     if (!outcomesAvailable && state.outcome) {
-      state.outcome = ''; fOutcome.value = ''; writeUrl();
+      state.outcome = '';
+      setSelect(fOutcome, '');
+      writeUrl();
     }
   }
 
@@ -740,7 +779,8 @@ a.obs-outcome:hover { text-decoration: underline; }
         fUser.focus(); return;
       } else {
         Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'' });
-        fUser.value=''; fModel.value=''; fSource.value=''; fOutcome.value=''; fErr.checked=false; fQ.value='';
+        [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+        fErr.checked = false; fQ.value = '';
       }
       state.offset = 0; writeUrl(); refreshAll();
     });
@@ -759,7 +799,8 @@ a.obs-outcome:hover { text-decoration: underline; }
   });
   fReset.addEventListener('click', () => {
     Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'', offset:0 });
-    fUser.value=''; fModel.value=''; fSource.value=''; fOutcome.value=''; fErr.checked=false; fQ.value='';
+    [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+    fErr.checked = false; fQ.value = '';
     writeUrl(); refreshAll();
   });
   prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });
