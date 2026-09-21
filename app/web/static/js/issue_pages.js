@@ -190,6 +190,35 @@
     }
   }
 
+  // The reply box is a plain <textarea> in the template, and
+  // js/issue_editor.js may mount a markdown editor over it. That editor
+  // mirrors every keystroke back into `textarea.value`, so READING the reply
+  // needs no bridge at all — `submitComment` reads the same property it
+  // always did. Only writing to it and focusing it do, which is what these
+  // two are: clearing a textarea the editor is covering would leave the
+  // comment that was just posted still on screen.
+  //
+  // Read off `window` at call time, for the reason `renderMarkdownInto` is:
+  // the script tags are `defer` in document order, and a 404 on one of them
+  // must leave the box working rather than the page throwing.
+  function setCommentValue(text) {
+    var box = document.getElementById("iss-comment-body");
+    if (!box) return;
+    box.value = text;
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) editor.setValue(text);
+  }
+
+  function focusCommentBox() {
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) {
+      editor.focus();
+      return;
+    }
+    var box = document.getElementById("iss-comment-body");
+    if (box) box.focus();
+  }
+
   // The destination for a link whose URL this page did not choose, or null
   // when there is none to trust. `row.page_url` is the one such value the
   // drawer renders, on both pages this script serves — `renderContext` sits
@@ -553,8 +582,12 @@
     }
     renderComments(row.comments || []);
 
+    setCommentValue("");
+    // The drawer being open is the first moment 490 KB of editor is worth
+    // fetching. `mount` is idempotent, never throws at us, and does nothing
+    // at all if its bundle cannot be had.
     var commentBox = document.getElementById("iss-comment-body");
-    if (commentBox) commentBox.value = "";
+    if (commentBox && window.AgnesIssueEditor) window.AgnesIssueEditor.mount(commentBox);
 
     rescanTableCues();
   }
@@ -792,7 +825,7 @@
     var box = document.getElementById("iss-comment-body");
     var body = (box.value || "").trim();
     if (!body) {
-      box.focus();
+      focusCommentBox();
       return;
     }
     var btn = document.getElementById("iss-comment-submit");
@@ -809,7 +842,7 @@
           toast("warn", detailMessage(res.body, "Couldn't post the comment."));
           return;
         }
-        box.value = "";
+        setCommentValue("");
         var empty = document.querySelector("#iss-comments .iss-comments-empty");
         if (empty) empty.remove();
         document.getElementById("iss-comments").appendChild(renderComment(res.body));

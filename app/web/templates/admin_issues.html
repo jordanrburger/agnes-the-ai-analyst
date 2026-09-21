@@ -92,4 +92,9 @@
 {# issue_markdown.js first: both are `defer`, so document order is execution order. #}
 <script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
+{# The reply box's markdown editor. Last, because issue_pages.js is what
+   calls its `mount` — and optional by construction: if it or the CodeMirror
+   bundle it lazy-loads is missing, the reply box stays the plain textarea it
+   is in this template and no toolbar is ever built. #}
+<script defer src="{{ static_url('js/issue_editor.js') }}"></script>
 {% endblock %}

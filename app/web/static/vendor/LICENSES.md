@@ -98,3 +98,32 @@ curl -sSL -o html-to-image.min.js https://cdnjs.cloudflare.com/ajax/libs/html-to
 ```
 
 Then update the version numbers above in the same commit.
+
+## codemirror.min.js
+
+- **Project:** [CodeMirror 6](https://codemirror.net/) — code editor component
+- **Version:** `@codemirror/state` 6.7.5, `@codemirror/view` 6.43.12,
+  `@codemirror/commands` 6.11.1, `@codemirror/language` 6.12.4,
+  `@codemirror/lang-markdown` 6.5.2, `@lezer/highlight` 1.2.3, and their
+  transitive dependencies (`@lezer/*`, `@marijn/find-cluster-break`, `crelt`,
+  `style-mod`, `w3c-keyname`).
+- **License:** MIT (every package above)
+- **Source:** **built, not downloaded** — `scripts/vendor/codemirror/build.sh`,
+  which pins every version exactly, bundles
+  `scripts/vendor/codemirror/entry.mjs` with esbuild 0.28.2 and writes this
+  file. That script is the provenance the other entries here keep a CDN URL
+  for, and it is the only one: a page fetching CodeMirror at runtime would
+  break the egress-restricted hosts `docs/on-prem-deployment.md` supports.
+  `tests/test_issue_comment_editor.py` pins this file's SHA-256 always, and
+  re-runs the script and compares byte for byte when
+  `AGNES_VERIFY_VENDOR_BUNDLE=1` — opt-in, because a committed bundle exists
+  precisely so that no build step sits on anyone's CI or deploy path.
+- **Used in:** `app/web/static/js/issue_editor.js` (the reply box on
+  `/me/issues` and `/admin/issues`). Lazy-loaded — only fetched the first
+  time a report drawer is opened, via `window._agCodeMirrorUrl` (stamped in
+  `_app_scripts.html`, same cache-buster pattern as `_agMermaidUrl`), same
+  reasoning as mermaid.min.js: a reader who only looks at the list never
+  downloads it.
+- **To upgrade:** bump the pins in `build.sh`, run it, and update
+  `scripts/vendor/codemirror/bundle.sha256` with the new digest. Nothing else
+  changes, and nothing is installed anywhere else.

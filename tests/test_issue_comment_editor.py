@@ -1,0 +1,415 @@
+"""`js/issue_editor.js` — the reply box on /me/issues and /admin/issues, and
+the vendored CodeMirror bundle it mounts.
+
+Two halves, tested two ways.
+
+The EDITING RULES — what Bold does to a selection, where the caret lands in
+`[label](url)`, what a second click on Bullet does — are pure functions over
+a string in the shipped file, and are driven here by running that file under
+node with no DOM at all. That is why they are pure: this repo carries no
+jsdom, and CodeMirror needs a real browser, so anything that can only be
+exercised through a live `EditorView` is untestable here. Keeping the rules
+out of the view is what leaves almost nothing in that category.
+
+The BUNDLE is a committed build artifact, and the risk with one of those is
+that the recipe rots — nobody can rebuild it, so nobody upgrades it. The
+checksum test always runs; the test that actually re-runs the recipe and
+compares byte for byte needs npm and network, so it is opt-in
+(`AGNES_VERIFY_VENDOR_BUNDLE=1`) and deliberately not part of CI: a
+committed bundle exists precisely so that no build step is on anyone's
+deploy or CI path.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+EDITOR_JS = ROOT / "app" / "web" / "static" / "js" / "issue_editor.js"
+PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
+BUNDLE = ROOT / "app" / "web" / "static" / "vendor" / "codemirror.min.js"
+LICENSES = ROOT / "app" / "web" / "static" / "vendor" / "LICENSES.md"
+RECIPE_DIR = ROOT / "scripts" / "vendor" / "codemirror"
+BUILD_SH = RECIPE_DIR / "build.sh"
+ENTRY = RECIPE_DIR / "entry.mjs"
+CHECKSUM = RECIPE_DIR / "bundle.sha256"
+DRAWER = ROOT / "app" / "web" / "templates" / "_issue_detail_drawer.html"
+
+
+def _node_run(script: str) -> str:
+    """Run `script` on node and return its stdout.
+
+    In a FILE, never `node -e`: Linux caps one process argument at 128 KB
+    and the shipped module is bigger than that on its own.
+    (tests/test_issue_markdown_rendering.py hit exactly this on CI.)"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "run.js"
+        path.write_text(script, encoding="utf-8")
+        out = subprocess.run([node, str(path)], capture_output=True, text=True, check=False, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+def _code_only(source: str) -> str:
+    """`source` with its comments removed — the same stripper
+    tests/test_issue_markdown_rendering.py uses, and for the same claim."""
+    without_blocks = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return "\n".join(line for line in without_blocks.splitlines() if not line.lstrip().startswith("//"))
+
+
+# ── The editing rules ─────────────────────────────────────────────────────
+
+
+def _edit(action_id: str, doc: str, start: int, end: int) -> dict:
+    """What the shipped file would change, for one toolbar button.
+
+    No DOM is defined at all: the module must not touch one at load time,
+    and these rules must not need one to answer."""
+    script = (
+        EDITOR_JS.read_text(encoding="utf-8")
+        + "\nvar api = globalThis.AgnesIssueEditor._edits;\n"
+        + "var action = api.ACTIONS.filter(function (a) { return a.id === "
+        + json.dumps(action_id)
+        + "; })[0];\n"
+        + "process.stdout.write(JSON.stringify(api.editFor("
+        + json.dumps(doc)
+        + ", "
+        + str(start)
+        + ", "
+        + str(end)
+        + ", action)));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def _applied(action_id: str, doc: str, start: int, end: int) -> tuple[str, str]:
+    """The document after the edit, and what is selected in it."""
+    e = _edit(action_id, doc, start, end)
+    after = doc[: e["from"]] + e["insert"] + doc[e["to"] :]
+    return after, after[e["selFrom"] : e["selTo"]]
+
+
+@pytest.mark.parametrize(
+    "action_id,marker",
+    [("bold", "**"), ("italic", "*"), ("code", "`")],
+)
+def test_an_inline_button_wraps_the_selection_and_keeps_it_selected(action_id: str, marker: str):
+    """The CONTENT stays selected, not the markers: a reporter who selected
+    a word still has it selected, and can click a second button on it."""
+    after, selected = _applied(action_id, "make this bold", 5, 9)
+    assert after == "make " + marker + "this" + marker + " bold"
+    assert selected == "this"
+
+
+@pytest.mark.parametrize("action_id", ["bold", "italic", "code", "link", "quote", "bullet", "number", "fence"])
+def test_a_button_pressed_with_no_selection_leaves_something_to_type_over(action_id: str):
+    """Every button has to do something visible on an empty box, and the
+    sample it drops in must be SELECTED — otherwise the next keystroke
+    appends to a placeholder instead of replacing it."""
+    after, selected = _applied(action_id, "", 0, 0)
+    assert after, action_id
+    assert selected, action_id
+    assert selected in after
+
+
+def test_the_link_button_puts_the_caret_on_the_destination():
+    """By the time someone reaches for this the words are usually typed and
+    the destination never is. No scheme is pre-filled: "https://" in the box
+    is a guess about a page nobody has named."""
+    after, selected = _applied("link", "see the docs", 8, 12)
+    assert after == "see the [docs](url)"
+    assert selected == "url"
+
+
+def test_a_list_button_prefixes_every_line_the_selection_touches():
+    after, _ = _applied("bullet", "one\ntwo\nthree", 0, 13)
+    assert after == "- one\n- two\n- three"
+
+
+def test_the_numbered_list_numbers_the_lines_rather_than_repeating_one():
+    after, _ = _applied("number", "one\ntwo\nthree", 0, 13)
+    assert after == "1. one\n2. two\n3. three"
+
+
+def test_clicking_a_list_button_again_takes_the_list_back_off():
+    """A reporter who clicks Bullet twice means "no bullets"."""
+    after, _ = _applied("bullet", "- one\n- two", 0, 11)
+    assert after == "one\ntwo"
+
+
+def test_taking_a_numbered_list_off_recognises_the_numbers_it_wrote():
+    after, _ = _applied("number", "1. one\n2. two", 0, 13)
+    assert after == "one\ntwo"
+
+
+def test_a_line_only_partly_selected_is_still_prefixed_whole():
+    """The caret sits mid-word; the bullet belongs to the line, not to the
+    selection."""
+    after, _ = _applied("bullet", "one\ntwo", 1, 1)
+    assert after == "- one\ntwo"
+
+
+def test_the_code_block_button_gives_the_fence_its_own_line():
+    """A fence that shares a line with prose is not a fence at all."""
+    after, selected = _applied("fence", "run this", 8, 8)
+    assert after == "run this\n```\ncode\n```"
+    assert selected == "code"
+
+
+def test_a_fence_at_the_start_of_a_line_does_not_add_a_blank_one():
+    after, _ = _applied("fence", "", 0, 0)
+    assert after == "```\ncode\n```"
+
+
+def test_the_toolbar_is_the_eight_buttons_the_design_names():
+    """No heading button and no table button: the renderer accepting a
+    construct is not a reason to offer it, and a reporter writing a support
+    reply needs neither."""
+    script = (
+        EDITOR_JS.read_text(encoding="utf-8")
+        + "\nprocess.stdout.write(JSON.stringify(globalThis.AgnesIssueEditor._edits.ACTIONS.map("
+        + "function (a) { return [a.id, a.icon, a.key || null]; })));\n"
+    )
+    actions = json.loads(_node_run(script))
+    assert [a[0] for a in actions] == ["bold", "italic", "code", "link", "bullet", "number", "quote", "fence"]
+    assert [a[2] for a in actions if a[2]] == ["b", "i", "k"], "Cmd/Ctrl+B, I and K, and nothing else"
+
+
+def test_every_toolbar_icon_is_in_the_vendored_sprite():
+    """The sprite is a curated Lucide subset whose canonical name list is
+    src/chat_icons.py — an icon the toolbar asks for and the sprite does not
+    carry renders as an empty box, and nothing else would say so."""
+    from src.chat_icons import ALL_ICON_NAMES
+
+    script = (
+        EDITOR_JS.read_text(encoding="utf-8")
+        + "\nprocess.stdout.write(JSON.stringify(globalThis.AgnesIssueEditor._edits.ACTIONS.map("
+        + "function (a) { return a.icon; })));\n"
+    )
+    for name in json.loads(_node_run(script)):
+        assert name in ALL_ICON_NAMES, name
+
+
+# ── The degraded path ─────────────────────────────────────────────────────
+
+
+_MOUNT_HARNESS = """
+var scripts = [];
+var textarea = {
+  id: "iss-comment-body",
+  value: "",
+  hidden: false,
+  attrs: {"maxlength": "8000", "placeholder": "Reply…"},
+  getAttribute: function (k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+  parentNode: {inserted: [], insertBefore: function (node) { this.inserted.push(node); }},
+};
+globalThis.document = {
+  createElement: function (tag) {
+    var el = {tagName: tag, children: [], attrs: {},
+              setAttribute: function (k, v) { this.attrs[k] = v; },
+              appendChild: function (c) { this.children.push(c); return c; },
+              addEventListener: function () {}};
+    if (tag === "script") scripts.push(el);
+    return el;
+  },
+  createElementNS: function (ns, tag) { return this.createElement(tag); },
+  querySelector: function () { return null; },
+  head: {appendChild: function () {}},
+};
+globalThis.console = {warn: function () {}};
+"""
+
+
+def _mount_result(bundle: str) -> dict:
+    """What `mount` leaves behind, given a bundle that loads like `bundle`.
+
+    Drives the SHIPPED `mount`, so the promise chain and its `.catch` are
+    part of what is under test — the degraded path is a path, not a flag."""
+    script = (
+        _MOUNT_HARNESS
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + "\nglobalThis.AgnesIssueEditor.mount(textarea);\n"
+        + bundle
+        + """
+setTimeout(function () {
+  process.stdout.write(JSON.stringify({
+    hidden: textarea.hidden,
+    inserted: textarea.parentNode.inserted.length,
+    active: globalThis.AgnesIssueEditor.active(),
+  }));
+}, 0);
+"""
+    )
+    return json.loads(_node_run(script))
+
+
+def test_a_missing_bundle_leaves_the_plain_textarea_and_builds_no_toolbar():
+    """`issue_pages.js` already falls back to plain text when its renderer
+    is missing; the editor takes the same posture. A toolbar on screen whose
+    buttons reach nothing would be worse than no toolbar — and a reply must
+    never be blocked by a decoration."""
+    res = _mount_result("scripts[0].onerror(new Error('404'));\n")
+    assert res["hidden"] is False, "the textarea a reporter types into must still be on screen"
+    assert res["inserted"] == 0, "nothing was mounted, so no toolbar was built"
+    assert res["active"] is False
+
+
+def test_a_bundle_that_loads_but_defines_nothing_degrades_the_same_way():
+    """A truncated or wrong asset answers 200 and leaves no global. That is
+    not an error the browser reports, so the code has to notice itself."""
+    res = _mount_result("scripts[0].onload();\n")
+    assert res["hidden"] is False
+    assert res["inserted"] == 0
+    assert res["active"] is False
+
+
+def test_mount_asks_for_the_stamped_url_and_falls_back_to_the_static_path():
+    """The URL is stamped by the template with the same cache-buster every
+    other lazy vendor asset carries; the literal path is what a page that
+    forgot to stamp it still gets."""
+    script = (
+        _MOUNT_HARNESS
+        + "globalThis._agCodeMirrorUrl = '/static/vendor/codemirror.min.js?v=abc';\n"
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + "\nglobalThis.AgnesIssueEditor.mount(textarea);\n"
+        + "process.stdout.write(JSON.stringify(scripts.map(function (s) { return s.src; })));\n"
+    )
+    assert json.loads(_node_run(script)) == ["/static/vendor/codemirror.min.js?v=abc"]
+
+
+def test_the_editor_never_touches_inner_html():
+    """The same categorical property the renderer beside it has. CodeMirror's
+    editing surface is a `contenteditable`, but it holds PLAIN TEXT and reads
+    `text/plain` off the clipboard — what the design ruled out is a rich-text
+    surface whose document model is HTML, because making THAT paste safe
+    means the sanitizer blocklist this feature deliberately abandoned."""
+    assert "innerHTML" not in _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+
+
+# ── Page wiring ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("name", ["me_issues.html", "admin_issues.html"])
+def test_the_editor_loads_after_the_page_script_on_both_pages(name: str):
+    """Both tags are `defer`, so document order is execution order — and
+    issue_pages.js is what calls `mount`."""
+    html = (ROOT / "app" / "web" / "templates" / name).read_text(encoding="utf-8")
+    scripts = html[html.index("{% block scripts %}") :]
+    assert scripts.index("js/issue_pages.js") < scripts.index("js/issue_editor.js"), name
+
+
+def test_the_reply_box_keeps_the_cap_the_editor_reads():
+    """One number, in one place. The editor reads `maxlength` off the
+    textarea rather than carrying its own copy, so this attribute is what
+    both halves enforce."""
+    assert 'maxlength="8000"' in DRAWER.read_text(encoding="utf-8")
+
+
+def test_the_toolbar_is_not_in_the_template():
+    """It is built by issue_editor.js, which is what makes "no bundle, no
+    toolbar" structural rather than a branch someone has to remember."""
+    assert "iss-editor-toolbar" not in DRAWER.read_text(encoding="utf-8")
+
+
+def test_issue_pages_writes_the_reply_box_through_the_bridge():
+    """`.value` is READ directly — every keystroke is mirrored back into the
+    textarea — but WRITING it has to reach the editor too, or the box still
+    shows the comment that was just posted."""
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    assert 'document.getElementById("iss-comment-body").value = ""' not in src
+    assert src.count("setCommentValue(") >= 3, "the clear on render, the clear on success, and the definition"
+
+
+# ── The vendored bundle and its recipe ────────────────────────────────────
+
+
+def test_the_committed_bundle_matches_its_recorded_checksum():
+    """The always-on half. It does not prove the recipe still builds this,
+    but it does prove nobody hand-edited a 490 KB minified file — which is
+    the thing that would quietly make the recipe a lie."""
+    digest = hashlib.sha256(BUNDLE.read_bytes()).hexdigest()
+    assert digest == CHECKSUM.read_text(encoding="utf-8").split()[0]
+
+
+def test_the_recipe_pins_every_version_exactly():
+    """A floating range would make the reproduce test below fail the day any
+    dependency published, and a committed artifact nobody can reproduce is
+    an artifact nobody upgrades."""
+    recipe = BUILD_SH.read_text(encoding="utf-8")
+    pins = re.findall(r"^[A-Z_]+=(\S+)$", recipe, flags=re.MULTILINE)
+    assert pins, "no version pins found in build.sh"
+    for pin in pins:
+        assert re.fullmatch(r"\d+\.\d+\.\d+", pin), pin
+
+
+def test_the_licenses_entry_records_the_recipe_rather_than_a_url():
+    """Every other file in static/vendor/ carries the CDN URL it was
+    downloaded from. This one is built, so its provenance is the command —
+    and a CDN URL here would be a page fetching it at runtime, which
+    on-prem-deployment.md's egress-restricted hosts cannot do."""
+    text = LICENSES.read_text(encoding="utf-8")
+    entry = text[text.index("## codemirror.min.js") :]
+    entry = entry[: entry.index("\n## ")] if "\n## " in entry else entry
+    assert "scripts/vendor/codemirror/build.sh" in entry
+    # The entry's PROSE says the word "CDN" (explaining why there is none),
+    # so what this looks for is a URL, which is what a `Source:` line in
+    # every other entry here carries.
+    assert not re.search(r"https?://\S*(cdn|unpkg|jsdelivr)", entry, flags=re.I), "a committed bundle has no CDN"
+
+
+def test_the_issue_pages_load_codemirror_from_nowhere_but_this_instance():
+    """`docs/on-prem-deployment.md` supports hosts with no egress, so a
+    customer-facing page fetching an editor from a CDN would simply have no
+    editor there.
+
+    Scoped to the surfaces this feature owns on purpose, because the repo
+    already has a counter-example: `admin_prompts.html` pulls CodeMirror 5
+    from cdnjs. That is an admin page, it predates this, and widening this
+    assertion to the whole template tree would turn it into a failing test
+    about somebody else's decision rather than a guard on this one."""
+    pages = [EDITOR_JS, PAGES_JS]
+    pages += [ROOT / "app" / "web" / "templates" / n for n in ("me_issues.html", "admin_issues.html")]
+    pages += [ROOT / "app" / "web" / "templates" / "_issue_detail_drawer.html"]
+    for path in pages:
+        assert not re.search(r"https?://[^\s\"']*codemirror", path.read_text(encoding="utf-8"), flags=re.I), path
+
+
+def test_the_recipe_does_not_add_a_build_step_to_the_repo():
+    """No package.json, nothing installed on deploy, nothing in CI. The
+    bundler runs once, on the machine of whoever upgrades CodeMirror."""
+    assert not (ROOT / "package.json").exists()
+    assert not (RECIPE_DIR / "package.json").exists()
+    workflows = (ROOT / ".github" / "workflows").rglob("*.yml")
+    for wf in workflows:
+        assert "build.sh" not in wf.read_text(encoding="utf-8") or "codemirror" not in wf.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(
+    os.environ.get("AGNES_VERIFY_VENDOR_BUNDLE") != "1",
+    reason="needs npm and network; set AGNES_VERIFY_VENDOR_BUNDLE=1 to run",
+)
+def test_the_recipe_reproduces_the_committed_bundle_byte_for_byte():
+    """The test the recipe exists for. Opt-in rather than always-on because
+    a committed bundle exists precisely so that no build step sits on
+    anyone's CI or deploy path — running it here on every lane would put one
+    back."""
+    if not shutil.which("npm"):
+        pytest.skip("npm not available")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "codemirror.min.js"
+        subprocess.run(["bash", str(BUILD_SH), str(out)], check=True, capture_output=True, timeout=600)
+        assert out.read_bytes() == BUNDLE.read_bytes(), (
+            "the committed bundle is not what build.sh produces — rebuild it and update bundle.sha256"
+        )

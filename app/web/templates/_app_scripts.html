@@ -30,6 +30,13 @@
       // above: only fetched by issue_report.js when a report includes a
       // screenshot, so a caller who never files one never pays for it.
       window._agHtmlToImageUrl = "{{ static_url('vendor/html-to-image.min.js') }}";
+      {# CodeMirror, for the reply box on /me/issues and /admin/issues
+         (js/issue_editor.js). Same reasoning as the two above: ~490 KB that
+         a reader who only looks at the list of reports never downloads, so
+         it is injected on the first drawer open rather than loaded with the
+         page. Stamped here, like they are, because this partial is the one
+         place every page picks up a cache-busted vendor URL. #}
+      window._agCodeMirrorUrl = "{{ static_url('vendor/codemirror.min.js') }}";
       {# The onboarding kill switch (features.onboarding_enabled), read by
          tour.js's entry points and chat_onboarding.js's checklist. Stamped
          HERE because this partial is included from both base.html and
