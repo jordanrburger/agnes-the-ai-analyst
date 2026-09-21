@@ -78,6 +78,7 @@ def _seed_summary(
     *,
     session_file,
     username,
+    session_id=None,
     user_id=None,
     started_at,
     primary_model="claude-x",
@@ -96,7 +97,11 @@ def _seed_summary(
     repo.upsert_summary(
         {
             "session_file": session_file,
-            "session_id": session_file.rsplit("/", 1)[-1],
+            # The id the transcript's own turns carry. An exported chat file
+            # is named `chat-<that id>.jsonl`, which is the signature the
+            # surface filter tests — so a test that wants a chat export must
+            # pass the matching id, not inherit the filename.
+            "session_id": session_id or session_file.rsplit("/", 1)[-1].removesuffix(".jsonl"),
             "username": username,
             "user_id": user_id,
             "started_at": started_at,
@@ -1950,7 +1955,7 @@ def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
 def test_the_source_filter_splits_chat_exports_from_cli_sessions(usage_repo):
     repo, _raw, _backend = usage_repo
     now = datetime.now(timezone.utc)
-    _seed_summary(repo, session_file="u1/chat-abc.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="u1/chat-abc.jsonl", username="a@x", started_at=now, session_id="abc")
     _seed_summary(repo, session_file="u1/9f3c-claude.jsonl", username="a@x", started_at=now)
     # The prefix is anchored at the BASENAME: a CLI session whose own id
     # contains "chat-" is not a chat export.
@@ -2042,7 +2047,7 @@ def test_token_totals_come_back_grouped_by_model(usage_repo):
 def test_facets_report_the_surfaces_with_counts(usage_repo):
     repo, _raw, _backend = usage_repo
     now = datetime.now(timezone.utc)
-    _seed_summary(repo, session_file="f/chat-one.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="f/chat-one.jsonl", username="a@x", started_at=now, session_id="one")
     _seed_summary(repo, session_file="f/cli-one.jsonl", username="a@x", started_at=now)
     _seed_summary(repo, session_file="f/cli-two.jsonl", username="b@x", started_at=now)
 
@@ -2077,7 +2082,7 @@ def test_facets_window_on_the_same_anchor_as_the_listing(usage_repo):
     repo.upsert_summary(
         {
             "session_file": "u-9/chat-late.jsonl",
-            "session_id": "late",
+            "session_id": "late",  # NOT `chat-late.jsonl`'s signature id…
             "username": "late@example.com",
             "started_at": old,
             "ended_at": old,
@@ -2109,3 +2114,53 @@ def test_facets_window_on_the_same_anchor_as_the_listing(usage_repo):
     # The session's own clock still excludes it under the 'started' anchor.
     started = repo.sessions_facets(since, anchor="started")
     assert "late@example.com" not in {u["value"] for u in started["users"]}
+
+
+def test_the_surface_split_keys_on_the_export_signature_not_the_filename(usage_repo):
+    """An exported chat file is named after the id its own turns carry, so
+    `chat-<session_id>.jsonl` identifies one. A laptop session someone named
+    `chat-notes.jsonl` carries its own id and is NOT an export — the same
+    test `services/session_processors/facets.py` applies when deciding which
+    driver owns a file, and the two must not disagree about one row."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="s/chat-abc.jsonl", username="a@x", started_at=now, session_id="abc")
+    _seed_summary(repo, session_file="s/chat-notes.jsonl", username="a@x", started_at=now, session_id="9f3c-real")
+    since = now - timedelta(days=1)
+
+    def _files(source):
+        return {
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": since, "source": source}, sort_col="started_at", direction="DESC", limit=50, offset=0
+            )
+        }
+
+    assert _files("chat") == {"s/chat-abc.jsonl"}
+    assert _files("cli") == {"s/chat-notes.jsonl"}
+
+
+def test_a_verdict_filter_is_supported_on_pg_and_refused_on_duckdb(usage_repo):
+    """The verdict filter is an EXISTS against `session_facets`, which only
+    Postgres has. The DuckDB sibling must REFUSE rather than ignore the key:
+    dropping the term would answer with an unfiltered list that looks
+    filtered, which is worse than an error. (The API raises the same typed
+    error before reaching here; this is the backstop.)"""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _raw, backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="v/one.jsonl", username="a@x", started_at=now, session_id="one")
+    filters = {"since": now - timedelta(days=1), "outcome": "failed"}
+
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_count(filters)
+        return
+
+    # On Postgres the term is applied: no facet row exists, so nothing matches.
+    assert repo.sessions_count(filters) == 0
+    assert repo.sessions_count({"since": now - timedelta(days=1), "outcome": "unknown"}) == 1
+

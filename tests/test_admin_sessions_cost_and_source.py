@@ -29,6 +29,7 @@ def _seed_session(
     session_file: str,
     username: str = "alice@example.com",
     *,
+    session_id: str | None = None,
     model: str = "claude-sonnet-4-6",
     input_tokens: int = 0,
     output_tokens: int = 0,
@@ -49,7 +50,11 @@ def _seed_session(
         """,
         [
             session_file,
-            session_file,
+            # Default: the filename's own stem, which is what an uploaded
+            # Claude Code transcript carries. A chat export passes the chat
+            # id explicitly — the exporter names the file after it, and that
+            # pairing IS the provenance test the surface filter applies.
+            session_id or session_file.rsplit("/", 1)[-1].removesuffix(".jsonl"),
             username,
             model,
             input_tokens,
@@ -187,7 +192,7 @@ class TestSurfaceFilter:
     (`app/chat/session_export.py`); everything else came off a laptop."""
 
     def _seed_both(self, conn) -> None:
-        _seed_session(conn, "u-1/chat-abc123.jsonl", input_tokens=10)
+        _seed_session(conn, "u-1/chat-abc123.jsonl", session_id="abc123", input_tokens=10)
         _seed_session(conn, "u-1/1a2b3c4d-cli.jsonl", input_tokens=10)
 
     def test_source_chat_keeps_only_exported_chat_files(self, seeded_app):
@@ -712,6 +717,225 @@ class TestTheLoadersAreStructurallySound:
         for name in ("loadKpis", "loadTable"):
             body = bodies[name]
             assert "catch" in body, f"{name} must handle its own failure, not hand it to an outer catch"
-            for line in body.splitlines():
+            for i, line in enumerate(body.splitlines()):
                 if "render" in line and "Error()" in line:
-                    assert "isStale" in line, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"
+                    # The guard may sit on the render's own line or as an
+                    # earlier early-return in the same catch — what matters
+                    # is that nothing can reach the render while stale.
+                    before = "\n".join(body.splitlines()[:i])
+                    guarded = "isStale" in line or ("isStale" in before.rsplit("catch", 1)[-1])
+                    assert guarded, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"
+
+
+class TestTheOutcomeColumnIsWiredIntoThePage:
+    """Stage 2 of #2649. The verdict's server side is pinned in
+    `tests/db_pg/test_admin_sessions_outcome.py` (it needs Postgres); these
+    pin that the page renders it, and that it stays off the page entirely
+    where it cannot be read."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_column_and_filter_are_declared(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "outcomeCell" in text
+        assert 'id="sx-outcome"' in text
+        # Hidden until the listing response says verdicts are readable.
+        assert 'id="sx-outcome-cell" hidden' in text
+
+    def test_the_column_count_follows_the_outcome_column(self, seeded_app):
+        """A hard-coded colspan leaves the empty state short by one cell the
+        moment the column appears."""
+        text = self._page(seeded_app)
+        assert "function colSpan()" in text
+        assert "colspan=\"' + colSpan() + '\"" in text
+
+    def test_the_chip_links_to_the_rest_of_the_verdict(self, seeded_app):
+        text = self._page(seeded_app)
+        assert "/admin/session-analysis?thread=" in text
+
+    def test_the_parked_todo_is_gone(self, seeded_app):
+        """It reserved red for a real outcome rather than an error-rate
+        threshold; this stage spends it."""
+        assert "TODO(future)" not in self._page(seeded_app)
+
+
+class TestTheVerdictDeepLinkOpensSomethingVisible:
+    """Review of #2679: the detail aside lives INSIDE the conversations
+    panel, which is hidden on load, so rendering into it left the linked
+    verdict invisible behind the Overview tab — and `loadConversations`
+    hides the aside when its own response lands, so the switch has to happen
+    first and the load has to be awaited."""
+
+    def _analysis_page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_deep_link_switches_view_before_rendering(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        assert "showView('conversations', { autoLoad: false })" in text
+        assert "await loadConversations();" in text
+
+    def test_show_view_can_skip_its_own_load(self, seeded_app):
+        """Without the opt-out, switching views fires a list load whose
+        response closes the very detail the link opened."""
+        text = self._analysis_page(seeded_app)
+        assert "autoLoad === false" in text
+
+
+class TestThePageRecoversFromAnUnreadableVerdict:
+    """Review of #2679. `session_facets` is Postgres-only, so an outcome
+    filter on the frozen DuckDB backend answers `501`. Every loader swallowed
+    its error, which left the page showing a filter it could never satisfy
+    and an empty table with no explanation."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_fetch_helper_keeps_the_status_and_body(self, seeded_app):
+        """A bare `new Error(...)` throws the reason away: the catch cannot
+        tell an unsupported filter from a network blip."""
+        text = self._page(seeded_app)
+        assert "err.status = r.status" in text
+        assert "err.body = await r.json()" in text
+
+    def test_both_failing_loaders_try_the_recovery(self, seeded_app):
+        import re
+
+        bodies = TestTheLoadersAreStructurallySound._loader_bodies(self._page(seeded_app))
+        for name in ("loadKpis", "loadTable"):
+            assert "recoverFromUnsupportedOutcome" in bodies[name], (
+                f"{name} must recognise the typed 501 instead of rendering a bare error"
+            )
+        assert re.search(
+            r"err\.status === 501\s*\n?\s*&& err\.body && err\.body\.error === 'requires_postgres_backend'",
+            self._page(seeded_app),
+        ), "the recovery must key on the TYPED error, not on any 501"
+
+    def test_the_recovery_clears_the_filter_it_cannot_serve(self, seeded_app):
+        """Leaving the selection set would re-issue the same doomed request
+        on the next window change, forever."""
+        text = self._page(seeded_app)
+        start = text.index("function recoverFromUnsupportedOutcome")
+        body = text[start : text.index("\n  }", start)]
+        assert "setSelect(fOutcome, '')" in body
+
+
+class TestEveryProgrammaticSelectionRepaintsItsControl:
+    """Review of #2679: `sel.value = x` updates the native <select> the page
+    reads, but the paper theme renders a paired `.ds-dropdown` button beside
+    it — which kept showing the previous choice. Reset, the KPI quick-filters
+    and URL hydration all set selections in code, so the control contradicted
+    the rows it had just filtered."""
+
+    def test_no_paired_select_is_assigned_directly(self, seeded_app):
+        import re
+
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        stray = re.findall(r"(winSel|fUser|fModel|fSource|fOutcome)\.value\s*=", text)
+        assert not stray, f"{stray} assigned directly — go through setSelect() so the paired dropdown repaints"
+
+    def test_the_helper_repaints_after_assigning(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        start = text.index("function setSelect(")
+        body = text[start : text.index("\n  }", start)]
+        assert body.index("sel.value = value") < body.index("syncDropdownFromSelect(sel)")
+
+
+class TestADeepLinkedConversationIsInTheListBesideIt:
+    """Review of #2679: the link fetched one thread, then loaded the ordinary
+    windowed first page. A conversation older than the window — or three
+    pages down — opened beside a list that excluded it."""
+
+    def _analysis_page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_link_pins_the_thread_for_the_list_query(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        assert "convState.pinnedThread = thread;" in text
+        start = text.index("function convFilters()")
+        body = text[start : text.index("\n  }", start)]
+        assert "thread_id: convState.pinnedThread" in body
+
+    def test_the_pinned_query_drops_the_window(self, seeded_app):
+        """A conversation older than the toolbar's window would come back
+        empty for exactly the reason the pin exists to fix."""
+        text = self._analysis_page(seeded_app)
+        start = text.index("function convFilters()")
+        body = text[start : text.index("\n  }", start)]
+        pinned = body[body.index("if (convState.pinnedThread)") : body.index("const p = new URLSearchParams")]
+        assert "days" not in pinned
+
+    def test_the_pin_is_visible_and_reversible(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        assert "opened from a link" in text
+        assert 'id="sa-unpin"' in text
+
+    def test_every_broadening_control_releases_the_pin(self, seeded_app):
+        """A toolbar that kept answering about one conversation looks broken."""
+        text = self._analysis_page(seeded_app)
+        assert text.count("unpinThread()") >= 6
+        for anchor in ("function reloadAll() {", "$('sa-prev').addEventListener", "$('sa-next').addEventListener"):
+            start = text.index(anchor)
+            assert "unpinThread()" in text[start : start + 260], f"{anchor} leaves the pin on"
+
+
+class TestAClearedFilterDoesNotLeaveFilteredRows:
+    """Second review round of #2679. The SQL filter can succeed while the
+    batch verdict read fails: the response is then "only failed sessions"
+    WITH the column declared unavailable. Clearing the control and the URL
+    but painting those rows leaves a filtered view that nothing on the page
+    admits to — and no way to undo a filter the operator cannot see."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_clearing_reissues_the_request(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function applyOutcomeAvailability")
+        body = text[start : text.index("\n  }", start)]
+        assert "refreshOnFilter()" in body, "the KPIs carried the same filter and must be reloaded too"
+        assert body.index("state.outcome = ''") < body.index("refreshOnFilter()"), (
+            "the refresh must go out AFTER the filter is cleared, or it re-asks the same question"
+        )
+
+    def test_the_caller_does_not_paint_the_stale_rows(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function renderTable(d)")
+        head = text[start : start + 400]
+        assert "if (applyOutcomeAvailability(d)) return;" in head
+
+    def test_the_reissue_cannot_loop(self, seeded_app):
+        """The branch is guarded by `state.outcome`, which the same branch
+        empties — so the reissued response cannot take it again."""
+        text = self._page(seeded_app)
+        start = text.index("function applyOutcomeAvailability")
+        body = text[start : text.index("\n  }", start)]
+        assert "!outcomesAvailable && state.outcome" in body
+
+
+class TestAPinnedDeepLinkKeepsItsCorpus:
+    """Second review round of #2679. A facet's identity is `(source,
+    thread_id)` — the two corpora mint ids independently and may collide.
+    The pinned list request asked by id alone, so with a colliding id the
+    list could show the OTHER corpus's conversation beside the detail the
+    link had just opened."""
+
+    def _analysis_page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_pin_carries_the_corpus(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        start = text.index("function convFilters()")
+        body = text[start : text.index("\n  }", start)]
+        assert "pinned.set('source', convState.pinnedSource)" in body
+
+    def test_the_corpus_comes_from_the_row_the_fetch_resolved(self, seeded_app):
+        """The URL's `source` is optional; the row that came back is not."""
+        text = self._analysis_page(seeded_app)
+        assert "convState.pinnedSource = row.source" in text
+
+    def test_releasing_the_pin_releases_the_corpus(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        start = text.index("function unpinThread()")
+        body = text[start : text.index("\n  }", start)]
+        assert "convState.pinnedSource = null" in body

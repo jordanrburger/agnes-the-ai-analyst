@@ -4,7 +4,15 @@ Turns every conversation an instance holds — web chat, Slack, Telegram, the
 agent API, and uploaded Claude Code analyst sessions — into a small set of
 structured, PII-free facets: what the user wanted, what category of work it
 was, whether it succeeded, and how it failed when it didn't. The aggregate
-lives at `/admin/session-analysis` under Activity. Design rationale:
+lives at `/admin/session-analysis` under Activity. Each verdict also
+rides the row it belongs to on `/admin/sessions`: an **Outcome** column,
+filterable (`succeeded` / `failed` / `unknown`), whose chip links back to the
+full facets here — and the facet drawer here links out to that session's
+transcript. Which corpus a listing row reads is decided by the export's own
+signature, the same test `services/session_processors/facets.py` uses, so the
+two pages cannot disagree about who owns a conversation — and the verdict
+FILTER is an `EXISTS` join on that same `(source, thread_id)` key inside the
+listing's own query, so it windows exactly like the rows it filters. Design rationale:
 [`superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md`](superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md).
 
 Off by default. Turn it on with `session_analysis.enabled: true` in

@@ -26,7 +26,9 @@ from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    session_facets_repo,
     usage_repo,
     users_repo,
 )
@@ -135,6 +137,85 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
 
 
+def _facet_key(row: dict) -> tuple[str, str] | None:
+    """``(corpus, thread_id)`` for one listing row, or ``None``.
+
+    An exported chat conversation is analyzed by the chat driver under its
+    chat id; a session pushed off a laptop by the analyst driver under the id
+    its turns carry. The file tells us which: the exporter names it after the
+    very id its turns carry, so ``basename == chat-<session_id>.jsonl`` is the
+    export's signature (`app/chat/session_export.py`). That is the same test
+    `services/session_processors/facets.py` uses to decide which driver owns
+    the file, and it is deliberately NOT the bare `chat-` prefix — a laptop
+    session someone named `chat-notes.jsonl` belongs to the analyst corpus,
+    and looking it up in the other one would find nothing forever.
+    """
+    session_id = (row.get("session_id") or "").strip()
+    session_file = row.get("session_file") or ""
+    if not session_id:
+        return None
+    basename = session_file.rsplit("/", 1)[-1]
+    return ("chat" if basename == f"chat-{session_id}.jsonl" else "analyst", session_id)
+
+
+def _outcome_store() -> Any | None:
+    """The facets repo, or ``None`` when this instance cannot read it.
+
+    `session_facets` is Postgres-only (A3). The sessions browser is not a
+    PG-only feature, so on the frozen DuckDB backend it degrades — the column
+    is declared unavailable and every other number on the page still answers.
+    """
+    try:
+        return session_facets_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _outcome_availability(store: Any | None, *, read_failed: bool = False) -> dict:
+    from app.instance_config import get_session_analysis_config
+
+    # `read_failed` matters because the alternative is a lie: if the batch
+    # verdict read throws, every row carries `outcome: null`, which is the
+    # exact shape of "nobody has analyzed this conversation". Declaring the
+    # column unavailable hides it instead of filling it with dashes that
+    # claim a measurement was taken and came back empty.
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
+    return {
+        "available": available,
+        "reason": reason,
+        # Stored verdicts stay readable with extraction off; they just stop
+        # being produced. The page says which of the two it is showing.
+        "extraction_enabled": get_session_analysis_config() is not None,
+    }
+
+
+def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: str | None) -> dict:
+    """The verdict filter, as terms the sessions query applies itself.
+
+    Nothing is pre-resolved here. `session_facets` lives in the same database
+    as the listing wherever it exists at all, so the filter is an EXISTS on
+    the facet's real key — corpus AND thread id — inside the one statement
+    that already carries the window, the user, the model and the surface.
+    Resolving it to an id list first lost the corpus, guessed at the facet's
+    time column, and had to be capped; see `_sessions_where` in
+    `src/repositories/usage_pg.py` for what each of those cost.
+
+    What this function still owns is the REFUSAL: the store is unreadable on
+    a DuckDB app-state backend, and answering 200 with an unfiltered list
+    would be a lie about what the rows are.
+    """
+    if not outcome and not category:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session outcome filters")
+    return {"outcome": outcome, "facet_category": category}
+
+
 # ---------------------------------------------------------------------------
 # GET /api/admin/sessions/list
 # ---------------------------------------------------------------------------
@@ -154,6 +235,16 @@ def list_sessions(
         "conversation) or `cli` (a Claude Code session pushed from a laptop). "
         "Omit for both.",
     ),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -172,6 +263,8 @@ def list_sessions(
         "source": source,
         "anchor": anchor,
     }
+    store = _outcome_store()
+    filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -213,8 +306,27 @@ def list_sessions(
         d["priced_as"] = resolve_price_key(model)
         d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
+
+    # One batched lookup for the page, not one per row: how a session WENT
+    # lives in another table (and another corpus) from how it RAN.
+    verdicts: dict = {}
+    verdict_read_failed = False
+    if store is not None and out:
+        keys = [k for k in (_facet_key(d) for d in out) if k]
+        try:
+            verdicts = store.outcomes_for(keys)
+        except Exception:
+            # An unreadable verdict store must not take the listing down —
+            # but it must not pass for "these were all unanalyzed" either.
+            verdict_read_failed = True
+            logger.exception("sessions list: reading session outcomes failed; serving rows without them")
+    for d in out:
+        key = _facet_key(d)
+        d["outcome"] = verdicts.get(key) if key else None
+
     return {
         "rows": out,
+        "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
@@ -235,6 +347,16 @@ def kpis(
     only_errors: bool = False,
     q: str | None = None,
     source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
@@ -248,6 +370,7 @@ def kpis(
         "source": source,
         "anchor": anchor,
     }
+    filters.update(_outcome_filter_terms(_outcome_store(), outcome=outcome, category=category))
     repo = usage_repo()
     k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
@@ -283,9 +406,7 @@ def kpis(
     # here — as this did — said every token was charged at a session's own
     # model while `default_priced_sessions` said otherwise two lines down.
     window_basis = (
-        _COST_BASIS
-        if not default_priced
-        else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+        _COST_BASIS if not default_priced else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
     )
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")

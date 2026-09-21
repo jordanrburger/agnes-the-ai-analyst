@@ -86,6 +86,12 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+.obs-outcome { display: inline-block; padding: 1px 8px; border-radius: 12px;
+  font-size: 11px; font-weight: 500; white-space: nowrap; text-decoration: none; }
+a.obs-outcome:hover { text-decoration: underline; }
+.obs-outcome.is-ok   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.obs-outcome.is-bad  { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
+.obs-outcome.is-none { color: var(--text-secondary, #6b7280); }
 .obs-err-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--ds-accent-danger-bg);
   color: var(--ds-accent-danger-ink); font-size: 11px; font-weight: 500; }
 </style>
@@ -181,6 +187,24 @@
       {{ ds.dropdown(id='sx-source-dd', target='sx-source', aria_label='Filter by surface',
                      options=[{'value': '', 'label': 'Any'}]) }}
     </div>
+    {# Hidden wholesale when the instance cannot read verdicts — an
+       always-empty filter is worse than no filter. #}
+    <div class="obs-filter" id="sx-outcome-cell" hidden>
+      <label for="sx-outcome">Outcome</label>
+      <select id="sx-outcome" class="obs-select ds-dropdown-native">
+        <option value="">Any</option>
+        <option value="succeeded">Succeeded</option>
+        <option value="failed">Failed</option>
+        <option value="unknown">Not analyzed</option>
+      </select>
+      {{ ds.dropdown(id='sx-outcome-dd', target='sx-outcome', aria_label='Filter by outcome',
+                     options=[
+                       {'value': '', 'label': 'Any'},
+                       {'value': 'succeeded', 'label': 'Succeeded'},
+                       {'value': 'failed', 'label': 'Failed'},
+                       {'value': 'unknown', 'label': 'Not analyzed'},
+                     ]) }}
+    </div>
     <div class="obs-filter">
       <label class="obs-checkbox">
         <input type="checkbox" id="sx-errors" />
@@ -231,6 +255,7 @@
       // used to leave the page on "Loading…" for good. Same treatment the
       // anchor gets two lines down.
       source:      ['chat', 'cli'].includes(p.get('source')) ? p.get('source') : '',
+      outcome:     ['succeeded', 'failed', 'unknown'].includes(p.get('outcome')) ? p.get('outcome') : '',
       // The window anchor the API takes on /list, /kpis AND /facets. The page
       // has no control for it yet, but it is read here and sent on all three
       // so a deep link (or a future control) can never leave the dropdowns
@@ -248,6 +273,7 @@
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
+    if (state.outcome) p.set('outcome', state.outcome);
     if (state.anchor !== 'uploaded') p.set('anchor', state.anchor);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
@@ -258,7 +284,7 @@
   }
   const $ = id => document.getElementById(id);
   const winSel = $('sx-window'), fUser = $('sx-user'), fModel = $('sx-model');
-  const fSource = $('sx-source');
+  const fSource = $('sx-source'), fOutcome = $('sx-outcome');
   const fErr = $('sx-errors'), fQ = $('sx-q'), fReset = $('sx-reset');
   const thead = $('sx-thead'), tbody = $('sx-rows');
   const rowCount = $('sx-row-count'), prevBtn = $('sx-prev'), nextBtn = $('sx-next');
@@ -268,6 +294,16 @@
   // the paired native <select> — URL-state hydration below sets `.value =`
   // directly, so the paper-theme dropdown needs an explicit re-sync or it
   // keeps showing whatever was picked last time.
+  // Setting `.value` on the native select leaves the paper-theme dropdown's
+  // button label showing whatever was picked last — the control then
+  // contradicts the results beside it. Every programmatic change goes
+  // through here so the pair cannot drift.
+  function setSelect(sel, value) {
+    if (!sel) return;
+    sel.value = value;
+    syncDropdownFromSelect(sel);
+  }
+
   function syncDropdownFromSelect(sel) {
     const dd = document.querySelector('.ds-dropdown[data-ds-dropdown-target="' + sel.id + '"]');
     if (!dd) return;
@@ -281,8 +317,8 @@
     if (label && opt) label.textContent = opt.textContent.trim();
   }
 
-  winSel.value = String(state.window);
-  syncDropdownFromSelect(winSel);
+  setSelect(winSel, String(state.window));
+  setSelect(fOutcome, state.outcome);
   fErr.checked = state.only_errors;
   fQ.value = state.q;
 
@@ -293,6 +329,7 @@
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
+    if (state.outcome) p.set('outcome', state.outcome);
     if (state.only_errors) p.set('only_errors', 'true');
     if (state.q) p.set('q', state.q);
     return p;
@@ -310,8 +347,33 @@
 
   async function get(url) {
     const r = await fetch(url, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+    if (!r.ok) {
+      const err = new Error(r.status + ' ' + r.statusText);
+      err.status = r.status;
+      // The one refusal the page can answer for itself: a verdict filter on
+      // an instance whose app-state backend cannot read `session_facets`.
+      try { err.body = await r.json(); } catch (e) { err.body = null; }
+      throw err;
+    }
     return r.json();
+  }
+
+  // A link carrying `?outcome=` can reach an instance that has no verdicts
+  // at all, and the API is right to refuse rather than serve an unfiltered
+  // list as if it were filtered. The PAGE can recover, though: drop the
+  // filter it cannot honour, hide the control, and load the sessions —
+  // which is what the reader wanted to see. Returns true when it retried.
+  function recoverFromUnsupportedOutcome(err) {
+    const unsupported = err && err.status === 501
+      && err.body && err.body.error === 'requires_postgres_backend';
+    if (!unsupported || !state.outcome) return false;
+    state.outcome = '';
+    setSelect(fOutcome, '');
+    $('sx-outcome-cell').hidden = true;
+    outcomesAvailable = false;
+    writeUrl();
+    refreshOnFilter();
+    return true;
   }
   function escapeHtml(s) {
     if (s == null) return '';
@@ -429,7 +491,9 @@
       // Only the newest request may paint — an ERROR included. An older
       // request failing after a newer one succeeded would otherwise wipe
       // out data that is on screen and correct.
-      if (!isStale('kpis', seq)) renderKpiError();
+      if (isStale('kpis', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderKpiError();
       return;
     }
     if (isStale('kpis', seq)) return;
@@ -488,7 +552,7 @@
 
   async function loadTable() {
     const seq = nextSeq('table');
-    tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">Loading…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">Loading…</td></tr>';
     const p = buildBase();
     p.set('sort', state.sort);
     p.set('limit', '50'); p.set('offset', state.offset);
@@ -496,13 +560,48 @@
     try {
       d = await get('/api/admin/sessions/list?' + p.toString());
     } catch (e) {
-      if (!isStale('table', seq)) renderTableError();
+      if (isStale('table', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderTableError();
       return;
     }
     if (isStale('table', seq)) return;
     renderTable(d);
   }
+  // Declared by the server: `session_facets` is Postgres-only, so on the
+  // frozen DuckDB app-state backend there is nothing to show and the column
+  // and its filter stay off the page rather than rendering a wall of dashes.
+  let outcomesAvailable = false;
+  // Returns true when it dropped a filter the server could not honour AND
+  // re-issued the request — in which case the caller must not paint.
+  //
+  // The rows in hand were selected by that filter: the SQL side can succeed
+  // while the batch verdict read fails, so the response is "only failed
+  // sessions" with the column declared unavailable. Clearing the control and
+  // the URL while leaving those rows (and the separately loaded KPIs, which
+  // carried the same filter) on screen is the worst of both — a filtered
+  // view with nothing on the page admitting to a filter, and no way to undo
+  // one that is no longer visible.
+  function applyOutcomeAvailability(d) {
+    const meta = d.outcomes || {};
+    outcomesAvailable = !!meta.available;
+    $('sx-outcome-cell').hidden = !outcomesAvailable;
+    if (!outcomesAvailable && state.outcome) {
+      state.outcome = '';
+      setSelect(fOutcome, '');
+      writeUrl();
+      // `state.outcome` is now empty, so the reissued response cannot take
+      // this branch again — one refresh, never a loop.
+      refreshOnFilter();
+      return true;
+    }
+    return false;
+  }
+
   function renderTable(d) {
+    // A reload is already in flight and these rows are stale by definition;
+    // the table keeps its "Loading…" line until the honest answer lands.
+    if (applyOutcomeAvailability(d)) return;
     thead.innerHTML =
       '<tr>' +
       '<th data-sort="started_at"><button type="button">When <span class="obs-sort-arrow"></span></button></th>' +
@@ -510,6 +609,9 @@
       '<th data-sort="active_seconds" class="obs-num"><button type="button">Active <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_calls" class="obs-num"><button type="button">Tool calls <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
+      (outcomesAvailable
+        ? '<th title="From session analysis — whether the conversation achieved what it set out to do. A dash means nobody has analyzed it.">Outcome</th>'
+        : '') +
       '<th data-sort="total_tokens" class="obs-num"><button type="button">Tokens <span class="obs-sort-arrow"></span></button></th>' +
       // Cost is derived from the row\'s tokens and its model, and pricing
       // lives in src/llm_pricing.py — the one place token counts become
@@ -524,7 +626,7 @@
     wireSort();
 
     if (!d.rows.length) {
-      tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">No sessions match these filters.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">No sessions match these filters.</td></tr>';
       rowCount.textContent = '0 of 0';
       prevBtn.hidden = state.offset === 0;
       nextBtn.hidden = true;
@@ -543,16 +645,12 @@
       // beside it already shows the exact count as a chip, and that column is
       // sortable and has its own "errors only" filter.
       //
-      // TODO(future): red is now free to mean something, and the thing worth
-      // spending it on is SESSION OUTCOME — "did this session end badly" —
-      // which is a different question from "did any tool call error" and one
-      // the listing row cannot currently answer. It needs an outcome field
-      // from the collector/UsageProcessor first (see `_session_tool_stats` in
-      // app/api/admin_sessions.py, which counts calls and errors and nothing
-      // about how the run ended). Deliberately NOT approximated with an error
-      // RATE in the meantime: both `tool_calls` and `tool_errors` are on the
-      // row so a ratio is computable, but any threshold would be picked by eye
-      // and would still be a guess wearing the clothes of a measurement.
+      // The red that freed up now has somewhere to go, and it is the Outcome
+      // chip — a verdict from session analysis (`session_facets`), not an
+      // error-rate threshold picked by eye. "Did any tool call fail" and "did
+      // this session go well" stayed different questions; the second one now
+      // has an answer that was measured rather than inferred here, and the
+      // chip says which rule decided it.
       const errCell = r.tool_errors > 0
         ? '<span class="obs-err-chip">' + fmtN(r.tool_errors) + '</span>'
         : '<span style="color:var(--text-secondary, #6b7280)">0</span>';
@@ -605,6 +703,7 @@
         '<td class="obs-num">' + escapeHtml(fmtDuration(r.active_seconds)) + '</td>' +
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
+        (outcomesAvailable ? '<td>' + outcomeCell(r) + '</td>' : '') +
         '<td class="obs-num"' + tokensTitle + '>' + escapeHtml(fmtTokens(r.total_tokens)) + '</td>' +
         '<td class="obs-num"' + costTitle + '>' + escapeHtml(costText) + '</td>' +
         '<td>' + escapeHtml(r.primary_model || '—') + '</td>' +
@@ -625,8 +724,9 @@
   // Each area owns its own failure. One shared handler had a successful KPI
   // load overwrite the table's error line with a confident summary sentence
   // while the table underneath said it had loaded nothing.
+  function colSpan() { return outcomesAvailable ? 10 : 9; }
   function renderTableError() {
-    tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">'
+    tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">'
       + 'Could not load these sessions. Check the filters in the URL, or reload.'
       + '</td></tr>';
     rowCount.textContent = '—';
@@ -638,6 +738,32 @@
     ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost'].forEach(id => {
       $(id).textContent = '—';
     });
+  }
+
+  // The verdict, and what decided it. `succeeded` is a measurement from
+  // session analysis, not a guess from the error count beside it, so the
+  // tooltip names the deciding rule and the confidence rather than asking
+  // anyone to take the chip on trust.
+  function outcomeCell(r) {
+    const o = r.outcome;
+    if (!o) {
+      return '<span class="obs-outcome is-none" title="No session-analysis verdict for this conversation yet.">—</span>';
+    }
+    const bits = [];
+    if (o.label) bits.push(o.label);
+    if (o.category) bits.push('category: ' + o.category);
+    if (o.confidence != null) bits.push('confidence: ' + Number(o.confidence).toFixed(2));
+    if (o.decided_by) bits.push('decided by: ' + o.decided_by);
+    bits.push('corpus: ' + o.source);
+    const text = o.succeeded ? 'Succeeded' : (o.failure_type ? 'Failed · ' + o.failure_type : 'Failed');
+    // The chip is the way back to the rest of the verdict — summary, sentiment,
+    // the audit flags — which lives on the session-analysis page. The row's own
+    // click handler ignores anchors, so this does not fight the transcript link.
+    const href = '/admin/session-analysis?thread=' + encodeURIComponent(r.session_id || '')
+               + '&source=' + encodeURIComponent(o.source);
+    return '<a class="obs-outcome ' + (o.succeeded ? 'is-ok' : 'is-bad') + '" href="' + href + '"'
+      + ' title="' + escapeHtml(bits.join(' · ')) + ' — open the full analysis">'
+      + escapeHtml(text) + '</a>';
   }
 
   function wireSort() {
@@ -669,8 +795,9 @@
         // no-op: user is already in the facet dropdown
         fUser.focus(); return;
       } else {
-        Object.assign(state, { username:'', model:'', source:'', only_errors:false, q:'' });
-        fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
+        Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'' });
+        [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+        fErr.checked = false; fQ.value = '';
       }
       state.offset = 0; writeUrl(); refreshAll();
     });
@@ -680,6 +807,7 @@
   fUser.addEventListener('change',  () => { state.username = fUser.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fModel.addEventListener('change', () => { state.model = fModel.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fSource.addEventListener('change', () => { state.source = fSource.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fOutcome.addEventListener('change', () => { state.outcome = fOutcome.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fErr.addEventListener('change',   () => { state.only_errors = fErr.checked; state.offset = 0; writeUrl(); refreshOnFilter(); });
   let qDebounce;
   fQ.addEventListener('input', () => {
@@ -687,8 +815,9 @@
     qDebounce = setTimeout(() => { state.q = fQ.value; state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
-    Object.assign(state, { username:'', model:'', source:'', only_errors:false, q:'', offset:0 });
-    fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
+    Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'', offset:0 });
+    [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+    fErr.checked = false; fQ.value = '';
     writeUrl(); refreshAll();
   });
   prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });

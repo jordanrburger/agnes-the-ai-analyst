@@ -214,6 +214,12 @@ def facets(
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
     days: int | None = Query(default=None, ge=1, le=365, description="Only conversations started within N days."),
+    thread_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="One conversation by id — what the sessions browser deep-links to when an "
+        "operator clicks a verdict there and wants the rest of the facets.",
+    ),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
@@ -239,6 +245,7 @@ def facets(
         "failure_type": failure_type,
         "since": since,
         "flag": flag,
+        "thread_id": thread_id,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
