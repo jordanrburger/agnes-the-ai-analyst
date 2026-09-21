@@ -1,0 +1,192 @@
+"""Run / topic / assignment tier for session-analysis clustering.
+
+PG-ONLY under the A3 ratchet.
+
+``complete_run`` is ONE transaction that writes the topics, writes the
+assignments, flips this run to ``active`` and supersedes the previous one. A
+fit that dies before it therefore leaves a ``failed`` run beside an untouched
+``active`` one, rather than a corpus half-old and half-new with nothing
+recording which half is which.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from src.models.session_facets import SessionFacet
+from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
+
+
+class SessionTopicsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def active_run(self) -> dict[str, Any] | None:
+        stmt = (
+            select(SessionTopicRun)
+            .where(SessionTopicRun.status == "active")
+            .order_by(SessionTopicRun.completed_at.desc())
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    def start_run(
+        self,
+        run_id: str,
+        *,
+        created_at: datetime,
+        random_seed: int,
+        n_init: int,
+        embedding_model: str,
+        embedding_version: int,
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                pg_insert(SessionTopicRun.__table__).values(
+                    id=run_id,
+                    created_at=created_at,
+                    status="running",
+                    algorithm="minibatch-kmeans",
+                    random_seed=random_seed,
+                    n_init=n_init,
+                    embedding_model=embedding_model,
+                    embedding_version=embedding_version,
+                )
+            )
+
+    def complete_run(
+        self,
+        run_id: str,
+        *,
+        topics: list[dict[str, Any]],
+        assignments: list[dict[str, Any]],
+        k: int,
+        n_conversations: int,
+        mean_distance: float,
+        completed_at: datetime,
+    ) -> None:
+        with self._engine.begin() as conn:
+            if topics:
+                conn.execute(
+                    pg_insert(SessionTopic.__table__),
+                    [{"run_id": run_id, **t} for t in topics],
+                )
+            if assignments:
+                conn.execute(
+                    pg_insert(SessionTopicAssignment.__table__),
+                    [{"run_id": run_id, **a} for a in assignments],
+                )
+            # Supersede first, activate second: two active runs must never
+            # coexist, not even inside this transaction's own ordering.
+            conn.execute(
+                update(SessionTopicRun.__table__).where(SessionTopicRun.status == "active").values(status="superseded")
+            )
+            conn.execute(
+                update(SessionTopicRun.__table__)
+                .where(SessionTopicRun.id == run_id)
+                .values(
+                    status="active",
+                    k=k,
+                    n_conversations=n_conversations,
+                    mean_distance=mean_distance,
+                    completed_at=completed_at,
+                )
+            )
+
+    def fail_run(self, run_id: str, *, error: str, completed_at: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                update(SessionTopicRun.__table__)
+                .where(SessionTopicRun.id == run_id)
+                .values(status="failed", error=error[:2000], completed_at=completed_at)
+            )
+
+    def rows_needing_assignment(self, run_id: str, embedding_version: int) -> list[dict[str, Any]]:
+        """Embeddings with no assignment for this run, or one older than them.
+
+        ``assigned_at < embedded_at`` is the whole point: a re-extracted
+        conversation already HAS an assignment — a stale one, pointing at the
+        topic its previous facet text landed in — so selecting only unassigned
+        rows would leave it stale forever.
+        """
+        from src.models.session_topics import SessionFacetEmbedding
+
+        e = SessionFacetEmbedding
+        a = SessionTopicAssignment
+        stmt = (
+            select(e.source, e.thread_id, e.embedding)
+            .select_from(
+                e.__table__.outerjoin(
+                    a.__table__,
+                    (a.run_id == run_id) & (a.source == e.source) & (a.thread_id == e.thread_id),
+                )
+            )
+            .where(e.embedding_version == embedding_version)
+            .where(a.run_id.is_(None) | (a.assigned_at < e.embedded_at))
+            .order_by(e.source, e.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [{"source": r[0], "thread_id": r[1], "embedding": list(r[2])} for r in conn.execute(stmt)]
+
+    def assign_many(self, run_id: str, rows: list[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        table = SessionTopicAssignment.__table__
+        stmt = pg_insert(table).values([{"run_id": run_id, **r} for r in rows])
+        update_cols = {
+            c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("run_id", "source", "thread_id")
+        }
+        stmt = stmt.on_conflict_do_update(index_elements=["run_id", "source", "thread_id"], set_=update_cols)
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+        return len(rows)
+
+    def topics_for(self, run_id: str) -> list[dict[str, Any]]:
+        stmt = (
+            select(SessionTopic)
+            .where(SessionTopic.run_id == run_id)
+            .order_by(SessionTopic.size.desc(), SessionTopic.topic_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def drift_for(self, run_id: str) -> dict[str, int]:
+        """Total assignments and how many were placed after the fit."""
+        a = SessionTopicAssignment
+        stmt = select(
+            func.count(),
+            func.count().filter(a.assigned_by == "nearest_centroid"),
+        ).where(a.run_id == run_id)
+        with self._engine.connect() as conn:
+            total, incremental = conn.execute(stmt).one()
+        return {"total": int(total), "incremental": int(incremental)}
+
+    def sample_conversations(self, run_id: str, topic_id: int, limit: int) -> list[dict[str, Any]]:
+        """Members of one topic, most representative (nearest centroid) first."""
+        a = SessionTopicAssignment
+        f = SessionFacet
+        stmt = (
+            select(
+                a.source,
+                a.thread_id,
+                a.distance,
+                a.assigned_by,
+                f.task_label,
+                f.task_summary,
+                f.task_category,
+                f.task_succeeded,
+                f.conversation_start,
+            )
+            .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
+            .where((a.run_id == run_id) & (a.topic_id == topic_id))
+            .order_by(a.distance.asc(), a.thread_id.asc())
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]

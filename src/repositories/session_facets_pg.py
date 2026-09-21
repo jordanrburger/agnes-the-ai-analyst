@@ -42,10 +42,13 @@ class SessionFacetsPgRepository:
 
         The replace is guarded on ``conversation_end`` so a SLOWER extraction
         of an OLDER state cannot win. Two jobs can be in flight over the same
-        corpus — the queue dedupes a pending key, not a running one — and each
-        reads and extracts independently, so completion order is not read
-        order. Job A reads a thread ending 10:00, a turn lands, job B reads and
-        stores the 10:05 version, then A finishes last. An unguarded upsert
+        corpus — and each reads and extracts independently, so completion
+        order is not read order. (The job queue's idempotency key dedupes
+        against a RUNNING job too — see the partial unique index in
+        ``src/repositories/jobs_pg.py`` — but two jobs can still overlap when
+        one was enqueued under a different key, so this guard is not
+        redundant.) Job A reads a thread ending 10:00, a turn lands, job B
+        reads and stores the 10:05 version, then A finishes last. An unguarded upsert
         would leave A's stale facets stored permanently, because B has already
         advanced the watermark past that conversation and nothing revisits it.
 

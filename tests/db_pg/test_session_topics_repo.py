@@ -1,0 +1,315 @@
+"""Contract tests for the two clustering repos.
+
+Fixture style follows ``tests/db_pg/test_agent_artifacts_contract.py``: a
+per-test Postgres engine (``pg_engine``) with Alembic upgraded to head, then
+the PG-only repos constructed directly against it. No ``duckdb`` param here
+— unlike a frozen DuckDB<->PG pair, these repositories are Postgres-ONLY by
+design (A3 ratchet), so there is no DuckDB sibling to contrast against.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from src.repositories import session_facet_embeddings_repo, session_topics_repo
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
+
+
+def _make_pg_repos(pg_engine, monkeypatch):
+    """Upgrade a fresh PG schema to head and point the factory at it.
+
+    Returns nothing — callers go through ``session_facet_embeddings_repo()``
+    / ``session_topics_repo()`` / ``session_facets_repo()`` exactly as
+    production code does, so the factory's PG-only registration is exercised
+    too, not just the repo classes in isolation.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+
+
+@pytest.fixture
+def pg_app(pg_engine, monkeypatch):
+    """Schema-ready Postgres engine wired into the repository factory.
+
+    Named ``pg_app`` for parity with the fixture the brief's tests are
+    written against; there is no such fixture in ``tests/db_pg/conftest.py``
+    (only ``pg_engine`` / ``pg_session`` / ``state_backend`` /
+    ``seeded_app_both`` exist there), so this local fixture builds the same
+    thing the sibling contract test (``test_agent_artifacts_contract.py``)
+    builds inline, and returns the underlying engine.
+    """
+    _make_pg_repos(pg_engine, monkeypatch)
+    return pg_engine
+
+
+def _facet(pg_app, source, thread_id, label="a label"):
+    """Insert the parent session_facets row an embedding cascades from."""
+    from src.repositories import session_facets_repo
+
+    session_facets_repo().upsert(
+        {
+            "source": source,
+            "thread_id": thread_id,
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": label,
+            "conversation_end": NOW,
+        }
+    )
+
+
+def _embedding(source, thread_id, *, sha="s1", version=1, vector=None, at=NOW):
+    return {
+        "source": source,
+        "thread_id": thread_id,
+        "text_sha256": sha,
+        "embedding_version": version,
+        "embedding": vector or [0.1, 0.2],
+        "embedded_at": at,
+    }
+
+
+def test_get_states_returns_sha_and_version_per_key(pg_app):
+    _facet(pg_app, "chat", "t1")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1", sha="abc", version=2)])
+
+    assert session_facet_embeddings_repo().get_states() == {("chat", "t1"): ("abc", 2)}
+
+
+def test_upsert_many_replaces_rather_than_appends(pg_app):
+    _facet(pg_app, "chat", "t1")
+    repo = session_facet_embeddings_repo()
+    repo.upsert_many([_embedding("chat", "t1", sha="old")])
+    repo.upsert_many([_embedding("chat", "t1", sha="new")])
+
+    assert repo.get_states() == {("chat", "t1"): ("new", 1)}
+
+
+def test_load_for_version_excludes_other_versions(pg_app):
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    session_facet_embeddings_repo().upsert_many(
+        [_embedding("chat", "t1", version=1), _embedding("chat", "t2", version=2)]
+    )
+
+    loaded = session_facet_embeddings_repo().load_for_version(1)
+    assert [(r["source"], r["thread_id"]) for r in loaded] == [("chat", "t1")]
+
+
+def test_pending_count_sees_missing_and_stale_versions(pg_app):
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    _facet(pg_app, "chat", "t3")
+    session_facet_embeddings_repo().upsert_many(
+        [_embedding("chat", "t1", version=1), _embedding("chat", "t2", version=99)]
+    )
+
+    # t2 is stale (wrong version), t3 has no embedding at all.
+    assert session_facet_embeddings_repo().pending_count(1) == 2
+
+
+def test_deleting_a_facet_cascades_to_its_embedding(pg_app):
+    _facet(pg_app, "chat", "t1")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1")])
+
+    from sqlalchemy import text as sql_text
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sql_text("DELETE FROM session_facets WHERE thread_id = 't1'"))
+
+    assert session_facet_embeddings_repo().get_states() == {}
+
+
+def _complete_a_run(run_id="r1", *, topic_id=1, keys=(("chat", "t1"),)):
+    repo = session_topics_repo()
+    repo.start_run(
+        run_id,
+        created_at=NOW,
+        random_seed=42,
+        n_init=3,
+        embedding_model="bge-small",
+        embedding_version=1,
+    )
+    repo.complete_run(
+        run_id,
+        topics=[
+            {
+                "topic_id": topic_id,
+                "size": len(keys),
+                "centroid": [0.1, 0.2],
+                "mean_distance": 0.3,
+                "medoid_source": keys[0][0],
+                "medoid_thread_id": keys[0][1],
+                "provisional_name": "a label",
+                "is_misc": False,
+            }
+        ],
+        assignments=[
+            {
+                "source": s,
+                "thread_id": t,
+                "topic_id": topic_id,
+                "distance": 0.3,
+                "assigned_by": "fit",
+                "assigned_at": NOW,
+            }
+            for s, t in keys
+        ],
+        k=1,
+        n_conversations=len(keys),
+        mean_distance=0.3,
+        completed_at=NOW,
+    )
+    return repo
+
+
+def test_complete_run_makes_it_active(pg_app):
+    _facet(pg_app, "chat", "t1")
+    repo = _complete_a_run()
+
+    run = repo.active_run()
+    assert run is not None
+    assert run["id"] == "r1"
+    assert run["status"] == "active"
+    assert run["k"] == 1
+
+
+def test_a_second_completed_run_supersedes_the_first(pg_app):
+    _facet(pg_app, "chat", "t1")
+    _complete_a_run("r1")
+    repo = _complete_a_run("r2")
+
+    assert repo.active_run()["id"] == "r2"
+
+
+def test_fail_run_leaves_the_previous_active_run_intact(pg_app):
+    """The invariant that makes run-scoped assignments worth their key."""
+    _facet(pg_app, "chat", "t1")
+    repo = _complete_a_run("r1")
+
+    repo.start_run(
+        "r2",
+        created_at=NOW,
+        random_seed=42,
+        n_init=3,
+        embedding_model="bge-small",
+        embedding_version=1,
+    )
+    repo.fail_run("r2", error="boom", completed_at=NOW)
+
+    assert repo.active_run()["id"] == "r1"
+
+
+def test_rows_needing_assignment_covers_restaled(pg_app):
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    embeddings = session_facet_embeddings_repo()
+    embeddings.upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+
+    repo = _complete_a_run("r1", keys=(("chat", "t1"), ("chat", "t2")))
+    assert repo.rows_needing_assignment("r1", 1) == []
+
+    # t1's facet text changed: re-embedded AFTER it was assigned.
+    embeddings.upsert_many([_embedding("chat", "t1", sha="changed", at=NOW + timedelta(minutes=5))])
+
+    pending = repo.rows_needing_assignment("r1", 1)
+    assert [(r["source"], r["thread_id"]) for r in pending] == [("chat", "t1")]
+
+
+def test_rows_needing_assignment_returns_rows_with_no_assignment_at_all(pg_app):
+    """The 'never assigned' half — the case an INNER JOIN regression would break.
+
+    Deliberately does NOT call assign_many or complete_run for this key, so the
+    LEFT JOIN's unmatched side is what has to produce the row. A test where every
+    row already has an assignment cannot distinguish LEFT from INNER.
+    """
+    _facet(pg_app, "chat", "t1")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1")])
+
+    repo = session_topics_repo()
+    repo.start_run(
+        "r1",
+        created_at=NOW,
+        random_seed=42,
+        n_init=3,
+        embedding_model="bge-small",
+        embedding_version=1,
+    )
+
+    pending = repo.rows_needing_assignment("r1", 1)
+
+    assert [(r["source"], r["thread_id"]) for r in pending] == [("chat", "t1")]
+
+
+def test_drift_counts_incremental_assignments(pg_app):
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+    repo = _complete_a_run("r1", keys=(("chat", "t1"),))
+
+    repo.assign_many(
+        "r1",
+        [
+            {
+                "source": "chat",
+                "thread_id": "t2",
+                "topic_id": 1,
+                "distance": 0.9,
+                "assigned_by": "nearest_centroid",
+                "assigned_at": NOW,
+            }
+        ],
+    )
+
+    assert repo.drift_for("r1") == {"total": 2, "incremental": 1}
+
+
+def test_sample_conversations_returns_nearest_first(pg_app):
+    _facet(pg_app, "chat", "t1", label="closest")
+    _facet(pg_app, "chat", "t2", label="furthest")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+    repo = _complete_a_run("r1", keys=(("chat", "t1"),))
+    repo.assign_many(
+        "r1",
+        [
+            {
+                "source": "chat",
+                "thread_id": "t2",
+                "topic_id": 1,
+                "distance": 9.0,
+                "assigned_by": "nearest_centroid",
+                "assigned_at": NOW,
+            }
+        ],
+    )
+
+    rows = repo.sample_conversations("r1", 1, limit=10)
+    assert [r["thread_id"] for r in rows] == ["t1", "t2"]
+    assert rows[0]["task_label"] == "closest"
+
+
+def test_repos_are_registered_pg_only():
+    from src.repositories import _REGISTRY
+
+    for key in ("session_facet_embeddings", "session_topics"):
+        assert set(_REGISTRY[key]) == {"pg"}, f"{key} must be Postgres-only under A3"

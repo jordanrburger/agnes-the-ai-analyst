@@ -230,6 +230,9 @@ __all__ = [
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
+    # Session-analysis clustering (0138_session_topics) — Postgres-only
+    "session_facet_embeddings_repo",
+    "session_topics_repo",
 ]
 
 
@@ -840,6 +843,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
+    # Session-analysis clustering (0138_session_topics) — POSTGRES-ONLY under
+    # the A3 ratchet, same as session_facets above. No DuckDB siblings.
+    "session_facet_embeddings": {
+        PG: (
+            "src.repositories.session_facet_embeddings_pg",
+            "SessionFacetEmbeddingsPgRepository",
+        ),
+    },
+    "session_topics": {
+        PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
 }
 
 
@@ -1419,3 +1433,14 @@ def data_app_tables_repo() -> Any:
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
     return _build("session_facets")
+
+
+# Session-analysis clustering (0123_session_topics) — POSTGRES-ONLY, same as
+# session_facets above. Raises RequiresPostgresBackend on a DuckDB-backed
+# instance; let it propagate.
+def session_facet_embeddings_repo() -> Any:
+    return _build("session_facet_embeddings")
+
+
+def session_topics_repo() -> Any:
+    return _build("session_topics")
