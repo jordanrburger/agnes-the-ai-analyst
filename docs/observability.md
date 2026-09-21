@@ -322,7 +322,7 @@ The read budget is finite (a file count, a byte budget and a deadline; see
 | `unsearched` | candidates whose text was never examined |
 | `unreadable` | transcripts that would not open |
 | `complete` | true only when nothing was left unsearched or unread |
-| `stopped` | which cap bit: `candidate_cap`, `file_cap`, `byte_cap`, `deadline` |
+| `stopped` | every cap that bit, as a list: `candidate_cap`, `file_cap`, `byte_cap`, `deadline` (empty when none did) |
 
 `complete` is the load-bearing one. A bounded search that printed only its
 hits would make "97 of 100 sessions were never opened" look exactly like

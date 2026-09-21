@@ -89,7 +89,7 @@ class TestItFindsSessionsByWhatTheyWereAbout:
         d = _search(searchable, "kubernetes")
         assert d["rows"] == []
         assert d["search"]["complete"] is True
-        assert d["search"]["stopped"] is None
+        assert d["search"]["stopped"] == []
         assert d["search"]["scanned"] == 3
 
     def test_the_rows_keep_the_listings_own_shape(self, searchable):
@@ -158,7 +158,7 @@ class TestAPartialAnswerSaysSo:
         assert d["search"]["considered"] == 1
         assert d["search"]["candidates"] == 3
         assert d["search"]["complete"] is False
-        assert d["search"]["stopped"] == "candidate_cap"
+        assert d["search"]["stopped"] == ["candidate_cap"]
 
     def test_a_scan_budget_that_bites_is_named(self, searchable, monkeypatch):
         import app.api.admin_sessions as mod
@@ -167,7 +167,7 @@ class TestAPartialAnswerSaysSo:
         monkeypatch.setattr(mod, "scan_transcripts", lambda items, q: scan(items, q, SearchLimits(max_files=1)))
         d = _search(searchable, "reconcile")
         assert d["search"]["complete"] is False
-        assert d["search"]["stopped"] == "file_cap"
+        assert d["search"]["stopped"] == ["file_cap"]
 
     def test_an_unreadable_transcript_is_counted_not_hidden(self, searchable, tmp_path):
         from src.db import get_system_db
@@ -181,7 +181,7 @@ class TestAPartialAnswerSaysSo:
         # one — so the answer as a whole is not complete, even though no cap
         # bit and there is no cap to name.
         assert d["search"]["complete"] is False
-        assert d["search"]["stopped"] is None
+        assert d["search"]["stopped"] == []
 
     def test_a_cheap_match_does_not_count_as_unsearched(self, searchable):
         """A row matched by its id already has its answer; counting it as
@@ -282,3 +282,33 @@ class TestTheTilesAreNotLabelledAsTheSearch:
         body = text[start : text.index("\n  }", start)]
         assert "'search: \"'" not in body
         assert "whole window, not the text search" in body
+
+
+class TestBothCapsAreNamedWhenBothFire:
+    """Review of #2686: two independent limits can bite in one request —
+    the candidate cap before the scan starts, a scan budget during it — and
+    naming only the second attributed ALL of `unsearched` to it. "600 not
+    searched because the file budget ran out" hid the 500 the window never
+    offered the scanner, and a reader narrowing on that advice fixes the
+    wrong cap."""
+
+    def test_the_marker_lists_every_cap_that_fired(self, searchable, monkeypatch):
+        import app.api.admin_sessions as mod
+        from src.session_search import SearchLimits, scan
+
+        # Both: only one session considered, and the scan stops inside it.
+        monkeypatch.setattr(mod, "_SEARCH_CANDIDATE_CAP", 1)
+        monkeypatch.setattr(mod, "scan_transcripts", lambda items, q: scan(items, q, SearchLimits(max_files=0)))
+
+        d = _search(searchable, "reconcile")
+        assert set(d["search"]["stopped"]) == {"candidate_cap", "file_cap"}
+        assert d["search"]["complete"] is False
+
+    def test_one_cap_still_reads_as_one(self, searchable, monkeypatch):
+        import app.api.admin_sessions as mod
+
+        monkeypatch.setattr(mod, "_SEARCH_CANDIDATE_CAP", 1)
+        assert _search(searchable, "reconcile")["search"]["stopped"] == ["candidate_cap"]
+
+    def test_a_complete_search_names_none(self, searchable):
+        assert _search(searchable, "kubernetes")["search"]["stopped"] == []

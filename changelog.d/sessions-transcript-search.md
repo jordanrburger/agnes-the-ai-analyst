@@ -1,7 +1,7 @@
 ### Added
 
 - Analyst sessions (`/admin/sessions`, `agnes admin sessions search <term>`) can now find a session by **what it was about**. The page's search box matched only session ids and filenames — strings nobody knows by heart; it now also reads the transcripts of the sessions the visible filters have already narrowed to, and matches the session-analysis pipeline's own task label and summary where a conversation has been analyzed. Every row says **where** it matched (id, summary or transcript) and shows the line it matched on, because a hit in a filename and a hit in what someone actually asked are not the same evidence.
-- The search **says what it did not read**. The scan is bounded by a file count, a byte budget and a deadline, and the answer carries `candidates`, `scanned`, `unsearched`, `unreadable` and `complete`: "12 sessions match — 97 of 100 NOT searched, too many sessions in this window" instead of a confident short list. A window too large to read otherwise looks exactly like a window with nothing in it, and a transcript that would not open would pass for one with no match.
+- The search **says what it did not read**. The scan is bounded by a file count, a byte budget and a deadline, and the answer carries `candidates`, `scanned`, `unsearched`, `unreadable` and `complete` (with `stopped` listing EVERY cap that fired, since the candidate cap and a scan budget can both bite in one request and naming one would attribute the whole shortfall to it): "12 sessions match — 97 of 100 NOT searched, too many sessions in this window" instead of a confident short list. A window too large to read otherwise looks exactly like a window with nothing in it, and a transcript that would not open would pass for one with no match.
 
 ### Changed
 

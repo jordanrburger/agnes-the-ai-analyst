@@ -49,7 +49,7 @@ def _payload(rows: list[dict], **search) -> dict:
         "unsearched": 0,
         "matched": len(rows),
         "complete": True,
-        "stopped": None,
+        "stopped": [],
     }
     base.update(search)
     return {"rows": rows, "search": base, "outcomes": {"available": False}, "limit": 50}
@@ -91,7 +91,7 @@ class TestEveryAnswerSaysWhatItRead:
         assert "Searched every session in this window (3)." in result.output
 
     def test_a_partial_search_names_what_it_skipped(self, monkeypatch):
-        payload = _payload([_row()], complete=False, unsearched=97, candidates=100, stopped="candidate_cap", scanned=3)
+        payload = _payload([_row()], complete=False, unsearched=97, candidates=100, stopped=["candidate_cap"], scanned=3)
         result, _ = _run(monkeypatch, payload, ["search", "revenue"])
         assert "Partial:" in result.output
         assert "97 of 100 session(s) NOT searched" in result.output
@@ -105,7 +105,7 @@ class TestEveryAnswerSaysWhatItRead:
     def test_a_miss_still_reports_its_coverage_and_the_next_step(self, monkeypatch):
         """"Not found" has to hint the next step — and a miss over a partly
         read window is the case where that matters most."""
-        payload = _payload([], complete=False, unsearched=50, candidates=60, stopped="deadline")
+        payload = _payload([], complete=False, unsearched=50, candidates=60, stopped=["deadline"])
         result, _ = _run(monkeypatch, payload, ["search", "ghost"])
         assert "No session in this window mentions 'ghost'." in result.output
         assert "Partial:" in result.output

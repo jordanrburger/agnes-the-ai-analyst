@@ -349,12 +349,16 @@ def _coverage_line(info: dict) -> str:
         return f"Searched every session in this window ({candidates})."
     parts = []
     if info.get("unsearched"):
-        why = {
+        names = {
             "candidate_cap": "too many sessions in this window",
             "file_cap": "the per-search file budget ran out",
             "byte_cap": "the per-search read budget ran out",
             "deadline": "the search ran out of time",
-        }.get(info.get("stopped"), "the search stopped early")
+        }
+        # Every cap that fired: two can bite in one request, and naming one
+        # sends the reader to narrow the wrong thing.
+        reasons = [names.get(r, r) for r in (info.get("stopped") or [])]
+        why = " and ".join(reasons) if reasons else "the search stopped early"
         parts.append(f"{info['unsearched']} of {candidates} session(s) NOT searched — {why}")
     if info.get("unreadable"):
         parts.append(f"{info['unreadable']} transcript(s) could not be read")

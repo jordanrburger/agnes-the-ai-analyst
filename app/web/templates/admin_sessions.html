@@ -782,12 +782,16 @@ remain in the table above either way.">Failing tools in this window</h3>
       // Say the number that is missing, not a reassuring one. Each cause is
       // separate: a cap that bit, and files that would not open.
       if (info.unsearched) {
-        const why = {
+        const names = {
           candidate_cap: 'too many sessions in this window',
           file_cap: 'the per-search file budget ran out',
           byte_cap: 'the per-search read budget ran out',
           deadline: 'the search ran out of time',
-        }[info.stopped] || 'the search stopped early';
+        };
+        // Every cap that fired. Two can bite in one request, and naming
+        // only one sends the reader to narrow the wrong thing.
+        const reasons = (info.stopped || []).map(r => names[r] || r);
+        const why = reasons.length ? reasons.join(' and ') : 'the search stopped early';
         bits.push(fmtN(info.unsearched) + ' of ' + fmtN(info.candidates)
                   + ' session(s) were NOT searched — ' + why
                   + '. Narrow the window or the filters to search the rest');

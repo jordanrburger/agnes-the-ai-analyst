@@ -676,7 +676,14 @@ def search_sessions(
             "matched": len(matched),
             # True only when every candidate was actually answered.
             "complete": not unsearched and not report.unreadable and not unresolved,
-            "stopped": report.stopped or ("candidate_cap" if over_cap else None),
+            # EVERY limit that fired, not the last one to speak. Two
+            # independent caps can bite in one request — the candidate cap
+            # before the scan starts, a scan budget during it — and naming
+            # only the second attributed all of `unsearched` to it: "600 not
+            # searched because the file budget ran out" hid the 500 the
+            # window never offered the scanner at all. A reader who narrows
+            # the window on that advice fixes the wrong cap.
+            "stopped": (["candidate_cap"] if over_cap else []) + ([report.stopped] if report.stopped else []),
         },
         "limit": limit,
     }
