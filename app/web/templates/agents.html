@@ -1548,6 +1548,12 @@
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
   var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
+  /* The merge baseline for the turn in flight: what was dispatched, updated
+     ONLY by what the model itself wrote (mergePatch). Anything else that
+     differs from it is the owner's — an edit made while a proposal was in
+     the air stays theirs for every later proposal of the turn, and a field
+     the model set in proposal one can still be corrected by proposal two. */
+  var turnSent = null;
 
   /* One final reply from the engine → the builder's turn envelope. The
      trailer is model output, so the SERVER parses it: `engine-reply` strips
@@ -1561,7 +1567,7 @@
     return patchQueue.then(function () { return engineReplyText(a, raw); });
   }
   function engineReplyText(a, raw) {
-    var sent = lastSentCfg || {};
+    var sent = turnSent || (turnSent = agentPayload(a));
     return window.fetch('/api/agents/' + encodeURIComponent(a.id) + '/builder/engine-reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
       body: JSON.stringify({ text: raw, config: agentPayload(a), plugin_candidates: pluginCandidates() }),
@@ -1576,7 +1582,10 @@
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
       mergePatch(a, body.patch || {}, sent);
-      lastSentCfg = agentPayload(a);
+      /* What the session actually saw this turn: the dispatched draft plus
+         its own writes — NOT an edit the owner made meanwhile, which the
+         next hand-edit note therefore relays. */
+      lastSentCfg = Object.assign({}, sent); turnSent = null;
       convBusy = false;
       return shown;
     }, function (err) {
@@ -1598,20 +1607,24 @@
      may propose twice in one turn (it did, live — a retry with corrected
      ids), and two requests in flight would let the slower, older one land
      last. One promise chain, and the final reply waits on it too. */
+  /* The queue belongs to ONE builder session: `resetBuilderPanes` replaces
+     it, so a request still pending for the previous agent cannot hold the
+     next agent's proposals hostage, and a late response for the old agent
+     finds `current()` changed and does nothing. */
   var patchQueue = Promise.resolve();
   function engineReplyPatch(rawPatch) {
     var a = current(); if (!a) return;
     patchQueue = patchQueue.then(function () {
       if (current() !== a) return;   // the owner moved to another agent meanwhile
-      var sent = lastSentCfg || {};
+      var sent = turnSent || (turnSent = agentPayload(a));
       return window.fetch('/api/agents/' + encodeURIComponent(a.id) + '/builder/engine-reply', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
         body: JSON.stringify({ patch: rawPatch, config: agentPayload(a), plugin_candidates: pluginCandidates() }),
       }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('engine-reply ' + r.status)); })
         .then(function (body) {
+          if (current() !== a) return;
           convEngine = body.engine || null;
           mergePatch(a, body.patch || {}, sent);
-          lastSentCfg = agentPayload(a);
         });
     }).catch(function (err) {
       console.error('agents: proposed patch could not be read', err);
@@ -1626,7 +1639,8 @@
     builderEngine.reset();
     be = builderEngine.state;
     engineTransport = true; fallbackShown = false;
-    qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {};
+    qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {}; turnSent = null;
+    patchQueue = Promise.resolve();   // a request still pending for the previous agent must not hold this one
   }
 
 
@@ -1957,6 +1971,10 @@
       if (mine) { kept.push(k); return; }
       a[k] = patch[k];
       touched[k] = true;
+      /* The baseline follows the model's own writes, so a later proposal
+         in the same turn may correct this field — while an owner's edit,
+         which the baseline never follows, stays theirs. */
+      sent[k] = patch[k];
     });
     convKept = kept;
     touch();
@@ -2014,7 +2032,8 @@
     var note = handEditNote(a);
     conv.push({ role: 'user', text: text });
     convBusy = true; convErr = null; convDraft = '';
-    lastSentCfg = agentPayload(a);
+    turnSent = agentPayload(a);
+    if (!lastSentCfg) lastSentCfg = Object.assign({}, turnSent);
     renderConvPane();
     builderEngine.send(text + note).catch(function (err) {
       convBusy = false;

@@ -102,3 +102,22 @@ def test_proposals_apply_in_tool_call_order():
     assert "patchQueue = patchQueue.then(" in fn
     reply = _block(PAGE, "function engineReply(raw)", 600)
     assert "patchQueue.then(" in reply
+
+
+def test_the_merge_baseline_is_per_turn_and_follows_only_the_models_writes():
+    """An owner's edit made while a proposal is in the air must survive the
+    next proposal of the same turn; a field the model set in proposal one
+    must still be correctable by proposal two. Both hold when the baseline
+    is snapshotted at dispatch and updated only by mergePatch."""
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "sent[k] = patch[k];" in merge
+    send = _block(PAGE, "function sendEngineTurn(text)")
+    assert "turnSent = agentPayload(a);" in send
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "lastSentCfg = agentPayload(a)" not in fn, "a proposal must not move the hand-edit baseline"
+
+
+def test_the_proposal_queue_is_reset_with_the_builder():
+    reset = _block(PAGE, "function resetBuilderPanes()", 900)
+    assert "patchQueue = Promise.resolve();" in reset
+    assert "turnSent = null;" in reset
