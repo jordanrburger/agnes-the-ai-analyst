@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from app.chat.persistence import ChatRepository
-from app.chat.types import Surface
+from app.chat.types import DuplicateClientMessage, Surface
 from src.db import _ensure_schema
 from src.duckdb_conn import _open_duckdb
 
@@ -72,3 +72,27 @@ def test_duckdb_backend_accepts_and_drops_client_msg_id():
 
     got = repo.list_messages(session.id)
     assert got[0].client_msg_id is None
+
+
+def test_pg_a_second_row_with_the_same_submit_id_in_one_session_is_refused(pg_repo):
+    """Devin Review on #2701, round 9: the partial unique index makes "a
+    resend never lands twice" durable — the coordination claim forgets a
+    submit id after an hour, a "Not sent" bubble does not. Same id in
+    another session is a different submit; rows without an id are outside
+    the index; the refused insert leaves the session's rollup untouched."""
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    sessions = ChatSessionPgRepository(pg_repo._engine)
+    s1 = sessions.create_session(user_email="a@test.com", surface=Surface.WEB)
+    s2 = sessions.create_session(user_email="a@test.com", surface=Surface.WEB)
+
+    pg_repo.append_message(session_id=s1.id, role="user", content="hi", client_msg_id="tab-a-1")
+    with pytest.raises(DuplicateClientMessage) as refused:
+        pg_repo.append_message(session_id=s1.id, role="user", content="hi again", client_msg_id="tab-a-1")
+    assert (refused.value.session_id, refused.value.client_msg_id) == (s1.id, "tab-a-1")
+
+    pg_repo.append_message(session_id=s2.id, role="user", content="hi", client_msg_id="tab-a-1")
+    pg_repo.append_message(session_id=s1.id, role="user", content="no id")
+    pg_repo.append_message(session_id=s1.id, role="user", content="no id either")
+    assert [m.content for m in pg_repo.list_messages(s1.id)] == ["hi", "no id", "no id either"]
+    assert sessions.get_session(s1.id).message_count == 3, "the refused insert did not bump the rollup"

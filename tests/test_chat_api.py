@@ -696,43 +696,35 @@ class _RecordingWs:
         self.sent.append(frame)
 
 
-def test_an_answer_frame_still_goes_out_when_the_frame_sequencer_is_down(monkeypatch):
-    """Devin Review on #2701, round 5: `stamp_frame` takes its seq from the
-    coordination backend, and a coordination outage is what makes the
-    forwarding producer raise `InboundPublishFailed` in the first place —
-    stamping the `delivery_failed` frame then raised too, the frame never
-    went out, and the reader got the very silence this answer exists to
-    end. The answer goes out unsequenced instead (the client applies a frame
-    without a numeric `seq` as-is)."""
+def test_answer_frames_are_never_sequenced(monkeypatch):
+    """Devin Review on #2701, rounds 5 and 9: an answer to one socket's own
+    submit (ack, nack, `delivery_failed`, `runner_not_ready`) is private —
+    not a turn frame, in no replay buffer — so it carries no `seq`. Stamped,
+    it took a number from the session counter without `_broadcast`'s
+    ordering lock, so an ack stamped 11 could reach the socket before the
+    turn frame stamped 10 and the client's dedup guard dropped the turn
+    frame (round 9); and the stamp needed the coordination backend, whose
+    outage is what made the forwarding producer fail in the first place —
+    the answer was swallowed with it (round 5). `stamp_frame` is not even
+    consulted."""
     import asyncio
 
     from app.api import chat as chat_mod
 
-    def _down(chat_id, frame):
-        raise RuntimeError("coordination unavailable")
+    def _never(chat_id, frame):
+        raise AssertionError("answer frames must not be stamped")
 
-    monkeypatch.setattr(chat_mod, "stamp_frame", _down)
+    monkeypatch.setattr(chat_mod, "stamp_frame", _never)
     ws = _RecordingWs()
     asyncio.run(chat_mod._answer_delivery_failed(ws, "chat-x", client_msg_id="submit-abc"))
-    assert len(ws.sent) == 1
-    frame = ws.sent[0]
-    assert frame["type"] == "error"
-    assert frame["kind"] == "delivery_failed"
-    assert frame["client_msg_id"] == "submit-abc"
-    assert frame["persisted"] is False
-    assert "seq" not in frame
-    assert "id" not in frame
-
-
-def test_an_answer_frame_is_stamped_when_the_sequencer_works(monkeypatch):
-    import asyncio
-
-    from app.api import chat as chat_mod
-
-    monkeypatch.setattr(chat_mod, "stamp_frame", lambda chat_id, frame: {**frame, "seq": 7, "id": f"{chat_id}:7"})
-    ws = _RecordingWs()
     asyncio.run(chat_mod._send_answer_frame(ws, "chat-x", {"type": "user_message_ack", "client_msg_id": "s1"}))
-    assert ws.sent == [{"type": "user_message_ack", "client_msg_id": "s1", "seq": 7, "id": "chat-x:7"}]
+    assert [f["type"] for f in ws.sent] == ["error", "user_message_ack"]
+    failed = ws.sent[0]
+    assert failed["kind"] == "delivery_failed"
+    assert failed["client_msg_id"] == "submit-abc"
+    assert failed["persisted"] is False
+    for frame in ws.sent:
+        assert "seq" not in frame and "id" not in frame, frame
 
 
 def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
@@ -767,7 +759,45 @@ def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
     assert frame["kind"] == "runner_not_ready"
     assert frame["client_msg_id"] == "submit-abc"
     assert frame["persisted"] is False
-    assert frame["seq"] >= 1, "stamped like every other frame while the sequencer works"
+    assert "seq" not in frame, "private answers are never sequenced (round 9)"
+
+
+def test_ws_stream_acks_a_row_the_unique_index_refused_as_a_duplicate(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701, round 9: the coordination claim on a submit id
+    lives an hour and its process cache is bounded, while a "Not sent"
+    bubble can be resent any time later — so a resend of a submit whose row
+    exists could pass the claim and land a second row. The row's own
+    partial unique index (migration 0133) refuses it, the repository raises
+    the typed `DuplicateClientMessage`, and the manager drops the submit
+    like a claim-refused duplicate: the client is acknowledged with
+    `duplicate: true` and keeps its bubble, no second row, no second turn."""
+    from app.chat.types import DuplicateClientMessage
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    real_append = mgr._repo.append_message
+
+    def _index_refuses(**kwargs):
+        if kwargs.get("client_msg_id") == "submit-abc":
+            raise DuplicateClientMessage(kwargs["session_id"], "submit-abc")
+        return real_append(**kwargs)
+
+    monkeypatch.setattr(mgr._repo, "append_message", _index_refuses)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "error", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame.get("duplicate") is True
+    assert [m.content for m in mgr._repo.list_messages(chat_id) if m.role == "user"] == []
 
 
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):

@@ -1956,30 +1956,22 @@ async def _flush_gap_replay(ws: WebSocket, gate: GapReplayGate, mgr: ChatManager
 
 async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any]) -> None:
     """Put one socket's answer to its own submit on the wire — the ack, the
-    nack, a ``delivery_failed``, a ``runner_not_ready`` — stamped like every
-    other frame while the sequencer is reachable, and UNSTAMPED when it is
-    not.
+    nack, a ``delivery_failed``, a ``runner_not_ready`` — UNSEQUENCED.
 
-    ``stamp_frame`` takes its ``seq`` from the coordination backend, and a
-    coordination outage is the very thing that makes the forwarding producer
-    raise ``InboundPublishFailed``: stamping the failure frame then raised
-    in turn, the frame never went out, and the handler unwound — the exact
-    silence this file exists to end (Devin Review on #2701, round 5). These
-    frames are never replayed (they are not turn frames and sit in no
-    buffer), and the client's dedup guard only looks at a frame that carries
-    a numeric ``seq``, so one without is simply applied.
+    These frames are private to the socket that sent the submit: not turn
+    frames, in no replay buffer, never re-delivered — so a ``seq`` buys them
+    nothing and costs the turn. Stamped, they took a number from the
+    session's counter WITHOUT ``_broadcast``'s per-session ordering lock, so
+    an ack stamped 11 could reach the socket before the turn frame stamped
+    10, and the client's dedup guard (which drops anything at or below the
+    highest seq it has applied) then discarded the turn frame — a ``done``
+    lost that way left the turn indicator spinning (Devin Review on #2701,
+    round 9). The client applies a frame without a numeric ``seq`` as-is and
+    its watermark does not move. Unstamped, the answer also needs no
+    coordination backend: the very outage behind an ``InboundPublishFailed``
+    used to make the stamp raise and swallow the answer (round 5).
     """
-    try:
-        stamped = stamp_frame(chat_id, frame)
-    except Exception as exc:  # noqa: BLE001 — the answer must go out regardless of the sequencer
-        logger.warning(
-            "chat %s: %s frame sent unsequenced (frame sequencer unavailable: %s)",
-            chat_id,
-            frame.get("type"),
-            exc,
-        )
-        stamped = frame
-    await ws.send_json(stamped)
+    await ws.send_json(frame)
 
 
 async def _answer_delivery_failed(
@@ -2043,8 +2035,8 @@ async def _deliver_user_msg(
     either. A success is acknowledged with ``user_message_ack`` carrying the
     submit's ``client_msg_id`` — the ONE frame the client may take as proof
     this submit was persisted (a later ``runner_ready`` or another turn's
-    frames are not). Every one of these answers goes out even when the frame
-    sequencer is down (``_send_answer_frame``).
+    frames are not). Every one of these answers is private to this socket and
+    goes out unsequenced (``_send_answer_frame``).
     """
     for _ in range(60):  # up to 30 s total at 0.5 s ticks
         try:

@@ -36,7 +36,7 @@ from app.chat.session_status import build_status, derive_state, publish_session_
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, SessionState, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -6165,6 +6165,21 @@ class ChatManager:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
             )
+        except DuplicateClientMessage:
+            # The row's own unique index (migration 0133) says this submit
+            # was persisted already — the claim above had forgotten it (its
+            # hour-long lease, or a restart of the process cache), which a
+            # Resend of a long-standing "Not sent" bubble can outlive. Dropped
+            # like a claim-refused duplicate: the client is acknowledged with
+            # ``duplicate: true`` and keeps its bubble (Devin Review on #2701,
+            # round 9). The claim stays taken — it now tells the truth.
+            logger.info(
+                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted)",
+                chat_id,
+                client_msg_id,
+            )
+            self._note_accepted(chat_id, client_msg_id)
+            return None
         except Exception:
             # Hand the claim back: the row does not exist, so the client's
             # retry must not be mistaken for a duplicate of it.
@@ -7793,6 +7808,16 @@ async def produce_inbound_user_message(
             turn_id=turn_id,
             client_msg_id=client_msg_id,
         )
+    except DuplicateClientMessage:
+        # Same as the local path: the row exists (the claim had forgotten
+        # it), so nothing is published and the caller acknowledges a
+        # duplicate.
+        logger.info(
+            "dropping duplicate forwarded user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return None
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)
         raise

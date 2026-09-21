@@ -20,7 +20,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatMessage
+from app.chat.types import ChatMessage, DuplicateClientMessage
 
 
 def _gen_id(prefix: str) -> str:
@@ -66,6 +66,77 @@ class ChatMessagePgRepository:
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
+        try:
+            self._insert_message(
+                msg_id=msg_id,
+                now=now,
+                session_id=session_id,
+                role=role,
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+                llm_calls=llm_calls,
+                llm_duration_ms=llm_duration_ms,
+                llm_ttfb_ms=llm_ttfb_ms,
+                model=model,
+                sender_email=sender_email,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
+            )
+        except sa.exc.IntegrityError as exc:
+            # The partial unique index of migration 0133: this submit id
+            # already has its row in this session. Typed, so the manager can
+            # drop the submit as a duplicate instead of failing the send.
+            if client_msg_id and "uq_chat_messages_session_client_msg_id" in str(exc.orig):
+                raise DuplicateClientMessage(session_id, client_msg_id) from exc
+            raise
+        return ChatMessage(
+            id=msg_id,
+            session_id=session_id,
+            role=role,
+            content=content,
+            tool_calls=tool_calls,
+            parts=parts,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            llm_calls=llm_calls,
+            llm_duration_ms=llm_duration_ms,
+            llm_ttfb_ms=llm_ttfb_ms,
+            model=model,
+            sender_email=sender_email,
+            turn_id=turn_id,
+            client_msg_id=client_msg_id,
+            created_at=now,
+        )
+
+    def _insert_message(
+        self,
+        *,
+        msg_id: str,
+        now: datetime,
+        session_id: str,
+        role: str,
+        content: str,
+        tool_calls: Optional[list[dict]],
+        parts: Optional[list[dict]],
+        tokens_in: Optional[int],
+        tokens_out: Optional[int],
+        cache_read_tokens: Optional[int],
+        cache_creation_tokens: Optional[int],
+        llm_calls: Optional[int],
+        llm_duration_ms: Optional[int],
+        llm_ttfb_ms: Optional[int],
+        model: Optional[str],
+        sender_email: Optional[str],
+        turn_id: Optional[str],
+        client_msg_id: Optional[str],
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -110,26 +181,6 @@ class ChatMessagePgRepository:
                 ),
                 {"now": now, "session_id": session_id},
             )
-        return ChatMessage(
-            id=msg_id,
-            session_id=session_id,
-            role=role,
-            content=content,
-            tool_calls=tool_calls,
-            parts=parts,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            cache_read_tokens=cache_read_tokens,
-            cache_creation_tokens=cache_creation_tokens,
-            llm_calls=llm_calls,
-            llm_duration_ms=llm_duration_ms,
-            llm_ttfb_ms=llm_ttfb_ms,
-            model=model,
-            sender_email=sender_email,
-            turn_id=turn_id,
-            client_msg_id=client_msg_id,
-            created_at=now,
-        )
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         with self._engine.connect() as conn:
@@ -462,9 +513,7 @@ class ChatMessagePgRepository:
             created_at=r["created_at"],
         )
 
-    def assistant_contents_since(
-        self, since: datetime | None, *, limit: int, surface: str | None = None
-    ) -> list[str]:
+    def assistant_contents_since(self, since: datetime | None, *, limit: int, surface: str | None = None) -> list[str]:
         """``content`` of assistant messages created since ``since`` (all when
         None), newest first, at most ``limit`` — what the next-actions telemetry
         read parses "offered" chips out of. ``surface`` narrows to sessions of

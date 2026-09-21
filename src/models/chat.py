@@ -173,6 +173,16 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("idx_chat_messages_session", "session_id", "created_at"),
         Index("idx_chat_messages_turn", "turn_id"),
+        # One row per web submit, durably (migration 0133): the coordination
+        # claim on a submit id is an hour long and its process cache is
+        # bounded, while a "Not sent" bubble can be resent any time later.
+        Index(
+            "uq_chat_messages_session_client_msg_id",
+            "session_id",
+            "client_msg_id",
+            unique=True,
+            postgresql_where=text("client_msg_id IS NOT NULL"),
+        ),
     )
 
 
