@@ -8,9 +8,13 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 1. Work on a branch (or an isolated git worktree).
 2. TDD: write the failing test first, then the minimal implementation.
-3. Keep changes vendor-agnostic — this is the public OSS distribution. No
-   customer-specific deployments, project IDs, internal hostnames, or
-   cross-references to private repos in code, config, comments, docs, or commits.
+3. Keep customer-specific content out of what ships. The repository is private,
+   so docs, PRs and commits may reference internal repositories and Linear
+   issues — but the Docker image built from it runs on every customer's
+   instance, so code, comments, config defaults, templates and root files
+   (including `changelog.d/` fragments) must not name a customer, project ID,
+   internal hostname, service-account email, instance slug or secret. See
+   `CLAUDE.md` → *Customer-specific content stays out of what ships*.
 4. Run the **fast lane** before pushing (2:57): `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`. The full suite runs in CI on the push — do not run it locally as a matter of routine.
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
