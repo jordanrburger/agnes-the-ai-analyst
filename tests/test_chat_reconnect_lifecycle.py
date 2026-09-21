@@ -1508,7 +1508,10 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
-            "const setTurnInFlight = () => {};\n"
+            "const turnFlags = [];\n"
+            "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
+            "let turnEnded = 0;\n"
+            "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
             "let currentChatId = 'c1';\n"
             "let ws = null;\n"
             "const lastSeenSeqByChat = new Map();\n"
@@ -1524,7 +1527,7 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
                 "(async () => {\n"
                 "  _scheduleWsReconnect('c1');\n"
                 "  await fire(0);\n"
-                "  process.stdout.write(JSON.stringify({ unsent: unsent(), screen: screen(), notes, attempts: scheduled.length, statuses }));\n"
+                "  process.stdout.write(JSON.stringify({ unsent: unsent(), screen: screen(), notes, attempts: scheduled.length, statuses, turnFlags, turnEnded }));\n"
                 "})();\n"
             )
         )
@@ -1536,6 +1539,11 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
         assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
         assert res["attempts"] == 1, "a fatal answer schedules no further attempt"
         assert res["statuses"] and res["statuses"][-1]["kind"] == "error"
+        # Round 13: no socket will ever carry a terminal frame for the turn
+        # this one was running — spinner, Stop button and long-run nudge
+        # come down here, as on the spent budget.
+        assert res["turnFlags"] == [False]
+        assert res["turnEnded"] == 1
 
 
 def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen():
@@ -1545,14 +1553,15 @@ def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen()
     The takeover keeps the bubble it drew and the resubmit hands it in."""
     js = _read()
     submit = js[js.index("async function submitUserMessage(") :]
-    takeover = submit[submit.index("if (await onboardingOnUserMessage(rawText, { composedText: text })) {") :]
-    takeover = takeover[: takeover.index("return;")]
-    assert "_onboardingTakeoverBubble = echoedBubble;" in takeover
-    hook = js[js.index("    resubmit: (text) => {") :]
-    hook = hook[: hook.index("    },")]
-    assert "const el = _onboardingTakeoverBubble;" in hook
-    assert "_onboardingTakeoverBubble = null;" in hook
-    assert "return submitUserMessage(text, { echo: false, el });" in hook
+    # The bubble drawn on the first pass rides with the card (no shared slot:
+    # two cards open at once each keep their own — round 13)…
+    assert "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })" in submit
+    assert "_onboardingTakeoverBubble" not in js
+    # …and the card's CTA hands it back as the resend's echo.
+    assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in js
+    onboarding = Path("app/web/static/js/chat_onboarding.js").read_text(encoding="utf-8")
+    assert "hooks.resubmit(composedText, bubble);" in onboarding
+    assert "maybeShowGapResolver(text, composedText, bubble)" in onboarding
 
 
 def _error_case_block() -> str:

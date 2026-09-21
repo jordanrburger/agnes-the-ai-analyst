@@ -1113,7 +1113,13 @@ function reasonFor(item) {
 // (the files were already taken off the composer on the first pass) and, for
 // an attachment-only prompt, resubmitted an empty string that the send guard
 // silently dropped.
-async function maybeShowGapResolver(text, composedText = text) {
+// `bubble` is the optimistic user bubble chat.js drew for this prompt before
+// handing the turn over: it rides with THIS card and goes back into the
+// resubmit as the echo, so each card sends its own text against its own
+// bubble however many cards are open at once (Devin Review on #2701, rounds
+// 12-13) — a failed resend then marks that bubble "Not sent" instead of
+// drawing the text a second time, or marking another card's bubble.
+async function maybeShowGapResolver(text, composedText = text, bubble = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1182,7 +1188,7 @@ async function maybeShowGapResolver(text, composedText = text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText);
+    hooks.resubmit(composedText, bubble);
   });
 
   return true;
@@ -1359,7 +1365,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1367,7 +1373,7 @@ export async function onUserMessage(text, { synced, composedText } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText);
+  return maybeShowGapResolver(text, composedText, bubble);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

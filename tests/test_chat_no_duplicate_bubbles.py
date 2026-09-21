@@ -40,13 +40,10 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         ), "every ordinary send must still draw the user's bubble; only the resubmit opts out"
 
     def test_the_onboarding_resubmit_hook_opts_out(self):
-        js = _js()
-        hook = js[js.index("    resubmit: (text) => {") :]
-        hook = hook[: hook.index("    },")]
-        # …and hands the bubble the takeover kept back in as the echo, so a
-        # failed send marks that one rather than drawing the text again
-        # (Devin Review on #2701, round 12).
-        assert "return submitUserMessage(text, { echo: false, el });" in hook
+        # …and hands the card's own bubble back in as the echo, so a failed
+        # send marks that one rather than drawing the text again (Devin Review
+        # on #2701, rounds 12-13).
+        assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in _js()
 
     def test_the_resolver_still_resubmits(self):
         # If the CTA stopped resubmitting, `echo: false` would be dead and the

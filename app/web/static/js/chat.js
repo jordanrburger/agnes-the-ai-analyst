@@ -538,7 +538,12 @@ function _scheduleWsReconnect(chatId) {
         // the server restarting as a sign-in that expired, so it is not
         // sent to /login from a background recovery; the tracker's
         // sessionStorage mirror carries these submits through the sign-in
-        // the reader's own next action will trigger if it did expire.
+        // the reader's own next action will trigger if it did expire. The
+        // turn this socket was carrying can never finish here either: its
+        // spinner, Stop button and long-run nudge come down with it (round
+        // 13), as the spent budget below already does.
+        setTurnInFlight(false);
+        onboardingNoteTurnEnded();
         _restoreUndeliveredSubmits(chatId);
         setStatus(WS_RECONNECT_FAILED_COPY, "error");
         return;
@@ -9252,10 +9257,6 @@ function _recordNextActionAccept(seed, sentText) {
  *  it is; the bubble already on screen as the echo; and the composer, with
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
-/** The optimistic bubble of the submit the onboarding gap-resolver took
- *  over, waiting for its `resubmit` (see the takeover in `submitUserMessage`). */
-let _onboardingTakeoverBubble = null;
-
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
   const submitId = givenId || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
@@ -9502,12 +9503,12 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // reference already merged in) rides along separately — the gap
     // resolver's resubmit sends that, not `rawText`, or an attachment-only
     // prompt would resubmit empty and never reach the model.
-    if (await onboardingOnUserMessage(rawText, { composedText: text })) {
-      // The bubble drawn above stays as the message's; the resolver's
-      // resubmit hands it back in as the echo, so a send that then fails
-      // marks THIS bubble not sent instead of drawing the text a second
-      // time (Devin Review on #2701, round 12).
-      _onboardingTakeoverBubble = echoedBubble;
+    // `bubble`: the one drawn above stays as the message's and rides with
+    // the resolver's card — its resubmit hands it back in as the echo, so a
+    // send that then fails marks THIS bubble not sent instead of drawing
+    // the text a second time, and two cards open at once each keep their
+    // own (Devin Review on #2701, rounds 12-13).
+    if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })) {
       setTurnInFlight(false);
       return;
     }
@@ -12236,14 +12237,10 @@ if (_recoveredDraftAttachments.length) {
       const host = $("chat-messages");
       if (host) host.appendChild(el);
     },
-    resubmit: (text) => {
-      // The first pass drew the bubble and stopped at the takeover: send
-      // for real now, with that bubble as the echo (one bubble, one tracker
-      // entry — and the one a failure marks not sent).
-      const el = _onboardingTakeoverBubble;
-      _onboardingTakeoverBubble = null;
-      return submitUserMessage(text, { echo: false, el });
-    },
+    // The first pass drew the bubble and stopped at the takeover: the card
+    // sends for real now, with ITS bubble as the echo (one bubble, one
+    // tracker entry — and the one a failure marks not sent).
+    resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was
