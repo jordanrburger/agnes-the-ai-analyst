@@ -148,9 +148,10 @@ class AnthropicExtractor:
                 crafted user payload can't override the rules.
             timeout_s: Optional whole-call wall-clock budget in seconds,
                 spent across every attempt AND retry/backoff below — never
-                just the first. ``None`` (the default) leaves the retry loop
-                byte-for-byte unchanged: no per-attempt timeout is set and
-                the SDK's own default timeout/retry cushion applies.
+                just the first. ``None`` (the default) leaves the timeout and
+                retry mechanics unchanged: no per-attempt timeout is set and
+                the SDK's own default timeout/retry cushion applies. (A 5xx
+                is typed ``LLMUpstreamError`` on both paths.)
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.
@@ -268,7 +269,7 @@ class AnthropicExtractor:
         retry cushion would otherwise spend part of that budget invisibly.
         ``None`` (no caller-imposed budget) never touches ``with_options`` at
         all, leaving the client's own configured timeout/retries in effect —
-        byte-for-byte the pre-existing behavior.
+        the pre-existing timeout/retry mechanics.
         """
         logger.info(
             "Anthropic extraction attempt %d/%d, model=%s, schema=%s",

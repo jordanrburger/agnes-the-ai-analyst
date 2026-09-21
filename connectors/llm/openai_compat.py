@@ -165,7 +165,8 @@ class OpenAICompatExtractor:
             timeout_s: Optional whole-call wall-clock budget in seconds,
                 spent across every strategy fallback AND retry/backoff below
                 — never just the first attempt. ``None`` (the default)
-                leaves the retry loop byte-for-byte unchanged.
+                leaves the timeout and retry mechanics unchanged (a 5xx is
+                typed ``LLMUpstreamError`` on both paths).
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.

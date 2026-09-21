@@ -38,8 +38,9 @@ class StructuredExtractor(Protocol):
         transport rather than running to the provider's own worst case
         regardless of how little budget is left. ``None`` (the default) means
         "no caller-imposed budget" — implementations must leave their normal
-        retry/backoff behavior byte-for-byte unchanged on this path, since
-        most callers never pass it.
+        timeout/retry/backoff mechanics unchanged on this path, since most
+        callers never pass it. (A provider 5xx is typed ``LLMUpstreamError``
+        on every path, ``None`` included.)
 
         Args:
             prompt: The extraction prompt to send to the model.
