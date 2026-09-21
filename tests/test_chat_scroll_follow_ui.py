@@ -95,6 +95,10 @@ const grow = (px) => { msgs.scrollHeight += px; };   // fires no scroll event
 // The browser clamps scrollTop to the new floor when content shrinks, and
 // dispatches the one scroll event that clamp causes.
 const shrink = (px) => { msgs.scrollHeight -= px; msgs.scrollTop = msgs.scrollTop; onMessagesScroll(); };
+// The same clamp before its scroll event has been dispatched: the browser
+// applies the clamp at layout, but delivers the event at the next rendering
+// opportunity — after any maybeScrollToBottom() the same task already ran.
+const shrinkNoEvent = (px) => { msgs.scrollHeight -= px; msgs.scrollTop = msgs.scrollTop; };
 """
 
 
@@ -167,6 +171,36 @@ def test_the_slack_zone_only_applies_on_the_way_back_down():
       process.stdout.write(JSON.stringify({ stuck: _stickToBottom }));
     """)
     assert res["stuck"] is False
+
+
+def test_the_swap_is_followed_even_before_the_clamp_event_arrives():
+    """Real-browser ordering of the mid-turn swap: renderToolCallStart removes
+    the dots, appends the card and calls maybeScrollToBottom() in ONE task; the
+    clamp's scroll event is dispatched only at the next rendering opportunity.
+    So the drift check in maybeScrollToBottom() sees the clamped offset first —
+    it, not onMessagesScroll, must recognise the shrink."""
+    res = _run("""
+      scrollTo(4000); noteSelfScroll(msgs);
+      grow(60); maybeScrollToBottom();       // dots shown after a tool result
+      shrinkNoEvent(60 - 8);                 // dots removed, card appended, clamp applied
+      maybeScrollToBottom();                 // same task: the drift check runs first
+      const beforeEvent = { stuck: _stickToBottom, hidden: jump.hidden };
+      onMessagesScroll();                    // the clamp's scroll event, one frame later
+      const afterEvent = { stuck: _stickToBottom, hidden: jump.hidden };
+      grow(40); maybeScrollToBottom();       // prose after the tool run
+      const later = {
+        stuck: _stickToBottom, hidden: jump.hidden,
+        distanceFromFloor: floor() - msgs.scrollTop,
+      };
+      process.stdout.write(JSON.stringify({ beforeEvent, afterEvent, later }));
+    """)
+    assert res["beforeEvent"] == {"stuck": True, "hidden": True}, (
+        "the drift check must read a clamp onto the floor as ours, not as the reader leaving"
+    )
+    assert res["afterEvent"] == {"stuck": True, "hidden": True}
+    assert res["later"]["stuck"] is True
+    assert res["later"]["hidden"] is True
+    assert res["later"]["distanceFromFloor"] <= 1
 
 
 def test_scrolling_one_notch_up_still_stops_following_and_the_button_waits_for_120px():
