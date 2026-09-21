@@ -4832,11 +4832,17 @@ function handleFrame(frame) {
       _serverReadySettled = true;
       if (resolveServerReady) resolveServerReady();
       break;
-    case "user_message_ack":
+    case "user_message_ack": {
       // The one frame that proves THIS submit was persisted (server:
-      // `_deliver_user_msg`); matched by the id the submit sent.
+      // `_deliver_user_msg`); matched by the id the submit sent. A
+      // `duplicate` ack means the server already had it (a resend of a
+      // restored draft whose original landed after all): the row on screen
+      // is the original, so the resend's own bubble comes down.
+      const acked = frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
+      if (frame.duplicate && acked && acked.el && acked.el.isConnected) acked.el.remove();
       _settlePendingSubmit(currentChatId, frame.client_msg_id);
       break;
+    }
     case "user_message_nack":
       // A refusal (sender limit) that names its submit: the manager's own
       // error frame carries the sentence, this only ends the tracking.
@@ -6122,8 +6128,18 @@ let _localSubmitPending = false;
  *  draft when the failure came later). An entry still here when the socket
  *  is lost is settled by `_reconcilePendingSubmitsAfterReload` (asks the
  *  server what it persisted after `afterMessageId`) or, once the reconnect
- *  budget is spent, by `_restoreUndeliveredSubmits`. */
+ *  budget is spent, by `_restoreUndeliveredSubmits`; a restored draft that
+ *  is sent again keeps its id (`_restoredSubmitIds`), so a late landing of
+ *  the original cannot become a second row. */
 const _pendingUndeliveredSubmits = new Map();
+
+/** Text → the client_msg_id of the submit it was restored from. A resend
+ *  of a restored draft, unchanged, reuses that id: if the original submit
+ *  was still in flight on the server when the client gave up on it (the
+ *  reconnect's lookup only proves the row was absent at that instant), the
+ *  server's claim drops the resend as a duplicate instead of landing a
+ *  second row and a second turn (Devin Review on #2701). */
+const _restoredSubmitIds = new Map();
 
 function _pendingSubmitsFor(chatId) {
   return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
@@ -6133,16 +6149,19 @@ function _pendingSubmitsFor(chatId) {
  *  whatever the reader has typed since, never over it (Devin Review on
  *  #2701) — take their optimistic bubbles out of the transcript and, by
  *  default, say so once. `only` narrows it to one submit (a
- *  `delivery_failed` that names it); `note: false` is for the caller that
+ *  `delivery_failed` that names it, or the ids a reconciliation snapshotted);
+ *  `note: false` is for the caller that
  *  renders the server's own sentence instead. Restores only into the
  *  conversation on screen: entries for another chat keep waiting for that
  *  chat's next open, which reconciles them. */
 function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   if (chatId !== currentChatId) return;
-  const entries = _pendingSubmitsFor(chatId).filter(([id]) => !only || only === id);
+  const wanted = only == null ? null : new Set(Array.isArray(only) ? only : [only]);
+  const entries = _pendingSubmitsFor(chatId).filter(([id]) => !wanted || wanted.has(id));
   if (!entries.length) return;
   for (const [id, p] of entries) {
     _pendingUndeliveredSubmits.delete(id);
+    if (p.text) _restoredSubmitIds.set(p.text, id);
     if (p.el && p.el.isConnected) p.el.remove();
   }
   const ta = $("chat-input");
@@ -6193,7 +6212,11 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
     rows = null;
   }
   if (Array.isArray(rows)) {
-    const persisted = rows.filter((m) => m && m.role === "user").map((m) => m.content || "");
+    // Only this reader's own rows can be this tab's submits: a co-driver's
+    // identical prompt must not settle them (Devin Review on #2701). A row
+    // with no sender (an older server) is taken at face value.
+    const mine = (m) => !m.sender_email || !currentUserEmail || m.sender_email === currentUserEmail;
+    const persisted = rows.filter((m) => m && m.role === "user" && mine(m)).map((m) => m.content || "");
     let cursor = 0;
     for (const [id, p] of entries) {
       const at = persisted.indexOf(p.text, cursor);
@@ -6202,7 +6225,9 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
       _pendingUndeliveredSubmits.delete(id);
     }
   }
-  _restoreUndeliveredSubmits(chatId);
+  // Only the entries this run snapshotted: a submit sent while the lookup
+  // was in flight is the new socket's business, and its ack is still coming.
+  _restoreUndeliveredSubmits(chatId, { only: entries.map(([id]) => id) });
 }
 
 /** The turn's running/stopped state, and the ONLY writer of it.
@@ -8961,7 +8986,11 @@ function _recordNextActionAccept(seed, sentText) {
 }
 
 async function submitUserMessage(text, { echo = true } = {}) {
-  const submitId = _newSubmitId();
+  // A restored draft sent again unchanged keeps its original id, so a
+  // server that persisted the original after the client gave up drops this
+  // one as the duplicate it is (see `_restoredSubmitIds`).
+  const submitId = _restoredSubmitIds.get(text) || _newSubmitId();
+  _restoredSubmitIds.delete(text);
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
   // so the composer empties as one thing — and settled further down, once the

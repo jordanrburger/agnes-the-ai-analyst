@@ -622,6 +622,32 @@ def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_cl
         assert frame["message_id"] == "msg-row-7"
 
 
+def test_ws_stream_acks_a_dropped_duplicate_as_such(fake_provider_client: TestClient, monkeypatch):
+    """A resend that the claim dropped (its original had landed after all)
+    is acknowledged with `duplicate: true` so the client can take the
+    resend's own bubble down — the original is what is on screen."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _dropped(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(mgr, "send_user_message", _dropped)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame.get("duplicate") is True
+        assert "message_id" not in frame
+
+
 def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
     """The lifespan's session drain (#2480) refuses to make a session live
     from the moment it arms. A dedicated close code rather than letting this

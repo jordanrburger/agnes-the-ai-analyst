@@ -6107,15 +6107,18 @@ class ChatManager:
                         # claim — pass the id rather than claiming here, or the
                         # two would fight over the same key and the message
                         # would be dropped by its own forward.
-                        return await self._forward_inbound_message(
+                        message_id = await self._forward_inbound_message(
                             chat_id,
                             text,
                             sender_email=sender_email,
                             slack_origin=slack_origin,
                             client_msg_id=client_msg_id,
                         )
+                        # The same-process dedup fallback the claim fails
+                        # open to (Devin Review on #2701): recorded after a
+                        # successful forward exactly as after a local persist.
                         self._note_accepted(chat_id, client_msg_id)
-                        return
+                        return message_id
                     # Post-restart: no LiveSession in memory, but repo row may have sandbox refs.
                     session = self._repo.get_session(chat_id)
                     if session is not None and session.sandbox_id is not None and session.runner_pid is not None:

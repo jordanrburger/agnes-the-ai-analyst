@@ -2065,6 +2065,11 @@ async def _deliver_user_msg(
             ack["client_msg_id"] = client_msg_id
         if message_id:
             ack["message_id"] = message_id
+        else:
+            # The claim dropped this submit as a duplicate of one already
+            # persisted (a resend of a restored draft whose original landed
+            # after all): acknowledged, but nothing new is on screen for it.
+            ack["duplicate"] = True
         await ws.send_json(stamp_frame(chat_id, ack))
         return
     # Sent directly on the WS before any LiveSession exists (so it can't go
