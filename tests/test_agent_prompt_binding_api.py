@@ -680,3 +680,110 @@ class TestDeleteRacingTheBind:
         )
         assert resp.status_code == 200, resp.text
         assert calls["delete"] == []
+
+
+class TestNotEveryLiveRowIsBindable:
+    """`_agent_exists` and the admin inventory must agree on what an agent
+    is. A `scratch` preview row is live, but binding one would be invisible
+    in the card (the inventory excludes them) and would override the draft
+    body the preview writes."""
+
+    def _scratch_agent(self, seeded_app) -> str:
+        from src.repositories import agents_repo
+
+        agent = _create_agent(seeded_app, "scratchy")
+        agents_repo().update(agent["id"], status="scratch")
+        return agent["id"]
+
+    def test_a_scratch_agent_cannot_be_bound(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_path_resolves", lambda path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+
+        resp = seeded_app["client"].put(
+            f"/api/admin/agents/{self._scratch_agent(seeded_app)}/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["code"] == "agent_not_found"
+
+    def test_an_ordinary_live_agent_still_binds(self, seeded_app, monkeypatch):
+        import app.api.prompts as prompts
+
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_path_resolves", lambda path: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {
+                "bind": staticmethod(lambda *a, **k: None),
+                "get": staticmethod(lambda aid: {
+                    "source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"
+                }),
+            })(),
+        )
+        agent = _create_agent(seeded_app, "ordinary")
+        resp = seeded_app["client"].put(
+            f"/api/admin/agents/{agent['id']}/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+
+class TestBindingAnUnreadableFileIsRejected:
+    """The picker lists every regular file in the clone, so a binary is
+    selectable. `resolve_seed_file` reads as UTF-8 and propagates — that must
+    become a 400, never a 500."""
+
+    def test_a_binary_file_is_a_400_not_a_500(self, seeded_app, monkeypatch, tmp_path):
+        import app.api.prompts as prompts
+        import src.initial_workspace as iw
+
+        root = tmp_path / "iwt"
+        (root / "assets").mkdir(parents=True)
+        (root / "assets" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00binary")
+        monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+
+        resp = seeded_app["client"].put(
+            "/api/admin/agents/a1/prompt-binding",
+            json={"git_path": "assets/logo.png"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"]["code"] == "git_path_not_in_iwt"
+
+    def test_a_readable_markdown_file_is_accepted(self, seeded_app, monkeypatch, tmp_path):
+        import app.api.prompts as prompts
+        import src.initial_workspace as iw
+
+        root = tmp_path / "iwt"
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "a.md").write_text("PERSONA", encoding="utf-8")
+        monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
+        monkeypatch.setattr(prompts, "_iwt_is_configured", lambda: True)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {
+                "bind": staticmethod(lambda *a, **k: None),
+                "get": staticmethod(lambda aid: {
+                    "source_mode": "git", "git_path": "agents/a.md", "base_sha": "sha-1"
+                }),
+            })(),
+        )
+
+        resp = seeded_app["client"].put(
+            "/api/admin/agents/a1/prompt-binding",
+            json={"git_path": "agents/a.md"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text

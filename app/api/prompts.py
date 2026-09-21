@@ -656,7 +656,15 @@ def _agent_exists(agent_id: str) -> bool:
     from src.repositories import agents_repo
 
     row = agents_repo().get_by_id(agent_id)
-    return row is not None and row.get("deleted_at") is None
+    if row is None or row.get("deleted_at") is not None:
+        return False
+    # `status='scratch'` rows are throwaway identities the Library's template
+    # preview writes `system_prompt` into directly (app/api/entity_builder.py
+    # ::SCRATCH_STATUS). A binding on one would take precedence over the draft
+    # body at render time AND be invisible to the admin card, whose inventory
+    # (`agents_repo().list_for_admin`) excludes them — an unremovable binding
+    # on a row nobody can see. The literal matches that repo method's own SQL.
+    return row.get("status") != "scratch"
 
 
 def _iwt_is_configured() -> bool:
@@ -846,7 +854,12 @@ async def bind_agent_prompt(
                 "message": "no Initial Workspace Template repo is registered on this instance",
             },
         )
-    if not _git_path_exists("agent", payload.git_path):
+    # `_path_resolves`, not the raw helper: `resolve_seed_file` READS the file
+    # and propagates decode/IO errors, and the picker lists every regular file
+    # in the clone — so selecting a binary (a PNG, say) would 500 instead of
+    # being rejected. An agent prompt must be readable text; anything else is
+    # simply not a valid bind target.
+    if not _path_resolves(payload.git_path):
         raise HTTPException(
             status_code=400,
             detail={
