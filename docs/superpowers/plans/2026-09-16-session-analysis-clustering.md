@@ -1415,7 +1415,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Engine, delete, func, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.models.session_facets import SessionFacet
@@ -1496,11 +1496,6 @@ class SessionFacetEmbeddingsPgRepository:
         )
         with self._engine.connect() as conn:
             return int(conn.execute(joined).scalar_one())
-
-    def delete_all(self) -> int:
-        """Drop every embedding — used only by an explicit admin re-embed."""
-        with self._engine.begin() as conn:
-            return int(conn.execute(delete(SessionFacetEmbedding.__table__)).rowcount or 0)
 ```
 
 - [ ] **Step 4: Write the topics repository**
