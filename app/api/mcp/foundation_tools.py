@@ -1520,7 +1520,7 @@ def register_foundation_tools(
             # `compact_listing` withheld everything: the budget is smaller than
             # its own response envelope. Restoring the projected row here would
             # hand back precisely the oversized payload compaction exists to
-            # prevent, `description_text` and all (Devin Review on this PR).
+            # prevent, `description_text` and all (caught in review on this PR).
             # Emit the ID ALONE — the one field `metric_get` needs, and the
             # smallest thing that still advances the offset. `kept` is set
             # regardless of whether a row even had an id, because a page that
@@ -1560,7 +1560,7 @@ def register_foundation_tools(
         # route is a `:path` converter — but `?` and `#` in a raw id would
         # start a query or a fragment and silently truncate the request, and
         # nothing in `MetricCreate.id` or the YAML importer rejects them
-        # (Devin Review on this PR).
+        # (caught in review on this PR).
         quoted = quote(metric_id.lstrip("/"), safe="/")
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
