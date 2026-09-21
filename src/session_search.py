@@ -91,6 +91,40 @@ def _snippet(text: str, at: int, needle_len: int) -> str:
     return body[:_SNIPPET_MAX]
 
 
+def _locate(text: str, folded_needle: str) -> tuple[int, int] | None:
+    """`(start, end)` of the match in `text`'s OWN offsets, or None.
+
+    `str.casefold()` can change length — `ß` folds to `ss`, `ﬁ` to `fi` — so
+    an index into the folded string is not an index into the original. Using
+    one as the other slides the snippet right by one character per expansion
+    before it, which for a chatty German transcript can quote text that has
+    nothing to do with the match, or nothing but an ellipsis.
+
+    The cheap fold decides IF there is a match; this walks the string once
+    more, per character, only when there is one, to map the position back.
+    """
+    folded = text.casefold()
+    at = folded.find(folded_needle)
+    if at < 0:
+        return None
+    # folded position -> originating index in `text`
+    start = end = None
+    pos = 0
+    for i, ch in enumerate(text):
+        width = len(ch.casefold())
+        if start is None and pos + width > at:
+            start = i
+        if pos >= at + len(folded_needle):
+            end = i
+            break
+        pos += width
+    if start is None:
+        start = len(text)
+    if end is None:
+        end = len(text)
+    return start, end
+
+
 def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     """`(role, text)` pairs a human would call the conversation.
 
@@ -128,16 +162,38 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
 
 
 def _raw_prefilter_is_safe(needle: str) -> bool:
-    """True when a miss on the RAW line proves a miss on the decoded text.
+    """True when a raw-line miss COULD prove a decoded miss, for this needle.
 
     JSON escapes `"`, `\\` and the control characters; every other ASCII
     character survives verbatim, and so does any run of them. A needle made
-    only of such characters therefore cannot hide inside an escape, which is
-    what makes skipping the parse on a raw miss correct rather than merely
-    fast. Anything else (a quote, a newline, an accent that may arrive as
-    `\\u00e9`) falls back to parsing every line.
+    only of such characters cannot hide inside an escape. Anything else (a
+    quote, a newline, an accent that may arrive as `\\u00e9`) falls back to
+    parsing every line.
+
+    Necessary but not sufficient on its own — see `_line_may_hide_a_match`,
+    which decides the same question for the LINE.
     """
     return all(32 <= ord(c) < 127 and c not in '"\\' for c in needle)
+
+
+def _line_may_hide_a_match(line: str) -> bool:
+    """True when this raw line must be PARSED before it can be dismissed.
+
+    The prefilter's proof has two halves and the needle is only one of them:
+    a `\\uXXXX` escape decodes to a character that is not in the raw text at
+    all, and case folding can then turn it into ASCII the needle matches —
+    `Stra\\u00dfe` decodes to `Straße`, which casefolds to `strasse`. A
+    serializer that escapes non-ASCII (Python's `json.dumps` does by default)
+    therefore hides ordinary ASCII matches from any raw comparison. `\\/` is
+    the same hazard for `/`, which the needle IS allowed to contain.
+
+    Every other escape (`\\n`, `\\t`, `\\"`, `\\\\`) decodes to a control
+    character or to one the needle may not contain, so it cannot create a
+    match the raw line lacks — and a literal non-ASCII character is present
+    in the raw bytes, where `casefold()` reaches it exactly as it does in the
+    decoded text. Those lines keep the fast path.
+    """
+    return "\\u" in line or "\\/" in line
 
 
 #: How often a long file checks the clock. Checking every line costs a
@@ -184,16 +240,19 @@ def scan_file(
                 return None, read, "deadline"
             read += len(raw)
             line = raw.decode("utf-8", errors="replace")
-            if prefilter and folded not in line.casefold():
+            if prefilter and not _line_may_hide_a_match(line) and folded not in line.casefold():
                 continue
             try:
                 obj = json.loads(line)
             except (ValueError, TypeError):
                 continue
             for role, text in _texts(obj):
-                at = text.casefold().find(folded)
-                if at >= 0:
-                    hit = Hit(key=key, snippet=_snippet(text, at, len(needle)), role=role, line_no=line_no)
+                span = _locate(text, folded)
+                if span is not None:
+                    start, end = span
+                    hit = Hit(
+                        key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no
+                    )
                     return hit, read, None
     return None, read, None
 

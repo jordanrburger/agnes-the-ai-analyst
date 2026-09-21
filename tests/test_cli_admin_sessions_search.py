@@ -126,9 +126,46 @@ class TestTheRowSaysWhereItMatched:
         assert "Match" in result.output
 
     def test_json_mode_hands_back_the_whole_payload(self, monkeypatch):
+        """stdout stays parseable: the `[scope]` note goes to stderr, which
+        Click's test runner merges into `output` but a shell pipeline does
+        not."""
         import json
 
         result, _ = _run(monkeypatch, _payload([_row()]), ["search", "revenue", "--json"])
-        parsed = json.loads(result.output)
+        parsed = json.loads(result.stdout)
         assert parsed["search"]["complete"] is True
         assert parsed["rows"][0]["match"] == "transcript"
+
+
+class TestTheOriginIsStatedNotAssumed:
+    """Review of #2686: the command-UX standard asks a find surface to label
+    where its results came from. This one has a single scope — other users'
+    transcripts exist only on the server — so there is no `--scope` to
+    choose with, but "always server" is a fact the output should carry
+    rather than one the reader has to know."""
+
+    def test_the_scope_note_names_the_server(self, monkeypatch):
+        result, _ = _run(monkeypatch, _payload([_row()]), ["search", "revenue"])
+        assert "[scope] server" in result.output
+
+    def test_the_note_stays_off_stdout(self, monkeypatch):
+        """A `--json` consumer pipes stdout; prose belongs on stderr."""
+        result, _ = _run(monkeypatch, _payload([_row()]), ["search", "revenue", "--json"])
+        assert "[scope]" not in result.stdout
+        assert "[scope] server" in result.stderr
+
+    def test_there_is_no_scope_flag_to_get_wrong(self, monkeypatch):
+        """Never a new boolean scope flag, and no `--scope` where there is
+        only one place to look — an empty `--scope local` would be a search
+        result rather than an error."""
+        import click
+        import typer
+
+        from cli.commands.admin_sessions import sessions_app
+
+        # The OPTION list, not the help prose — the docstring names `--scope`
+        # precisely to explain why the flag is absent.
+        group = typer.main.get_command(sessions_app)
+        cmd = group.commands["search"]  # type: ignore[attr-defined]
+        flags = {opt for p_ in cmd.params if isinstance(p_, click.Option) for opt in p_.opts}
+        assert not flags & {"--scope", "--local", "--remote"}, flags

@@ -266,6 +266,15 @@ def search_sessions(
     The read budget is finite, and the coverage line says what it did NOT
     read: a window too large to search looks exactly like a window with
     nothing in it otherwise.
+
+    Scope: server, always, and there is no second one to choose between.
+    Every other user's transcripts exist only where they were collected, so
+    a `--scope local` would be an empty answer dressed as a search and a
+    `--scope auto` would be this. The command-UX standard's scope model
+    governs commands that must decide BETWEEN places to look (`agnes query`,
+    `agnes search`); what it asks of a single-scope command is that the
+    output say where it looked and never narrow silently — the `[scope]`
+    note below and the coverage line do exactly that.
     """
     params: dict = {
         "q": term,
@@ -284,6 +293,10 @@ def search_sessions(
             params[key] = value
     if errors_only:
         params["only_errors"] = "true"
+
+    # Origin, stated rather than assumed — same `[scope]` convention as
+    # `agnes query`'s auto-fallback note.
+    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
 
     resp = api_get("/api/admin/sessions/search", params=params)
     _handle_error(resp, "sessions search")

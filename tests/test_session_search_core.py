@@ -179,3 +179,54 @@ class TestABudgetIsEnforcedInsideAFileToo:
         items = [(f"s{i}", _write(tmp_path, f"{i}.jsonl", [_user("hello")])) for i in range(4)]
         report = scan(items, "hello", SearchLimits(max_files=2))
         assert report.stopped == "file_cap" and report.scanned_files == 2
+
+
+class TestCaseFoldingDoesNotLoseOrMisquoteMatches:
+    """Review of #2686, twice over. Both bugs come from the same place:
+    `casefold()` is not length-preserving and JSON is not byte-transparent,
+    so neither the raw line nor the folded string can be used as a stand-in
+    for the decoded original without saying why."""
+
+    def test_an_escaped_character_that_folds_to_ascii_is_still_found(self, tmp_path):
+        """`Straße` written as `Stra\\u00dfe` — which is what Python's own
+        `json.dumps` emits — casefolds to `strasse`. The raw line contains
+        no such string, so a raw-only prefilter drops the session."""
+        p = tmp_path / "de.jsonl"
+        p.write_text(json.dumps(_user("Hauptstraße 5 war die Adresse"), ensure_ascii=True) + "\n")
+        assert "\\u00df" in p.read_text(), "the fixture must actually be escaped"
+        hit, _, _ = scan_file(p, "hauptstrasse", key="de")
+        assert hit is not None
+        assert "Hauptstraße" in hit.snippet
+
+    def test_an_escaped_slash_does_not_hide_a_match(self, tmp_path):
+        """`/` is allowed in a needle and MAY arrive as `\\/`."""
+        p = tmp_path / "s.jsonl"
+        p.write_text('{"type":"user","message":{"role":"user","content":"see docs\\/metrics for it"}}\n')
+        hit, _, _ = scan_file(p, "docs/metrics", key="s")
+        assert hit is not None
+
+    def test_the_snippet_quotes_the_match_after_an_expanding_fold(self, tmp_path):
+        """A folded offset is not an offset into the original: every `ß`
+        before the match slides the window one character right, which used
+        to quote unrelated text — or nothing but an ellipsis."""
+        text = "ß" * 100 + " the needle is here " + "x" * 300
+        p = _write(tmp_path, "a.jsonl", [_user(text)])
+        hit, _, _ = scan_file(p, "needle", key="a")
+        assert hit is not None
+        assert "needle" in hit.snippet
+
+    def test_the_span_covers_the_whole_match_not_the_folded_length(self, tmp_path):
+        """A needle that FOLDS longer than it is written must still be
+        quoted whole."""
+        p = _write(tmp_path, "a.jsonl", [_user("the word is Größe and that is all")])
+        hit, _, _ = scan_file(p, "grösse", key="a")
+        assert hit is not None
+        assert "Größe" in hit.snippet
+
+    def test_a_plain_ascii_line_still_takes_the_fast_path(self, tmp_path):
+        """The correctness fix must not turn every line into a parse: a line
+        with no unicode escape and no match is still dismissed on sight."""
+        from src.session_search import _line_may_hide_a_match
+
+        assert not _line_may_hide_a_match('{"type":"user","message":{"content":"plain ascii\\nwith a newline"}}')
+        assert _line_may_hide_a_match('{"content":"Stra\\u00dfe"}')
