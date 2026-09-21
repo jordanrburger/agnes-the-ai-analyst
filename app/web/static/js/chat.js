@@ -9913,10 +9913,29 @@ const ChatAttachments = (() => {
     return chip;
   }
 
+  /** A short, warn-styled note under a chip whose file is too big to reach
+   *  an already-running engine-backed sandbox (TEAG-95, server wording in
+   *  app/api/chat_uploads.py). Its own full-width row — `.cloud-chat-
+   *  attachment` chips wrap in a flex row, and this must read as attached to
+   *  ONE chip, not squeezed inside its 220px width — so it renders next to
+   *  the chip, before the message is sent, rather than only reaching the
+   *  agent afterward. */
+  function _renderDeliveryWarning(item) {
+    const note = document.createElement("div");
+    note.className = "cloud-chat-attachment-delivery-warning";
+    note.textContent = item.deliveryWarning;
+    return note;
+  }
+
   function _render() {
     const strip = _strip();
     if (!strip) return;
-    strip.replaceChildren(..._items.map(_renderChip));
+    const nodes = [];
+    for (const item of _items) {
+      nodes.push(_renderChip(item));
+      if (item.deliveryWarning) nodes.push(_renderDeliveryWarning(item));
+    }
+    strip.replaceChildren(...nodes);
     strip.hidden = _items.length === 0;
   }
 
@@ -9938,6 +9957,11 @@ const ChatAttachments = (() => {
         const data = await res.json();
         item.status = "ready";
         item.path = data.workspace_path || `uploads/${item.uploadName}`;
+        // Set only when the server decided this file cannot reach an
+        // already-running engine-backed sandbox mid-conversation (TEAG-95) —
+        // surfaced next to the chip so the user learns it before sending,
+        // not only from the agent's own note after the fact.
+        item.deliveryWarning = data.delivery_warning || null;
       } else {
         let msg = "Upload failed.";
         if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
@@ -9984,6 +10008,7 @@ const ChatAttachments = (() => {
       status: "uploading",
       path: null,
       error: null,
+      deliveryWarning: null,
       previewUrl:
         String(file.type || "").startsWith("image/") && typeof URL !== "undefined" && URL.createObjectURL
           ? URL.createObjectURL(file)
