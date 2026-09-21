@@ -829,38 +829,26 @@ async def update_agent(
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
 
-        # The lock above and this write are separate transactions, and a bind
-        # lands in a DIFFERENT table (`instance_templates`), so nothing
-        # serialises them: an admin binding in that window would let an
-        # owner's prompt edit through onto a now-bound agent. The effective
-        # prompt is unaffected (it is the repo file), but the stored fallback
-        # would carry an edit made after the agent became repo-owned, and
-        # surface on a later unbind.
+        # KNOWN, ACCEPTED RACE: the lock above and this write are separate
+        # transactions, and a bind lands in a DIFFERENT table
+        # (`instance_templates`), so an admin binding in that window lets this
+        # prompt edit through onto a now-bound agent.
         #
-        # Compensating re-check rather than a cross-endpoint lock: one extra
-        # read on a path that only matters in a millisecond-wide window, and
-        # no advisory-lock machinery on the hot update path. Losing the race
-        # restores the prompt and says so — the owner's OTHER field changes
-        # are kept, since only the prompt is repo-owned.
-        # `prompt_changed`, NOT "system_prompt in updates": the builder sends
-        # the field on every save, and a no-op round-trip is not an edit to
-        # revert — the same distinction the pre-write lock makes.
-        if prompt_changed:
-            raced_path = _prompt_binding_git_path(agent_id)
-            if raced_path:
-                agents_repo().update(agent_id, system_prompt=before.get("system_prompt"))
-                _audit(
-                    user["id"],
-                    "agent.update",
-                    agent_id,
-                    {"reverted": "system_prompt", "reason": "bound_during_update", "git_path": raced_path},
-                )
-                raise _err(
-                    409,
-                    "source_owned",
-                    f"this agent's prompt was bound to {raced_path} in the template repo while your "
-                    "change was saving; the prompt edit was reverted and your other changes were kept",
-                )
+        # A compensating re-check used to sit here, reverting the prompt and
+        # raising 409. It was removed because it was worse than the race: the
+        # raise returned BEFORE `_sync_builder_scope` below, so a save that
+        # also changed knowledge/plugins committed the JSON columns while the
+        # enforced `agent_scope` rows stayed old — reads and enforcement
+        # disagreeing, which is a real correctness problem rather than a
+        # cosmetic one. It also made a 409 mean "partially applied".
+        #
+        # What the race actually costs: `agents.system_prompt` is the
+        # FALLBACK while bound, never the effective prompt (that is the repo
+        # file), so behaviour is correct throughout. The stale value only
+        # surfaces on a later unbind — and what it holds is the owner's own
+        # most recent edit, which is a defensible thing to return to.
+        # Serialising two rare admin actions, or unwinding a partial write,
+        # is not worth paying for that.
 
     # SAME scope-write path as the /agents builder (Task C1.1): a
     # knowledge/plugins PUT replaces the builder-owned `agent_scope` rows

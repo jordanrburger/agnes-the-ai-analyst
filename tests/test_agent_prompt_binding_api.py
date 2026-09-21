@@ -328,6 +328,7 @@ class TestBrokenBindingIsVisible:
     def test_resolvable_false_when_the_bound_file_is_gone(self, seeded_app, monkeypatch):
         import app.api.prompts as prompts
 
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
         monkeypatch.setattr(prompts, "_git_path_exists", lambda kind, path: False)
         monkeypatch.setattr(
@@ -348,6 +349,7 @@ class TestBrokenBindingIsVisible:
     def test_unbound_agent_is_trivially_resolvable(self, seeded_app, monkeypatch):
         import app.api.prompts as prompts
 
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
         monkeypatch.setattr(
             prompts,
             "_agent_bindings",
@@ -507,6 +509,7 @@ class TestBrokenFileDoesNotBreakStatus:
         (root / "agents").mkdir(parents=True)
         (root / "agents" / "bad.md").write_bytes(b"\xff\xfe\x00binary")
         monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+        monkeypatch.setattr(prompts, "_agent_exists", lambda aid: True)
         monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
         monkeypatch.setattr(
             prompts,
@@ -548,16 +551,26 @@ class TestBrokenFileDoesNotBreakStatus:
         assert row["resolvable"] is False
 
 
-class TestBindingRaceIsCompensated:
-    """The lock and the write are separate transactions. If a bind lands in
-    between, the prompt edit must not survive it."""
+class TestBindingRaceIsAccepted:
+    """A bind landing between the lock and the write is a KNOWN, accepted
+    race — pinned here so nobody "fixes" it back.
 
-    def test_a_bind_during_the_update_reverts_the_prompt(self, seeded_app, monkeypatch):
+    A compensating re-check used to revert the prompt and raise 409. It was
+    removed: the raise returned before `_sync_builder_scope`, so a save that
+    also changed knowledge/plugins left the JSON columns updated and the
+    enforced `agent_scope` rows stale — reads and enforcement disagreeing,
+    which is a correctness problem where the race is only a cosmetic one.
+    While bound, `agents.system_prompt` is the FALLBACK, never the effective
+    prompt, so behaviour is right throughout; the value only surfaces on a
+    later unbind, and what it holds is the owner's own latest edit.
+    """
+
+    def test_a_bind_after_the_check_lets_the_edit_land(self, seeded_app, monkeypatch):
         import app.api.agents_admin as admin
 
         agent = _create_agent(seeded_app, "race-1", system_prompt="original")
 
-        # Unbound at check time, bound by the time of the post-write re-check.
+        # Unbound at check time; a bind lands immediately afterwards.
         calls = {"n": 0}
 
         def _binding(aid):
@@ -571,31 +584,29 @@ class TestBindingRaceIsCompensated:
             json={"instructions": "owner edit", "description": "also changed"},
             headers=_auth(seeded_app["analyst_token"]),
         )
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["detail"]["code"] == "source_owned"
+        assert resp.status_code == 200, resp.text
 
         got = seeded_app["client"].get(
             f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
         ).json()
-        assert got["instructions"] == "original", "the raced prompt edit must be reverted"
-        assert got["description"] == "also changed", "non-prompt fields are kept"
+        # Both applied — the request is all-or-nothing, never half.
+        assert got["instructions"] == "owner edit"
+        assert got["description"] == "also changed"
 
-    def test_no_race_leaves_the_update_intact(self, seeded_app, monkeypatch):
+    def test_a_bind_before_the_check_still_blocks_the_edit(self, seeded_app, monkeypatch):
+        """The lock itself is untouched by the revert."""
         import app.api.agents_admin as admin
 
         agent = _create_agent(seeded_app, "race-2", system_prompt="original")
-        monkeypatch.setattr(admin, "_prompt_binding_git_path", lambda aid: None)
+        monkeypatch.setattr(admin, "_prompt_binding_git_path", lambda aid: "agents/a.md")
 
         resp = seeded_app["client"].put(
             f"/api/v1/agents/{agent['id']}",
             json={"instructions": "owner edit"},
             headers=_auth(seeded_app["analyst_token"]),
         )
-        assert resp.status_code == 200, resp.text
-        got = seeded_app["client"].get(
-            f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
-        ).json()
-        assert got["instructions"] == "owner edit"
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "source_owned"
 
 
 class TestDeleteRacingTheBind:

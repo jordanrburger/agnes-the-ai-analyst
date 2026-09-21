@@ -20373,7 +20373,7 @@
     },
     "/api/admin/agents/{agent_id}/prompt-binding": {
       "delete": {
-        "description": "Return the agent to editor mode. Idempotent \u2014 unbinding an unbound\nagent is a 204, not a 404.",
+        "description": "Return the agent to editor mode.\n\nIdempotent for a LIVE agent \u2014 unbinding one that is not bound is a 204,\nnot a 404, so the admin card never has to know the current state to\nclear it. An agent that does not exist is still a 404: auditing a no-op\nunbind against a typo'd id is noise in the trail, and the three routes\nshould not disagree about what an agent id is.\n\n(The delete cascade reaps a deleted agent's row through the repository\ndirectly, not this route, so 404ing here strands nothing.)",
         "operationId": "unbind_agent_prompt_api_admin_agents__agent_id__prompt_binding_delete",
         "parameters": [
           {
@@ -20429,7 +20429,7 @@
         ]
       },
       "get": {
-        "description": "Report an agent's prompt binding. An unbound agent is reported as\n``editor`` rather than 404 \u2014 \"no binding\" is a normal state, not a missing\nresource. ``RequiresPostgresBackend`` is deliberately NOT caught: the\napp-wide handler turns it into a typed 501.",
+        "description": "Report an agent's prompt binding. An unbound agent is reported as\n``editor`` rather than 404 \u2014 \"no binding\" is a normal state, not a missing\nresource. ``RequiresPostgresBackend`` is deliberately NOT caught: the\napp-wide handler turns it into a typed 501.\n\nAn UNKNOWN agent is a 404 rather than a phantom ``editor`` row \u2014 all\nthree routes agree on what an agent id has to be, so a typo cannot read\nback as a plausible answer.",
         "operationId": "get_agent_prompt_binding_api_admin_agents__agent_id__prompt_binding_get",
         "parameters": [
           {

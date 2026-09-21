@@ -814,7 +814,16 @@ async def get_agent_prompt_binding(agent_id: str, user: dict = Depends(require_a
     """Report an agent's prompt binding. An unbound agent is reported as
     ``editor`` rather than 404 — "no binding" is a normal state, not a missing
     resource. ``RequiresPostgresBackend`` is deliberately NOT caught: the
-    app-wide handler turns it into a typed 501."""
+    app-wide handler turns it into a typed 501.
+
+    An UNKNOWN agent is a 404 rather than a phantom ``editor`` row — all
+    three routes agree on what an agent id has to be, so a typo cannot read
+    back as a plausible answer."""
+    if not _agent_exists(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
     return _binding_response(agent_id, _agent_bindings().get(agent_id))
 
 
@@ -877,8 +886,21 @@ async def bind_agent_prompt(
 
 @router.delete("/api/admin/agents/{agent_id}/prompt-binding", status_code=204)
 async def unbind_agent_prompt(agent_id: str, user: dict = Depends(require_admin)):
-    """Return the agent to editor mode. Idempotent — unbinding an unbound
-    agent is a 204, not a 404."""
+    """Return the agent to editor mode.
+
+    Idempotent for a LIVE agent — unbinding one that is not bound is a 204,
+    not a 404, so the admin card never has to know the current state to
+    clear it. An agent that does not exist is still a 404: auditing a no-op
+    unbind against a typo'd id is noise in the trail, and the three routes
+    should not disagree about what an agent id is.
+
+    (The delete cascade reaps a deleted agent's row through the repository
+    directly, not this route, so 404ing here strands nothing.)"""
+    if not _agent_exists(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
     _agent_bindings().unbind(agent_id, updated_by=user["email"])
     _audit_prompt_binding(user, "agent_prompt.unbind", agent_id, None)
     return Response(status_code=204)
