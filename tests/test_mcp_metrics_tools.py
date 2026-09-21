@@ -169,6 +169,38 @@ def test_every_metric_stays_reachable_when_a_page_is_trimmed(metrics_env, monkey
     assert len(seen) == 13
 
 
+def test_a_budget_that_fits_no_row_yields_an_id_only_page(metrics_env, monkeypatch):
+    """The anti-stall guard must not become an anti-budget one.
+
+    When `compact_listing` withholds everything — the budget is smaller than
+    its own envelope — restoring the projected row handed back exactly the
+    oversized payload compaction exists to prevent, `description_text` and
+    all (Devin Review on the PR that added the guard). The page now carries
+    the id alone: enough for `metric_get`, enough to advance the offset.
+    """
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "100")
+    from src.repositories import metric_repo
+
+    metric_repo().create(
+        id="revenue/huge",
+        name="huge",
+        display_name="Huge",
+        category="revenue",
+        sql="SELECT 1",
+        description="x" * 10_000,
+    )
+
+    out = metrics_env("metrics_list")
+
+    assert out["metrics"], "a page that returns nothing at all would stall the walk"
+    for row in out["metrics"]:
+        assert set(row) == {"id"}, f"only the id may survive a zero-fit page, got {sorted(row)}"
+    assert out["truncated"] is True
+    assert "id only" in out["truncated_note"]
+    # ...and the walk still advances rather than repeating offset 0 forever.
+    assert out["metrics_next_offset"] == 1
+
+
 @pytest.mark.parametrize("bad_id", ["revenue/net#mrr", "revenue/net?mrr", "revenue/net%mrr"])
 def test_metric_get_survives_uri_punctuation_in_an_id(metrics_env, bad_id):
     """`?` and `#` in a raw id start a query and a fragment, truncating the

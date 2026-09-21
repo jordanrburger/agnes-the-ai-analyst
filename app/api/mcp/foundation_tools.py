@@ -32,6 +32,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from src.mcp_tooling import (
+    SEARCH_MAX_CHARS_ENV,
     compact_graph_result,
     compact_listing,
     compact_search_results,
@@ -39,6 +40,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     paginate_text_response,
     progressive_tool,
+    search_max_chars,
 )
 
 
@@ -1514,10 +1516,25 @@ def register_foundation_tools(
             item_noun="metric",
         )
         kept = len(result["metrics"]) if isinstance(result.get("metrics"), list) else 0
-        # A page the budget cannot fit even one row of would otherwise return
-        # `next_offset == offset` and loop forever. One row always advances.
         if kept == 0 and start < total:
-            result["metrics"] = [projected[start]]
+            # `compact_listing` withheld everything: the budget is smaller than
+            # its own response envelope. Restoring the projected row here would
+            # hand back precisely the oversized payload compaction exists to
+            # prevent, `description_text` and all (Devin Review on this PR).
+            # Emit the ID ALONE — the one field `metric_get` needs, and the
+            # smallest thing that still advances the offset. `kept` is set
+            # regardless of whether a row even had an id, because a page that
+            # cannot name its metric must still not stall the walk.
+            row = projected[start]
+            ident = {"id": row["id"]} if isinstance(row, dict) and row.get("id") else None
+            result["metrics"] = [ident] if ident else []
+            result["truncated"] = True
+            result["truncated_note"] = (
+                f"metrics_list: the {search_max_chars():,}-character tool output budget "
+                f"({SEARCH_MAX_CHARS_ENV}) fits no metric row — this page carries an id only. "
+                "Call `metric_get(metric_id=...)` for it, continue with "
+                "`offset=metrics_next_offset`, or raise the budget."
+            )
             kept = 1
         result["metrics_next_offset"] = (start + kept) if (start + kept) < total else None
         return result
