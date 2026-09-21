@@ -393,6 +393,9 @@ def chat_upload(
     hint = body.get("hint")
     if hint:
         typer.echo(f"  Hint: {hint}")
+    warning = body.get("delivery_warning")
+    if warning:
+        typer.echo(f"  Warning: {warning}")
 
 
 def _guess_content_type(path: Path) -> str:

@@ -4157,6 +4157,22 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   outline-offset: var(--ds-focus-outline-offset);
 }
 
+/* A file too large to reach an already-running engine-backed sandbox
+   (TEAG-95). `flex: 1 0 100%` puts it on its own line under the strip's
+   flex-wrap row, directly below the chip it names, so it reads as attached
+   to that one attachment rather than a general banner. Shown before the
+   message is sent — the only surface that used to know was the agent, in
+   its own turn, after the fact. */
+.cloud-chat-attachment-delivery-warning {
+  flex: 1 0 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--ds-accent-warn-line);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+  font-size: var(--text-xs);
+}
+
 /* ---- Active-conversation chrome (rail) --------------------------------
    Refines the in-thread layout so the conversation title and the connection
    state sit in one clean top band instead of stacking full-width strips.
