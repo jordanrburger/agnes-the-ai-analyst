@@ -75,7 +75,7 @@ class TestPreviewRunsARealTurn:
         that is the half worth pinning here."""
         assert "/api/chat/sessions" in preview_js
         assert "agent_slug: slug" in preview_js
-        block = re.search(r"resolveSlug: function \(\) \{(.*?)\n    \},", markup, re.S)
+        block = re.search(r"resolveSlug: function \(\) \{(.*?)\n    \},", markup, re.DOTALL)
         assert block, "agents.html does not tell the preview which agent to run"
         assert "a.slug" in block.group(1)
 
@@ -101,7 +101,7 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         """An un-named draft has no slug worth previewing. The composer is
         rendered disabled with the reason as its placeholder rather than
         accepting a message that would go nowhere."""
-        block = re.search(r"function previewPaneHtml\(a\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function previewPaneHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "previewPaneHtml not found"
         body = block.group(1)
         assert "Start by defining your agent." in body
@@ -129,10 +129,13 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         assert "in the browser console'" not in preview_js, (
             "the fallback sends the reader to devtools instead of telling them what happened"
         )
-        assert "'The preview could not answer: ' + detail" in preview_js, (
+        # `who` is the pane's noun ("The preview" / "The assistant" — the
+        # builder conversation shares the service); the engine's own words
+        # still follow it.
+        assert "who + ' could not answer: ' + detail" in preview_js, (
             "the unrecognised case must put the engine's own words on screen"
         )
-        assert "errorCopy(frame.message, frame.kind)" in preview_js, (
+        assert "errorCopy(frame.message, frame.kind, opts.noun)" in preview_js, (
             "several error frames carry the useful half in `kind` and an empty "
             "`message`, so both have to reach errorCopy"
         )
@@ -151,7 +154,7 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         Follows the renderer into builder_shell.js. This is the assertion that
         must NOT be allowed to quietly stop testing anything: it is the reason
         a model reply cannot put script in the page."""
-        block = re.search(r"function message\(m\) \{(.*?)\n  \}", shell_js, re.S)
+        block = re.search(r"function message\(m\) \{(.*?)\n  \}", shell_js, re.DOTALL)
         assert block, "BuilderShell.message not found"
         body = block.group(1)
         assert "esc(m.text)" in body

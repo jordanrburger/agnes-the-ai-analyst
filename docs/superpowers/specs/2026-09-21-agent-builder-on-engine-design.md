@@ -157,6 +157,21 @@ A reply with no trailer is a plain reply (`patch: {}`). A trailer that does
 not parse is dropped and logged; the reply still renders. The model's
 output is untrusted input on this path exactly as it was on the old one.
 
+**Live-run amendment (2026-09-21, real engine, Opus 5).** The trailer alone
+did not hold: with the profile's `CLAUDE.md` verifiably in the sandbox, the
+model still followed the engine's own rails — it inspected the catalog
+(good), asked its question (good), then wrote the agent to `outputs/`, tried
+to publish it to the store and told the owner to paste the instructions
+into the page by hand. It reached for *tools*; so the profile now hands it
+one. `agent_builder_propose(agent_id, patch)` is a read-only MCP foundation
+tool that self-calls `engine-reply` with `{patch}` under the caller's own
+credential (same owner check, same sanitizer, still no write) and answers
+with what was accepted. The page reads the patch off the `tool_call` frame
+the moment it streams past and posts it to `engine-reply` with its plugin
+candidates, so the panel fills mid-turn. The trailer stays as the fallback
+the profile allows, and `engine-reply` also strips the engine's `sources`
+trailer, which is a chat affordance the builder transcript has no use for.
+
 ### 4. Question and approval cards
 
 `builder_preview.js` (the session/socket/stream service both builder pages

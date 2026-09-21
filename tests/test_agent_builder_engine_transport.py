@@ -77,3 +77,16 @@ def test_the_shell_draws_the_cards_and_withholds_a_half_open_fence():
 
 def test_a_hand_edit_between_turns_is_told_to_the_session():
     assert "Edited by hand since your last reply" in PAGE
+
+
+def test_the_tool_call_is_the_patch_channel_and_goes_through_the_same_sanitizer():
+    """The live run showed the model reaches for tools, not trailers: the
+    page must read `agent_builder_propose` off the tool_call frame and still
+    post it to engine-reply (server-side sanitizer), never merge it raw."""
+    assert "opts.onToolCall" in PREVIEW, "builder_preview.js no longer hands tool_call frames to the page"
+    block = _block(PAGE, "onToolCall: function (frame)")
+    assert "agent_builder_propose" in block
+    assert "engineReplyPatch(" in block
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "/builder/engine-reply" in fn and "mergePatch(" in fn
+    assert "a[" not in fn.split("mergePatch(")[0], "the raw tool argument must not touch the draft before the server sanitized it"

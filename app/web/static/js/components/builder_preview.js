@@ -235,6 +235,11 @@
                   state.msgs.push({ role: 'assistant', text: raw });
                   state.busy = false; onUpdate();
                 }
+              } else if (frame.type === 'tool_call') {
+                /* The builder conversation reads its patch off the
+                   `agent_builder_propose` call the moment it streams past —
+                   the panel fills mid-turn rather than at the end. */
+                if (opts.onToolCall) opts.onToolCall(frame);
               } else if (frame.type === 'question_request') {
                 /* AskUserQuestion. Drawn only with something to draw — the
                    chat page drops a frame with no questions the same way. */

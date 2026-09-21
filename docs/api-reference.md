@@ -3742,15 +3742,20 @@ prefers a real chat session on the turn engine (`POST /api/chat/sessions`
 with `profile: "agent-builder"` and a `profile_context` of
 `{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
 default agent — never as the agent being edited); the assistant's reply
-streams over the ordinary WebSocket and ends with a fenced `builder_patch`
-block. The page posts that reply here as `{text, config, plugin_candidates}`
-and the server does the parsing: it extracts the `builder_patch` and
-`next_actions` trailers, runs the same sanitizer as the turn endpoint, and
-returns the same `{reply, patch, agent, suggestions, slots, engine}` envelope
-with `reply` stripped of both trailers, `engine: "engine"` and `agent` always
-`null` — there is no `apply` on this path; Save is the only write. When the
-session cannot be opened (chat disabled, no chat grant), the page falls back
-to `builder/turn`.
+streams over the ordinary WebSocket. The assistant hands its configuration
+over through the `agent_builder_propose` MCP tool (its one output channel —
+the tool posts `{patch}` here under the caller's own credential), or, as the
+fallback the profile allows, by ending the reply with a fenced
+`builder_patch` block. The page posts each tool call's argument and each final
+reply here as `{patch?, text?, config, plugin_candidates}` and the server does
+the parsing: `patch` wins over a trailer in `text`, `next_actions` and the
+engine's `sources` trailer are stripped, the same sanitizer as the turn
+endpoint runs (with `plugin_candidates` omitted — the tool has no picker to
+consult — plugin ids pass through for the page's own call to gate), and the
+answer is the same `{reply, patch, agent, suggestions, slots, engine}`
+envelope with `engine: "engine"` and `agent` always `null` — there is no
+`apply` on this path; Save is the only write. When the session cannot be
+opened (chat disabled, no chat grant), the page falls back to `builder/turn`.
 
 - /api/agents/{agent_id}/builder/turn
 - /api/agents/{agent_id}/builder/engine-reply

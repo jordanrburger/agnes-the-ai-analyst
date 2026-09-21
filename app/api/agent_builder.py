@@ -368,7 +368,10 @@ def _sanitize_patch(
                 patch[key] = [v for v in value if isinstance(v, str) and v in knowledge_ids]
         elif key == "plugins":
             if isinstance(value, list):
-                patch[key] = [v for v in value if isinstance(v, str) and v in plugin_ids]
+                # `plugin_ids is None` = no picker list to gate against on
+                # THIS call (the MCP tool's); the page's own engine-reply call
+                # always brings one, so nothing reaches the draft ungated.
+                patch[key] = [v for v in value if isinstance(v, str) and (plugin_ids is None or v in plugin_ids)]
         elif key == "surfaces" and isinstance(value, dict):
             clean = {k: bool(v) for k, v in value.items() if k in SURFACES and isinstance(v, bool)}
             if clean:
@@ -661,9 +664,18 @@ class EngineReplyRequest(BaseModel):
     on :class:`BuilderTurnRequest`.
     """
 
-    text: str = Field(max_length=60000)
+    text: str = Field(default="", max_length=60000)
+    #: The patch as a structure, when the model handed it over as one — the
+    #: `agent_builder_propose` MCP tool posts its argument here, and the page
+    #: posts the same argument the moment the tool call streams past. Wins
+    #: over a trailer in `text`; both cross the same sanitizer.
+    patch: dict[str, Any] | None = None
     config: dict[str, Any] | None = None
-    plugin_candidates: list[PluginCandidate] = Field(default_factory=list)
+    #: ``None`` (the tool's call, which has no picker to consult) keeps every
+    #: string plugin id for the page to gate against its own candidates; the
+    #: page's own call always sends the list, so the gate is never skipped on
+    #: the path that reaches the draft.
+    plugin_candidates: list[PluginCandidate] | None = None
 
 
 @router.post("/{agent_id}/builder/engine-reply")
@@ -688,14 +700,20 @@ async def builder_engine_reply(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     knowledge = knowledge_sources_for(user)
     knowledge_ids = {str(k["id"]) for k in knowledge}
-    plugin_ids = {p.id for p in payload.plugin_candidates}
+    plugin_ids = None if payload.plugin_candidates is None else {p.id for p in payload.plugin_candidates}
     config = _current_config(row)
     if payload.config is not None:
         config.update({k: v for k, v in payload.config.items() if k in PATCHABLE})
 
     raw_patch, prose = extract_fenced_json(payload.text, "builder_patch")
+    if payload.patch is not None:
+        raw_patch = payload.patch
     suggestions = extract_next_actions(prose)
     prose = strip_fenced(prose, "next_actions")
+    # The engine's own rails ask every answer for a `sources` trailer; it is
+    # a chat affordance, not a builder one, and it must not land in the
+    # transcript as a wall of `table:` lines.
+    prose = strip_fenced(prose, "sources")
     patch = _sanitize_patch(
         raw_patch,
         knowledge_ids=knowledge_ids,
