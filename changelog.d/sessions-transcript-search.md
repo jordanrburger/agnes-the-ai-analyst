@@ -5,11 +5,7 @@
 
 ### Changed
 
-- The KPI tiles on `/admin/sessions` now always describe the whole window, never the text search. Their counters are SQL aggregates that cannot see inside a transcript, so narrowing them by a term matched in file content would have put two different populations on one screen; the search line under them says so.
-
-### Changed
-
-- The KPI narrative on `/admin/sessions` no longer lists the search term among its filters. The tiles are asked for the whole window on purpose (SQL aggregates cannot match inside a transcript), so naming the term there put whole-window totals under a label claiming they described the matches — it now says "whole window, not the text search" instead.
+- The KPI tiles on `/admin/sessions` now always describe the whole window, never the text search. Their counters are SQL aggregates that cannot see inside a transcript, so narrowing them by a term matched in file content would have put two different populations on one screen. The narrative above them says so too — it used to list the search term among its filters, which put whole-window totals under a label claiming they described the matches — and the search line below spells out the coverage.
 
 ### Internal
 
