@@ -1726,13 +1726,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # `visibility_status` alone meant a shared-but-unapproved entry read
     # "Private" again the moment the page reloaded (TEAG-128), even though the
     # sharing endpoint itself answered correctly.
+    # Gated like every other sweep read: a single-row lookup on another
+    # section must not pay for every store-entity grant in the instance.
     store_shared_groups: dict[str, set[str]] = {}
-    try:
-        for g in resource_grants_repo().list_all(resource_type=ResourceType.STORE_ENTITY.value):
-            key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
-            store_shared_groups.setdefault(g["resource_id"], set()).add(key)
-    except Exception as e:
-        logger.warning("/library: could not resolve store-entity grants: %s", e)
+    if _sweep_needed("skill", "plugin", "agent"):
+        try:
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.STORE_ENTITY.value):
+                key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
+                store_shared_groups.setdefault(g["resource_id"], set()).add(key)
+        except Exception as e:
+            logger.warning("/library: could not resolve store-entity grants: %s", e)
 
     for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
         if not _sweep_needed(_etype):
