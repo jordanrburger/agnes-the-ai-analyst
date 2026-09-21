@@ -3112,3 +3112,71 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+#: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS
+#: above; the commented block in config/instance.yaml.example documents the
+#: same numbers.
+SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "target_topic_size": (200, 20, 5000),
+    "min_topic_size": (5, 2, 100),
+    "min_conversations": (100, 10, 100_000),
+    "max_topics": (500, 2, 2000),
+    "refit_interval_days": (7, 1, 365),
+    "random_seed": (42, 0, 2**31 - 1),
+    "max_embed_per_run": (2000, 1, 50_000),
+}
+
+_DRIFT_THRESHOLD_DEFAULT = 0.20
+_DRIFT_THRESHOLD_LO = 0.01
+_DRIFT_THRESHOLD_HI = 1.0
+
+
+def get_session_analysis_clustering_config() -> Optional[dict]:
+    """Resolved ``session_analysis.clustering`` block, or ``None`` when off.
+
+    Returns ``None`` — not a dict carrying ``enabled: False`` — so every
+    caller guards with one ``if cfg is None: return``, matching
+    :func:`get_session_analysis_config`.
+
+    Two gates, not one: clustering additionally requires the ``embeddings``
+    extra (a different image variant), so an instance running facets on the
+    default image must be able to leave clustering off deliberately rather
+    than have it read as a misconfiguration.
+
+    Malformed values are clamped or defaulted, never raised: this is read on a
+    scheduler tick.
+    """
+    if get_session_analysis_config() is None:
+        return None
+    # NOTE the varargs key path. `feature_enabled(*keys)` and `get_value(*keys)`
+    # traverse nested dicts one key per argument — a dotted "clustering.enabled"
+    # is looked up as a LITERAL key, silently misses, and returns the default.
+    if not feature_enabled(
+        "session_analysis",
+        "clustering",
+        "enabled",
+        env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
+        default=False,
+    ):
+        return None
+
+    resolved: dict = {}
+    for key, (default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
+        resolved[key] = _clamped_int(
+            get_value("session_analysis", "clustering", key, default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        )
+
+    raw_drift = get_value(
+        "session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
+    )
+    try:
+        drift = float(raw_drift)
+    except (TypeError, ValueError):
+        drift = _DRIFT_THRESHOLD_DEFAULT
+    resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
+
+    return resolved
