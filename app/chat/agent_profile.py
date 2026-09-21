@@ -723,7 +723,12 @@ def build_profile(
     caller has no session identity handy; the persona still builds, just
     without that section, exactly as before this parameter existed.
     """
-    system_prompt = (agent_row.get("system_prompt") or "").strip()
+    # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
+    # the stored column. `None` means unbound OR any read failure, and either
+    # way the stored prompt is the fallback — never an empty persona.
+    from src.initial_workspace import resolve_agent_prompt
+
+    system_prompt = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
     if not system_prompt:
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
