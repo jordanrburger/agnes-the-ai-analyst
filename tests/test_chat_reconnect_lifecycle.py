@@ -1158,24 +1158,59 @@ def test_discard_forgets_the_submit_and_takes_its_bubble_down():
     assert res["screen"] == []
 
 
+_REDRAW = (
+    "_restoreUndeliveredSubmits('c1', { only: ['sA', 'sC'] });\n"
+    "messages.children.slice().forEach((c) => c.remove());\n"  # the reload's innerHTML = ''
+    "(async () => {\n"
+    "  await _redrawUnsentSubmits('c1');\n"
+    f"  process.stdout.write(JSON.stringify({_REPORT}));\n"
+    "})();\n"
+)
+_REDRAW_PENDING = {
+    "sA": {"chatId": "c1", "text": "A", "afterMessageId": "m9"},
+    "sB": {"chatId": "c1", "text": "B", "afterMessageId": "m9"},
+    "sC": {"chatId": "c1", "text": "C", "afterMessageId": "m9"},
+}
+
+
 def test_a_transcript_wipe_redraws_only_the_submits_already_not_sent():
     """`full_refresh` reloads the history, which wipes the not-sent bubbles;
     `_redrawUnsentSubmits` draws them again — and only them: a submit still
-    in flight is not given up on by a refresh."""
+    in flight (sB) is not given up on by a refresh."""
+    res = _run_undelivered(_REDRAW, initial_pending=_REDRAW_PENDING, bubbles=True, fetch_rows=[])
+    assert res["screen"] == [{"text": "A", "unsent": True, "row": True}, {"text": "C", "unsent": True, "row": True}]
+    assert res["unsent"] == ["sA", "sC"]
+    assert res["pending"] == ["sA", "sB", "sC"]
+    assert res["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m9"]
+    js = _read()
+    refresh = js[js.index('case "full_refresh":') :]
+    refresh = refresh[: refresh.index("break;")]
+    assert ".then(() => _redrawUnsentSubmits(refreshed))" in refresh
+
+
+def test_a_transcript_wipe_settles_a_not_sent_submit_whose_row_landed_after_all():
+    """Devin Review on #2701, round 7: the original the client gave up on
+    can still commit — the reload then shows its row, and a blind redraw
+    put a stale "Not sent" bubble under it. The redraw first asks what
+    landed and settles those (by id, or by text for a row without one);
+    only the ones still absent are drawn again."""
     res = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1', { only: 'sA' });\n"
-        "messages.children.slice().forEach((c) => c.remove());\n"  # the reload's innerHTML = ''
-        "_redrawUnsentSubmits('c1');\n"
-        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
-        initial_pending={
-            "sA": {"chatId": "c1", "text": "A", "afterMessageId": None},
-            "sB": {"chatId": "c1", "text": "B", "afterMessageId": None},
-        },
+        _REDRAW,
+        initial_pending=_REDRAW_PENDING,
         bubbles=True,
+        fetch_rows=[
+            {"role": "user", "content": "A", "sender_email": "alice@x", "client_msg_id": "sA"},
+            {"role": "assistant", "content": "…"},
+        ],
     )
-    assert res["screen"] == [{"text": "A", "unsent": True, "row": True}]
-    assert res["unsent"] == ["sA"]
-    assert res["pending"] == ["sA", "sB"]
+    assert res["pending"] == ["sB", "sC"], "sA landed: settled, not drawn"
+    assert res["screen"] == [{"text": "C", "unsent": True, "row": True}]
+    assert res["unsent"] == ["sC"]
+    # A lookup that fails redraws them all: a bubble the reader can discard
+    # beats a submit that vanished.
+    failed = _run_undelivered(_REDRAW, initial_pending=_REDRAW_PENDING, bubbles=True, fetch_fails=True)
+    assert failed["unsent"] == ["sA", "sC"]
+    assert failed["screen"] == [{"text": "A", "unsent": True, "row": True}, {"text": "C", "unsent": True, "row": True}]
     js = _read()
     refresh = js[js.index('case "full_refresh":') :]
     refresh = refresh[: refresh.index("break;")]

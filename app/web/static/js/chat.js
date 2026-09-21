@@ -6240,12 +6240,69 @@ function _unmarkUnsent(p) {
   if (row) row.remove();
 }
 
+/** This reader's own user rows persisted after `afterId` — what the
+ *  reconciliation and the post-wipe redraw both judge tracked submits by.
+ *  Throws what `api()` throws (the reconciliation reads the status). */
+function _ownRowsAfter(chatId, afterId) {
+  const qs = afterId ? `?after_id=${encodeURIComponent(afterId)}` : "";
+  return api(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages${qs}`);
+}
+
+/** Settle the tracked submits `entries` against `rows`: an entry whose row
+ *  is among them is done (dropped from the tracker; a not-sent bubble it
+ *  still had comes down, the row itself is what the transcript shows).
+ *
+ *  Only this reader's own rows can be this tab's submits: a co-driver's
+ *  identical prompt must not settle them (Devin Review on #2701). A row
+ *  with no sender (an older server) is taken at face value. Exact where
+ *  the server kept the submit id (`client_msg_id`, migration 0133): a row
+ *  naming THIS id is this submit whatever its text, and a row naming
+ *  another id is another tab's whatever its text — two tabs of one reader
+ *  sending the same words used to settle each other's loss (round 6).
+ *  Text, in send order, judges only the rows that carry no id: an older
+ *  server's, or the frozen DuckDB backend's. */
+function _settleSubmitsAgainstRows(entries, rows) {
+  const mine = (m) => !m.sender_email || !currentUserEmail || m.sender_email === currentUserEmail;
+  const own = rows.filter((m) => m && m.role === "user" && mine(m));
+  const landedIds = new Set(own.map((m) => m.client_msg_id).filter(Boolean));
+  const unnamed = own.filter((m) => !m.client_msg_id).map((m) => m.content || "");
+  let cursor = 0;
+  for (const [id, p] of entries) {
+    let landed = landedIds.has(id);
+    if (!landed) {
+      const at = unnamed.indexOf(p.text, cursor);
+      if (at >= 0) {
+        cursor = at + 1;
+        landed = true;
+      }
+    }
+    if (!landed) continue;
+    _pendingUndeliveredSubmits.delete(id);
+    if (p.unsent && p.el && p.el.isConnected) p.el.remove();
+  }
+}
+
 /** Draw the not-sent rows again after something wiped the transcript (a
- *  `full_refresh` reload) — only for the submits already waiting on the
- *  reader, never for one still in flight. */
-function _redrawUnsentSubmits(chatId) {
+ *  `full_refresh` reload) — but first ask the server whether any of them
+ *  landed after all: an original the client had given up on can still
+ *  commit, and the reload then shows its row, so a stale "Not sent" bubble
+ *  under that row would be a duplicate (Devin Review on #2701, round 7).
+ *  Only the submits already waiting on the reader: one still in flight is
+ *  never given up on by a refresh. A failed lookup redraws them all — a
+ *  bubble the reader can discard beats a submit that vanished. */
+async function _redrawUnsentSubmits(chatId) {
   if (chatId !== currentChatId) return;
-  for (const [id, p] of _pendingSubmitsFor(chatId)) if (p.unsent) _markUnsent(id, p);
+  const entries = _pendingSubmitsFor(chatId).filter(([, p]) => p.unsent);
+  if (!entries.length) return;
+  let rows = null;
+  try {
+    rows = await _ownRowsAfter(chatId, entries[0][1].afterMessageId);
+  } catch (_) {
+    rows = null;
+  }
+  if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
+  if (chatId !== currentChatId) return;
+  for (const [id, p] of entries) if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
 }
 
 /** Send a not-sent submit again under its ORIGINAL id, so a server that
@@ -6312,12 +6369,10 @@ function _settlePendingSubmit(chatId, clientMsgId) {
 async function _reconcilePendingSubmitsAfterReload(chatId) {
   const entries = _pendingSubmitsFor(chatId);
   if (!entries.length) return;
-  const afterId = entries[0][1].afterMessageId;
   let rows = null;
   let signedOut = false;
   try {
-    const qs = afterId ? `?after_id=${encodeURIComponent(afterId)}` : "";
-    rows = await api(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages${qs}`);
+    rows = await _ownRowsAfter(chatId, entries[0][1].afterMessageId);
   } catch (err) {
     rows = null;
     // An expired sign-in answers this lookup and the ticket fetch beside it
@@ -6332,36 +6387,7 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
       handleExpiredSession(err);
     }
   }
-  if (Array.isArray(rows)) {
-    // Only this reader's own rows can be this tab's submits: a co-driver's
-    // identical prompt must not settle them (Devin Review on #2701). A row
-    // with no sender (an older server) is taken at face value.
-    const mine = (m) => !m.sender_email || !currentUserEmail || m.sender_email === currentUserEmail;
-    const own = rows.filter((m) => m && m.role === "user" && mine(m));
-    // Exact where the server kept the submit id (`client_msg_id`, migration
-    // 0133): a row naming THIS id is this submit whatever its text, and a
-    // row naming another id is another tab's whatever its text — two tabs
-    // of one reader sending the same words used to settle each other's
-    // loss (round 6). Text, in send order, judges only the rows that carry
-    // no id: an older server's, or the frozen DuckDB backend's.
-    const landedIds = new Set(own.map((m) => m.client_msg_id).filter(Boolean));
-    const unnamed = own.filter((m) => !m.client_msg_id).map((m) => m.content || "");
-    let cursor = 0;
-    for (const [id, p] of entries) {
-      let landed = landedIds.has(id);
-      if (!landed) {
-        const at = unnamed.indexOf(p.text, cursor);
-        if (at >= 0) {
-          cursor = at + 1;
-          landed = true;
-        }
-      }
-      if (!landed) continue;
-      _pendingUndeliveredSubmits.delete(id);
-      // A not-sent bubble whose row turns out to be on screen after all.
-      if (p.unsent && p.el && p.el.isConnected) p.el.remove();
-    }
-  }
+  if (Array.isArray(rows)) _settleSubmitsAgainstRows(entries, rows);
   // Only the entries this run snapshotted: a submit sent while the lookup
   // was in flight is the new socket's business, and its ack is still coming.
   // Silently on the way out to sign-in: the stash carries the text, and the
