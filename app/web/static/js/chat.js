@@ -531,7 +531,15 @@ function _scheduleWsReconnect(chatId) {
       if (gen !== _wsReconnectGen) return;
       if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
         // Not a dropped connection: this conversation is gone or was never
-        // this caller's, and a fourth try changes neither.
+        // this caller's, and a fourth try changes neither. No replacement
+        // socket will open, so nothing this chat still had on the wire will
+        // ever be answered here: shown as not sent, like the spent budget
+        // below (Devin Review on #2701, round 12). A 401 here is as often
+        // the server restarting as a sign-in that expired, so it is not
+        // sent to /login from a background recovery; the tracker's
+        // sessionStorage mirror carries these submits through the sign-in
+        // the reader's own next action will trigger if it did expire.
+        _restoreUndeliveredSubmits(chatId);
         setStatus(WS_RECONNECT_FAILED_COPY, "error");
         return;
       }
@@ -9244,6 +9252,10 @@ function _recordNextActionAccept(seed, sentText) {
  *  it is; the bubble already on screen as the echo; and the composer, with
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
+/** The optimistic bubble of the submit the onboarding gap-resolver took
+ *  over, waiting for its `resubmit` (see the takeover in `submitUserMessage`). */
+let _onboardingTakeoverBubble = null;
+
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
   const submitId = givenId || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
@@ -9491,6 +9503,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // resolver's resubmit sends that, not `rawText`, or an attachment-only
     // prompt would resubmit empty and never reach the model.
     if (await onboardingOnUserMessage(rawText, { composedText: text })) {
+      // The bubble drawn above stays as the message's; the resolver's
+      // resubmit hands it back in as the echo, so a send that then fails
+      // marks THIS bubble not sent instead of drawing the text a second
+      // time (Devin Review on #2701, round 12).
+      _onboardingTakeoverBubble = echoedBubble;
       setTurnInFlight(false);
       return;
     }
@@ -12219,7 +12236,14 @@ if (_recoveredDraftAttachments.length) {
       const host = $("chat-messages");
       if (host) host.appendChild(el);
     },
-    resubmit: (text) => submitUserMessage(text, { echo: false }),
+    resubmit: (text) => {
+      // The first pass drew the bubble and stopped at the takeover: send
+      // for real now, with that bubble as the echo (one bubble, one tracker
+      // entry — and the one a failure marks not sent).
+      const el = _onboardingTakeoverBubble;
+      _onboardingTakeoverBubble = null;
+      return submitUserMessage(text, { echo: false, el });
+    },
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was

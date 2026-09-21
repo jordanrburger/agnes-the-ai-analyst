@@ -1491,6 +1491,70 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
     assert res["turnFlags"] == [False]
 
 
+def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
+    """Devin Review on #2701, round 12: the reconnect loop's OTHER terminal
+    exit — a 401/403/404 on the ticket — returned without touching the
+    tracker, so a submit on the wire when the socket dropped stayed a
+    sent-looking bubble with no way to resend, and no socket would ever
+    answer it. It is shown as not sent, like the spent budget."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    for status in (401, 403, 404):
+        harness = (
+            '"use strict";\n'
+            "const scheduled = [];\n"
+            "const setTimeout = (fn, delay) => { scheduled.push({ fn, delay }); return scheduled.length; };\n"
+            "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
+            "const statuses = [];\n"
+            "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
+            "const setTurnInFlight = () => {};\n"
+            "let currentChatId = 'c1';\n"
+            "let ws = null;\n"
+            "const lastSeenSeqByChat = new Map();\n"
+            "const console = { error: () => {} };\n"
+            f"const api = async () => {{ const e = new Error('{status}'); e.status = {status}; throw e; }};\n"
+            "const openSession = async () => { throw new Error('never opened'); };\n"
+            "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
+            + _DOM_STUB
+            + _reconnect_block()
+            + _undelivered_submit_block()
+            + "_pendingUndeliveredSubmits.set('s1', { chatId: 'c1', text: 'hello there', el: _bubble('hello there') });\n"
+            + (
+                "(async () => {\n"
+                "  _scheduleWsReconnect('c1');\n"
+                "  await fire(0);\n"
+                "  process.stdout.write(JSON.stringify({ unsent: unsent(), screen: screen(), notes, attempts: scheduled.length, statuses }));\n"
+                "})();\n"
+            )
+        )
+        out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        res = json.loads(out.stdout)
+        assert res["unsent"] == ["s1"], status
+        assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True, "id": None}]
+        assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
+        assert res["attempts"] == 1, "a fatal answer schedules no further attempt"
+        assert res["statuses"] and res["statuses"][-1]["kind"] == "error"
+
+
+def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen():
+    """Devin Review on #2701, round 12: the gap-resolver's `resubmit` sent
+    with `echo: false` and no element, so a `delivery_failed` on that send
+    drew the text a second time as a not-sent bubble under the original.
+    The takeover keeps the bubble it drew and the resubmit hands it in."""
+    js = _read()
+    submit = js[js.index("async function submitUserMessage(") :]
+    takeover = submit[submit.index("if (await onboardingOnUserMessage(rawText, { composedText: text })) {") :]
+    takeover = takeover[: takeover.index("return;")]
+    assert "_onboardingTakeoverBubble = echoedBubble;" in takeover
+    hook = js[js.index("    resubmit: (text) => {") :]
+    hook = hook[: hook.index("    },")]
+    assert "const el = _onboardingTakeoverBubble;" in hook
+    assert "_onboardingTakeoverBubble = null;" in hook
+    assert "return submitUserMessage(text, { echo: false, el });" in hook
+
+
 def _error_case_block() -> str:
     """The `case "error": { ... }` block alone, real switch-case labels so a
     caller's own `switch (frame.type) { … }` dispatches into it unmodified —
