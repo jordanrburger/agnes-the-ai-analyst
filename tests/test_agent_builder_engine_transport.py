@@ -110,9 +110,9 @@ def test_the_merge_baseline_is_per_turn_and_follows_only_the_models_writes():
     must still be correctable by proposal two. Both hold when the baseline
     is snapshotted at dispatch and updated only by mergePatch."""
     merge = _block(PAGE, "function mergePatch(a, patch, sent)")
-    assert "sent[k] = patch[k];" in merge
+    assert "sent[k] = deepCopy(patch[k]);" in merge
     send = _block(PAGE, "function sendEngineTurn(text)")
-    assert "turnSent = agentPayload(a);" in send
+    assert "turnSent = deepCopy(agentPayload(a));" in send
     fn = _block(PAGE, "function engineReplyPatch(")
     assert "lastSentCfg = agentPayload(a)" not in fn, "a proposal must not move the hand-edit baseline"
 
