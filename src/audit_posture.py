@@ -1903,6 +1903,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
+    "metrics_list": "exempt:ui_support",
+    "metric_get": "exempt:ui_support",
     "semantic_model_search": "exempt:ui_support",
     "semantic_model_get": "exempt:ui_support",
     "validate_semantic_query": "semantic_model.validate_query",
@@ -2056,6 +2058,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # it gets its own cataloged action rather than piggybacking on
     # `data_app.set_description`.
     "data_app_set_data_identity": "data_app.data_identity_changed",
+    # Which data package(s) a linked app declares it's built on (issue #2554)
+    # — an access-relevant claim, so cataloged rather than exempted.
+    "data_app_set_data_package_ids": "data_app.set_data_package_ids",
     # App-owned tables (data-apps write-back path, task C).
     "data_app_tables_list": "exempt:ui_support",
     "data_app_table_declare": "data_app.table_declare",

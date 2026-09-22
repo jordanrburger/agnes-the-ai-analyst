@@ -463,6 +463,15 @@ EXEMPT: frozenset[str] = frozenset(
         # 13 entry already covers (which suppresses profile stats for a
         # non-admin caller once a policy IS attached).
         "app/api/admin.py::policy_builder_columns",
+        # `_profile_table_on_demand_bg` -- the on-demand background profile
+        # `policy_builder_columns` (already EXEMPT above) fires when it finds
+        # no saved profile. Same writes-only shape as `app/api/sync.py::
+        # _run_sync`'s own post-sync profile loop: it WRITES the raw
+        # profile via `profile_repo().save(...)` for later, RBAC-gated reads
+        # to consume, and returns nothing to any HTTP caller -- it runs as a
+        # FastAPI `BackgroundTask`, detached from the request/response cycle
+        # by the time it executes.
+        "app/api/admin.py::_profile_table_on_demand_bg",
         # POST /api/query/hybrid -- spec §8 names this one explicitly: "out
         # of scope by §12's admin bypass, not by omission". K2 (RLS review
         # #1979) sharpened what that admin bypass means here: this

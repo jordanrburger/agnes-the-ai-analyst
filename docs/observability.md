@@ -212,6 +212,86 @@ This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`
 in *LLM call ledger* below.
 
+### The sessions browser's own cost column
+
+`/admin/sessions` (`agnes admin sessions list` / `kpis`) shows **Tokens** and
+**Cost** per session and a **Cost** KPI for the filtered window. Same price
+table, different source: these are priced from `usage_session_summary`'s four
+token counters — what the UsageProcessor summed out of the session **JSONL**
+— whereas `chat-cost` above reads `chat_messages`, what the broker recorded
+live. For an exported chat conversation both describe the same turns, so
+treat a gap between them as a gap in one of the two *recordings*, not as two
+prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
+what explains it.
+
+Each session is priced on its own `primary_model`, and the window's cost is
+the sum of per-model groups (`sessions_token_totals_by_model`) — never the
+window's pooled tokens charged at one rate, which would misprice any window
+that mixes models. A session whose counters are all absent shows a dash, not
+`$0.00`: the processor may simply not have summed that file yet, and that is
+not a measurement of zero spend.
+
+Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
+are about the same field, `cost_basis`, from different angles: what a
+session's rate card IS, and which one was available.
+
+- **What `primary_model` means.** A summary row pools the whole
+  transcript's tokens into four counters and keeps one model — the one that
+  wrote the most assistant messages — so a session that switched models
+  mid-run is charged entirely at that model's rates. Exact for a
+  single-model session, an approximation for a mixed one, and the summary
+  carries nothing that would distinguish them. Pricing each `(session,
+  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
+  only on Postgres.
+- **`session_coverage`** is `complete`, `partial` or `none`, with
+  `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
+  `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
+  sessions is unknown spend, not zero); `partial` marks the total as a
+  floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
+  is named for what it counts: every session was measured, never that each
+  one's four counters are complete — that is the next marker's question.
+- **`cost_basis`** says which rate card produced the figure. On a ROW it is
+  `primary_model` when the price table recognized that session's model and
+  `default_rate` when it did not — a missing or unrecognized model is charged
+  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. On the KPI it summarises the
+  window's groups with the same vocabulary plus one more value: `mixed`, when
+  some of the window priced at the fallback and some did not. Rows also carry
+  **`priced_as`**, the price-table key the figure came from, `null` exactly in
+  the fallback case; the KPI carries **`default_priced_sessions`**, counted
+  over measured sessions only, which sizes the `mixed` case. The page marks
+  such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
+  guess is never read as spend.
+- **`cache_accounting`** is `unknown`, and it is why every figure here is a
+  floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
+  the processor writes 0 for a transcript with no `cache_*` keys — any
+  session older than prompt caching, and any chat exported from the DuckDB
+  app-state backend, which has no cache columns to export. The export
+  deliberately omits those keys rather than zeroing them so "unknown" stays
+  distinct from "measured zero"; this table collapses the two, and no
+  threshold on the read side would recover it. `chat-cost` above is the
+  surface that answers cache accounting per turn, for chat sessions.
+
+The same response carries the window's **shape**, not only its totals:
+`trend` (one point per bucket — hourly up to two days, daily up to four
+months, weekly beyond — each priced per model exactly like the total, so the
+series sums to the headline), `duration_seconds` (p50/p95 of active time,
+`None` rather than `0` on an empty window) and `failing_tools` (which tools
+failed, scoped by `session_file` to the sessions the listing is showing, so
+the panel and the table describe the same population — counted from
+`usage_events`, which retention prunes on its own schedule, so a window
+reaching past that horizon ranks only the events still stored while the
+sessions themselves stay in the listing). They ride on the KPI
+response rather than separate endpoints: the page draws them in one render,
+and a second round trip is a second chance for the halves to disagree about
+the window.
+
+Cost is **derived per response, not stored**, so a correction to the price
+table reprices history on the next render with no backfill. The consequence
+is that it cannot be sorted on — sorting runs in SQL, and putting the price
+table there would be a second definition of what a token costs. Sort by
+`total_tokens` instead; within one model the two orders are the same.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —

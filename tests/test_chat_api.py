@@ -200,6 +200,43 @@ def test_get_messages_exposes_sender_email(api_client: TestClient, logged_in_use
     assert [r["sender_email"] for r in rows] == [None, "peer@example.com"]
 
 
+def test_get_messages_exposes_the_submit_id_for_the_callers_own_user_rows_only(api_client: TestClient, logged_in_user):
+    """Devin Review on #2701, round 6: `chat.js` reconciles a submit that was
+    on the wire when the socket dropped against the rows persisted after
+    the last one it had seen — and by text alone another tab of the SAME
+    reader sending the same words settled it. The row now carries the
+    submit's `client_msg_id` (migration 0133, Postgres; the frozen DuckDB
+    backend drops it and the field reads null), handed out for the caller's
+    own user rows only: a peer's id is a peer's business, and an
+    assistant row has none."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(session_id=c["id"], role="user", content="mine", sender_email=None, client_msg_id="s-mine")
+    repo.append_message(
+        session_id=c["id"], role="user", content="theirs", sender_email="peer@example.com", client_msg_id="s-peer"
+    )
+    repo.append_message(session_id=c["id"], role="assistant", content="answer", client_msg_id="s-bogus")
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert [r["role"] for r in rows] == ["user", "user", "assistant"]
+    assert all("client_msg_id" in r for r in rows), "chat.js reads m.client_msg_id on every row"
+    assert rows[1]["client_msg_id"] is None, "a peer's submit id is never handed out"
+    assert rows[2]["client_msg_id"] is None, "an assistant row carries none"
+    # The DuckDB test backend drops the value (PG-only column); on Postgres
+    # the same row would read "s-mine". Either way the key is present and
+    # never a peer's.
+    assert rows[0]["client_msg_id"] in (None, "s-mine")
+    from app.api.chat import _own_client_msg_id
+
+    class _Row:
+        role = "user"
+        sender_email = "me@example.com"
+        client_msg_id = "s-1"
+
+    assert _own_client_msg_id(_Row(), {"email": "me@example.com"}) == "s-1"
+    assert _own_client_msg_id(_Row(), {"email": "other@example.com"}) is None
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 
@@ -454,6 +491,478 @@ def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client:
     with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
         ws.receive_json()
     assert excinfo.value.code == 4503
+
+
+def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_provider_client: TestClient, monkeypatch):
+    """TEAG-126 ("submitted prompts silently disappear"): an exception
+    between receiving a ``user_msg`` and persisting it — a DB error out of
+    ``append_message``, an ``InboundPublishFailed``, anything reader_loop
+    has no narrower handler for — used to unwind the WS handler and let
+    uvicorn close the socket with no explanation, which the client could not
+    tell apart from its message never having left the tab. It must instead
+    answer on the SAME socket with a typed ``delivery_failed`` frame, never
+    the exception text (security playbook: no internals to the client), and
+    leave the socket open for a retry."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()
+    ws_url = ticket_resp["ws_url"]
+
+    calls = {"n": 0}
+
+    async def _boom(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom: internal db handle exploded at /data/state/system.duckdb")
+
+    monkeypatch.setattr(mgr, "send_user_message", _boom)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello"})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["kind"] == "delivery_failed"
+        # Fixed copy only — nothing from the exception leaks to the client.
+        assert "boom" not in err["message"]
+        assert "RuntimeError" not in err["message"]
+        assert "duckdb" not in err["message"].lower()
+        # The socket is still usable: a second submit reaches the (now
+        # succeeding) manager instead of a closed connection. If the
+        # exception had been left to unwind the handler, the `err =
+        # ws.receive_json()` above would itself have raised
+        # WebSocketDisconnect rather than returning this frame.
+        ws.send_json({"type": "user_msg", "text": "hello again"})
+    assert calls["n"] == 2
+
+
+def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701: the client needs ONE frame it may take as proof
+    this submit was persisted — `runner_ready` or another turn's frames are
+    not it. The ack carries the submit's own client_msg_id."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _persisted(*args, **kwargs):
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _persisted)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["message_id"] == "msg-row-1"
+
+
+def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Devin Review on #2701: the row exists, only the runner hand-off failed.
+    Answering plain `delivery_failed` made the client refill the composer and
+    the retry landed a second row. `persisted: true` names the row instead."""
+    from app.chat.manager import UserMessagePersistedButUndelivered
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _after_persist(*args, **kwargs):
+        raise UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+
+    monkeypatch.setattr(mgr, "send_user_message", _after_persist)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is True
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["message_id"] == "msg-row-1"
+        assert "saved" in frame["message"].lower()
+        # The socket is still the reader's: a second submit is answered too.
+        ws.send_json({"type": "user_msg", "text": "again", "client_msg_id": "submit-def"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-def"
+
+
+def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701: a sender-limit refusal is the server's answer to
+    ONE submit; the broadcast error frame carries no id, so a small nack
+    names it and the client stops tracking exactly that submit."""
+    from app.chat.manager import SENDER_LIMIT_REASONS
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    reason = min(SENDER_LIMIT_REASONS)
+
+    async def _refused(*args, **kwargs):
+        raise RuntimeError(reason)
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
+    from app.chat import inbound
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _after_persist(*args, **kwargs):
+        exc = inbound.InboundPublishFailed("redis said no")
+        exc.persisted_message_id = "msg-row-7"
+        exc.client_msg_id = kwargs.get("client_msg_id")
+        raise exc
+
+    monkeypatch.setattr(mgr, "send_user_message", _after_persist)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is True
+        assert frame["message_id"] == "msg-row-7"
+
+
+def test_ws_stream_acks_a_dropped_duplicate_as_such(fake_provider_client: TestClient, monkeypatch):
+    """A resend that the claim dropped (its original had landed after all)
+    is acknowledged with `duplicate: true` so the client knows nothing new
+    was persisted for it (the resend's bubble stays as the row's only
+    representation on that tab — Devin Review on #2701, round 5)."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _dropped(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(mgr, "send_user_message", _dropped)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame.get("duplicate") is True
+        assert "message_id" not in frame
+
+
+class _RecordingWs:
+    """The two methods `_deliver_user_msg` / `_send_answer_frame` use."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send_json(self, frame: dict) -> None:
+        self.sent.append(frame)
+
+
+def test_answer_frames_are_never_sequenced(monkeypatch):
+    """Devin Review on #2701, rounds 5 and 9: an answer to one socket's own
+    submit (ack, nack, `delivery_failed`, `runner_not_ready`) is private —
+    not a turn frame, in no replay buffer — so it carries no `seq`. Stamped,
+    it took a number from the session counter without `_broadcast`'s
+    ordering lock, so an ack stamped 11 could reach the socket before the
+    turn frame stamped 10 and the client's dedup guard dropped the turn
+    frame (round 9); and the stamp needed the coordination backend, whose
+    outage is what made the forwarding producer fail in the first place —
+    the answer was swallowed with it (round 5). `stamp_frame` is not even
+    consulted."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    def _never(chat_id, frame):
+        raise AssertionError("answer frames must not be stamped")
+
+    monkeypatch.setattr(chat_mod, "stamp_frame", _never)
+    ws = _RecordingWs()
+    asyncio.run(chat_mod._answer_delivery_failed(ws, "chat-x", client_msg_id="submit-abc"))
+    asyncio.run(chat_mod._send_answer_frame(ws, "chat-x", {"type": "user_message_ack", "client_msg_id": "s1"}))
+    assert [f["type"] for f in ws.sent] == ["error", "user_message_ack"]
+    failed = ws.sent[0]
+    assert failed["kind"] == "delivery_failed"
+    assert failed["client_msg_id"] == "submit-abc"
+    assert failed["persisted"] is False
+    for frame in ws.sent:
+        assert "seq" not in frame and "id" not in frame, frame
+
+
+def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
+    """Devin Review on #2701, round 5: sixty `SessionNotFound` misses used to
+    answer with a `runner_not_ready` that named no submit, so the client
+    left the submit pending with an empty composer — the text gone until a
+    reconciliation that never came. The frame now carries the submit's
+    `client_msg_id` and `persisted: false`, the same answer as an
+    unpersisted `delivery_failed`: the client puts the text back."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from app.chat.manager import SessionNotFound
+
+    class _NeverReady:
+        async def send_user_message(self, *args, **kwargs):
+            raise SessionNotFound("still booting")
+
+    async def _no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(chat_mod.asyncio, "sleep", _no_wait)
+    ws = _RecordingWs()
+    asyncio.run(
+        chat_mod._deliver_user_msg(
+            ws, _NeverReady(), "chat-x", "hello", sender_email="alice@example.com", client_msg_id="submit-abc"
+        )
+    )
+    assert len(ws.sent) == 1
+    frame = ws.sent[0]
+    assert frame["type"] == "error"
+    assert frame["kind"] == "runner_not_ready"
+    assert frame["client_msg_id"] == "submit-abc"
+    assert frame["persisted"] is False
+    assert "seq" not in frame, "private answers are never sequenced (round 9)"
+
+
+def test_ws_stream_acks_a_row_the_unique_index_refused_as_a_duplicate(fake_provider_client: TestClient, monkeypatch):
+    """Devin Review on #2701, round 9: the coordination claim on a submit id
+    lives an hour and its process cache is bounded, while a "Not sent"
+    bubble can be resent any time later — so a resend of a submit whose row
+    exists could pass the claim and land a second row. The row's own
+    partial unique index (migration 0133) refuses it, the repository raises
+    the typed `DuplicateClientMessage`, and the manager drops the submit
+    like a claim-refused duplicate: the client is acknowledged with
+    `duplicate: true` and keeps its bubble, no second row, no second turn."""
+    from app.chat.types import DuplicateClientMessage
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    real_append = mgr._repo.append_message
+
+    def _index_refuses(**kwargs):
+        if kwargs.get("client_msg_id") == "submit-abc":
+            raise DuplicateClientMessage(kwargs["session_id"], "submit-abc")
+        return real_append(**kwargs)
+
+    monkeypatch.setattr(mgr._repo, "append_message", _index_refuses)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "error", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-abc"
+        assert frame.get("duplicate") is True
+    assert [m.content for m in mgr._repo.list_messages(chat_id) if m.role == "user"] == []
+
+
+def test_a_busy_claim_is_waited_out_and_never_acknowledged_as_a_duplicate(monkeypatch):
+    """Devin Review on #2701, round 10: a claim held by another producer
+    only says that producer is AT the submit, not that its row committed.
+    `_deliver_user_msg` keeps asking: the claim resolves into a row (a real
+    duplicate, acknowledged as such), or into a released claim (the send
+    goes through) — and if it resolves into neither within the wait, the
+    submit is answered as not delivered, never as persisted."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from app.chat.manager import UserMessageClaimBusy
+
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_SLEEP_S", 0)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 4)
+
+    class _Mgr:
+        """`send_user_message` answers from `sends`; `poll_busy_claim` from
+        `polls` (the last one repeats). Round 11: a busy claim is waited out
+        through the poll, never through another send — every send re-runs
+        the sender-limit accounting."""
+
+        def __init__(self, sends, polls):
+            self.sends = list(sends)
+            self.polls = list(polls)
+            self.send_calls = 0
+            self.poll_calls = 0
+
+        async def send_user_message(self, chat_id, text, *, sender_email, client_msg_id):
+            self.send_calls += 1
+            answer = self.sends.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        async def poll_busy_claim(self, chat_id, client_msg_id):
+            self.poll_calls += 1
+            return self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+
+    def _run(sends, polls):
+        ws = _RecordingWs()
+        mgr = _Mgr(sends, polls)
+        asyncio.run(
+            chat_mod._deliver_user_msg(ws, mgr, "chat-x", "hello", sender_email="a@example.com", client_msg_id="s1")
+        )
+        return ws.sent, mgr
+
+    busy = UserMessageClaimBusy("chat-x", "s1")
+    # The other producer let go: one fresh attempt, which lands.
+    sent, mgr = _run([busy, "msg-9"], ["busy", "released"])
+    assert (mgr.send_calls, mgr.poll_calls) == (2, 2)
+    assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "message_id": "msg-9"}]
+    # The other producer's row appeared: a confirmed duplicate, no second send.
+    sent, mgr = _run([busy], ["busy", "landed"])
+    assert (mgr.send_calls, mgr.poll_calls) == (1, 2)
+    assert sent == [{"type": "user_message_ack", "client_msg_id": "s1", "duplicate": True}]
+    # Busy for the whole budget: ONE send (one sender-limit accounting),
+    # then answered as not delivered — never as persisted.
+    sent, mgr = _run([busy, "never reached"], ["busy"])
+    assert (mgr.send_calls, mgr.poll_calls) == (1, 3)
+    (frame,) = sent
+    assert (frame["type"], frame["kind"], frame["persisted"], frame["client_msg_id"]) == (
+        "error",
+        "delivery_failed",
+        False,
+        "s1",
+    )
+
+
+def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Through the real manager: with the claim refused, a row found by
+    `client_msg_id` is a duplicate (`duplicate: true`), no row is a producer
+    still in flight — waited out and, unresolved, answered as not delivered."""
+    from types import SimpleNamespace
+
+    from app.api import chat as chat_mod
+    from app.chat import manager as manager_mod
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(chat_id, client_msg_id):
+        return False
+
+    async def _held(chat_id, client_msg_id):
+        return True
+
+    monkeypatch.setattr(manager_mod, "claim_user_message", _refused)
+    monkeypatch.setattr(manager_mod, "is_user_message_claimed", _held)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_SLEEP_S", 0)
+    monkeypatch.setattr(chat_mod, "_DELIVER_RETRY_ATTEMPTS", 5)
+    real_limits = mgr._enforce_sender_limits
+    limit_checks = {"n": 0}
+
+    async def _counted_limits(*args, **kwargs):
+        limit_checks["n"] += 1
+        return await real_limits(*args, **kwargs)
+
+    monkeypatch.setattr(mgr, "_enforce_sender_limits", _counted_limits)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        # The frozen DuckDB test backend has no column to look up: no row
+        # is ever confirmed, so this is a claim still in flight.
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "in-flight"})
+        frame = ws.receive_json()
+        while frame["type"] != "error":
+            assert frame["type"] != "user_message_ack", "a busy claim must never be acknowledged"
+            frame = ws.receive_json()
+        assert (frame["kind"], frame["persisted"], frame["client_msg_id"]) == ("delivery_failed", False, "in-flight")
+        # Round 11: the wait ran no further sends — the sender's quota was
+        # charged for one submit, not for every tick of the wait.
+        assert limit_checks["n"] == 1
+
+        monkeypatch.setattr(
+            mgr._repo,
+            "get_message_by_client_msg_id",
+            lambda session_id, client_msg_id: SimpleNamespace(id="msg-existing"),
+        )
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "landed"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "error", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "landed"
+        assert frame.get("duplicate") is True
+    assert [m.content for m in mgr._repo.list_messages(chat_id) if m.role == "user"] == []
+
+
+def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestClient, monkeypatch):
+    """The lifespan's session drain (#2480) refuses to make a session live
+    from the moment it arms. A dedicated close code rather than letting this
+    unwind into uvicorn's generic 1011: chat.js maps 4512 to "the server is
+    draining, keep the draft, no silent reconnect" instead of the ordinary
+    dropped-connection retry, which would just retry straight into the same
+    drain (TEAG-126 / gap B)."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.manager import ChatShuttingDown
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()
+    ws_url = ticket_resp["ws_url"]
+
+    async def _shutting_down(*args, **kwargs):
+        raise ChatShuttingDown("the chat server is shutting down; cannot deliver a message")
+
+    monkeypatch.setattr(mgr, "send_user_message", _shutting_down)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello"})
+        ws.receive_json()
+    assert excinfo.value.code == 4512
 
 
 def test_sessions_list_exposes_paused(fake_provider_client: TestClient):
@@ -936,9 +1445,7 @@ def test_a_sessions_cursor_is_bound_to_its_filter(api_client: TestClient, logged
         assert r.json()["detail"]["error"] == "invalid_cursor"
 
     # The same list continues normally.
-    ok = api_client.get(
-        "/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]}
-    )
+    ok = api_client.get("/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]})
     assert ok.status_code == 200
     assert live in {row["id"] for row in ok.json()["sessions"]} or ok.json()["sessions"]
 

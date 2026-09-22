@@ -24,6 +24,7 @@ class TestInstanceConfig:
         (state_dir / "instance.yaml").write_text("instance:\n  name: Acme Analytics\n  subtitle: Data Team\n")
 
         import importlib
+
         import app.instance_config as mod
 
         # Reset cached config to force reload
@@ -34,6 +35,134 @@ class TestInstanceConfig:
         assert mod.get_instance_subtitle() == "Data Team"
 
         # Cleanup: reset cache after test
+        mod._instance_config = None
+
+
+class TestInstanceNameFallsBackToBrand:
+    """#2596: a white-labelled instance that customized ``instance.brand``
+    (and a logo, and brand copy) but never separately touched
+    ``instance.name`` used to show "AI Harness" — the generic placeholder
+    BOTH the code's own default and ``config/instance.yaml.example`` ship
+    for this key — in every page title and on the login page's H1, because
+    ``get_instance_name()`` always returns a non-empty string and every
+    consuming template's own ``config.INSTANCE_NAME or '<default>'``
+    fallback chain never gets a chance to fire.
+
+    Fixed in the DEFAULT's own representation (not in each of the ~85
+    consuming templates, which would mean repeating brand-fallback logic at
+    every call site for a single shared value): when ``instance.name`` is
+    absent, or left at the literal placeholder value, ``get_instance_name()``
+    now prefers the instance BRAND when that has actually been customized,
+    and only falls all the way back to "AI Harness" when NEITHER knob was
+    touched — an instance that customized nothing still needs a legible,
+    vendor-neutral placeholder rather than silently becoming "Agnes" itself.
+    """
+
+    def _reload(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("TESTING", "1")
+        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+        import importlib
+
+        import app.instance_config as mod
+
+        mod._instance_config = None
+        importlib.reload(mod)
+        return mod
+
+    def test_neither_knob_customized_keeps_generic_placeholder(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "AI Harness"
+        mod._instance_config = None
+
+    def test_brand_customized_name_unset_uses_brand(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme IQ")
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme IQ"
+        mod._instance_config = None
+
+    def test_name_left_as_shipped_example_placeholder_falls_back_to_brand(self, tmp_path, monkeypatch):
+        """``config/instance.yaml.example`` ships ``name: "AI Harness"``
+        verbatim — an operator who customizes ``instance.brand`` and copies
+        the example without separately editing this line has, at the config
+        level, "set" instance.name to exactly the generic placeholder. That
+        must read the same as never having set it."""
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme IQ")
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text('instance:\n  name: "AI Harness"\n')
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme IQ"
+        mod._instance_config = None
+
+    def test_whitespace_only_name_falls_back_to_brand(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme IQ")
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text("instance:\n  name: '   '\n")
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme IQ"
+        mod._instance_config = None
+
+    def test_brand_set_in_yaml_rather_than_env_also_feeds_the_name(self, tmp_path, monkeypatch):
+        """The case every provisioned instance actually takes.
+
+        The sibling cases all set the brand through ``AGNES_INSTANCE_BRAND``,
+        which is a DIFFERENT branch of ``_instance_brand_is_configured()``
+        than the one a real deployment uses: instances are provisioned with
+        ``instance.brand`` in the YAML and no env override at all. Without
+        this case the fix would be green on a path nobody runs and untested
+        on the path everybody does.
+        """
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text('instance:\n  brand: "Acme IQ"\n')
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme IQ"
+        mod._instance_config = None
+
+    @pytest.mark.parametrize(
+        "yaml_line, expected",
+        [
+            ("  name: 2026\n", "2026"),
+            ("  name: yes\n", "True"),
+            ("  name: 3.5\n", "3.5"),
+        ],
+    )
+    def test_a_non_string_name_renders_instead_of_crashing(self, tmp_path, monkeypatch, yaml_line, expected):
+        """YAML parses an unquoted ``name: 2026`` as an int and ``name: yes``
+        as a bool, nothing type-checks this key on the way in, and the admin
+        panel is not its only writer.
+
+        The fallback added for #2596 calls ``.strip()`` on that value, which
+        raises ``AttributeError`` out of a resolver ~85 templates and all
+        three auth emails go through — one unquoted line in ``instance.yaml``
+        took out ``/login`` and every rendered page. The one-line resolver it
+        replaced never touched string methods and so survived it, which makes
+        this a regression the fix introduced rather than a pre-existing
+        hazard. Both readers of the key normalise through one function, so
+        the config surface cannot disagree with the page titles either.
+        """
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text(f"instance:\n{yaml_line}")
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == expected
+        assert mod._instance_name_is_derived() is False, "a name that IS set did not come from the brand"
+        mod._instance_config = None
+
+    def test_explicitly_customized_name_wins_over_brand(self, tmp_path, monkeypatch):
+        """A REAL customization always wins — this fix must never override an
+        operator's own choice with the brand."""
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme IQ")
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text("instance:\n  name: Acme Data Team\n")
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme Data Team"
         mod._instance_config = None
 
 
@@ -84,6 +213,7 @@ class TestInstanceBrand:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -212,6 +342,7 @@ class TestInstanceBrandShort:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -287,6 +418,7 @@ class TestDataSourceType:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -327,6 +459,7 @@ class TestInstanceFavicon:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -395,6 +528,7 @@ class TestHiddenLoginFeatures:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -470,6 +604,7 @@ class TestInstanceCustomPreamble:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None
@@ -520,6 +655,7 @@ class TestCustomScripts:
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
         import importlib
+
         import app.instance_config as mod
 
         mod._instance_config = None

@@ -1932,6 +1932,17 @@
             ],
             "title": "Artefact Slug"
           },
+          "delivery_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Warning"
+          },
           "filename": {
             "title": "Filename",
             "type": "string"
@@ -8605,8 +8616,13 @@
         "type": "object"
       },
       "PatchDataAppRequest": {
-        "description": "Body of ``PATCH /{slug}``. Both fields optional; an empty body is a\n400 ``nothing_to_update`` rather than a silent no-op (or, as before this\nmodel grew a second field, a silent description WIPE \u2014 ``description``\nused to default to ``\"\"``).",
+        "description": "Body of ``PATCH /{slug}``. All fields optional; an empty body is a\n400 ``nothing_to_update`` rather than a silent no-op (or, as before this\nmodel grew a second field, a silent description WIPE \u2014 ``description``\nused to default to ``\"\"``).",
         "properties": {
+          "confirm_broad_share": {
+            "default": false,
+            "title": "Confirm Broad Share",
+            "type": "boolean"
+          },
           "data_identity": {
             "anyOf": [
               {
@@ -8621,6 +8637,20 @@
               }
             ],
             "title": "Data Identity"
+          },
+          "data_package_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Package Ids"
           },
           "description": {
             "anyOf": [
@@ -11416,6 +11446,12 @@
       },
       "SetSharesRequest": {
         "properties": {
+          "confirm_broad_share": {
+            "default": false,
+            "description": "Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Ignored for every other resource type.",
+            "title": "Confirm Broad Share",
+            "type": "boolean"
+          },
           "group_ids": {
             "description": "Desired end state: the audiences this item should be shared with. Group ids, plus the literal \"everyone\" for the whole workspace. Empty = private.",
             "items": {
@@ -15183,7 +15219,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "1.0.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -34381,6 +34417,25 @@
             }
           },
           {
+            "description": "One conversation by id \u2014 what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets.",
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One conversation by id \u2014 what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets.",
+              "title": "Thread Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -34790,6 +34845,7 @@
     },
     "/api/admin/sessions/facets": {
       "get": {
+        "description": "Dropdown options for the listing \u2014 windowed on the listing's OWN\nanchor (arrival by default), so a value can never be missing from a\ndropdown while its sessions are in the table below it.",
         "operationId": "facets_api_admin_sessions_facets_get",
         "parameters": [
           {
@@ -34802,6 +34858,17 @@
               "minimum": 1,
               "title": "Since Minutes",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "uploaded",
+              "pattern": "^(started|uploaded)$",
+              "title": "Anchor",
+              "type": "string"
             }
           },
           {
@@ -34925,6 +34992,60 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(chat|cli)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "title": "Category"
             }
           },
           {
@@ -35059,6 +35180,62 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(chat|cli)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "title": "Category"
             }
           },
           {
@@ -46321,7 +46498,7 @@
     },
     "/api/chat/uploads": {
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -48311,7 +48488,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description and/or its data identity \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_\nidentity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_\nidentity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -60266,7 +60443,7 @@
         ]
       },
       "put": {
-        "description": "Set which groups a Library item is shared with (idempotent).\n\n``group_ids: []`` makes the item private again. Grants to groups outside\nthe caller's shareable set are preserved \u2014 see ``set_shares``.\n\nTrack C6: for an approval-gated type (``agent``) shared by a non-admin\nactor, a newly-requested group is queued instead of granted \u2014 this is\nNOT an error, so the status is ``202`` (queued) rather than ``200``,\nand ``pending_group_ids`` names what's awaiting an admin decision.",
+        "description": "Set which groups a Library item is shared with (idempotent).\n\n``group_ids: []`` makes the item private again. Grants to groups outside\nthe caller's shareable set are preserved \u2014 see ``set_shares``.\n\nTrack C6: for an approval-gated type (``agent``) shared by a non-admin\nactor, a newly-requested group is queued instead of granted \u2014 this is\nNOT an error, so the status is ``202`` (queued) rather than ``200``,\nand ``pending_group_ids`` names what's awaiting an admin decision.\n\nFor ``data_app``, a BROAD share (any group, or ``everyone``) on an app\nwith declared data packages still in ``owner`` data identity needs\n``confirm_broad_share: true`` first \u2014 see ``_guard_data_app_broad_share``.",
         "operationId": "put_share_state_api_sharing__resource_type___resource_id__put",
         "parameters": [
           {

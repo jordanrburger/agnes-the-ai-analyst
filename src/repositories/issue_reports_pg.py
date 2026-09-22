@@ -18,6 +18,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
 _ROW_SELECT = """
@@ -67,6 +69,28 @@ class IssueNotExternallyManaged(Exception):
     def __init__(self, issue_id: str, *, status: str):
         super().__init__(issue_id)
         self.status = status
+
+
+def _with_status(where: str, params: dict[str, Any], status: str | None) -> tuple[str, dict[str, Any]]:
+    """Narrow a list/count WHERE on one status filter token.
+
+    Shared by ``_list`` and ``_count`` because they answer the same question
+    and must answer it identically: the envelope pairs the rows with the
+    count, so a clause that drifted between the two would report a total the
+    list cannot contain and mis-set ``truncated``. Both alias the table ``r``
+    so this is one string rather than two that have to agree.
+
+    ``ISSUE_STATUS_ACTIVE`` is not a stored value. It means "not resolved", so
+    it covers ``awaiting_customer`` as well as ``open``: the Open tab and every
+    CLI default send it, and with exact equality a report the tracker parked on
+    the reporter would otherwise vanish from the view that reporter looks at.
+    ``None`` is no filter at all, which is what ``all`` resolves to upstream.
+    """
+    if not status:
+        return where, params
+    if status == ISSUE_STATUS_ACTIVE:
+        return f"{where} AND r.status <> 'resolved'", params
+    return f"{where} AND r.status = :status", {**params, "status": status}
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -198,7 +222,7 @@ class IssueReportsPgRepository:
         return self._list("TRUE", {}, status=status, limit=limit)
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
-        return self._count("created_by = :uid", {"uid": user_id}, status)
+        return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
@@ -1163,9 +1187,7 @@ class IssueReportsPgRepository:
 
     # -- helpers -------------------------------------------------------
     def _list(self, where: str, params: dict[str, Any], *, status: str | None, limit: int) -> list[dict[str, Any]]:
-        if status:
-            where += " AND r.status = :status"
-            params = {**params, "status": status}
+        where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -1180,11 +1202,11 @@ class IssueReportsPgRepository:
         return [_row(r) for r in rows]
 
     def _count(self, where: str, params: dict[str, Any], status: str | None) -> int:
-        if status:
-            where += " AND status = :status"
-            params = {**params, "status": status}
+        where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
-            return int(conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports WHERE {where}"), params).scalar() or 0)
+            return int(
+                conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports r WHERE {where}"), params).scalar() or 0
+            )
 
     def _update_comment(self, comment_id: str, set_clause: str, params: dict[str, Any]) -> None:
         """Comment-level sibling of :meth:`_update`.

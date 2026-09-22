@@ -96,6 +96,8 @@ Working on the Agnes codebase.
 - [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md) — design: agent profiles + agent-as-API (sessions, memory, webhooks, budgets)
 - [`superpowers/specs/2026-08-17-agent-schedules-design.md`](superpowers/specs/2026-08-17-agent-schedules-design.md) — design: scheduled runs for agent profiles (cron-like cadences, run-due sweep, owner CRUD)
 - [`superpowers/specs/2026-07-21-data-apps-design.md`](superpowers/specs/2026-07-21-data-apps-design.md) — design: hosted data apps (push-to-deploy, apps-runner sidecar)
+- [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) — map of every configuration and secret surface: layers, precedence, where env vars come from, the fleet, and findings ([drawing](planning/configuration-surface-map.html))
+- [`superpowers/specs/2026-09-21-single-source-config-design.md`](superpowers/specs/2026-09-21-single-source-config-design.md) — proposal: one store, one write path, a bootstrap-only environment tier, the fleet writing through the API ([drawing](superpowers/specs/2026-09-21-single-source-config.html))
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market upload guardrails (static checks + LLM review)
 - [`corporate-memory-governance.md`](corporate-memory-governance.md) — knowledge-distribution governance design
 - [`ADR-corporate-memory-v1.md`](ADR-corporate-memory-v1.md) — ADR: corporate-memory v1 decisions

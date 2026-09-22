@@ -3178,8 +3178,13 @@ client-supplied. A 201 triggers a `BackgroundTasks` post of a `{"text": …}`
 summary to `issues.webhook_url` (env `AGNES_ISSUES_WEBHOOK_URL`) when one is
 configured; `webhook_delivered_at` on the row records whether it landed.
 
-`GET /api/issues/mine[?status=open|resolved&limit=]` lists the caller's own
-reports, newest activity first: `{"data": [...], "count": n, "truncated":
+`GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
+lists the caller's own reports, newest activity first. `status` filters on
+exact equality except for the two tokens that are not stored values: `all` is
+no filter, and `active` is everything not `resolved`, which is what the web
+page's Open tab and the CLI default send so a report the support tracker moved
+to `awaiting_customer` cannot drop out of the view its reporter reads. Anything
+else answers `400 invalid_status`. Response: `{"data": [...], "count": n, "truncated":
 {"limit", "total"} | null}`. `GET /api/issues/{issue_id}` returns one report
 plus its comment thread (`{...row, "comments": [...]}`); `issue_id` accepts
 the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
@@ -3314,6 +3319,14 @@ each change carrying `issue_id`, `issue_key`, `status`, `category`,
 once every change is durably applied: a non-2xx costs the sender nothing
 because its sweep re-pushes, while a premature `200` would lose the change
 in silence.
+
+`status` is one of `open`, `awaiting_customer` or `resolved`, and
+`awaiting_customer` means the tracker has put the ball back in the reporter's
+court. **The whole batch is validated before the first write**, so a sender
+that pushes a status this version does not know refuses every change in the
+payload, comments included, rather than degrading the one ticket. A sender
+adding a status value therefore ships after the Agnes version that accepts it,
+never before.
 
 **Authenticated by `AGNES_SUPPORT_PUSH_SECRET` alone — never a session or
 PAT.** The caller is a machine, so there is no user identity to require; the

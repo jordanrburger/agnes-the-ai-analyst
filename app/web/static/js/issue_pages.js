@@ -52,7 +52,11 @@
   var SHOW_CATEGORY = root.getAttribute("data-category") === "1";
   var LIST_URL = IS_ADMIN ? "/api/admin/issues" : "/api/issues/mine";
 
-  var state = { status: "open" };
+  // "active", not "open": the filter is exact equality server-side, so a
+  // report the tracker moved to `awaiting_customer` would drop out of the
+  // default view: the one state that asks the reporter to reply would be the
+  // one they never see. `active` is every status that is not resolved.
+  var state = { status: "active" };
   var currentDetailId = null;
   //: Which OPENING of the drawer is current. The id alone is not enough to
   //: identify a response's owner: close a report while its GET is in flight
@@ -187,8 +191,17 @@
     return el("span", { className: "badge" + (accent ? " badge--" + accent : ""), text: text });
   }
 
+  // Three states, and the middle one is the only one that asks the reader to
+  // do something, so it does not hide behind "Open". `awaiting_customer` is
+  // written by the support tracker alone and means support has said the ball
+  // is the reporter's; the wording turns around with the audience, because on
+  // /admin/issues "Waiting for you" would name the wrong person. Anything
+  // unrecognised still reads Open: a status this file has not heard of must
+  // never render as resolved.
   function statusBadge(status) {
-    return badge(status === "resolved" ? "Resolved" : "Open", status === "resolved" ? "success" : "warn");
+    if (status === "resolved") return badge("Resolved", "success");
+    if (status === "awaiting_customer") return badge(IS_ADMIN ? "Waiting on reporter" : "Waiting for you", "info");
+    return badge("Open", "warn");
   }
 
   function getJson(url) {

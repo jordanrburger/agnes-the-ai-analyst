@@ -6282,8 +6282,17 @@
     // sharing state would let one clobber the other's in-progress edit.
     let _apTable = null;
 
+    // Bumped on every open/close so a `_apLoadColumns` fetch or scheduled
+    // profiling retry that resolves after the modal moved on (closed, or
+    // reopened for a different table) can tell it is stale and discard
+    // itself instead of overwriting the now-current modal's state.
+    let _apColGeneration = 0;
+    let _apProfilingRetryTimer = null;
+
     function openAccessPolicyModal(table) {
         _apTable = table;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         document.getElementById('apTableName').textContent = table.name || table.id;
         document.getElementById('apSql').value = table.access_policy_sql || '';
         document.getElementById('apNote').value = table.access_policy_note || '';
@@ -6321,13 +6330,15 @@
         _apRenderInterlockWarning();
         _apLoadHistory(table.id);
         apSwitchTab('builder');
-        _apLoadColumns(table.id);
+        _apLoadColumns(table.id, undefined, _apColGeneration);
         document.getElementById('accessPolicyModal').classList.add('active');
     }
 
     function closeAccessPolicyModal() {
         document.getElementById('accessPolicyModal').classList.remove('active');
         _apTable = null;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         if (_apCompileTimer) { clearTimeout(_apCompileTimer); _apCompileTimer = null; }
     }
 
@@ -6590,20 +6601,55 @@
     let _apSqlFromBuilder = true;
     let _apStoredSqlAtOpen = '';
 
+    // Bounded retry delays (ms) for the "profiling in progress" poll below —
+    // at most 2 extra fetches, never an unbounded loop.
+    var _AP_PROFILING_RETRY_DELAYS_MS = [3000, 6000];
+
     // Real schema + samples for the builder (Task 2's endpoint) — fetched
     // once per modal open, independent of which tab is showing.
-    async function _apLoadColumns(tableId) {
+    //
+    // `retriesLeft` drives the on-demand profiling poll: when the endpoint
+    // answers `profiling: true` (no saved profile yet, but a background
+    // profile was just fired — see `policy_builder_columns`), this re-calls
+    // itself after a short delay, at most twice (3s then 6s), after which it
+    // falls back to a manual "Try again" link rather than polling forever.
+    // Saving the policy never waits on this — samples are purely an
+    // authoring aid, so `apSavePolicy` works identically with an empty
+    // `_apColumns[].samples` the whole time.
+    //
+    // `retriesLeft === undefined` marks a FRESH load (initial modal open, or
+    // the manual "Try again" link) — the only case allowed to reset
+    // `_apMaskState`. A scheduled retry (`retriesLeft` a number) is a
+    // background sample refresh over a builder the admin may already be
+    // editing: it merges new column metadata in without touching mask
+    // selections, and never shows the "Loading columns…" placeholder (Devin
+    // review: a poll used to erase in-progress mask picks every 3-9s).
+    //
+    // `generation` pins this call to the modal state it was started for —
+    // captured from `_apColGeneration` at open time and passed through every
+    // retry. `openAccessPolicyModal`/`closeAccessPolicyModal` bump the
+    // counter, so a response or scheduled retry that lands after the modal
+    // closed or reopened for another table (generation or table id no longer
+    // current) discards itself instead of clobbering the new modal (Devin
+    // review: an old table's retry could overwrite a newly opened one).
+    async function _apLoadColumns(tableId, retriesLeft, generation) {
+        var isFreshLoad = retriesLeft === undefined;
+        if (isFreshLoad) retriesLeft = _AP_PROFILING_RETRY_DELAYS_MS.length;
         var list = document.getElementById('apColList');
-        _apColumns = [];
-        _apMaskState = {};
-        list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        if (isFreshLoad) {
+            _apColumns = [];
+            _apMaskState = {};
+            list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        }
         try {
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(tableId) + '/policy/columns');
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             if (!r.ok) {
                 list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Could not load columns for this table.</div>';
                 return;
             }
             var body = await r.json();
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             _apColumns = body.columns || [];
             // `schema_available: false` means the DESCRIBE failed rather than
             // the table having no columns — the ordinary outcome for a remote
@@ -6613,7 +6659,29 @@
             // compile is attempted.
             _apSchemaAvailable = body.schema_available !== false;
             _apRenderColList();
+            if (body.profiling) {
+                var retryIndex = _AP_PROFILING_RETRY_DELAYS_MS.length - retriesLeft;
+                if (retriesLeft > 0) {
+                    var delayMs = _AP_PROFILING_RETRY_DELAYS_MS[retryIndex];
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">Profiling sample values…</div>'
+                    );
+                    _apProfilingRetryTimer = setTimeout(function() {
+                        _apLoadColumns(tableId, retriesLeft - 1, generation);
+                    }, delayMs);
+                } else {
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">'
+                        + 'Still profiling sample values. '
+                        + '<a href="#" onclick="_apLoadColumns(' + escapeHtmlAttr(JSON.stringify(tableId)) + ', undefined, _apColGeneration); return false;">Try again</a>.'
+                        + '</div>'
+                    );
+                }
+            }
         } catch (err) {
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Network error: '
                 + escapeHtml(err.message) + '</div>';
         }
@@ -7317,17 +7385,28 @@
             if (!proceed) return;
         }
 
+        // #access-policy-columns-server-only: fold the "Set server_only=true"
+        // step (`apMakeServerOnly`) into this same write instead of requiring
+        // it as a separate PUT first — §3.1 evaluates the interlock against
+        // the MERGED record, so a single PUT carrying `server_only: true`
+        // alongside the policy fields passes in one step. Never applies to a
+        // `query_mode='remote'` table (already eligible without it) or a
+        // table already `server_only` (nothing to change).
+        var needsServerOnly = !!sql && !_apIsEligible(_apTable) && _apTable.query_mode !== 'remote';
+
         var btn = document.getElementById('apSaveBtn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
         try {
+            var putBody = {
+                access_policy_sql: sql || null,
+                access_policy_note: sql ? note : null,
+            };
+            if (needsServerOnly) putBody.server_only = true;
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(_apTable.id), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    access_policy_sql: sql || null,
-                    access_policy_note: sql ? note : null,
-                }),
+                body: JSON.stringify(putBody),
             });
             if (!r.ok) {
                 var d = await r.json().catch(function() { return {}; });
@@ -7344,6 +7423,10 @@
             }
             _apTable.access_policy_sql = sql || null;
             _apTable.access_policy_note = sql ? note : null;
+            // Same state update `apMakeServerOnly()` makes on its own PUT —
+            // keeps the banner/column-list re-render consistent even though
+            // the modal is about to close.
+            if (needsServerOnly) _apTable.server_only = true;
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();

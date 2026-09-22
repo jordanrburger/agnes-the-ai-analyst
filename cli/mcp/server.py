@@ -38,6 +38,7 @@ from typing import Literal
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
 from cli.query_hints import missing_table, remote_table_hint
@@ -809,15 +810,29 @@ def report_issue(
 
 
 @tool(read_only=True)
-def list_my_issues(status: str = "open", limit: int = 50) -> dict:
-    """List your own issue reports (status: open | resolved | all).
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+    """List your own issue reports.
+
+    status: active (not resolved, the default) | open | awaiting_customer |
+    resolved | all. ``awaiting_customer`` is set by the support tracker and
+    means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """
-    try:
-        return api_get_json("/api/issues/mine", status=status, limit=limit, headers=_ISSUE_HEADERS)
-    except V2ClientError as exc:
-        raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    # Two tokens rather than a nested retry. This server talks to whichever
+    # instance the CLI is pointed at, so it meets the same version skew
+    # `cli/issue_status_filter` describes: an instance too old for `active`
+    # refuses a token the caller never chose, and only that token is retried.
+    for token in (status, issue_status_filter.FALLBACK):
+        try:
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+        except V2ClientError as exc:
+            retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
+                exc.status_code, exc.body
+            )
+            if not retryable:
+                raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    raise AssertionError("unreachable: the loop returns or raises")
 
 
 @tool(read_only=True)
@@ -1154,7 +1169,9 @@ def data_app_share_get(slug: str) -> dict:
 #: than let it derive to one, matching the HTTP foundation tool's explicit
 #: title (test_stdio_and_http_agree_on_shared_tool_behaviour).
 @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+def data_app_share(
+    slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+) -> dict:
     """Set which groups a hosted data app is shared with — app owner or Admin only.
 
     Sets the DESIRED END STATE: replaces the whole audience list rather than
@@ -1167,24 +1184,37 @@ def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = 
                   ``data_app_share_get``'s ``available_groups``. Empty/omitted
                   (default) shares with no named group.
         everyone: Share with the whole workspace in addition to ``groups``.
+        confirm_broad_share: Required when sharing broadly (any group, or
+                  ``everyone``) on an app with declared data packages
+                  (``data_app_get``'s ``data_package_ids``) still in
+                  ``owner`` data identity — every viewer would otherwise see
+                  the OWNER's own row-level slice, not their own. Without
+                  it that combination raises a
+                  ``broad_share_needs_confirmation`` error and nothing is
+                  shared. Never set this without asking the user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-    --group ... [--everyone] [--private]``.
+    --group ... [--everyone] [--private] [--confirm-broad-share]``.
     """
     try:
         available = _get_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
-        state = api_put_json(f"/api/sharing/data_app/{slug}", {"group_ids": group_ids})
+        state = api_put_json(
+            f"/api/sharing/data_app/{slug}",
+            {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
 
 
 @tool(read_only=False, idempotent=True)
-def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+def data_app_set_data_identity(
+    slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+) -> dict:
     """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
     ``"owner"`` (today's default) runs the app's server-side data calls as its
@@ -1193,8 +1223,13 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     the creator. Redeploys the app when it's already running.
 
     Args:
-        slug:          The app's slug.
-        data_identity: ``"owner"`` or ``"viewer"``.
+        slug:                The app's slug.
+        data_identity:       ``"owner"`` or ``"viewer"``.
+        confirm_broad_share: Required (``True``) if setting ``"owner"`` would
+                              leave an ALREADY broadly-shared app with data
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1203,9 +1238,48 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     instance raises a ``requires_postgres_backend`` error.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"data_identity": data_identity})
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_broad_share: bool = False) -> dict:
+    """Declare which data package(s) a LINKED data app is built on — app owner or Admin only.
+
+    Purely declarative metadata (issue #2554): it does not narrow what the
+    app itself can read and nothing enforces it. **Linked apps only** — a
+    hosted app declares this in its own repo's ``agnes-config/tables.json``
+    instead, applied automatically on every deploy; calling this on a
+    hosted app raises a ``hosted_app_data_package_ids_via_deploy`` error.
+
+    Args:
+        slug:                The LINKED app's slug.
+        package_ids:         The full desired list of ``data_packages.id``
+                              values (replaces whatever was declared before;
+                              ``[]`` clears it).
+        confirm_broad_share: Required (``True``) if declaring a non-empty
+                              ``package_ids`` would leave an ALREADY
+                              broadly-shared, ``owner``-identity app with
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
+
+    Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
+    and ``agnes app set-data-packages``. Postgres-backed instances only (A3
+    PG-first ratchet) — a DuckDB-backed instance raises a
+    ``requires_postgres_backend`` error.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_set_data_package_ids({slug})", exc)) from exc
 
 
 @tool(read_only=True)
@@ -1314,6 +1388,50 @@ def data_app_table_delete(slug: str, table: str) -> dict:
     return {"status": "deleted"}
 
 
+#: App states the proxy already serves, i.e. the ones a preview iframe can be
+#: pointed straight at. A COPY of ``app.api.data_apps.REACHABLE_STATES``: this
+#: module also runs on an analyst's laptop and must not import the server side
+#: (duckdb, the repositories) — the same reason
+#: ``_dynamic_passthrough.passthrough_annotations`` is a copy rather than an
+#: import. ``tests/test_data_apps_preview.py`` pins the two to the same set.
+_PREVIEW_SERVED_STATES = frozenset({"running", "sleeping", "deploying"})
+
+
+def _live_preview_url(slug: str) -> str | dict | None:
+    """``/apps/<slug>/`` when the proxy would already serve this app, the
+    ``data_apps_disabled`` payload when the feature is off, else ``None``
+    (open the placeholder instead).
+
+    Keyed on the app's STATE, not on the serialized ``reachable`` flag: that
+    one also requires ``hosted_serving_possible()``, a gate the preview iframe
+    is exempt from because it carries a per-app ``data-app-preview:<slug>``
+    token. An instance with no ``subdomain_base`` previews fine.
+
+    ``data_apps_disabled`` is reported, not swallowed. It used to fall into
+    the soft-fail below, which was only harmless while the caller always made
+    a SECOND call carrying a ``url`` — that one hits the grant endpoint and
+    surfaces the refusal. The one-call flow this lookup exists to enable
+    removes that second chance, so absorbing the 404 here would leave the pane
+    spinning on "Setting up your app…" with nothing to recover from — caught
+    in review on this PR.
+
+    Everything else fails soft: a slug this caller cannot read, any other HTTP
+    error, or a body with no usable ``state`` returns ``None`` — i.e. the
+    placeholder pane this call opened before the lookup existed. The lookup
+    can make the preview better, never worse.
+    """
+    try:
+        row = api_get_json(f"/api/data-apps/{slug}")
+    except V2ClientError as exc:
+        return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
+    except Exception:
+        return None
+    if not isinstance(row, dict):
+        return None
+    state = str(row.get("state") or "")
+    return f"/apps/{slug}/" if state in _PREVIEW_SERVED_STATES else None
+
+
 @tool(read_only=False)
 def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     """Open or refresh the in-chat split-pane preview of a hosted data app.
@@ -1322,19 +1440,32 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     value verbatim into a directive the web chat frontend switches on (outside
     the web chat, e.g. a local terminal, the directive is inert).
 
-    Call this TWICE per preview cycle: first with an empty ``url`` (the default)
-    the moment a scaffold/dev deploy is kicked off — this opens a placeholder
-    pane immediately, before the app is reachable. Once the dev deploy is
-    healthy (poll ``data_app_get`` in short steps), call again with the real
-    ``url`` (typically ``/apps/<slug>/``) to swap the pane to the live app — the
-    second call mints a short-TTL scoped preview grant
+    To show an app that ALREADY EXISTS, call this ONCE with just the ``slug``.
+    An app the proxy serves (``running``/``sleeping``/``deploying``) goes
+    straight to the live pane: this resolves ``/apps/<slug>/`` itself and mints
+    a short-TTL scoped preview grant
     (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads without a
     cross-origin login.
 
+    **Never withhold this call while polling ``data_app_get`` for ``running``.**
+    A ``sleeping`` app is woken ONLY by an inbound request to the proxy, so that
+    poll waits on a state change that only the iframe it is gating can cause,
+    and the pane spins forever. The iframe's own load IS the wake: the proxy
+    answers a sleeping app with the holding page, whose JS polls ``/readiness``
+    and reloads.
+
+    Two calls are for AUTHORING, where the app does not exist yet. There the
+    first call (empty ``url``, the moment a scaffold/dev deploy is kicked off)
+    opens a placeholder pane immediately; once the dev deploy is healthy, call
+    again with the real ``url`` to swap the pane to the live app. An app that is
+    not up yet (``created``/``stopped``/``error``, or a slug this caller cannot
+    read) opens that same placeholder.
+
     Args:
         slug: The (draft or prod) app's slug.
-        url:  Empty (default) for the placeholder call; the app's URL (e.g.
-              ``/apps/<slug>/``) to swap to the live pane.
+        url:  Leave empty (default) and this resolves it — the live URL for an
+              app the proxy already serves, else a placeholder. Pass it
+              explicitly to force one; an explicit ``url`` always wins.
 
     Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
     ``null`` on the placeholder call. The live-URL call mints the scoped preview
@@ -1345,6 +1476,15 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     ``data_apps_disabled`` payload (not an error) if data apps are disabled on
     this instance.
     """
+    if not url:
+        # An app the proxy already serves needs no placeholder handshake, and
+        # waiting for one DEADLOCKS on a sleeping app — see `_live_preview_url`.
+        # Resolved here so the fix holds whatever cadence the caller was told;
+        # failing soft keeps the placeholder.
+        resolved = _live_preview_url(slug)
+        if isinstance(resolved, dict):
+            return resolved  # data_apps_disabled — say so, don't spin
+        url = resolved or ""
     if not url:
         return {"render": "data_app_preview", "slug": slug, "url": None}
     try:

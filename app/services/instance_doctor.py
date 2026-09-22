@@ -347,9 +347,9 @@ async def check_branding(app) -> dict:
             "branding",
             "error",
             f"the rendered login page title is {title!r} — still a generic default with no operator "
-            "identity. Set instance.name (and optionally instance.brand) in instance.yaml: an install "
-            "agent verifying this instance before trusting it treats an unattributed login page as "
-            "impersonation risk and may refuse to proceed.",
+            "identity. Set instance.brand or instance.name (either now carries into the title — "
+            "see #2596) in instance.yaml: an install agent verifying this instance before trusting "
+            "it treats an unattributed login page as impersonation risk and may refuse to proceed.",
         )
     return _row("branding", "ok", f"login page title renders as {title!r}")
 

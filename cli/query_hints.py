@@ -28,6 +28,7 @@ __all__ = [
     "library_not_found_hint",
     "missing_table",
     "policied_auto_snapshot_skip_hint",
+    "policied_table_snapshot_hint",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
@@ -70,6 +71,36 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
         "  - List all registered tables:    agnes catalog\n"
         "  - Inspect column schema:         agnes schema <name>\n"
         '  - Run it server-side:            agnes query --remote "<SQL>"'
+    )
+
+
+def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: bool = True) -> str:
+    """Hint for a table that just flipped to `server_only` and dropped out of
+    `agnes pull`'s auto-sync -- printed by `agnes pull` (cli/commands/pull.py)
+    when `PullResult.server_only_removed` names it.
+
+    `agnes snapshot create` already runs the policy through `/api/v2/scan`
+    (app/api/v2_scan.py) for local/materialized AND remote tables alike --
+    this is not a new access path, only a nudge that it exists now that the
+    raw-parquet auto-sync is gone for this table.
+
+    `server_only` alone does not mean a policy is attached -- a registry
+    table can be globally `server_only` with no policy at all, or a package
+    can simply be unsubscribed for this analyst. `policied` (from
+    `PullResult.server_only_policied`) gates the wording: calling an
+    unpolicied fetch "policy-applied" would claim `/api/v2/scan` filters rows
+    it does not (Devin review, PR #2519).
+    """
+    filtered_copy = "your own filtered, policy-applied copy" if policied else "your own copy"
+    if surface == "mcp":
+        return (
+            f"`{table}` is now server_only -- it will not auto-sync via pull. "
+            f"Use the snapshot tool to fetch {filtered_copy}."
+        )
+    return (
+        f"`{table}` is now server_only -- agnes pull will not download its raw "
+        f"parquet anymore. Fetch {filtered_copy} instead:\n"
+        f'  agnes snapshot create {table} --where "<predicate>" --ttl 4h'
     )
 
 

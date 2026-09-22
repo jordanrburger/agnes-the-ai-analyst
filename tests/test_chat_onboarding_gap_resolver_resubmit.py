@@ -109,11 +109,12 @@ async function browseStack() { return [CANDIDATE]; }
 const rendered = [];
 const appended = [];
 const resubmitCalls = [];
+const resubmitArgs = [];
 const hooks = {
   renderAssistant(md) { rendered.push(md); },
   appendNode(el) { appended.push(el); },
   scrollToBottom() {},
-  resubmit(text) { resubmitCalls.push(text); },
+  resubmit(text, bubble) { resubmitCalls.push(text); resubmitArgs.push([text, bubble ?? null]); },
 };
 """
 
@@ -194,7 +195,7 @@ def test_onboarding_on_user_message_forwards_the_composed_text():
     fn = src[src.index("export async function onUserMessage(") :]
     fn = fn[: fn.index("\n}")]
     assert "{ synced, composedText }" in fn or "composedText" in fn.split("{", 1)[1].split(")", 1)[0]
-    assert "maybeShowGapResolver(text, composedText)" in fn
+    assert "maybeShowGapResolver(text, composedText, bubble)" in fn
 
 
 def test_submit_user_message_passes_the_settled_text_not_raw_text():
@@ -202,9 +203,30 @@ def test_submit_user_message_passes_the_settled_text_not_raw_text():
     merged in by `ChatAttachments.composeText`) as `composedText`, while
     still matching commands on `rawText`."""
     chat = _chat_src()
-    call = chat.index("onboardingOnUserMessage(rawText, { composedText: text })")
+    call = chat.index("onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })")
     assert call != -1
     # The composed text must already exist by the time onboarding is called —
     # i.e. this call sits after `ChatAttachments.composeText` reassigns `text`.
     compose_at = chat.index("text = ChatAttachments.composeText(text, ready);")
     assert compose_at < call, "onboarding must see the settled text, not a stale draft"
+
+
+def test_each_card_resubmits_with_its_own_bubble():
+    """Devin Review on #2701, rounds 12-13: the resubmit used to send with no
+    echo element, so a `delivery_failed` on it drew the text a second time;
+    a single shared slot then mixed two open cards' bubbles up. The bubble
+    chat.js drew rides with ITS card and comes back with the resubmit."""
+    out = _run("""
+      (async () => {
+        const salesBubble = { id: "sales-bubble" };
+        const churnBubble = { id: "churn-bubble" };
+        await maybeShowGapResolver("show sales", "show sales", salesBubble);
+        await maybeShowGapResolver("show churn", "show churn", churnBubble);
+        await appended[1]._cta._handlers.click();  // the newer card first
+        await appended[0]._cta._handlers.click();
+        process.stdout.write(JSON.stringify({ resubmitArgs }));
+      })().catch((err) => { console.error("harness error:", err); process.exitCode = 1; });
+    """)
+    assert out["resubmitArgs"] == [["show churn", {"id": "churn-bubble"}], ["show sales", {"id": "sales-bubble"}]]
+    chat = _chat_src()
+    assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in chat

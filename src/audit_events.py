@@ -1310,6 +1310,31 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.set_data_package_ids": AuditEvent(
+        "data_app.set_data_package_ids",
+        "mutation",
+        "A linked data app's declared data_package_ids (which data package(s) "
+        "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
+        "IDs only, never expanded package contents — see issue #2554.",
+    ),
+    "data_app.broad_share_risk_on_deploy": AuditEvent(
+        "data_app.broad_share_risk_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids on a data app that "
+        "was ALREADY broadly shared while still in 'owner' data identity — "
+        "the exact risky state the sharing endpoint's confirm_broad_share "
+        "guard exists to catch, reached here with no interactive caller to "
+        "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
+    ),
+    "data_app.missing_package_grant_on_deploy": AuditEvent(
+        "data_app.missing_package_grant_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids that one or more of "
+        "the app's existing sharing audience has no grant on — independent "
+        "of data_identity (owner or viewer), a recipient with no grant on a "
+        "declared package has no standing to reach it through this app. "
+        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
+    ),
     # App-owned tables (data-apps write-back path, task C) —
     # src/data_apps/tables_service.py.
     "data_app.table_declare": AuditEvent(

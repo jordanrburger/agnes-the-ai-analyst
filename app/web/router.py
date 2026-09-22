@@ -2312,19 +2312,6 @@ async def my_stack_page(user: dict = Depends(get_current_user)):
 # skills. Agents live on /agents. See ``library_page``.
 # ---------------------------------------------------------------------------
 
-#: Store-entity visibility_status -> (visibility_key, label) for a skill row.
-#: A store entity is readable by every authenticated user once approved, so
-#: "approved" IS workspace-wide sharing; anything else is still private to its
-#: owner. Keys match the artefact/agent visibility vocabulary so one filter and
-#: one chip style covers all three kinds (the label vocabulary itself is owned
-#: by ``collection_visibility`` — see its docstring for why "Everyone" and not
-#: "Workspace").
-#:
-#: The two REVIEW states carry their own word rather than the scope word, and
-#: that is the point: "In review" and "Archived" are the most actionable things
-#: this slot ever says, and they are only true of a store entity. They are also
-#: why the slot must never be overwritten with an editability phrase like
-#: "Shared with you" — see ``_library_row_base`` callers below.
 #: What the ITEM is doing, for the review queue's "Item state" column
 #: (TCRD-276). Deliberately NOT `_SKILL_VISIBILITY`: that map answers a
 #: member's "who can see this?" on their own Library row, where "Everyone" is
