@@ -3480,6 +3480,40 @@ unconfigured object store on an otherwise-Postgres instance answers a clean
 refuses `publications.enabled: true` without a bucket, so this only fires
 in a test harness that skips startup validation.
 
+**Live data on the reader host** (wave 2, spec §2.3). An artifact whose
+`data_mode` is `shared` or `viewer` serves four extra routes on the reader
+host, all of them for **signed-in readers only**:
+
+- `GET /p/{share_id}/data` — the manifest: `mode`, `queries` (each with
+  `refreshed_at`, `stale_seconds`, `row_count`, `truncated`, `last_error`),
+  `generation`, `refresh_min_interval_s`, `can_refresh`, `next_allowed_at`.
+- `GET /p/{share_id}/data/{name}` — one query's result (`columns`, `rows`,
+  `refreshed_at`, `stale_seconds`, `truncated`, `generation`). In `viewer`
+  mode a query not yet run for this reader answers `409 refresh_required`.
+- `POST /p/{share_id}/data/refresh` — `shared`: `202 {job_id, generation,
+  next_allowed_at}` after enqueueing one deduplicated `artifacts-refresh`
+  worker job under the artifact's backing account, or `200` with the last
+  result when the call is inside the author's cadence; `viewer`: `200` with
+  the rows, computed as the caller.
+- `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
+  artifact's jobs only).
+
+Authentication is a **data token**, never a cookie: HS256, `typ="artdata"`,
+15 minutes, claims `{art, ver, qh, sub, gen, exp}`, minted per document
+response and carried on the injected `<script src="/_static/agnes-artifact.js"
+data-token=… data-share=…>` tag, sent back as `Authorization: Bearer`. Every
+call re-resolves the artifact and refuses a token whose `art` names another
+artifact, whose `gen` predates a sharing change, or whose reader has lost
+access (`403 invalid_data_token` / `404`); an anonymous or guest reader gets
+no token at all and every data route answers `403 sign_in_required`. A
+`shared` artifact shared with a group outside its backing account's
+`artifact_audience` answers `403 audience_exceeded`. Content documents'
+CSP `connect-src` is the reader host origin (was `'none'`), which is the
+only network the document has. The helper exposes `Agnes.data(name)`,
+`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)` and
+`Agnes.live(seconds)`; the reader menu shows "Data as of …", the last error,
+truncation and a Refresh control in Agnes's own chrome.
+
 **Postgres-only** (A3 ratchet): every route resolves `publications_repo()`
 (or `design_systems_repo()`) before doing anything else, so a DuckDB-backed
 instance answers `501 requires_postgres_backend` before the request body is

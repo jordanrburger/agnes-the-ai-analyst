@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import secrets as _secrets
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -61,7 +62,9 @@ from fastapi import Request
 
 from src.artifacts.errors import NotFound
 from src.artifacts.secrets import (
+    DATA_TOKEN_TYPE,
     nonce_hash,
+    read_data_token,
     read_unlock_cookie,
     read_viewer_cookie,
 )
@@ -331,8 +334,8 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
-    from app.instance_config import publications_config
     from app.artifacts.access import at_least
+    from app.instance_config import publications_config
     from src.repositories import publications_repo
 
     if request.method in _MUTATING and (request.headers.get("origin") or "").strip().lower() == "null":
@@ -385,6 +388,144 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
 
 
 # ---------------------------------------------------------------------------
+# the data token (wave 2, spec §2.3)
+# ---------------------------------------------------------------------------
+
+#: A data token lives 15 minutes. It is minted per document RESPONSE, so a
+#: reader who keeps a tab open re-loads (or the helper stops) rather than
+#: holding a credential that outlives the decision that issued it.
+DATA_TOKEN_TTL_SECONDS = 15 * 60
+
+
+@dataclass
+class DataContext:
+    """A verified caller of the ``/data`` routes.
+
+    ``user`` is the FULL user row, not an actor dict: ``viewer`` mode runs
+    SQL as this person, and the access-policy layer binds ``$user_email`` /
+    ``$user_groups`` from exactly this dict.
+    """
+
+    publication: dict
+    user: dict
+    level: str
+    claims: dict
+
+    @property
+    def publication_id(self) -> str:
+        return str(self.publication["id"])
+
+    @property
+    def user_id(self) -> str:
+        return str(self.user["id"])
+
+
+def mint_data_token(
+    publication: dict,
+    *,
+    user_id: str | None,
+    version_number: int | None = None,
+    queries_hash: str | None = None,
+    ttl_s: int = DATA_TOKEN_TTL_SECONDS,
+) -> str:
+    """The document's only credential (spec §2.3, §7).
+
+    Bound to four things that can each move underneath it: the artifact
+    (``art``), the version it was rendered from (``ver``), that version's
+    query manifest (``qh``) and the artifact's ``share_generation`` (``gen``).
+    A rotated link, a changed sharing setting or a new set of queries
+    therefore invalidates every token in the wild without revoking anything —
+    the same epoch trick as the unlock cookie, one level up.
+
+    ``sub`` is the reader, and it is what makes the token usable at all: a
+    public or guest reader has no instance identity, their token carries
+    none, and :func:`verify_data_token` refuses it.
+    """
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(
+        str(user_id or ""),
+        "",
+        timedelta(seconds=ttl_s),
+        typ=DATA_TOKEN_TYPE,
+        extra_claims={
+            "art": str(publication["id"]),
+            "ver": int(version_number) if version_number is not None else None,
+            "qh": str(queries_hash or ""),
+            "gen": int(publication.get("share_generation") or 0),
+        },
+    )
+
+
+def verify_data_token(request: Request, share_id: str) -> DataContext:
+    """Re-answer, from scratch, "may this token read this artifact's data?".
+
+    Nothing is taken on the token's word except WHO is asking: the artifact
+    is re-resolved, its status, share generation and the caller's current
+    level are re-derived, and the backing account's audience is re-checked
+    (:func:`app.artifacts.access.audience_ok`). A trashed artifact, a
+    rotated link or a revoked grant therefore cuts the data off on the next
+    call rather than when the token expires.
+    """
+    from app.artifacts.access import at_least, audience_ok, effective_level
+    from src.artifacts.errors import PublicationError
+    from src.repositories import publications_repo, users_repo
+
+    if request.method in _MUTATING and (request.headers.get("origin") or "").strip().lower() == "null":
+        raise OriginRefused()
+
+    header = request.headers.get("authorization") or ""
+    if not header.lower().startswith("bearer "):
+        raise PublicationError(
+            "sign_in_required",
+            403,
+            "live data is for signed-in readers",
+            hint="open the artifact while signed in to this Agnes instance",
+        )
+    claims = read_data_token(header.split(" ", 1)[1].strip())
+    if claims is None:
+        raise PublicationError("invalid_data_token", 403, "this data token is not valid (or has expired)")
+
+    publication = publications_repo().get_by_share_id(share_id)
+    if publication is None or publication.get("status") == "trashed":
+        raise NotFound("no such publication")
+    if str(claims.get("art") or "") != str(publication["id"]):
+        raise PublicationError("invalid_data_token", 403, "this data token is for another artifact")
+    if int(claims.get("gen", -1)) != int(publication.get("share_generation") or 0):
+        raise PublicationError(
+            "invalid_data_token",
+            403,
+            "this data token predates a sharing change",
+            hint="reload the document to get a fresh token",
+        )
+
+    subject = str(claims.get("sub") or "")
+    user = users_repo().get_by_id(subject) if subject else None
+    if user is None:
+        raise PublicationError(
+            "sign_in_required",
+            403,
+            "live data is for signed-in readers",
+            hint="open the artifact while signed in to this Agnes instance",
+        )
+
+    level = effective_level(user, publication)
+    if not at_least(level, "read"):
+        raise NotFound("no such publication")
+
+    from src.artifacts.service import service
+
+    if not audience_ok(publication, service().share_group_ids(str(publication["id"]))):
+        raise PublicationError(
+            "audience_exceeded",
+            403,
+            "this artifact is shared beyond what its backing account may serve",
+            hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+        )
+    return DataContext(publication=publication, user=dict(user), level=str(level), claims=claims)
+
+
+# ---------------------------------------------------------------------------
 # CSRF for the host's own forms
 # ---------------------------------------------------------------------------
 
@@ -416,6 +557,7 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 __all__ = [
     "CSRF_COOKIE",
     "CSRF_FIELD",
+    "DATA_TOKEN_TTL_SECONDS",
     "GUEST_HEADER",
     "HANDOFF_CODE_TTL_SECONDS",
     "HANDOFF_NONCE_COOKIE",
@@ -423,6 +565,7 @@ __all__ = [
     "PASSWORD_HEADER",
     "UNLOCK_COOKIE_PREFIX",
     "VIEWER_COOKIE",
+    "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",
     "OriginRefused",
@@ -431,7 +574,9 @@ __all__ = [
     "ReaderContext",
     "csrf_ok",
     "mint_csrf",
+    "mint_data_token",
     "resolve_reader_context",
     "set_csrf_cookie",
     "unlock_cookie_name",
+    "verify_data_token",
 ]

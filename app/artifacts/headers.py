@@ -11,9 +11,11 @@ Why each piece earns its place:
   gives every document an opaque origin, so publication A's script cannot
   read B's DOM, cookies or storage even though A and B share a hostname and
   a cookie jar. Nothing else on this list would stop that.
-* ``connect-src 'none'`` removes the exfiltration channel (``fetch``,
-  ``XHR``, ``WebSocket``, ``sendBeacon``) a document would otherwise have to
-  anything it can name.
+* ``connect-src`` is the reader host and nothing else: the document may ask
+  its OWN host for its live data (wave 2, §2.3) and cannot reach any other
+  origin with ``fetch``, ``XHR``, ``WebSocket`` or ``sendBeacon``. Without an
+  asset origin to name it stays ``'none'`` — an unnamed host is not a
+  channel worth opening.
 * ``worker-src 'none'`` stops a service worker from installing itself as a
   persistent interceptor for the whole host — the one capability that would
   outlive the document that asked for it.
@@ -88,9 +90,14 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     base = FRAME_CSP if frame else CONTENT_CSP
     if not asset_origin:
         return base
-    return base.replace(
-        "script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'"
-    ).replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
+    return (
+        base.replace("script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'")
+        .replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
+        # The `/data` routes the vendored helper calls live on this very
+        # host; naming the origin (rather than `'self'`, inert under
+        # `sandbox`) keeps every other destination unreachable.
+        .replace("connect-src 'none'", f"connect-src {asset_origin}")
+    )
 
 
 def asset_origin_for(request: object) -> str:
@@ -110,7 +117,8 @@ def apply_content_headers(response: Response, *, frame: bool = False, asset_orig
 
     ``frame=True`` selects :data:`FRAME_CSP` — only ``/review/frame`` may.
     ``asset_origin`` names the reader host as a script/style source (see
-    :func:`content_csp` for why ``'self'`` alone is inert under ``sandbox``).
+    :func:`content_csp` for why ``'self'`` alone is inert under ``sandbox``);
+    it is also the one ``connect-src`` the document may reach.
 
     ``x-frame-options`` is set EXPLICITLY (rather than left to
     ``SecurityHeadersMiddleware``, which ``setdefault``s ``DENY`` on every

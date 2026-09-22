@@ -43,6 +43,9 @@ DEFAULT_COOKIE_TTL_SECONDS = 12 * 60 * 60
 #: token must not be usable on the reader host and vice versa.
 VIEWER_TOKEN_TYPE = "pubview"
 UNLOCK_TOKEN_TYPE = "pubunlock"
+#: The document's live-data credential (wave 2 §2.3). Distinct again, so a
+#: viewer cookie can never be replayed as a data token and vice versa.
+DATA_TOKEN_TYPE = "artdata"
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -187,6 +190,16 @@ def nonce_hash(nonce: str) -> str:
     of the handoff cannot pick different hashing conventions.
     """
     return hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+
+
+def read_data_token(value: str) -> dict[str, Any] | None:
+    """Verified claims of a live-data token, or ``None``.
+
+    Identity and binding only: the caller (``app/artifacts/reader_auth.py``)
+    re-resolves the artifact and the reader's current access from these
+    claims rather than trusting them.
+    """
+    return _payload(value, DATA_TOKEN_TYPE)
 
 
 def new_guest_secret() -> str:

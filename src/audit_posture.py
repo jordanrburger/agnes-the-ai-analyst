@@ -862,6 +862,12 @@ POSTURE: dict[str, str] = {
     # exactly the flood spec §17 calls out -- the two rate limits (per IP,
     # and the per-publication hourly counter) are what actually bound
     # guessing, and they are counters, not log lines.
+    # A refresh spends warehouse time under either the artifact's backing
+    # service account or the reader's own identity, so it is a real effect
+    # with an actor -- cataloged, never exempt. The handler writes the row
+    # for the SHARED path (it can name the job the middleware cannot); the
+    # viewer path runs inline and the fallback middleware covers it.
+    "POST /_pub/p/{share_id}/data/refresh": "publication.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "publication.unlock",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
@@ -1769,6 +1775,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",
     "GET /_pub/p/{share_id}/guest": "exempt:noise",
+    # Live data (wave 2). A signed-in reader pulling an artifact's catalog
+    # rows IS a data read with a named identity, so it gets the real read
+    # action rather than the page view's `exempt:noise` -- the same rule that
+    # makes the Markdown export cataloged above. The job-status poll is the
+    # exception: it carries no data, only a state word.
+    "GET /_pub/p/{share_id}/data": "publication.read",
+    "GET /_pub/p/{share_id}/data/{name}": "publication.read",
+    "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",

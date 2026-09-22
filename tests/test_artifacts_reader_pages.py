@@ -276,11 +276,11 @@ def test_reader_menu_js_builds_its_dom_without_parsing_markup():
     assert "/api/" not in js  # the menu calls nothing
 
 
-def test_the_five_publication_assets_exist_and_are_the_static_allowlist():
+def test_the_six_publication_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("publications/")}
-    assert ours == {"reader-menu.js", "review-helper.js", "review.js", "review.css", "menu.css"}
+    assert ours == {"reader-menu.js", "agnes-artifact.js", "review-helper.js", "review.js", "review.css", "menu.css"}
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative
 

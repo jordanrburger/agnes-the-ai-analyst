@@ -56,7 +56,11 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
     assert "allow-same-origin" not in csp
-    assert "connect-src 'none'" in csp
+    # Wave 2: the document may call its OWN host's `/data` routes and
+    # nothing else -- the origin is named, because `'self'` is inert under
+    # `sandbox` (see `content_csp`).
+    assert f"connect-src https://{HOST}" in csp
+    assert "connect-src 'none'" not in csp
     assert "worker-src 'none'" in csp
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
@@ -173,9 +177,16 @@ def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_cli
     assert "style-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
 
 
+def test_the_bare_policy_still_connects_nowhere():
+    """An unnamed host is not a channel worth opening: with no asset origin
+    to name, ``connect-src`` stays ``'none'``."""
+    assert "connect-src 'none'" in CONTENT_CSP
+
+
 def test_content_csp_helper_without_origin_is_the_bare_policy():
     from app.artifacts.headers import CONTENT_CSP, FRAME_CSP, content_csp
 
     assert content_csp(None) == CONTENT_CSP
     assert content_csp(None, frame=True) == FRAME_CSP
     assert "script-src 'self' http://hub.localhost:8010 'unsafe-inline'" in content_csp("http://hub.localhost:8010")
+    assert "connect-src http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")

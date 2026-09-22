@@ -612,3 +612,26 @@ def _aware_iso(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def live_data_service() -> LiveDataService:
+    """Build the service from the instance's configuration and repositories.
+
+    Not cached, for the same reason ``src.artifacts.service.service`` is not:
+    the limits are editable in ``/admin/server-config``, and a service pinned
+    at import time would keep serving yesterday's caps.
+    """
+    from app.coordination.factory import coordination
+    from app.instance_config import publications_limits
+    from src.artifacts.query_runner import CatalogRunner
+    from src.artifacts.store import publications_object_store
+    from src.repositories import artifact_data_repo, publications_repo
+
+    return LiveDataService(
+        repo=publications_repo(),
+        data_repo=artifact_data_repo(),
+        store=publications_object_store(),
+        runner=CatalogRunner(),
+        cache=coordination(),
+        limits=publications_limits(),
+    )

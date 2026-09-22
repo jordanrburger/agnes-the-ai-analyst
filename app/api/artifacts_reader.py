@@ -65,6 +65,7 @@ from app.artifacts.reader_auth import (
     HANDOFF_NONCE_COOKIE,
     HANDOFF_NONCE_TTL_SECONDS,
     VIEWER_COOKIE,
+    DataContext,
     HandoffRequired,
     HandoffUnavailable,
     OriginRefused,
@@ -72,9 +73,11 @@ from app.artifacts.reader_auth import (
     ReaderContext,
     csrf_ok,
     mint_csrf,
+    mint_data_token,
     resolve_reader_context,
     set_csrf_cookie,
     unlock_cookie_name,
+    verify_data_token,
 )
 from app.auth.rate_limit import limiter
 from src.artifacts.errors import NotFound, PublicationError
@@ -101,6 +104,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "reader-menu.js": ("publications/reader-menu.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("publications/review-helper.js", "application/javascript; charset=utf-8"),
     "review.js": ("publications/review.js", "application/javascript; charset=utf-8"),
+    "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "review.css": ("publications/review.css", "text/css; charset=utf-8"),
     "menu.css": ("publications/menu.css", "text/css; charset=utf-8"),
 }
@@ -209,6 +213,28 @@ def _service():
     from src.artifacts.service import service
 
     return service()
+
+
+def live_data_dependency():
+    """The :class:`~src.artifacts.live_data.LiveDataService` the data routes use.
+
+    A dependency rather than a direct call so a test can inject a double
+    without standing up an analytics DuckDB, a table registry and a bucket
+    (``tests/test_artifacts_data_routes.py`` overrides exactly this).
+    """
+    from src.artifacts.live_data import live_data_service
+
+    return live_data_service()
+
+
+_LIVE = Depends(live_data_dependency)
+
+
+def _data(request: Request, share_id: str) -> DataContext:
+    return verify_data_token(request, share_id)
+
+
+_DATA = Depends(_data)
 
 
 def _reader(need: str = "read"):
@@ -585,6 +611,34 @@ def context() -> Response:
             )
         },
         "routes": _route_catalogue(),
+        "live_data": {
+            "description": (
+                "An artifact may carry named, author-published catalog queries. A signed-in "
+                "reader's document is served with a short-lived data token and a helper script "
+                "that reads them; nothing else on the page can reach the instance."
+            ),
+            "routes": [
+                "/p/{share_id}/data",
+                "/p/{share_id}/data/{name}",
+                "/p/{share_id}/data/refresh",
+                "/p/{share_id}/data/jobs/{job_id}",
+            ],
+            "helper": "/_static/agnes-artifact.js",
+            "helper_api": [
+                "Agnes.data(name)",
+                "Agnes.refresh()",
+                "Agnes.freshness()",
+                "Agnes.onData(fn)",
+                "Agnes.live(seconds)",
+            ],
+            "modes": ["none", "shared", "viewer"],
+            "authentication": "Authorization: Bearer <data token from the document's helper tag>",
+            "sign_in_rule": (
+                "Live data needs an Agnes identity: an anonymous link holder or a guest is "
+                "answered 403 sign_in_required and the document shows whatever snapshot it has."
+            ),
+            "skill": "artifact-live-data",
+        },
         "help": [{"href": route, "title": title} for route, title in pages.HELP_DOCUMENTS],
         "contribute": {
             "description": (
@@ -773,6 +827,55 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     return ("\n" + tag).encode("utf-8")
 
 
+def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
+    """The live-data helper tag and this reader's data token, or nothing.
+
+    Minted here and only here, for a SIGNED-IN reader of an artifact that
+    actually has live data (spec §2.3). An anonymous link holder and a guest
+    get the document and no token — not a token that would be refused, no
+    token at all, so nothing on the page even suggests a channel they do not
+    have.
+    """
+    pub = ctx.publication
+    if (pub.get("data_mode") or "none") == "none":
+        return None
+    if ctx.actor is None or not ctx.actor.get("id"):
+        return None
+    version = _version_for_token(ctx, number)
+    token = mint_data_token(
+        pub,
+        user_id=str(ctx.actor["id"]),
+        version_number=(version or {}).get("number"),
+        queries_hash=(version or {}).get("queries_hash"),
+    )
+    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
+
+
+def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
+    """The version row the token is bound to — best effort.
+
+    A missing row is not an error here: the token's binding claims are
+    metadata, and the checks with teeth (artifact, share generation, current
+    access) do not depend on them.
+    """
+    from src.repositories import publications_repo
+
+    wanted = number if number is not None else ctx.publication.get("head_version")
+    if wanted is None:
+        return None
+    try:
+        return publications_repo().get_version(ctx.publication_id, int(wanted))
+    except Exception:  # pragma: no cover - a repo that cannot answer is not a reason to refuse the page
+        log.debug("artifacts: could not read version %s for the data token", wanted, exc_info=True)
+        return None
+
+
+def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
+    """Everything appended to a document response, in one place."""
+    parts = [part for part in (_menu_tail(ctx), _data_tail(ctx, number)) if part]
+    return b"".join(parts) if parts else None
+
+
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
@@ -781,7 +884,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     if pub.get("head_version") is None:
         raise NotFound("this publication has no live version")
     stream = _service().read_html(ctx.publication_id, pub["head_version"])
-    return _document_response(stream, request=request, tail=_menu_tail(ctx))
+    return _document_response(stream, request=request, tail=_tail(ctx, pub["head_version"]))
 
 
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])
@@ -815,7 +918,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     """
     _require_version_visibility(ctx, number)
     stream = _service().read_html(ctx.publication_id, number)
-    tail = None if raw else _menu_tail(ctx)
+    tail = None if raw else _tail(ctx, number)
     return _document_response(stream, request=request, tail=tail)
 
 
@@ -1209,6 +1312,116 @@ def _audit_comment(ctx: ReaderContext, action: str, thread_id: str) -> None:
         action=action,
         resource=f"publication:{ctx.share_id}",
         params={"thread": thread_id, "guest": ctx.is_guest, "surface": "reader_host"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# live data (wave 2, spec §2.3)
+# ---------------------------------------------------------------------------
+
+
+def _data_json(payload: dict, status_code: int = 200) -> Response:
+    """Every data answer: Agnes's own JSON, never cached, never sandboxed."""
+    response = JSONResponse(payload, status_code=status_code)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+def data_manifest(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """What this document may ask for, and how fresh it currently is."""
+    return _data_json(live.manifest_for(ctx.publication, viewer=ctx.user))
+
+
+@router.get("/p/{share_id}/data/jobs/{job_id}", dependencies=[Depends(_require_host_scope)])
+def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
+    """The status of a refresh job — this artifact's jobs and no others.
+
+    A job id is guessable enough that "does it exist" must not be an answer
+    about somebody else's artifact, so a row whose payload names a different
+    artifact reads as absent.
+
+    Declared BEFORE ``/data/{name}`` because FastAPI matches in registration
+    order and ``jobs`` is a perfectly good query name otherwise.
+    """
+    from src.repositories import jobs_repo
+
+    row = jobs_repo().get(job_id)
+    payload = (row or {}).get("payload") or {}
+    if row is None or str(payload.get("publication_id") or "") != ctx.publication_id:
+        raise NotFound("no such refresh job")
+    return _data_json(
+        {
+            "job_id": str(row["id"]),
+            "status": row.get("status"),
+            "error": row.get("error"),
+            "generation": payload.get("generation"),
+        }
+    )
+
+
+@router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+def data_snapshot(name: str, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """One query's current result.
+
+    ``viewer`` mode answers ``409 refresh_required`` rather than ``404`` when
+    there is nothing cached: the result exists, it just has to be computed
+    for THIS reader, and the helper knows to follow a 409 with a refresh.
+    """
+    snapshot = live.snapshot(ctx.publication, name, viewer=ctx.user)
+    if snapshot is None:
+        if (ctx.publication.get("data_mode") or "none") == "viewer":
+            raise PublicationError("refresh_required", 409, "this query has not been run for you yet")
+        raise PublicationError("no_snapshot", 404, "no snapshot for this query yet")
+    return _data_json(snapshot)
+
+
+@router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
+def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Ask for fresh data, in whichever way this artifact's mode allows.
+
+    ``shared`` never runs the queries on the request thread: it enqueues ONE
+    deduplicated worker job under the backing account and answers ``202``
+    with the job id, because ten readers pressing Refresh are one query run
+    and a reader's browser is not a place to hold a 60-second query open.
+    ``viewer`` must run inline — the rows are that reader's own and nothing
+    else could produce them — and answers ``200``.
+
+    Inside the cadence, neither is an error: the answer is the last result
+    plus ``next_allowed_at``, because the caller is a panel rendering itself,
+    and a ``429`` would just make it show nothing.
+    """
+    mode = ctx.publication.get("data_mode") or "none"
+    if mode == "none":
+        raise PublicationError("data_disabled", 409, "this artifact does not have live data")
+    if mode == "viewer":
+        return _data_json(live.refresh_viewer(ctx.publication, viewer=ctx.user))
+    if not live.can_refresh(ctx.publication):
+        manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
+        return _data_json(
+            {
+                "refreshed": False,
+                "generation": manifest.get("generation"),
+                "next_allowed_at": manifest.get("next_allowed_at"),
+                "queries": manifest.get("queries"),
+            }
+        )
+    job_id = live.enqueue_refresh(ctx.publication_id, ctx.user_id)
+    manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
+    log_safe(
+        user_id=ctx.user_id,
+        action="publication.data.refresh",
+        resource=f"publication:{ctx.publication['share_id']}",
+        params={"job": job_id, "mode": mode, "surface": "reader_host"},
+    )
+    return _data_json(
+        {
+            "job_id": job_id,
+            "generation": manifest.get("generation"),
+            "next_allowed_at": manifest.get("next_allowed_at"),
+        },
+        status_code=202,
     )
 
 

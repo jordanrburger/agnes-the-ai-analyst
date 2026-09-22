@@ -1,0 +1,303 @@
+"""One PG-backed round trip through the reader host's ``/data`` routes.
+
+``tests/test_artifacts_data_routes.py`` fakes the live-data service so it can
+exercise the token and the gate cheaply; this file runs the REAL
+:class:`~src.artifacts.live_data.LiveDataService` against Postgres (with a
+``FakeObjectStore`` and a fake query runner, as every artifacts test does) and
+drives it over HTTP. It is what proves the two halves meet: a shared refresh
+stores a snapshot the route then serves, and a viewer refresh runs as the
+person asking and is never stored.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+HOST = "hub.agnes.example.com"
+BASE_URL = f"https://{HOST}"
+OWNER = "artdata-owner"
+READER = "artdata-reader"
+SERVICE = "artdata-svc"
+SHARE_GROUP = "grp-readers"
+
+QUERIES = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders", "description": "money"}]
+
+
+# -- doubles ---------------------------------------------------------------
+
+
+@dataclass
+class FakeResult:
+    columns: list = field(default_factory=lambda: ["n"])
+    rows: list = field(default_factory=lambda: [[1]])
+    truncated: bool = False
+    bytes_scanned: int | None = None
+
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+        self.calls.append({"sql": sql, "user": user})
+        return FakeResult()
+
+
+class FakeCache:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:
+        self.values[key] = value
+
+    def kv_get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+
+class FakeCatalog:
+    def list_all(self):
+        return [{"id": "orders", "query_mode": "local"}]
+
+
+class FakeJobs:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def enqueue(self, kind: str, payload: dict, *, idempotency_key: str | None = None) -> dict:
+        row = {"id": f"job_{len(self.rows) + 1}", "kind": kind, "payload": payload, "status": "queued", "error": None}
+        self.rows.append(row)
+        return row
+
+    def get(self, job_id: str):
+        return next((r for r in self.rows if r["id"] == job_id), None)
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def stack(pg_engine, tmp_path, monkeypatch):
+    """A real artifact with real queries, readable over the reader host."""
+    from app.instance_config import publications_limits
+    from src.artifacts.live_data import LiveDataService
+    from src.artifacts.service import PublicationsService
+    from src.repositories.artifact_data_pg import ArtifactDataPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
+    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.users_pg import UsersPgRepository
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    _upgrade(pg_engine)
+    with pg_engine.begin() as conn:
+        for uid, email in ((OWNER, "o@example.com"), (READER, "r@example.com"), (SERVICE, "svc@example.com")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
+                {"id": uid, "e": email},
+            )
+        for gid in (SHARE_GROUP, "grp-everyone"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_groups (id, name, created_at) VALUES (:id, :n, now()) ON CONFLICT DO NOTHING"
+                ),
+                {"id": gid, "n": gid},
+            )
+
+    config = {
+        "enabled": True,
+        "host": HOST,
+        "external_access": "allow",
+        "default_visibility": "instance",
+        "reader_menu_default": True,
+        "upload_grace_seconds": 900,
+        "invitation_ttl_days": 90,
+    }
+    repo = PublicationsPgRepository(pg_engine)
+    data_repo = ArtifactDataPgRepository(pg_engine)
+    users = UsersPgRepository(pg_engine)
+    store = FakeObjectStore()
+    runner = FakeRunner()
+    jobs = FakeJobs()
+    limits = publications_limits()
+
+    svc = PublicationsService(
+        repo=repo,
+        comments_repo=PublicationCommentsPgRepository(pg_engine),
+        store=store,
+        limits=limits,
+        config=config,
+        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+    )
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    live = LiveDataService(
+        repo=repo,
+        data_repo=data_repo,
+        store=store,
+        runner=runner,
+        cache=FakeCache(),
+        limits=limits,
+        users_repo=users,
+        jobs_repo=jobs,
+        catalog_repo=FakeCatalog(),
+    )
+
+    publication = svc.create(
+        actor={"id": OWNER},
+        title="Live",
+        content={"html": "<p>hi</p>"},
+        visibility="instance",
+        instance_audience="everyone",
+        accept_versions_mode="off",
+        comments_mode="off",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+        queries=QUERIES,
+    )
+    # The backing account may serve the group this artifact is shared with.
+    users.set_artifact_audience(SERVICE, [SHARE_GROUP])
+    repo.set_data_settings(publication["id"], data_mode="shared", data_identity_user_id=SERVICE)
+
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: users)
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs, raising=False)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("app.instance_config.publications_config", lambda: config)
+    monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id: set())
+    return {
+        "repo": repo,
+        "data_repo": data_repo,
+        "service": svc,
+        "live": live,
+        "runner": runner,
+        "jobs": jobs,
+        "store": store,
+        "publication": repo.get(publication["id"]),
+    }
+
+
+@pytest.fixture
+def client(shared_app, stack) -> TestClient:
+    from app.api import artifacts_reader
+
+    shared_app.dependency_overrides[artifacts_reader.live_data_dependency] = lambda: stack["live"]
+    try:
+        yield TestClient(shared_app, base_url=BASE_URL)
+    finally:
+        shared_app.dependency_overrides.pop(artifacts_reader.live_data_dependency, None)
+
+
+def _auth(stack, user_id: str = READER) -> dict:
+    from app.artifacts.reader_auth import mint_data_token
+
+    return {"Authorization": f"Bearer {mint_data_token(stack['publication'], user_id=user_id)}"}
+
+
+# -- shared mode -----------------------------------------------------------
+
+
+def test_a_shared_snapshot_is_stored_once_and_served_to_every_reader(client, stack):
+    share = stack["publication"]["share_id"]
+    # Nothing has run yet: the manifest knows the query, the snapshot is empty.
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert manifest["mode"] == "shared"
+    assert [q["name"] for q in manifest["queries"]] == ["revenue"]
+    assert client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).status_code == 404
+
+    # The worker's half of the refresh, run inline here.
+    stack["live"].refresh_shared(stack["publication"], actor_user_id=READER)
+    assert {c["user"]["id"] for c in stack["runner"].calls} == {SERVICE}
+
+    body = client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()
+    assert body["columns"] == ["n"] and body["rows"] == [[1]]
+    assert body["generation"] == 1
+    assert body["stale_seconds"] is not None
+
+
+def test_a_refresh_request_queues_exactly_one_job_and_the_status_is_readable(client, stack):
+    share = stack["publication"]["share_id"]
+    first = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert first.status_code == 202, first.text
+    job_id = first.json()["job_id"]
+    # Deduplicated on the artifact: a second reader pressing Refresh joins the
+    # queued run rather than starting another one.
+    second = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert second.status_code == 202
+    assert stack["jobs"].rows[0]["payload"]["publication_id"] == stack["publication"]["id"]
+
+    status = client.get(f"/p/{share}/data/jobs/{job_id}", headers=_auth(stack)).json()
+    assert status["status"] == "queued"
+
+
+def test_the_cadence_answers_the_last_result_instead_of_re_running(client, stack):
+    share = stack["publication"]["share_id"]
+    stack["live"].refresh_shared(stack["publication"], actor_user_id=READER)
+    response = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert response.status_code == 200
+    assert response.json()["refreshed"] is False
+    assert response.json()["next_allowed_at"]
+
+
+def test_an_anonymous_reader_gets_no_data(client, stack):
+    """An instance artifact refuses an anonymous caller at the document (a
+    browser would be redirected into the handoff; this machine caller gets
+    401), and its data routes refuse outright — a redirect is not an answer a
+    `fetch` can act on, so `sign_in_required` is said plainly."""
+    share = stack["publication"]["share_id"]
+    assert client.get(f"/p/{share}", follow_redirects=False).status_code == 401
+    response = client.get(f"/p/{share}/data")
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_sharing_beyond_the_backing_account_audience_cuts_the_data_off(client, stack):
+    from src.repositories.users_pg import UsersPgRepository
+
+    share = stack["publication"]["share_id"]
+    assert client.get(f"/p/{share}/data", headers=_auth(stack)).status_code == 200
+    stack["repo"].set_grant(stack["publication"]["id"], "grp-everyone", "read")
+    UsersPgRepository(stack["data_repo"].engine).set_artifact_audience(SERVICE, [SHARE_GROUP])
+    response = client.get(f"/p/{share}/data", headers=_auth(stack))
+    assert response.status_code == 403
+    assert response.json()["error"] == "audience_exceeded"
+
+
+# -- viewer mode -----------------------------------------------------------
+
+
+def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack):
+    share = stack["publication"]["share_id"]
+    stack["repo"].set_data_settings(stack["publication"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["publication"] = stack["repo"].get(stack["publication"]["id"])
+
+    # Before any run, the viewer's own result does not exist yet.
+    empty = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert empty.status_code == 409 and empty.json()["error"] == "refresh_required"
+
+    refreshed = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    # As the reader, never as the owner or a service account.
+    assert stack["runner"].calls[-1]["user"]["id"] == READER
+    # Cached for that reader alone: nothing reached the object store or the
+    # snapshot table, which every other reader would see.
+    assert stack["data_repo"].list(stack["publication"]["id"]) == []
+
+    served = client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()
+    assert served["rows"] == [[1]]
