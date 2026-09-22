@@ -259,3 +259,55 @@ def test_reset_during_the_session_post_cancels_the_open_and_leaves_the_new_state
     assert out["socketsOpened"] == 0, "a late session response must not open a socket into the new state"
     assert out["newSession"] is None and out["newSocket"] is None
     assert out["newBusy"] is False and out["newErr"] is None
+
+
+def test_a_dropped_socket_reconnects_the_same_session_with_a_fresh_ticket():
+    """A post-open drop keeps the session: the next send mints a ticket for
+    it (POST /sessions/{id}/ticket) instead of opening a new conversation
+    under the same visible transcript."""
+    out = _run(
+        r"""
+(async () => {
+  const CALLS = [];
+  global.fetch = async (url, init) => {
+    CALLS.push((init && init.method) + ' ' + url);
+    if (/\/ticket$/.test(url)) return { ok: true, status: 201, json: async () => ({ ticket: 't2', ws_url: '/api/chat/sessions/s1/stream?ticket=t2' }) };
+    return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t1' }) };
+  };
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws1 = SOCKETS[0]; ws1.open(); await sent; await tick();
+  ws1.onclose();                              // dropped after opening
+  const kept = p.state.session && p.state.session.id;
+  const sent2 = p.send('again'); await tick(); await tick(); await tick();
+  const ws2 = SOCKETS[1]; ws2.open(); await sent2; await tick();
+  console.log(JSON.stringify({ kept, calls: CALLS, sockets: SOCKETS.map((s) => s.url), sid: p.state.session.id,
+    secondSent: ws2.sent.some((f) => f.type === 'user_msg' && f.text === 'again') }));
+})();
+"""
+    )
+    assert out["kept"] == "s1", "the session must survive the drop"
+    assert out["calls"] == ["POST /api/chat/sessions", "POST /api/chat/sessions/s1/ticket"]
+    assert out["sockets"][1].endswith("ticket=t2") and out["sid"] == "s1" and out["secondSent"]
+
+
+def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
+    out = _run(
+        r"""
+(async () => {
+  let n = 0;
+  global.fetch = async (url, init) => {
+    if (/\/ticket$/.test(url)) return { ok: false, status: 404, json: async () => ({ detail: 'gone' }) };
+    n += 1; return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/api/chat/sessions/s' + n + '/stream?ticket=t' }) };
+  };
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  SOCKETS[0].open(); await sent; await tick();
+  SOCKETS[0].onclose();
+  const sent2 = p.send('again'); await tick(); await tick(); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  console.log(JSON.stringify({ sid: p.state.session.id, sockets: SOCKETS.length }));
+})();
+"""
+    )
+    assert out["sid"] == "s2" and out["sockets"] == 2

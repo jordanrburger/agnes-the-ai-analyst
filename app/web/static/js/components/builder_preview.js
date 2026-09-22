@@ -218,35 +218,65 @@
              is what makes it worth a key rather than a comment. */
           var key = sessionKey ? String(sessionKey()) : slug + '|' + JSON.stringify(sessionExtras() || {});
           if (state.session && state.socket && state.key === key) { handle.done(); then(); return null; }
-          closeSocket(handle);
-          state.err = null; state.busy = true; onUpdate();
-          return fetch('/api/chat/sessions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify(Object.assign(
-              // Omit agent_slug entirely when empty, so the server resolves
-              // the caller's default rather than looking up "".
-              slug ? { surface: 'web', agent_slug: slug } : { surface: 'web' },
-              sessionExtras() || {}
-            )),
-          }).then(function (r) {
-            if (!r.ok) {
-              return r.json().catch(function () { return {}; }).then(function (b) {
-                var d = (b && b.detail) || {};
-                var e = new Error(d.hint || (r.status === 403 || r.status === 401
-                  ? 'Chat is not enabled on your account — an admin grants it to your group.'
-                  : 'Could not start a preview session (HTTP ' + r.status + ').'));
-                /* The status and the server's kind ride on the error: a
-                   caller with a fallback has to tell "you may not chat" and
-                   "chat is off here" (fall back) from "the engine is down"
-                   (say so, keep the transport). */
-                e.status = r.status; e.kind = d.kind || '';
-                throw e;
-              });
-            }
-            return r.json();
-          }).then(function (session) {
+          /* The socket that opened this session dropped (an app restart, a
+             network blip). The session — and its engine-side transcript —
+             still exists server-side, so mint a fresh ticket for it rather
+             than start a new conversation under the same visible transcript.
+             A session the server no longer has (404) falls through to a
+             fresh one. */
+          if (state.session && !state.socket && state.key === key) {
+            var sid = state.session.id, prev = state.session;
+            state.err = null; state.busy = true; onUpdate();
+            return fetch('/api/chat/sessions/' + encodeURIComponent(sid) + '/ticket', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            }).then(function (r) {
+              if (!r.ok) throw new Error('reticket ' + r.status);
+              return r.json();
+            }).then(function (t) {
+              if (gone()) throw cancelledError();
+              attach(Object.assign({}, prev, { ws_url: t.ws_url }));
+            }, function () {
+              if (gone()) throw cancelledError();
+              return fresh();
+            });
+          }
+          return fresh();
+
+          function fresh() {
+            closeSocket(handle);
+            state.err = null; state.busy = true; onUpdate();
+            return fetch('/api/chat/sessions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify(Object.assign(
+                // Omit agent_slug entirely when empty, so the server resolves
+                // the caller's default rather than looking up "".
+                slug ? { surface: 'web', agent_slug: slug } : { surface: 'web' },
+                sessionExtras() || {}
+              )),
+            }).then(function (r) {
+              if (!r.ok) {
+                return r.json().catch(function () { return {}; }).then(function (b) {
+                  var d = (b && b.detail) || {};
+                  var e = new Error(d.hint || (r.status === 403 || r.status === 401
+                    ? 'Chat is not enabled on your account — an admin grants it to your group.'
+                    : 'Could not start a preview session (HTTP ' + r.status + ').'));
+                  /* The status and the server's kind ride on the error: a
+                     caller with a fallback has to tell "you may not chat" and
+                     "chat is off here" (fall back) from "the engine is down"
+                     (say so, keep the transport). */
+                  e.status = r.status; e.kind = d.kind || '';
+                  throw e;
+                });
+              }
+              return r.json();
+            }).then(function (session) {
+              attach(session);
+            });
+          }
+
+          function attach(session) {
             if (gone()) throw cancelledError();
             state.session = session; state.slug = slug; state.key = key;
             var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -350,7 +380,9 @@
             ws.onclose = function () {
               if (stale()) return;
               if (state.socket === ws && opened) {
-                state.socket = null; state.session = null; state.key = null;
+                /* Keep `session` and `key`: the next send re-tickets the
+                   same session (see open) instead of starting a new one. */
+                state.socket = null;
                 if (state.busy) { state.busy = false; state.stream = ''; }
                 /* A card parked on a socket that is gone can never be
                    answered — its answer needs that socket. Retire it and say
@@ -364,7 +396,7 @@
               failOpen(); onUpdate();
             };
             ws.onopen = function () { if (stale()) return; opened = true; handle.done(); state.busy = false; then(); };
-          });
+          }
         })
         .catch(function (err) {
           if (pendingOpen === handle) pendingOpen = null;

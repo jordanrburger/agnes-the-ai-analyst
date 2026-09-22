@@ -1610,6 +1610,57 @@ class ChatManager:
 
     # --- public API used by app/api/chat.py and services/slack_bot/ -------
 
+    #: Shared-KV key for a profiled session's profile + rendered context.
+    #: The two dictionaries above are process-local, and a WebSocket may
+    #: attach through a gateway other than the one that created the session;
+    #: that gateway spawns the sandbox and would otherwise materialize the
+    #: plain workspace instead of the profile (a builder session without its
+    #: draft, candidates or patch contract). Not a schema change: the value
+    #: is spawn-time only, like the dictionaries, and expires with the TTL.
+    _PROFILE_KV_PREFIX = "chat:profile:"
+    _PROFILE_KV_TTL_SEC = 24 * 3600
+
+    def _share_profile(self, chat_id: str, profile: str, context: str | None) -> None:
+        try:
+            coordination().kv_set(
+                self._PROFILE_KV_PREFIX + chat_id,
+                json.dumps({"profile": profile, "context": context or ""}),
+                ttl_s=self._PROFILE_KV_TTL_SEC,
+            )
+        except CoordinationUnavailable:
+            # Fail open: the creating gateway still has the dictionaries, so
+            # a same-gateway attach is unaffected; a cross-gateway attach
+            # degrades to the plain workspace, which is what it did before.
+            logger.warning("chat: could not share the profile of session %s across gateways", chat_id)
+
+    def _recall_profile(self, chat_id: str) -> str | None:
+        """The profile another gateway created ``chat_id`` with, cached into
+        this process's dictionaries so the spawn reads them as usual."""
+        try:
+            raw = coordination().kv_get(self._PROFILE_KV_PREFIX + chat_id)
+        except CoordinationUnavailable:
+            return None
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        slug = data.get("profile") if isinstance(data, dict) else None
+        if not isinstance(slug, str) or not slug:
+            return None
+        self._session_profiles[chat_id] = slug
+        ctx = data.get("context")
+        if isinstance(ctx, str) and ctx:
+            self._session_profile_contexts[chat_id] = ctx
+        return slug
+
+    def _forget_profile(self, chat_id: str) -> None:
+        try:
+            coordination().kv_delete(self._PROFILE_KV_PREFIX + chat_id)
+        except CoordinationUnavailable:
+            pass
+
     async def create_session(
         self,
         *,
@@ -1680,6 +1731,7 @@ class ChatManager:
             self._session_profiles[created.id] = profile
             if profile_context:
                 self._session_profile_contexts[created.id] = profile_context
+            self._share_profile(created.id, profile, profile_context)
         if preview_skill:
             self._session_preview_skills[created.id] = preview_skill
         # Garbage-collect orphan empty sessions for this user on every
@@ -2440,6 +2492,10 @@ class ChatManager:
             emails = []  # participant_emails is empty for single-user sessions
             self._workdir_mgr.ensure_user_workdir(session.user_email)
             prof_slug = self._session_profiles.get(session.id)
+            if prof_slug is None:
+                # Created on another gateway: the profile lives in the shared
+                # KV, not in this process's dictionaries.
+                prof_slug = self._recall_profile(session.id)
             prof = get_profile(prof_slug) if prof_slug else None
             ctx = self._session_profile_contexts.get(session.id)
             if prof is not None and ctx:
@@ -6614,6 +6670,7 @@ class ChatManager:
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
         self._session_profile_contexts.pop(chat_id, None)
+        self._forget_profile(chat_id)
         self._session_preview_skills.pop(chat_id, None)
         self._known_protocol_sessions.discard(chat_id)
         # Revoke any broker tickets for this session so the rows don't linger

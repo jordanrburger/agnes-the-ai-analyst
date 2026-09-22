@@ -35,9 +35,14 @@ model's output is untrusted, the patch crosses the same server-side
 sanitizer, and nothing is written until the owner clicks Save.
 
 The one-shot path is not deleted. It remains the fallback when the session
-cannot be opened — chat disabled on the instance, no chat grant for this
-user, the engine down — because the builder must never have the engine as
-its only door.
+cannot be **opened** — chat disabled on the instance, no chat grant for
+this user, a server too old to know the profile, the concurrency cap —
+because the builder must never have the engine as its only door. An
+engine that fails *after* the session is up (an `error` frame, a dropped
+socket) is not a fallback trigger: the page shows the engine's own words
+and keeps the transport, exactly as the Preview pane does, and the next
+send reconnects or reopens. Falling back mid-conversation would silently
+hand the owner a different assistant with no memory of the turn before.
 
 Scope is the **agents** builder only. The other four builders share
 `builder_shell.js` and `builder_core.py`; they can adopt the transport later
