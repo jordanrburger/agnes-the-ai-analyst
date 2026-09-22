@@ -158,46 +158,44 @@
   //
   // Shape: (doc, from, to, action) -> {from, to, insert, selFrom, selTo}
 
-  /** [from, to] with whitespace taken off both ends.
+  /** [from, to] with characters matching `re` (default whitespace) taken
+   *  off both ends.
    *
    *  A mark has to sit against the words it wraps: `**this **` is not bold,
    *  because a closing run with a space before it cannot close, and the
    *  thread prints the asterisks. Double-clicking a word takes the space
    *  after it on some platforms and a triple-click takes the newline, so
    *  an untrimmed selection was the ordinary way to reach that. */
-  function trimSelection(doc, from, to) {
-    while (from < to && /\s/.test(doc.charAt(from))) from++;
-    while (to > from && /\s/.test(doc.charAt(to - 1))) to--;
+  function trimSelection(doc, from, to, re) {
+    re = re || /\s/;
+    while (from < to && re.test(doc.charAt(from))) from++;
+    while (to > from && re.test(doc.charAt(to - 1))) to--;
     return { from: from, to: to };
   }
 
-  /** What opens a line before its text: indentation, quote markers, and a
-   *  list marker with its task box. Every alternative consumes at least one
-   *  character it starts with, so the repetition cannot backtrack badly. */
+  /** What opens a line before its text: indentation, quote markers, a list
+   *  marker with its task box, and a heading's hashes. Every alternative
+   *  consumes at least one character it starts with, so the repetition
+   *  cannot backtrack badly. */
   var LINE_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))*[ \t]*(?:#{1,6}[ \t]+)?/;
 
-  var FENCE_LINE = /^(`{3,}|~{3,})/;
-  // Lines a mark cannot go round without breaking them: a horizontal rule
-  // and a table row (a row with leading pipe, or the delimiter row).
-  var UNWRAPPABLE_LINE = /^(?:([-*_])(?:[ \t]*\1){2,}[ \t]*|\|.*|[|: \t-]*-[|: \t-]*\|[|: \t-]*)$/;
-
-  /** For each line of `doc` from `start`, whether it is inside a code block
-   *  or is a fence itself, which a mark must leave alone: a `**` round a
-   *  fence line ends the block and one round a code line prints. The fence
-   *  state is carried from the top of the document, so a selection opening
-   *  inside a block knows it. */
-  function codeLines(doc, start) {
-    var open = null;
-    var flags = [];
-    doc.split("\n").forEach(function (line) {
-      var fence = FENCE_LINE.exec(line.slice(LINE_PREFIX.exec(line)[0].length));
-      var code = !!open || !!fence;
-      if (fence && !open) open = fence[1].charAt(0);
-      else if (fence && fence[1].charAt(0) === open) open = null;
-      flags.push(code);
+  /** For each line of `doc`, whether a mark may go round its text. A `**`
+   *  round a fence ends the code block, one round a code line or table row
+   *  prints, and one round a rule unmakes it. What those lines ARE is the
+   *  renderer's call (`markableLines`), asked of the whole document so a
+   *  block opened above the selection still counts. Without the renderer
+   *  every line is markable, which is what a plain-text thread shows. */
+  function markableLines(doc) {
+    var md = global.AgnesIssueMarkdown;
+    var lines = doc.split("\n");
+    if (!md || !md.markableLines) return lines.map(function () {
+      return true;
     });
-    var skip = doc.slice(0, start).split("\n").length - 1;
-    return flags.slice(skip);
+    return md.markableLines(
+      lines.map(function (line) {
+        return line.slice(LINE_PREFIX.exec(line)[0].length);
+      })
+    );
   }
 
   /** A mark over a selection spanning lines: each line's text wrapped on
@@ -215,25 +213,23 @@
     var lineStart = lineBounds(doc, from, from).start;
     var midLine = !!doc.slice(lineStart, from).trim();
     var start = midLine ? from : lineStart;
-    var code = codeLines(doc, lineStart);
+    var markable = markableLines(doc);
+    var firstLine = doc.slice(0, lineStart).split("\n").length - 1;
     var parts = doc
       .slice(start, to)
       .split("\n")
       .map(function (line, i) {
         var prefix = i === 0 && midLine ? "" : LINE_PREFIX.exec(line)[0];
-        var body = line.slice(prefix.length);
-        var text = body.trim();
-        if (!text || code[i] || UNWRAPPABLE_LINE.test(text)) return { line: line };
-        var lead = body.slice(0, body.indexOf(text));
-        return { line: line, head: prefix + lead, text: text, tail: body.slice(lead.length + text.length) };
+        var t = trimSelection(line, prefix.length, line.length);
+        if (t.from === t.to || !markable[firstLine + i]) return { line: line };
+        return { head: line.slice(0, t.from), text: line.slice(t.from, t.to), tail: line.slice(t.to) };
       });
-    var marked = parts.filter(function (p) {
-      return p.text !== undefined;
-    });
     var stripping =
-      marked.length > 0 &&
-      marked.every(function (p) {
-        return wrappedIn(p.text, m) > 0;
+      parts.some(function (p) {
+        return p.text !== undefined;
+      }) &&
+      parts.every(function (p) {
+        return p.text === undefined || wrappedIn(p.text, m) > 0;
       });
     var insert = parts
       .map(function (p) {
@@ -291,24 +287,15 @@
     var k = m.length;
     var text = doc.slice(from, to);
     var outside = runBefore(doc, from, ch);
+    var after = runAfter(doc, to, ch);
     // A delimiter inside the selection means it spans two marks, as in
     // `**a** and **b**`, and stripping the outer pair would pair them wrong.
-    if (text.indexOf(ch) < 0 && outside === runAfter(doc, to, ch) && runCarries(outside, m)) {
+    if (text.indexOf(ch) < 0 && outside === after && runCarries(outside, m)) {
       return { from: from - k, to: to + k, insert: text, selFrom: from - k, selTo: from - k + text.length };
     }
+    // A selection over the markers too is the same edit on its content.
     var lead = wrappedIn(text, m);
-    if (outside === 0 && runAfter(doc, to, ch) === 0 && lead) {
-      var inner = text.slice(k, text.length - k);
-      var at = from + lead - k;
-      return {
-        from: from,
-        to: to,
-        insert: inner,
-        selFrom: at,
-        selTo: at + text.length - 2 * lead,
-      };
-    }
-    return null;
+    return lead && outside === 0 && after === 0 ? unwrap(doc, from + lead, to - lead, m) : null;
   }
 
   function editWrap(doc, from, to, action) {
@@ -346,11 +333,12 @@
   }
 
   function editFence(doc, from, to, action) {
-    // Newlines only, unlike trimSelection: indentation inside a block is
-    // part of the code. A triple-clicked line brings its newline, which
-    // otherwise became a blank line inside the block.
-    while (from < to && doc.charAt(from) === "\n") from++;
-    while (to > from && doc.charAt(to - 1) === "\n") to--;
+    // Newlines only: indentation inside a block is part of the code. A
+    // triple-clicked line brings its newline, which otherwise became a
+    // blank line inside the block.
+    var trimmed = trimSelection(doc, from, to, /\n/);
+    from = trimmed.from;
+    to = trimmed.to;
     var text = doc.slice(from, to) || action.sample;
     // A fence owns its line at BOTH ends. Opening one was handled from the
     // start; the closing one was not, so selecting a word out of the middle

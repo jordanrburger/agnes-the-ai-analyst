@@ -948,11 +948,28 @@
     return { node: { type: "quote", children: parseBlocks(inner, depth + 1) }, next: i };
   }
 
+  /** Does `lines[i]` continue the body of the table above it? */
+  function isTableRow(lines, i, nestable) {
+    var line = lines[i];
+    return line != null && !!line.trim() && line.indexOf("|") >= 0 && !blockAtNoTable(lines, i, nestable);
+  }
+
+  /** Does `line` close the code block `fence` (an isFenceOpen match) opened?
+   *  A closing fence is an opening one with nothing after it. */
+  function closesFence(line, fence) {
+    var close = FENCE.exec(line);
+    return !!(
+      close &&
+      !close[2].trim() &&
+      close[1].charAt(0) === fence[1].charAt(0) &&
+      close[1].length >= fence[1].length
+    );
+  }
+
   function parseTable(lines, start, header, nestable) {
     var rows = [];
     var i = start + 2;
-    while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0) {
-      if (blockAtNoTable(lines, i, nestable)) break;
+    while (isTableRow(lines, i, nestable)) {
       var cells = tableCells(lines[i]);
       var row = [];
       // GFM: a short row is padded and a long one truncated, so the table is
@@ -1085,14 +1102,7 @@
         var body = [];
         i++;
         while (i < lines.length) {
-          // A closing fence is an opening one with nothing after it.
-          var close = FENCE.exec(lines[i]);
-          if (
-            close &&
-            !close[2].trim() &&
-            close[1].charAt(0) === fence[1].charAt(0) &&
-            close[1].length >= fence[1].length
-          ) {
+          if (closesFence(lines[i], fence)) {
             i++;
             break;
           }
@@ -1382,5 +1392,36 @@
     return frag;
   }
 
-  global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl };
+  /** For each of `lines`, whether an inline mark may go round its text:
+   *  false for a fence and the code between, a rule, and a table's rows,
+   *  which a `**` would end, print or unmake.
+   *
+   *  For the reply box's toolbar (js/issue_editor.js), which has to agree
+   *  with this file about what a line is rather than keep a second copy of
+   *  these rules. It builds no DOM. It reads one level only, so the caller
+   *  takes list and quote markers off first. */
+  function markableLines(lines) {
+    lines = lines.map(function (line) {
+      return line.replace(/\t/g, "    ");
+    });
+    var out = [];
+    var i = 0;
+    while (i < lines.length) {
+      var kind = lines[i].trim() ? blockAt(lines, i, false) : null;
+      var end = i + 1;
+      if (kind === "fence") {
+        var fence = isFenceOpen(lines[i]);
+        while (end < lines.length && !closesFence(lines[end], fence)) end++;
+        end = Math.min(end + 1, lines.length);
+      } else if (kind === "table") {
+        end = i + 2;
+        while (isTableRow(lines, end, false)) end++;
+      }
+      var markable = kind !== "fence" && kind !== "table" && kind !== "rule";
+      for (; i < end; i++) out.push(markable);
+    }
+    return out;
+  }
+
+  global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl, markableLines: markableLines };
 })(typeof window !== "undefined" ? window : globalThis);

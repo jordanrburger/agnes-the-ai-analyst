@@ -78,12 +78,19 @@ from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_onl
 
 
 def _eval(expr: str):
-    """Evaluate `expr` with the SHIPPED module loaded, and nothing else.
+    """Evaluate `expr` with the SHIPPED module loaded after the renderer, in
+    the pages' order, and nothing else.
 
     No DOM is defined at all — which is itself part of what is asserted: the
-    module must not touch one at load time, and the editing rules must not
-    need one to answer."""
-    script = EDITOR_JS.read_text(encoding="utf-8") + f"\nprocess.stdout.write(JSON.stringify({expr}));\n"
+    modules must not touch one at load time, and the editing rules must not
+    need one to answer. The renderer is there because a multi-line mark
+    asks it which lines are code, rules or table rows."""
+    script = (
+        MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\n"
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + f"\nprocess.stdout.write(JSON.stringify({expr}));\n"
+    )
     return json.loads(_node_run(script))
 
 
@@ -253,6 +260,10 @@ def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, en
         ("# Title\nbody", "# **Title**\n**body**"),
         ("above\n---\nbelow", "**above**\n---\n**below**"),
         ("| a | b |\n|---|---|\n| 1 | 2 |\nafter", "| a | b |\n|---|---|\n| 1 | 2 |\n**after**"),
+        # The renderer's rules, not an approximation: a shorter fence does
+        # not close a longer one, and a pipe alone does not make a table.
+        ("intro\n````\n```\nx\n```\n````\nend", "**intro**\n````\n```\nx\n```\n````\n**end**"),
+        ("| not a table\nnext", "**| not a table**\n**next**"),
     ],
 )
 def test_a_mark_over_several_lines_leaves_block_structure_alone(doc: str, expected: str):
