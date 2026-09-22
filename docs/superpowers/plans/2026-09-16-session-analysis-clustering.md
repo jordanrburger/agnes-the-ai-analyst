@@ -2034,7 +2034,7 @@ git commit -m "feat(session-analysis): clustering config block, clamped not rais
 
 **Interfaces:**
 - Consumes: `compose_facet_text`, `text_sha256`, `EMBEDDING_VERSION` (Task 1); `choose_k`, `collapse_small_topics`, `summarize_topics` (Task 2); `kmeans_fit`, `nearest_centroid`, `clustering_available` (Task 3); both repos (Task 5); `get_session_analysis_clustering_config` (Task 6).
-- Produces: `run_assign(payload: dict) -> dict`, `run_fit(payload: dict) -> dict`, `FIT_IDEMPOTENCY_KEY: str`, `degradation_state() -> dict | None`.
+- Produces: `run_assign(payload: dict) -> dict`, `run_fit(payload: dict) -> dict`, `FIT_IDEMPOTENCY_KEY: str`, `EmbedderDegraded(RuntimeError)`, `degradation_state() -> dict | None` (IN-PROCESS only), `last_degradation_from_jobs() -> dict | None` (the CROSS-PROCESS channel — this is what Task 9 consumes).
 
 Both handlers return a result dict with at least `{"status": "ok" | "skipped" | "failed", "reason": str | None}`, matching how `app/worker/kinds_session_facets.py` shapes its results — read that file's handler return shape and mirror it.
 
@@ -2851,7 +2851,7 @@ git commit -m "feat(session-analysis): register clustering job kinds on the LIGH
 - Test: `tests/db_pg/test_session_topics_api.py` (NOT `tests/` — see Step 1)
 
 **Interfaces:**
-- Consumes: both repos (Task 5), `get_session_analysis_clustering_config` (Task 6), `FIT_IDEMPOTENCY_KEY` and `degradation_state` (Task 7).
+- Consumes: both repos (Task 5), `get_session_analysis_clustering_config` (Task 6), `FIT_IDEMPOTENCY_KEY` and **`last_degradation_from_jobs`** (Task 7). NOT `degradation_state` — that is a worker-process global and the API process always sees `None` through it.
 - Produces:
   - `GET /api/admin/session-analysis/topics` → `{"available": bool, "reason": str | None, "run": {...} | None, "topics": [...], "drift": {...}, "pending_embeddings": int}`
   - `GET /api/admin/session-analysis/topics/{topic_id}` → `{"topic_id": int, "conversations": [...]}`
@@ -2923,14 +2923,16 @@ def test_topics_reports_each_unavailable_reason_distinctly(client, tokens, monke
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "embedding_capability", lambda: False)
-    monkeypatch.setattr(api, "degradation_state", lambda: None)
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
     body = client.get(
         "/api/admin/session-analysis/topics", headers={"Authorization": f"Bearer {tokens['admin']}"}
     ).json()
     assert "embeddings" in body["reason"]
 
     monkeypatch.setattr(
-        api, "degradation_state", lambda: {"reason": "embedder_degraded", "since": "2026-09-16T12:00:00+00:00"}
+        api,
+        "last_degradation_from_jobs",
+        lambda: {"reason": "embedder_degraded", "at": "2026-09-16T12:00:00+00:00"},
     )
     body = client.get(
         "/api/admin/session-analysis/topics", headers={"Authorization": f"Bearer {tokens['admin']}"}
@@ -3027,10 +3029,14 @@ def _clustering_availability() -> tuple[dict | None, str | None]:
         return None, "session analysis is not enabled"
     if cfg is None:
         return None, "session-analysis clustering is not enabled"
-    degraded = degradation_state()
+    # last_degradation_from_jobs(), NOT degradation_state(): the worker's
+    # in-process global is invisible here. This reads the marker the assign
+    # job persisted into jobs.error, which is the only channel that crosses
+    # the process boundary.
+    degraded = last_degradation_from_jobs()
     if degraded is not None:
         return None, (
-            f"the embedding model degraded on a worker at {degraded['since']} — "
+            f"the embedding model degraded on a worker at {degraded['at']} — "
             "restart the worker to recover"
         )
     if not embedding_capability():
