@@ -285,8 +285,8 @@ def update_entity(
         "--access",
         help="private | everyone. private→everyone re-enters guardrail review and "
         "lands on 'pending', never straight to 'approved'; everyone→private is a "
-        "plain, review-free visibility flip. Cannot be combined with --zip in the "
-        "same call — see the docstring.",
+        "plain, review-free visibility flip. Must be the ONLY field changed in the "
+        "call — see the docstring.",
     ),
 ):
     """In-place edit a Flea Market entity. Owner or admin only.
@@ -294,14 +294,17 @@ def update_entity(
     Server-side authorization (PUT /api/store/entities/{id}) admits the
     owner OR any member of the Admin group; CLI doesn't enforce, the
     server does. Pass any combination of --description / --category /
-    --video-url / --photo / --zip / --access; omitted fields are left
-    untouched (note: an empty string clears nothing — there's no API
-    affordance to clear a field back to NULL via PUT today).
+    --video-url / --photo / --zip / --access (--access excepted — see
+    below, it must be passed alone); omitted fields are left untouched
+    (note: an empty string clears nothing — there's no API affordance to
+    clear a field back to NULL via PUT today).
 
-    --access cannot be combined with --zip in the same call: a bundle
-    replacement and an access-tier change are two independent review
-    workflows that are not currently safe to combine (400
-    ``access_and_file_not_combinable``). Run them as two separate calls.
+    --access must be a STANDALONE call: it cannot be combined with ANY other
+    field in this list (--description / --category / --video-url / --photo
+    / --zip) in the same call — an access-tier change re-reviews the
+    on-disk bundle, which any other field's new value is not written into
+    until after that review would have already run (400
+    ``access_change_must_be_standalone``). Run them as two separate calls.
     An access-tier change is also refused on an archived entity (400
     ``entity_archived``) and when privatizing an organization-published
     entity (409 ``private_entity_cannot_be_org_published`` — change

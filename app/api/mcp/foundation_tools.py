@@ -3406,11 +3406,13 @@ def register_foundation_tools(
                          everyone→private is a plain, review-free visibility
                          flip. Refused on an archived entity, and refused when
                          privatizing an organization-published entity (change
-                         publisher attribution back to the owner first). This
-                         tool has no bundle-replacement param, so the
-                         access+file combination restriction on
-                         ``agnes store update --access --zip`` doesn't apply
-                         here.
+                         publisher attribution back to the owner first).
+                         MUST be passed alone — not combined with
+                         description/category/video_url (or, on the CLI/REST
+                         form, a bundle/photo replacement) in the same call.
+                         Call this tool a second time for the other fields;
+                         combining them errors with
+                         ``access_change_must_be_standalone``.
 
         Returns the updated entity ``{"id", "version", …}``.
         """
@@ -3427,6 +3429,12 @@ def register_foundation_tools(
             return {
                 "error": "nothing_to_update",
                 "hint": "Pass at least one of description / category / video_url / access.",
+            }
+        if access and len(data) > 1:
+            return {
+                "error": "access_change_must_be_standalone",
+                "hint": "access must be the only field changed in this call — "
+                "call store_update again for description/category/video_url.",
             }
         async with httpx.AsyncClient() as c:
             r = await c.put(

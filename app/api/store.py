@@ -3564,19 +3564,39 @@ async def _update_entity_locked(
     if access is not None and access not in ("private", "everyone"):
         raise HTTPException(status_code=400, detail="invalid_access")
 
-    # `access` + a bundle replacement (`file`) enter two independent
-    # workflows that interact badly: private->everyone's access-transition
-    # review would review the OLD (live) bundle while the file-replacement
-    # path separately stages a review for the NEW bundle — either racing
-    # each other or, on everyone->private, stranding an approved
-    # replacement bundle staged forever (the LLM review runner only
-    # promotes a staged replacement once the entity is 'approved', and
-    # everyone->private flips it to 'hidden' first). Implementing one true
-    # atomic combined transition is out of proportion to this PR's scope —
-    # reject the combination outright instead. This is a deliberate scope
-    # boundary (Devin review follow-up on #2715), not a TODO.
-    if access is not None and file is not None:
-        raise HTTPException(status_code=400, detail="access_and_file_not_combinable")
+    # `access` must be a standalone change — it cannot be combined with ANY
+    # other mutable field on this endpoint, not just `file`. The reason is
+    # the same for every one of them: the private->everyone transition's
+    # inline re-check (below) and the LLM review that may follow it inspect
+    # the LIVE, on-disk bundle (the baked `plugin.json` manifest + files) —
+    # but the OTHER fields this PUT accepts are not written into that
+    # on-disk bundle until LATER in this same function (`_rename_baked_tree`
+    # only on a `name` change; a bare `description`/`category`/etc. edit
+    # never rewrites the baked manifest at all). So a proposed field checked
+    # against the request and a stale-or-not-yet-written bundle checked by
+    # review can silently diverge — the manifest name gets a
+    # `-by-<owner_username>` suffix the request-side length cap does not
+    # account for, and a description-only edit is validated against the
+    # PROPOSED text while the reviewer/LLM later read the OLD text still
+    # baked on disk (Devin review follow-up round 5 on #2715, closing the
+    # gap round 4's fix narrowed but did not eliminate). `file` specifically
+    # additionally enters its own independent bundle-replacement workflow
+    # (see below) that races the access-transition review outright.
+    # Rejecting the whole class outright — rather than staging every
+    # proposed change and validating the staged tree before committing any
+    # of it — is a deliberate scope boundary, not a TODO.
+    _other_update_fields_with_access = {
+        "file": file,
+        "name": name,
+        "description": description,
+        "category": category,
+        "video_url": video_url,
+        "photo": photo,
+        "title": title,
+        "tagline": tagline,
+    }
+    if access is not None and any(v is not None for v in _other_update_fields_with_access.values()):
+        raise HTTPException(status_code=400, detail="access_change_must_be_standalone")
 
     # An access-tier change on an archived entity would resurrect it:
     # `_current_access` reads an archived row as "everyone", so
@@ -3663,20 +3683,20 @@ async def _update_entity_locked(
     # must ALSO run here, up front, rather than inside that later mutation
     # function — otherwise its 422 would land AFTER `repo.update()` below
     # has already persisted this request's metadata (Devin review
-    # follow-up round 4 on #2715). It must additionally validate against
-    # the PROPOSED description from THIS request, not the entity's stale
-    # on-record one — a bad new description submitted alongside
-    # `access=everyone` previously went unchecked entirely (the old code
-    # checked `entity.get("description")`, never the caller's `description`
-    # argument). Mirrors `_apply_access_tier_change`'s own idempotency
-    # check: skip entirely when this call would be a no-op, or is bound
-    # for `private` (which needs no review).
+    # follow-up round 4 on #2715). It validates against the entity's
+    # on-record description — the guard above now makes `access` a
+    # standalone change, so `description` is always `None` by the time
+    # execution reaches here (round 5 closed the "proposed vs. stale
+    # description" gap by making the combination unreachable rather than by
+    # comparing the two). Mirrors `_apply_access_tier_change`'s own
+    # idempotency check: skip entirely when this call would be a no-op, or
+    # is bound for `private` (which needs no review).
     if access == "everyone" and _current_access(entity) == "private":
         access_plugin_dir = _plugin_dir(entity_id)
         access_inline = run_inline_checks(
             access_plugin_dir,
             type_=entity["type"],
-            description=description if description is not None else entity.get("description"),
+            description=entity.get("description"),
         )
         _reject_inline_or_continue(
             conn=conn,

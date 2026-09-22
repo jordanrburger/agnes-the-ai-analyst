@@ -816,11 +816,12 @@ class TestUpdateAccessTier:
 
     def test_rejected_combined_update_leaves_access_unchanged(self, web_client):
         """A PUT combining a valid ``access`` with an invalid OTHER field
-        must fail atomically — no partial mutation. Regression for
-        Finding 1: ``_apply_access_tier_change`` used to run before the
-        rest of the request validated, so an invalid ``category`` in the
-        same request still flipped visibility/submission state before the
-        400 was raised."""
+        must fail atomically — no partial mutation. Originally a regression
+        for Finding 1 (``_apply_access_tier_change`` used to run before the
+        rest of the request validated); round 5 widened the scope boundary
+        so ``access`` + ``category`` is now rejected by the standalone-
+        change guard before ``category`` is even inspected for validity —
+        the atomicity guarantee this test checks still holds either way."""
         _, cookies = _create_user(web_client, "acc-atomic@x.com")
         r = web_client.post(
             "/api/store/entities",
@@ -842,7 +843,7 @@ class TestUpdateAccessTier:
             cookies=cookies,
         )
         assert u.status_code == 400
-        assert u.json()["detail"]["code"] == "invalid_category"
+        assert u.json()["detail"] == "access_change_must_be_standalone"
 
         from src.repositories import store_entities_repo
 
@@ -865,7 +866,35 @@ class TestUpdateAccessTier:
             cookies=cookies,
         )
         assert u.status_code == 400
-        assert u.json()["detail"] == "access_and_file_not_combinable"
+        assert u.json()["detail"] == "access_change_must_be_standalone"
+
+    @pytest.mark.parametrize(
+        "extra_field",
+        ["name", "description", "category"],
+    )
+    def test_access_not_combinable_with_other_metadata_fields(self, web_client, extra_field):
+        """Round 5 Devin finding: it isn't just ``file`` that can't combine
+        with ``access`` — ANY other mutable field can, because the on-disk
+        bundle the access-transition review inspects is not rewritten with
+        that field's new value until later in the same request (a rename
+        only on ``name`` change, never at all for the others). Reject the
+        whole class up front rather than let review run against a bundle
+        that doesn't yet (or never will) reflect the request."""
+        _, cookies = _create_user(web_client, f"acc-combo-{extra_field}@x.com")
+        eid = self._upload_private(web_client, cookies, f"acc-combo-{extra_field}-skill")
+
+        extra_values = {
+            "name": f"acc-combo-{extra_field}-renamed",
+            "description": _OK_DESC,
+            "category": "productivity",
+        }
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone", extra_field: extra_values[extra_field]},
+            cookies=cookies,
+        )
+        assert u.status_code == 400
+        assert u.json()["detail"] == "access_change_must_be_standalone"
 
     def test_access_change_rejected_on_archived_entity(self, web_client):
         """Finding 3: ``_current_access`` maps ``archived`` to "everyone",
@@ -1008,14 +1037,14 @@ class TestUpdateAccessTier:
         assert after_sub["id"] == before_sub["id"], "a rejected access change must not mint a submission"
         assert after_sub["status"] == "unpublished"
 
-    def test_private_to_everyone_with_new_description_checks_the_new_one(self, web_client, monkeypatch):
-        """Round-4 Devin finding: the private->everyone inline re-check must
-        validate the PROPOSED description from this same PUT, not the
-        entity's stale on-record one. The old (pre-fix) description was
-        fine — only the new one is bad — so a check against the old value
-        would wrongly pass. Also asserts atomicity: the rejected request
-        must not have persisted the bad description via ``repo.update()``
-        before the access-tier check ran."""
+    def test_private_to_everyone_with_new_description_is_rejected_as_combined_change(self, web_client, monkeypatch):
+        """Round-4 Devin finding (proposed vs. stale description) is now
+        closed at the root by round 5: ``access`` can no longer combine with
+        ``description`` at all — the on-disk bundle's baked manifest is not
+        rewritten with a description-only edit, so there is no proposed
+        value for the inline re-check to validate against in the first
+        place. The combination is rejected up front, before any field is
+        even inspected for validity, and nothing is mutated."""
         self._enable_guardrails_held(monkeypatch)
         _, cookies = _create_user(web_client, "acc-new-desc@x.com")
         eid = self._upload_private(web_client, cookies, "acc-new-desc-skill")
@@ -1031,8 +1060,8 @@ class TestUpdateAccessTier:
             data={"access": "everyone", "description": "bad"},
             cookies=cookies,
         )
-        assert u.status_code == 422, u.text
-        assert u.json()["detail"]["code"] == "validation_failed"
+        assert u.status_code == 400
+        assert u.json()["detail"] == "access_change_must_be_standalone"
 
         after = store_entities_repo().get(eid)
         assert after["description"] == _OK_DESC, "rejected request still persisted the new description"
@@ -1043,12 +1072,13 @@ class TestUpdateAccessTier:
         assert after_sub["status"] == "unpublished"
 
     def test_rejected_access_change_with_bad_category_leaves_metadata_unchanged(self, web_client, monkeypatch):
-        """Combining ``access=everyone`` with an unrelated invalid field
-        (``category``) must fail before any mutation runs at all — not just
-        before the access-tier mutation. Regression for the ordering half
-        of the round-4 finding: the private->everyone inline check used to
-        run *inside* ``_apply_access_tier_change``, which is called AFTER
-        ``repo.update()`` already persisted the request's metadata."""
+        """Combining ``access=everyone`` with an unrelated field (``category``)
+        must fail before any mutation runs at all — not just before the
+        access-tier mutation. Round 5 widened the ``access`` + ``file``
+        scope boundary (round 2) to cover every other mutable field, so this
+        is now rejected by the standalone-change guard rather than by
+        category validation — regardless of whether the category value
+        itself would have been valid."""
         self._enable_guardrails_held(monkeypatch)
         _, cookies = _create_user(web_client, "acc-bad-cat@x.com")
         eid = self._upload_private(web_client, cookies, "acc-bad-cat-skill")
@@ -1059,7 +1089,7 @@ class TestUpdateAccessTier:
             cookies=cookies,
         )
         assert u.status_code == 400
-        assert u.json()["detail"]["code"] == "invalid_category"
+        assert u.json()["detail"] == "access_change_must_be_standalone"
 
         from src.repositories import store_entities_repo
 

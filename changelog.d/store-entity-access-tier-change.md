@@ -14,10 +14,16 @@
   request** — an invalid `category` (or any other field) in the same
   request no longer leaves the entity's visibility/submission state
   partially changed before the 400 is returned.
-- **`access` can no longer be combined with a bundle replacement (`file`
-  / `--zip`) in the same request** (400 `access_and_file_not_combinable`)
-  — the two are independent review workflows that could otherwise race or
-  strand an approved replacement bundle.
+- **`access` can no longer be combined with any other mutable field
+  (`file`/`--zip`, `name`, `description`, `category`, `video_url`, `photo`,
+  `title`, `tagline`) in the same request** (400
+  `access_change_must_be_standalone`, widened from the original
+  `file`-only `access_and_file_not_combinable` restriction) — the
+  access-transition review inspects the on-disk bundle, but a request's
+  other fields are not written into that bundle until later in the same
+  update, so combining them let review run against proposed content it
+  never actually saw (or a stale value it saw instead of the new one).
+  Change access on its own, then edit metadata as a separate call.
 - **An access-tier change on an archived entity is refused** (400
   `entity_archived`) instead of silently un-archiving it as a side effect
   of the visibility flip.
