@@ -6,7 +6,9 @@
  *
  *   - /publications                — "New publication" modal
  *   - /artifacts/design-systems — "New design system" modal
- *   - /publications/{id}           — every state-changing detail-page action
+ *   - /artifacts/{id}              — every detail-page action: the compare
+ *                                    modal, data panel, access analytics,
+ *                                    webhooks (incl. Send test)
  *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
@@ -293,12 +295,92 @@
     });
   })();
 
-  // ── /publications/{id} — the detail page ────────────────────────────────
+  // ── Readable times ─────────────────────────────────────────────────────
+  // "5 min ago" / "in 2 h" with the full local time as the tooltip — for
+  // every `<time data-rel>` the server renders and every time this file
+  // builds itself. Handles the future too (next refresh), which the global
+  // datetime.js `formatRelative` does not.
+  function parseTime(iso) {
+    if (!iso) return null;
+    if (window.AgnesTime && window.AgnesTime.parse) return window.AgnesTime.parse(String(iso));
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function relText(iso) {
+    const d = parseTime(iso);
+    if (!d) return "";
+    const diff = Math.round((d.getTime() - Date.now()) / 1000);
+    const future = diff > 0;
+    const sec = Math.abs(diff);
+    let span;
+    if (sec < 45) return future ? "in a moment" : "just now";
+    if (sec < 3600) span = Math.round(sec / 60) + " min";
+    else if (sec < 86400) span = Math.round(sec / 3600) + " h";
+    else if (sec < 86400 * 30) {
+      const days = Math.round(sec / 86400);
+      span = days + (days === 1 ? " day" : " days");
+    } else {
+      return d.toLocaleDateString();
+    }
+    return future ? "in " + span : span + " ago";
+  }
+  function fullTime(iso) {
+    const d = parseTime(iso);
+    return d ? d.toLocaleString() : "";
+  }
+  /** A `<time>` element reading "5 min ago", tooltip = local date + time. */
+  function timeEl(iso) {
+    const el = document.createElement("time");
+    if (!iso) { el.textContent = "—"; return el; }
+    el.setAttribute("datetime", String(iso));
+    el.setAttribute("data-hydrated", "1");
+    el.textContent = relText(iso) || String(iso);
+    el.title = fullTime(iso);
+    return el;
+  }
+  function hydrateRelTimes(root) {
+    (root || document).querySelectorAll("time[data-rel]").forEach(function (el) {
+      const iso = el.getAttribute("datetime");
+      const text = relText(iso);
+      if (!text) return;
+      el.textContent = text;
+      el.title = fullTime(iso);
+    });
+  }
+
+  /** Build an element with a class and plain-text content — this page's
+   *  one way of putting server or author text into the DOM. */
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+  function cell(content, className) {
+    const td = document.createElement("td");
+    if (className) td.className = className;
+    if (content instanceof Node) td.appendChild(content);
+    else td.textContent = content == null ? "" : String(content);
+    return td;
+  }
+  function messageRow(tbody, cols, text) {
+    tbody.replaceChildren();
+    const tr = document.createElement("tr");
+    const td = cell(text);
+    td.colSpan = cols;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+
+  // ── /artifacts/{id} — the detail page ──────────────────────────────────
   (function detailPage() {
     const page = document.querySelector(".publication-detail-page");
     if (!page) return;
     const pubId = page.dataset.pubId;
     const base = "/api/artifacts/" + encodeURIComponent(pubId);
+    const readerUrl = page.dataset.readerUrl || "";
+
+    hydrateRelTimes(document);
 
     async function reload() { window.location.reload(); }
 
@@ -320,8 +402,9 @@
       }
     }
 
-    // Copy-link buttons (`.pd-copy[data-copy]`).
-    page.querySelectorAll(".pd-copy").forEach(function (btn) {
+    // Copy-link buttons (`.pd-copy[data-copy]`) — the header's "Copy link"
+    // and the Other links rows.
+    document.querySelectorAll(".pd-copy").forEach(function (btn) {
       btn.addEventListener("click", async function () {
         const text = btn.dataset.copy || "";
         try {
@@ -333,11 +416,147 @@
       });
     });
 
-    // Versions table: promote / reject / pin / delete.
+    // ── Compare versions modal ───────────────────────────────────────────
+    const compare = (function comparePanel() {
+      const modal = $("pd-compare-modal");
+      if (!modal) return null;
+      const fromSel = $("pd-compare-from");
+      const toSel = $("pd-compare-to");
+      const stats = $("pd-compare-stats");
+      const kindEl = $("pd-compare-kind");
+      const diffEl = $("pd-compare-diff");
+      const queriesWrap = $("pd-compare-queries");
+      const queriesDiff = $("pd-compare-queries-diff");
+      const tabs = { side: $("pd-compare-tab-side"), changes: $("pd-compare-tab-changes") };
+      const panes = { side: $("pd-compare-side"), changes: $("pd-compare-changes") };
+      let loadSeq = 0;
+
+      function setTab(name) {
+        Object.keys(tabs).forEach(function (key) {
+          const on = key === name;
+          if (tabs[key]) { tabs[key].classList.toggle("is-active", on); tabs[key].setAttribute("aria-selected", String(on)); }
+          if (panes[key]) panes[key].hidden = !on;
+        });
+      }
+      Object.keys(tabs).forEach(function (key) {
+        if (tabs[key]) tabs[key].addEventListener("click", function () { setTab(key); });
+      });
+
+      /** Render a unified diff as rows: +/− lines tinted, each hunk's
+       *  unchanged gap folded into one "⋯ N unchanged lines" marker. The
+       *  unified form carries three context lines around every change, so
+       *  the fold is the gap BETWEEN hunks, computed from their headers. */
+      function renderUnified(target, unified) {
+        target.replaceChildren();
+        const lines = String(unified || "").split("\n");
+        let oldNo = 0, newNo = 0, lastOldEnd = 0, rows = 0;
+        const hunkRe = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+        lines.forEach(function (line) {
+          if (line.startsWith("--- ") || line.startsWith("+++ ")) return;
+          const m = hunkRe.exec(line);
+          if (m) {
+            oldNo = Number(m[1]);
+            newNo = Number(m[3]);
+            // A zero-length side's start is the line BEFORE the change.
+            if (m[2] === "0") oldNo += 1;
+            if (m[4] === "0") newNo += 1;
+            const gap = oldNo - 1 - lastOldEnd;
+            if (gap > 0) {
+              target.appendChild(el("div", "pd-diff__fold", "⋯ " + gap + " unchanged line" + (gap === 1 ? "" : "s")));
+            }
+            return;
+          }
+          if (line === "") return;
+          let kind = "ctx", sign = " ", text = line;
+          if (line.startsWith("+")) { kind = "add"; sign = "+"; text = line.slice(1); }
+          else if (line.startsWith("-")) { kind = "del"; sign = "−"; text = line.slice(1); }
+          else if (line.startsWith(" ")) { text = line.slice(1); }
+          else if (line.startsWith("\\")) { return; } // "\ No newline at end of file"
+          const row = el("div", "pd-diff__row" + (kind === "ctx" ? "" : " is-" + kind));
+          row.appendChild(el("span", "pd-diff__num", kind === "add" ? "" : oldNo));
+          row.appendChild(el("span", "pd-diff__num", kind === "del" ? "" : newNo));
+          row.appendChild(el("span", "pd-diff__sign", sign));
+          row.appendChild(el("span", "pd-diff__text", text || " "));
+          target.appendChild(row);
+          rows += 1;
+          if (kind !== "add") { lastOldEnd = oldNo; oldNo += 1; }
+          if (kind !== "del") newNo += 1;
+        });
+        if (!rows) target.appendChild(el("div", "pd-diff__empty", "No differences."));
+      }
+
+      function setSideLinks(a, b) {
+        const pairs = [["pd-compare-side-from", "pd-compare-side-from-title", a], ["pd-compare-side-to", "pd-compare-side-to-title", b]];
+        pairs.forEach(function (p) {
+          const link = $(p[0]);
+          const title = $(p[1]);
+          if (link && readerUrl) link.href = readerUrl + "/v/" + encodeURIComponent(p[2]);
+          if (title) title.textContent = "v" + p[2];
+        });
+        const visual = $("pd-compare-visual");
+        if (visual && readerUrl) visual.href = readerUrl + "/diff/" + encodeURIComponent(a) + ".." + encodeURIComponent(b) + "?format=visual";
+      }
+
+      async function load() {
+        let a = Number(fromSel.value), b = Number(toSel.value);
+        if (a > b) { const t = a; a = b; b = t; }
+        setSideLinks(a, b);
+        const seq = ++loadSeq;
+        stats.replaceChildren();
+        kindEl.textContent = "Loading…";
+        diffEl.replaceChildren();
+        queriesWrap.hidden = true;
+        if (a === b) {
+          kindEl.textContent = "Pick two different versions.";
+          return;
+        }
+        try {
+          const res = await fetch(base + "/diff/" + a + ".." + b + "?fmt=json", { credentials: "same-origin" });
+          if (seq !== loadSeq) return;
+          if (!res.ok) { kindEl.textContent = await errorMessage(res, "Could not compare these versions"); return; }
+          const body = await res.json();
+          if (seq !== loadSeq) return;
+          const s = body.stats || {};
+          stats.appendChild(el("span", "is-add", "+" + (s.added || 0)));
+          stats.appendChild(el("span", "is-del", "−" + (s.removed || 0)));
+          kindEl.textContent = "v" + a + " → v" + b + " · comparing the " + (body.kind === "markdown" ? "Markdown source" : "built HTML");
+          renderUnified(diffEl, body.unified);
+          const q = body.queries_diff;
+          if (q) {
+            queriesWrap.hidden = false;
+            if (q.changed) renderUnified(queriesDiff, q.unified);
+            else { queriesDiff.replaceChildren(el("div", "pd-diff__empty", "The data queries did not change.")); }
+          }
+        } catch (e) {
+          if (seq === loadSeq) kindEl.textContent = "Could not compare these versions: " + (e && e.message ? e.message : e);
+        }
+      }
+
+      fromSel.addEventListener("change", load);
+      toSel.addEventListener("change", load);
+      $("pd-compare-close").addEventListener("click", function () { closeModal(modal); });
+      modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
+
+      return {
+        open: function (from, to) {
+          fromSel.value = String(from);
+          toSel.value = String(to);
+          setTab("changes");
+          openModal(modal);
+          load();
+        },
+      };
+    })();
+
+    // Versions table: compare / promote / reject / pin / delete.
     page.querySelectorAll("[data-pub-action]").forEach(function (btn) {
       const action = btn.dataset.pubAction;
       const number = btn.dataset.version;
-      if (action === "promote") {
+      if (action === "compare") {
+        btn.addEventListener("click", function () {
+          if (compare) compare.open(btn.dataset.from, btn.dataset.to);
+        });
+      } else if (action === "promote") {
         btn.addEventListener("click", function () {
           withConfirmedAction(
             { title: "Promote v" + number + "?", message: "It becomes the live head.", confirmText: "Promote", danger: false, successMsg: "Promoted v" + number },
@@ -506,63 +725,149 @@
 
     // ── Data panel (wave 2, spec §2.1/§6) ─────────────────────────────────
     (function dataPanel() {
-      const modeSel = $("pd-data-mode");
-      if (!modeSel) return; // not a manager, or the artifact is trashed
+      const modeGroup = $("pd-data-mode");
+      if (!modeGroup) return; // not a manager, or the artifact is trashed
+      const radios = Array.prototype.slice.call(modeGroup.querySelectorAll('input[name="pd-data-mode"]'));
       const identitySel = $("pd-data-identity");
-      const cadenceInput = $("pd-data-cadence");
+      const identityWrap = $("pd-data-identity-wrap");
+      const audienceEl = $("pd-data-identity-audience");
+      const cadenceSel = $("pd-data-cadence");
       const remoteCheck = $("pd-data-remote");
       const saveBtn = $("pd-data-save");
       const refreshBtn = $("pd-data-refresh");
       const errEl = $("pd-data-err");
       const summaryEl = $("pd-data-summary");
+      const dotEl = $("pd-data-status-dot");
       const tbody = $("pd-data-queries-tbody");
 
-      function escHtml(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      function currentMode() {
+        const on = radios.filter(function (r) { return r.checked; })[0];
+        return on ? on.value : "none";
+      }
+
+      function syncModeCards() {
+        const mode = currentMode();
+        modeGroup.querySelectorAll("[data-mode-card]").forEach(function (card) {
+          card.classList.toggle("is-selected", card.dataset.modeCard === mode);
+        });
+        if (identityWrap) identityWrap.hidden = mode !== "shared";
+      }
+      radios.forEach(function (r) { r.addEventListener("change", syncModeCards); });
+
+      function showAudience() {
+        if (!identitySel || !audienceEl) return;
+        const opt = identitySel.options[identitySel.selectedIndex];
+        const groups = opt && opt.dataset.audience;
+        audienceEl.textContent = opt && opt.value
+          ? (groups ? "May serve readers in: " + groups : "This account may not serve any group yet.")
+          : "Pick the account the numbers are fetched with.";
+      }
+      if (identitySel) identitySel.addEventListener("change", showAudience);
+      showAudience();
+      syncModeCards();
+
+      function setStatus(text, tone) {
+        summaryEl.textContent = text;
+        dotEl.classList.toggle("is-fresh", tone === "fresh");
+        dotEl.classList.toggle("is-failed", tone === "failed");
+      }
+
+      function renderStatus(body) {
+        if (body.mode === "none") { setStatus("Live data is off for this artifact.", ""); return; }
+        if (body.mode === "viewer") {
+          setStatus("Each reader's numbers are fetched when they open the artifact.", "");
+          return;
+        }
+        const queries = body.queries || [];
+        const refreshed = queries.map(function (q) { return q.refreshed_at; }).filter(Boolean).sort();
+        const failed = queries.some(function (q) { return q.last_error; });
+        summaryEl.replaceChildren();
+        if (refreshed.length) {
+          summaryEl.appendChild(document.createTextNode("Data as of "));
+          summaryEl.appendChild(timeEl(refreshed[0]));
+        } else {
+          summaryEl.appendChild(document.createTextNode("Not refreshed yet"));
+        }
+        if (body.next_allowed_at) {
+          summaryEl.appendChild(document.createTextNode(" · next refresh possible "));
+          summaryEl.appendChild(timeEl(body.next_allowed_at));
+        } else if (body.can_refresh) {
+          summaryEl.appendChild(document.createTextNode(" · a refresh is possible now"));
+        }
+        if (failed) summaryEl.appendChild(document.createTextNode(" · the last refresh of a query failed"));
+        dotEl.classList.toggle("is-fresh", !failed && refreshed.length > 0);
+        dotEl.classList.toggle("is-failed", failed);
+      }
+
+      function renderQueries(body) {
+        const queries = body.queries || [];
+        if (!queries.length) {
+          messageRow(tbody, 5, body.mode === "none"
+            ? "Turn live data on to see the queries this artifact asks for."
+            : "The current version asks for no data.");
+          return;
+        }
+        tbody.replaceChildren();
+        queries.forEach(function (q) {
+          const tr = document.createElement("tr");
+          tr.appendChild(cell(el("span", "pd-mono", q.name)));
+          tr.appendChild(cell(q.description || "—"));
+          tr.appendChild(cell(q.row_count == null ? "—" : Number(q.row_count).toLocaleString() + (q.truncated ? " (capped)" : ""), "num"));
+          tr.appendChild(cell(q.refreshed_at ? timeEl(q.refreshed_at) : "never"));
+          if (q.last_error) {
+            const wrap = document.createElement("span");
+            wrap.appendChild(el("span", "pd-cell-err", q.last_error));
+            if (q.last_attempt_at) {
+              const when = el("span", "pd-sub", "");
+              when.appendChild(document.createTextNode("tried "));
+              when.appendChild(timeEl(q.last_attempt_at));
+              wrap.appendChild(when);
+            }
+            tr.appendChild(cell(wrap));
+          } else {
+            tr.appendChild(cell("—"));
+          }
+          tbody.appendChild(tr);
         });
       }
 
       async function loadManifest() {
         try {
           const res = await fetch(base + "/data", { credentials: "same-origin" });
-          if (!res.ok) { tbody.innerHTML = "<tr><td colspan=\"5\">" + escHtml(await errorMessage(res, "Could not load data")) + "</td></tr>"; return; }
-          const body = await res.json();
-          const queries = body.queries || [];
-          if (!queries.length) {
-            tbody.innerHTML = "<tr><td colspan=\"5\">No queries in the head version.</td></tr>";
-          } else {
-            tbody.innerHTML = queries.map(function (q) {
-              return "<tr><td>" + escHtml(q.name) + "</td><td>" + escHtml(q.description || "—") + "</td>"
-                + "<td>" + (q.row_count == null ? "—" : escHtml(q.row_count)) + "</td>"
-                + "<td>" + (q.refreshed_at ? escHtml(q.refreshed_at) : "never") + "</td>"
-                + "<td>" + (q.last_error ? escHtml(q.last_error) : "—") + "</td></tr>";
-            }).join("");
+          if (!res.ok) {
+            const msg = await errorMessage(res, "Could not load data");
+            setStatus(msg, "failed");
+            messageRow(tbody, 5, "—");
+            return null;
           }
-          const parts = ["Mode: " + escHtml(body.mode)];
-          if (body.generation) parts.push("generation " + escHtml(body.generation));
-          if (body.next_allowed_at) parts.push("next refresh at " + escHtml(body.next_allowed_at));
-          summaryEl.textContent = parts.join(" · ");
+          const body = await res.json();
+          renderStatus(body);
+          renderQueries(body);
+          return body;
         } catch (e) {
-          summaryEl.textContent = "Could not load data: " + (e && e.message ? e.message : e);
+          setStatus("Could not load data: " + (e && e.message ? e.message : e), "failed");
+          return null;
         }
       }
 
-      function toggleIdentityVisibility() {
-        const wrap = $("pd-data-identity-wrap");
-        if (wrap) wrap.style.display = modeSel.value === "shared" ? "" : "none";
-      }
-      modeSel.addEventListener("change", toggleIdentityVisibility);
-      toggleIdentityVisibility();
-
       if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
+        const mode = currentMode();
         const payload = {
-          data_mode: modeSel.value,
-          refresh_min_interval_s: Number(cadenceInput.value) || 3600,
-          remote_allowed: remoteCheck.checked,
+          data_mode: mode,
+          refresh_min_interval_s: Number(cadenceSel.value) || 3600,
         };
-        if (modeSel.value === "shared") payload.data_identity_user_id = identitySel.value || null;
+        if (remoteCheck) payload.remote_allowed = remoteCheck.checked;
+        if (mode === "shared") {
+          const account = identitySel ? identitySel.value : "";
+          if (!account) {
+            showErr(errEl, identitySel
+              ? "Choose the technical account the numbers are fetched with."
+              : "No technical account is available yet — ask an admin to allow one for artifacts.");
+            return;
+          }
+          payload.data_identity_user_id = account;
+        }
         setBusy(saveBtn, true, "Saving…");
         try {
           const res = await putJSON(base + "/data-settings", payload);
@@ -580,20 +885,21 @@
       });
 
       if (refreshBtn) refreshBtn.addEventListener("click", async function () {
+        clearErr(errEl);
         setBusy(refreshBtn, true, "Refreshing…");
         try {
+          const before = await loadManifest();
           const res = await postJSON(base + "/data/refresh", {});
-          if (!res.ok) { toast("error", await errorMessage(res, "Could not start the refresh")); return; }
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not start the refresh")); return; }
           // No job-status route at this origin (only the reader host has
-          // one) — poll the manifest itself until its generation/refreshed
-          // timestamps move, a bounded number of times.
-          const before = await (await fetch(base + "/data", { credentials: "same-origin" })).json().catch(function () { return {}; });
+          // one) — poll the manifest itself until its generation moves, a
+          // bounded number of times.
           for (let i = 0; i < 15; i++) {
             await new Promise(function (r) { setTimeout(r, 2000); });
             const after = await fetch(base + "/data", { credentials: "same-origin" });
             if (after.ok) {
               const body = await after.json();
-              if (body.generation !== before.generation) { await loadManifest(); break; }
+              if (!before || body.generation !== before.generation) break;
             }
           }
           await loadManifest();
@@ -606,53 +912,68 @@
       loadManifest();
     })();
 
-    // ── Readers panel (wave 2 Task 5) ─────────────────────────────────────
-    (function readersPanel() {
+    // ── Access analytics (wave 2 Task 5) ──────────────────────────────────
+    (function accessAnalytics() {
       const enableCheck = $("pd-readership-enabled");
       if (!enableCheck) return;
       const summaryEl = $("pd-readers-summary");
       const tableWrap = $("pd-readers-table-wrap");
       const tbody = $("pd-readers-tbody");
 
-      function escHtml(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-        });
+      function setTile(id, value) {
+        const node = $(id);
+        if (!node) return;
+        node.replaceChildren();
+        if (value instanceof Node) node.appendChild(value);
+        else node.textContent = value;
       }
 
       async function loadReads() {
-        if (!enableCheck.checked) {
-          summaryEl.textContent = "Off — Agnes is not recording readers.";
-          tableWrap.hidden = true;
-          return;
-        }
         try {
           const res = await fetch(base + "/reads", { credentials: "same-origin" });
-          if (!res.ok) { summaryEl.textContent = await errorMessage(res, "Could not load readers"); return; }
+          if (!res.ok) { summaryEl.textContent = await errorMessage(res, "Could not load access analytics"); return; }
           const body = await res.json();
           const s = body.summary || {};
-          summaryEl.textContent = (s.readers || 0) + " reader" + (s.readers === 1 ? "" : "s")
-            + (s.anonymous ? ", " + s.anonymous + " anonymous" : "")
-            + (s.last_read_at ? " · last read " + s.last_read_at : "");
-          const recent = body.recent || [];
-          tableWrap.hidden = recent.length === 0;
-          tbody.innerHTML = recent.map(function (r) {
-            const who = r.user_id || (r.anonymous ? "anonymous" : r.guest_id) || "—";
-            return "<tr><td>" + escHtml(who) + "</td><td>v" + escHtml(r.version_number) + "</td><td>" + escHtml(r.read_at) + "</td></tr>";
-          }).join("");
+          setTile("pd-reads-total", Number(s.total || 0).toLocaleString());
+          setTile("pd-reads-unique", Number(s.unique_readers != null ? s.unique_readers : (s.readers || 0)).toLocaleString());
+          setTile("pd-reads-anonymous", Number(s.anonymous || 0).toLocaleString());
+          setTile("pd-reads-last", s.last_read_at ? timeEl(s.last_read_at) : "Never");
+          const readers = body.readers || [];
+          if (!enableCheck.checked) {
+            summaryEl.textContent = readers.length
+              ? "Recording is off — these numbers stop growing until you turn it back on."
+              : "Recording is off. Turn it on to see who opens this artifact.";
+          } else {
+            summaryEl.textContent = readers.length ? "" : "Nobody has opened this artifact since recording was turned on.";
+          }
+          tableWrap.hidden = readers.length === 0;
+          tbody.replaceChildren();
+          readers.forEach(function (r) {
+            const tr = document.createElement("tr");
+            const who = document.createElement("span");
+            who.appendChild(el("span", "", r.name || "—"));
+            if (r.email) who.appendChild(el("span", "pd-sub", r.email));
+            else if (r.kind === "guest") who.appendChild(el("span", "pd-sub", "Guest"));
+            else if (r.kind === "anonymous") who.appendChild(el("span", "pd-sub", "Public link, no sign-in"));
+            tr.appendChild(cell(who));
+            tr.appendChild(cell("v" + r.version_number));
+            tr.appendChild(cell(Number(r.opens || 0).toLocaleString(), "num"));
+            tr.appendChild(cell(timeEl(r.last_read_at)));
+            tbody.appendChild(tr);
+          });
         } catch (e) {
-          summaryEl.textContent = "Could not load readers: " + (e && e.message ? e.message : e);
+          summaryEl.textContent = "Could not load access analytics: " + (e && e.message ? e.message : e);
         }
       }
 
       enableCheck.addEventListener("change", async function () {
         const res = await patchJSON(base, { readership_enabled: enableCheck.checked });
         if (!res.ok) {
-          toast("error", await errorMessage(res, "Could not change the readership setting"));
+          toast("error", await errorMessage(res, "Could not change the recording setting"));
           enableCheck.checked = !enableCheck.checked;
           return;
         }
-        toast("success", enableCheck.checked ? "Reader recording enabled" : "Reader recording disabled");
+        toast("success", enableCheck.checked ? "Recording turned on" : "Recording turned off");
         await loadReads();
       });
 
@@ -667,45 +988,85 @@
       const errEl = $("pd-webhook-err");
       const tbody = $("pd-webhooks-tbody");
       const eventsWrap = $("pd-webhook-events");
+      const EVENT_LABELS = { version: "New version", comment: "Comment", proposal: "Proposal", read: "Read" };
 
-      function escHtml(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-        });
+      async function sendTest(btn, resultEl, webhookId) {
+        setBusy(btn, true, "Sending…");
+        resultEl.className = "pd-hook-result";
+        resultEl.textContent = "Sending a test delivery…";
+        try {
+          const res = await postJSON(base + "/webhooks/" + encodeURIComponent(webhookId) + "/test", {});
+          if (!res.ok) {
+            resultEl.classList.add("is-failed");
+            resultEl.textContent = await errorMessage(res, "Could not send the test");
+            return;
+          }
+          const r = await res.json();
+          resultEl.classList.add(r.ok ? "is-ok" : "is-failed");
+          resultEl.textContent = r.ok
+            ? "Test delivered — HTTP " + r.status_code + " in " + r.duration_ms + " ms"
+            : "Test failed — " + (r.error || "HTTP " + r.status_code) + " (" + r.duration_ms + " ms)";
+        } catch (e) {
+          resultEl.classList.add("is-failed");
+          resultEl.textContent = "Could not send the test: " + (e && e.message ? e.message : e);
+        } finally {
+          setBusy(btn, false, "Send test");
+        }
       }
 
       async function loadWebhooks() {
         try {
           const res = await fetch(base + "/webhooks", { credentials: "same-origin" });
-          if (!res.ok) { tbody.innerHTML = "<tr><td colspan=\"4\">" + escHtml(await errorMessage(res, "Could not load webhooks")) + "</td></tr>"; return; }
+          if (!res.ok) { messageRow(tbody, 4, await errorMessage(res, "Could not load webhooks")); return; }
           const body = await res.json();
           const rows = body.data || [];
-          tbody.innerHTML = rows.length ? rows.map(function (w) {
-            return "<tr data-webhook-id=\"" + escHtml(w.id) + "\"><td>" + escHtml(w.url) + "</td>"
-              + "<td>" + escHtml((w.events || []).join(", ")) + "</td>"
-              + "<td>" + (w.active ? "yes" : "no") + "</td>"
-              + "<td><button type=\"button\" class=\"btn btn-secondary btn-sm\" data-webhook-remove=\"" + escHtml(w.id) + "\">Remove</button></td></tr>";
-          }).join("") : "<tr><td colspan=\"4\">No webhooks yet.</td></tr>";
-          tbody.querySelectorAll("[data-webhook-remove]").forEach(function (btn) {
-            btn.addEventListener("click", function () {
+          if (!rows.length) { messageRow(tbody, 4, "No webhooks yet."); return; }
+          tbody.replaceChildren();
+          rows.forEach(function (w) {
+            const tr = document.createElement("tr");
+            tr.dataset.webhookId = w.id;
+            const urlCell = document.createElement("span");
+            urlCell.appendChild(el("span", "pd-mono", w.url));
+            const resultEl = el("span", "pd-hook-result", "");
+            urlCell.appendChild(resultEl);
+            tr.appendChild(cell(urlCell));
+            tr.appendChild(cell((w.events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ")));
+            const status = el("span", "badge " + (w.active ? "badge--success" : "badge--danger"), w.active ? "active" : "disabled");
+            const statusWrap = document.createElement("span");
+            statusWrap.appendChild(status);
+            if (w.failures) statusWrap.appendChild(el("span", "pd-sub", w.failures + " failed deliver" + (w.failures === 1 ? "y" : "ies") + " in a row"));
+            tr.appendChild(cell(statusWrap));
+            const actions = cell("", "pd-actions-cell");
+            const testBtn = el("button", "btn btn-secondary btn-sm", "Send test");
+            testBtn.type = "button";
+            testBtn.dataset.webhookTest = w.id;
+            testBtn.addEventListener("click", function () { sendTest(testBtn, resultEl, w.id); });
+            const removeBtn = el("button", "btn btn-secondary btn-sm", "Remove");
+            removeBtn.type = "button";
+            removeBtn.dataset.webhookRemove = w.id;
+            removeBtn.addEventListener("click", function () {
               withConfirmedAction(
                 { title: "Remove this webhook?", message: "It stops receiving change notifications.", confirmText: "Remove", successMsg: "Webhook removed" },
-                function () { return del(base + "/webhooks/" + encodeURIComponent(btn.dataset.webhookRemove)); }
+                function () { return del(base + "/webhooks/" + encodeURIComponent(w.id)); }
               );
             });
+            actions.appendChild(testBtn);
+            actions.appendChild(removeBtn);
+            tr.appendChild(actions);
+            tbody.appendChild(tr);
           });
         } catch (e) {
-          tbody.innerHTML = "<tr><td colspan=\"4\">Could not load webhooks: " + escHtml(e && e.message ? e.message : e) + "</td></tr>";
+          messageRow(tbody, 4, "Could not load webhooks: " + (e && e.message ? e.message : e));
         }
       }
 
       addBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const url = urlInput.value.trim();
-        if (!url) { showErr(errEl, "Enter a URL"); return; }
+        if (!url) { showErr(errEl, "Enter the receiver's URL."); return; }
         const events = Array.prototype.slice.call(eventsWrap.querySelectorAll("input[type=checkbox]"))
           .filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
-        if (!events.length) { showErr(errEl, "Pick at least one event"); return; }
+        if (!events.length) { showErr(errEl, "Pick at least one change to notify on."); return; }
         setBusy(addBtn, true, "Adding…");
         try {
           const res = await postJSON(base + "/webhooks", { url: url, events: events });

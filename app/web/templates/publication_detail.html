@@ -21,13 +21,22 @@
    authoritative state.
 
    `level` gates which sections/buttons render, mirroring spec §7's table
-   (`can_manage` = manage/owner/admin, `can_owner` = owner/admin). #}
+   (`can_manage` = manage/owner/admin, `can_owner` = owner/admin).
+
+   Times: every timestamp is a `<time data-rel>` — js/publications.js turns
+   it into "5m ago" / "in 10 minutes" with the full local time as the
+   tooltip. `data-hydrated` keeps the global datetime.js hydrator from
+   overwriting it with an absolute stamp. #}
 {% block title %}{{ pub.title }} — Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block body_attrs %}class="detail-page"{% endblock %}
 
 {% set can_manage = level in ('manage', 'owner', 'admin') %}
 {% set can_owner = level in ('owner', 'admin') %}
+
+{% macro rel_time(value) -%}
+{%- if value -%}<time datetime="{{ value.isoformat() }}" data-rel data-hydrated="1" title="{{ value.isoformat() }}">{{ value.isoformat()[:10] }}</time>{%- else -%}—{%- endif -%}
+{%- endmacro %}
 
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
@@ -39,7 +48,7 @@
    `ds.drawer_select` wraps its control in. See publications.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
-  /* Link block — the three reader URLs, each copyable. Page-local because
+  /* Link block — the raw and review URLs, each copyable. Page-local because
      no shared "copyable URL row" component exists yet: `ds.code_chip` is a
      dark terminal block for shell commands, which is the wrong register for
      a link somebody is about to paste into an email. */
@@ -48,23 +57,28 @@
   .pd-link__label { flex: 0 0 auto; width: 74px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
   .pd-link__url {
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px;
+    font-family: var(--ds-font-mono); font-size: 12.5px;
     color: var(--ds-text-primary); background: var(--ds-surface-sunken);
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
   }
-  .pd-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
   /* A settings strip: every control labelled above itself and the same
      width, so the row reads as one form rather than as loose widgets of
      assorted sizes. */
   .pd-form-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
   .pd-form-row .ds-drawer__field { margin: 0; flex: 0 1 240px; min-width: 190px; }
+  .pd-form-row .ds-drawer__field.pd-grow { flex: 1 1 320px; }
   .pd-form-row .ds-drawer__select { display: block; }
   .pd-form-row .ds-drawer__select > label { display: block; margin-bottom: 5px; }
   .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
-  .pd-note { margin: 0 0 12px; font-size: 13px; color: var(--ds-text-muted); }
-  .pd-danger-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
+  .pd-sub { display: block; font-size: 12px; color: var(--ds-text-muted); }
+  .pd-mono { font-family: var(--ds-font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  .pd-err { margin: 10px 0; padding: 8px 12px; font-size: 13px; color: var(--ds-warn-ink); background: var(--ds-warn-bg); border: 1px solid var(--ds-warn-line); border-radius: 9px; }
+  .pd-err[hidden] { display: none; }
+  .pd-actions-cell { white-space: nowrap; }
+  .pd-actions-cell .btn + .btn { margin-left: 6px; }
 
   /* "Shared with" — the rail's list of groups and their levels, under the
      Sharing badge that changes them. */
@@ -72,6 +86,105 @@
   .pd-shared li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
   .pd-shared__name { color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pd-shared__level { flex: 0 0 auto; }
+
+  /* ── Data: the three modes as selectable choices ─────────────────────
+     Form controls, not layout cards: each is one radio with its
+     plain-language explanation, and the selected one is marked by the
+     brand primary (the "selected state" meaning of --ds-primary). */
+  .pd-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 16px; padding: 0; border: 0; }
+  .pd-modes legend { padding: 0; margin: 0 0 8px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-mode {
+    display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface);
+    transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), background var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .pd-mode:hover { background: color-mix(in srgb, var(--ds-text-primary) 3%, var(--ds-surface)); }
+  .pd-mode.is-selected { border-color: var(--ds-primary); box-shadow: inset 0 0 0 1px var(--ds-primary); }
+  .pd-mode:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .pd-mode__choice { display: grid; grid-template-columns: 18px 1fr; column-gap: 10px; row-gap: 3px; cursor: pointer; }
+  .pd-mode__choice input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--ds-primary); grid-row: span 2; }
+  .pd-mode__title { font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .pd-mode__desc { font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+  .pd-mode__extra { padding-left: 28px; }
+  .pd-mode__extra[hidden] { display: none; }
+  .pd-mode__extra .ds-drawer__field { margin: 0; }
+  .pd-mode__extra .ds-drawer__select { display: block; }
+  .pd-mode__extra .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .pd-mode__extra .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+  .pd-mode__extra .ds-drawer__select > .fbar-select > select { width: 100%; }
+  .pd-mode__extra .ds-drawer__hint { margin: 6px 0 0; }
+  .pd-mode__empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); background: var(--ds-surface-dim); border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); }
+  .pd-advanced { margin: 12px 0 0; }
+  .pd-advanced > summary { cursor: pointer; font-size: 13px; color: var(--ds-text-secondary); }
+  .pd-advanced > .ds-drawer__field { margin: 10px 0 0; }
+  .pd-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .pd-status__dot { width: 8px; height: 8px; border-radius: var(--ds-radius-pill); background: var(--ds-text-disabled); flex: 0 0 auto; }
+  .pd-status__dot.is-fresh { background: var(--ds-accent-success-ink); }
+  .pd-status__dot.is-failed { background: var(--ds-accent-danger-ink); }
+  .pd-cell-err { color: var(--ds-accent-danger-ink); font-size: 12.5px; }
+
+  /* ── Access analytics: four read-outs, then the per-reader table ───── */
+  .pd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 4px 0 16px; }
+  .pd-tile { padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim); }
+  .pd-tile__label { display: block; font-size: 12px; color: var(--ds-text-muted); }
+  .pd-tile__value { display: block; margin-top: 4px; font-size: 20px; font-weight: var(--font-semibold); color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
+
+  /* ── Webhooks ──────────────────────────────────────────────────────── */
+  .pd-events { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; padding: 0; border: 0; }
+  .pd-events legend { padding: 0; margin: 0 0 6px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
+  .pd-event {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; cursor: pointer;
+    font-size: 13px; color: var(--ds-text-primary);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface);
+  }
+  .pd-event input { accent-color: var(--ds-primary); margin: 0; }
+  .pd-event:has(input:checked) { border-color: var(--ds-primary); }
+  .pd-hook-result { display: block; margin-top: 4px; font-size: 12.5px; }
+  .pd-hook-result.is-ok { color: var(--ds-accent-success-ink); }
+  .pd-hook-result.is-failed { color: var(--ds-accent-danger-ink); }
+
+  /* ── Compare versions modal ────────────────────────────────────────── */
+  .pd-compare .modal-card {
+    max-width: min(1180px, 96vw); width: 100%; max-height: 92vh; padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 12px;
+    background: var(--ds-surface); color: var(--ds-text-primary);
+  }
+  .pd-compare__head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .pd-compare__head h3 { margin: 0; flex: 0 0 auto; }
+  .pd-compare__pick { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ds-text-secondary); }
+  .pd-compare__pick .fbar-select { display: inline-flex; min-width: 96px; }
+  .pd-compare__stats { display: inline-flex; gap: 8px; font-size: 13px; font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+  .pd-compare__stats .is-add { color: var(--ds-accent-success-ink); }
+  .pd-compare__stats .is-del { color: var(--ds-accent-danger-ink); }
+  .pd-compare__close { margin-left: auto; }
+  .pd-compare__body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .pd-compare__pane[hidden] { display: none; }
+  .pd-compare__kind { margin: 0 0 8px; font-size: 12.5px; color: var(--ds-text-muted); }
+  .pd-compare__side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pd-compare__version { padding: 14px 16px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim); }
+  .pd-compare__version h4 { margin: 0 0 4px; font-size: 14px; }
+  .pd-compare__version p { margin: 0 0 10px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .pd-compare__sidecta { margin: 14px 0 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .pd-diff { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: auto; font-family: var(--ds-font-mono); font-size: 12.5px; line-height: 1.55; }
+  .pd-diff + .pd-diff, .pd-compare__kind + .pd-diff { margin-top: 0; }
+  .pd-diff__row { display: grid; grid-template-columns: 44px 44px 18px minmax(0, 1fr); }
+  .pd-diff__num { padding: 0 6px; text-align: right; color: var(--ds-text-muted); user-select: none; border-right: 1px solid var(--ds-border); }
+  .pd-diff__sign { text-align: center; color: var(--ds-text-muted); user-select: none; }
+  .pd-diff__text { padding: 0 10px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-primary); }
+  .pd-diff__row.is-add { background: var(--ds-accent-success-bg); }
+  .pd-diff__row.is-add .pd-diff__sign { color: var(--ds-accent-success-ink); }
+  .pd-diff__row.is-del { background: var(--ds-accent-danger-bg); }
+  .pd-diff__row.is-del .pd-diff__sign { color: var(--ds-accent-danger-ink); }
+  .pd-diff__fold {
+    display: block; width: 100%; padding: 4px 10px; border: 0; border-top: 1px solid var(--ds-border); border-bottom: 1px solid var(--ds-border);
+    background: var(--ds-surface-sunken); color: var(--ds-text-muted); font: inherit; font-style: italic; text-align: center;
+  }
+  .pd-diff__empty { padding: 14px; color: var(--ds-text-muted); font-family: var(--ds-font); }
+  .pd-compare__queries { margin-top: 16px; }
+  .pd-compare__queries h4 { margin: 0 0 6px; font-size: 13px; }
+  @media (max-width: 760px) { .pd-compare__side { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .pd-mode { transition: none; } }
 </style>
 {% endblock %}
 
@@ -125,7 +238,13 @@
      description='A self-contained document at a stable link, with numbered versions, proposals and inline comments.',
      meta=_meta, owner_name=owner_label,
      crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
-  {% if pub.url %}{{ ds.button('Open ↗', variant='primary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
+  {# Open + Copy link: what every reader came for, in the header rather than
+     below the fold. Plain elements so `pub.url` goes through autoescaped
+     `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}
+  {% if pub.url %}
+  <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+  <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
+  {% endif %}
   {% if can_owner %}
   {# A plain element (not `ds.button`'s `attrs=` string) so `pub.title` goes
      through ordinary Jinja `{{ }}` interpolation — autoescaped, unlike
@@ -138,30 +257,9 @@
   {% endif %}
 {% endcall %}
 
-<div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}">
+<div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
+     data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
-
-{% if pub.url %}
-{{ detail.section_open('Links', icon='link') }}
-  <div class="pd-links">
-    <div class="pd-link">
-      <span class="pd-link__label">Read</span>
-      <span class="pd-link__url">{{ pub.url }}</span>
-      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.url ~ '"') }}
-    </div>
-    <div class="pd-link">
-      <span class="pd-link__label">Raw</span>
-      <span class="pd-link__url">{{ pub.raw_url }}</span>
-      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.raw_url ~ '"') }}
-    </div>
-    <div class="pd-link">
-      <span class="pd-link__label">Review</span>
-      <span class="pd-link__url">{{ pub.review_url }}</span>
-      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.review_url ~ '"') }}
-    </div>
-  </div>
-{{ detail.section_close() }}
-{% endif %}
 
 {{ detail.section_open('Versions', icon='history') }}
   {% if not versions %}
@@ -183,10 +281,11 @@
           </td>
           <td>{{ v.note or '—' }}</td>
           <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
-          <td>{% if v.reserved_at %}<time datetime="{{ v.reserved_at.isoformat() }}">{{ v.reserved_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
-          <td>
+          <td>{{ rel_time(v.reserved_at) }}</td>
+          <td class="pd-actions-cell">
             {% if pub.head_version and v.number != pub.head_version %}
-            <a href="/api/artifacts/{{ pub.id }}/diff/{{ [v.number, pub.head_version] | min }}..{{ [v.number, pub.head_version] | max }}" target="_blank" rel="noopener">Diff vs head</a>
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="compare"
+                    data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with head</button>
             {% endif %}
             {% if can_manage and v.state == 'proposed' %}
             <button type="button" class="btn btn-secondary btn-sm" data-pub-action="promote" data-version="{{ v.number }}">Promote</button>
@@ -207,6 +306,23 @@
   {% endif %}
 {{ detail.section_close() }}
 
+{% if pub.url %}
+{{ detail.section_open('Other links', icon='link') }}
+  <div class="pd-links">
+    <div class="pd-link">
+      <span class="pd-link__label">Raw</span>
+      <span class="pd-link__url">{{ pub.raw_url }}</span>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.raw_url }}">Copy</button>
+    </div>
+    <div class="pd-link">
+      <span class="pd-link__label">Review</span>
+      <span class="pd-link__url">{{ pub.review_url }}</span>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.review_url }}">Copy</button>
+    </div>
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
 {% if can_manage %}
 {{ detail.section_open('Guest invitations', icon='user') }}
   <p class="pd-note">A guest link is shown once, at creation — copy it before closing that dialog.</p>
@@ -224,8 +340,8 @@
         {% for i in invitations %}
         <tr data-invitation="{{ i.id }}">
           <td>{{ i.name }}</td>
-          <td>{% if i.created_at %}{{ i.created_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
-          <td>{% if i.expires_at %}{{ i.expires_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
+          <td>{{ rel_time(i.created_at) }}</td>
+          <td>{{ rel_time(i.expires_at) }}</td>
           <td>{% if i.revoked_at %}<span class="badge badge--danger">revoked</span>{% else %}<span class="badge badge--success">active</span>{% endif %}</td>
           <td>
             {% if i.may_propose %}<span class="badge badge--info" id="pd-may-propose-{{ i.id }}">may propose</span>{% else %}<span class="badge" id="pd-may-propose-{{ i.id }}">read only</span>{% endif %}
@@ -273,63 +389,114 @@
 
 {# ── Data (wave 2, spec §2.1/§6) ──────────────────────────────────────────
    Manage-only. A reader never sees this section at all — freshness for
-   them lives in the reader chrome (Task 3), not on this owner-facing page.
-   The queries list and refresh outcome are loaded by JS (`GET …/data`),
-   same idiom as the service-account table on /admin/users: the server
-   renders the controls, the panel's own data fetch fills them in. #}
+   them lives in the reader chrome, not on this owner-facing page. The
+   mode is three plain-language choices; the status line and the
+   per-query table are filled by JS from `GET …/data` (same idiom as the
+   service-account table on /admin/users). #}
 {% if can_manage and pub.status != 'trashed' %}
+{% set _mode = data_settings.data_mode if data_settings else 'none' %}
+{% set _cadence = (data_settings.refresh_min_interval_s if data_settings else 3600) | int %}
 {{ detail.section_open('Data', icon='table') }}
-  <p class="pd-note">Give this Artifact live catalog data: shared under one technical
-    account for every reader, or run per viewer under their own access.</p>
-  <div class="pd-form-row">
-    {{ ds.drawer_select(id='pd-data-mode', label='Mode', selected=data_settings.data_mode if data_settings else 'none', options=[
-         {'value': 'none', 'label': 'None'},
-         {'value': 'shared', 'label': 'Shared — one backing account for every reader'},
-         {'value': 'viewer', 'label': 'Viewer — each reader queries as themselves'}]) }}
-    <div class="ds-drawer__field ds-drawer__select" id="pd-data-identity-wrap">
-      <label for="pd-data-identity">Backing account</label>
-      <select id="pd-data-identity" class="fbar-select">
-        <option value="">— choose a service account —</option>
-        {% for a in backing_accounts %}
-        <option value="{{ a.id }}" {% if data_settings and data_settings.data_identity_user_id == a.id %}selected{% endif %}
-                data-audience="{{ (a.audience_names or []) | join(', ') }}">
-          {{ a.name or a.email }} ({{ (a.audience_names or []) | join(', ') or 'no audience' }})
-        </option>
-        {% endfor %}
-      </select>
+  <p class="pd-note">An artifact can show live numbers from the catalog. Choose whose access the
+    numbers are fetched with.</p>
+  <fieldset class="pd-modes" id="pd-data-mode" role="radiogroup" aria-label="Live data">
+    <div class="pd-mode{% if _mode == 'none' %} is-selected{% endif %}" data-mode-card="none">
+      <label class="pd-mode__choice">
+        <input type="radio" name="pd-data-mode" value="none"{% if _mode == 'none' %} checked{% endif %}>
+        <span class="pd-mode__title">No live data</span>
+        <span class="pd-mode__desc">The artifact shows only what is written in it.</span>
+      </label>
     </div>
-    {{ ds.drawer_field(id='pd-data-cadence', label='Cadence (seconds, min 60)', type='number',
-         value=(data_settings.refresh_min_interval_s if data_settings else 3600)) }}
-    {{ ds.drawer_checkbox(id='pd-data-remote', label='Allow remote (BigQuery/Databricks) tables',
-         checked=(data_settings.remote_allowed if data_settings else False)) }}
+    <div class="pd-mode{% if _mode == 'shared' %} is-selected{% endif %}" data-mode-card="shared">
+      <label class="pd-mode__choice">
+        <input type="radio" name="pd-data-mode" value="shared"{% if _mode == 'shared' %} checked{% endif %}>
+        <span class="pd-mode__title">Same data for everyone</span>
+        <span class="pd-mode__desc">Runs under a technical account an admin set up. Everyone who can
+          open the artifact sees the same numbers.</span>
+      </label>
+      <div class="pd-mode__extra" id="pd-data-identity-wrap"{% if _mode != 'shared' %} hidden{% endif %}>
+        {% if backing_accounts %}
+        <div class="ds-drawer__field ds-drawer__select">
+          <label for="pd-data-identity">Technical account</label>
+          <span class="fbar-select">
+            <select id="pd-data-identity">
+              <option value="">Choose an account…</option>
+              {% for a in backing_accounts %}
+              <option value="{{ a.id }}" data-audience="{{ (a.audience_names or []) | join(', ') }}"
+                      {% if data_settings and data_settings.data_identity_user_id == a.id %}selected{% endif %}>{{ a.name or a.email }}</option>
+              {% endfor %}
+            </select>
+          </span>
+          <p class="ds-drawer__hint" id="pd-data-identity-audience"></p>
+        </div>
+        {% else %}
+        <p class="pd-mode__empty">No technical account is available for artifacts yet.
+          Ask an admin to allow a technical account for artifacts — they choose which groups it may serve.</p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="pd-mode{% if _mode == 'viewer' %} is-selected{% endif %}" data-mode-card="viewer">
+      <label class="pd-mode__choice">
+        <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}>
+        <span class="pd-mode__title">Each reader sees their own</span>
+        <span class="pd-mode__desc">Runs as the person reading, with their own access. Two readers
+          may see different numbers.</span>
+      </label>
+    </div>
+  </fieldset>
+
+  {% set _cadence_options = [] %}
+  {% set _known = cadence_choices | map(attribute=0) | list %}
+  {% if _cadence not in _known %}
+    {% set _ = _cadence_options.append({'value': _cadence, 'label': 'Every ' ~ _cadence ~ ' seconds (current)'}) %}
+  {% endif %}
+  {% for value, label in cadence_choices %}{% set _ = _cadence_options.append({'value': value, 'label': label}) %}{% endfor %}
+  <div class="pd-form-row">
+    {{ ds.drawer_select(id='pd-data-cadence', label='Refresh at most', selected=_cadence, options=_cadence_options) }}
     {{ ds.button('Save data settings', variant='primary', size='sm', id='pd-data-save') }}
     {{ ds.button('Refresh now', variant='secondary', size='sm', id='pd-data-refresh') }}
   </div>
-  <div class="ds-drawer__err" id="pd-data-err" hidden></div>
-  <div id="pd-data-summary" class="pd-note">Loading…</div>
+  {% if remote_tables_available %}
+  <details class="pd-advanced"{% if data_settings and data_settings.remote_allowed %} open{% endif %}>
+    <summary>Advanced</summary>
+    {{ ds.drawer_checkbox(id='pd-data-remote',
+         label='Allow queries on warehouse tables that are queried live (slower, may incur warehouse cost)',
+         checked=(data_settings.remote_allowed if data_settings else False)) }}
+  </details>
+  {% endif %}
+  <p class="pd-err" id="pd-data-err" hidden></p>
+
+  <div class="pd-status" id="pd-data-status"><span class="pd-status__dot" id="pd-data-status-dot"></span><span id="pd-data-summary">Loading…</span></div>
   <div class="data-table-wrap">
     <table class="data-table" id="pd-data-queries-table">
-      <thead><tr><th>Query</th><th>Description</th><th>Rows</th><th>Refreshed</th><th>Error</th></tr></thead>
+      <thead><tr><th>Query</th><th>Description</th><th class="num">Rows</th><th>Refreshed</th><th>Last error</th></tr></thead>
       <tbody id="pd-data-queries-tbody"><tr><td colspan="5">Loading…</td></tr></tbody>
     </table>
   </div>
 {{ detail.section_close() }}
 {% endif %}
 
-{# ── Readers (wave 2 Task 5, spec §3) ────────────────────────────────────
-   Manage-only controls; the enable switch plus a note that reads are
-   recorded once turned on. The summary + list are loaded by JS. #}
+{# ── Access analytics (wave 2 Task 5, spec §3) ───────────────────────────
+   Manage-only. The recording switch, what recording means, four read-outs
+   and one row per reader — all filled by JS from `GET …/reads`. #}
 {% if can_manage %}
-{{ detail.section_open('Readers', icon='user') }}
+{{ detail.section_open('Access analytics', icon='user') }}
   <div class="pd-form-row">
-    {{ ds.drawer_checkbox(id='pd-readership-enabled', label='Record readers', checked=pub.readership_enabled) }}
+    {{ ds.drawer_checkbox(id='pd-readership-enabled', label='Record who opens this artifact', checked=pub.readership_enabled) }}
   </div>
-  <p class="pd-note">When on, Agnes records who opened this Artifact (one row per reader
-    per 15 minutes) — anonymous readers of a public link count too, without a name.</p>
-  <div id="pd-readers-summary" class="pd-note"></div>
+  <p class="pd-note">Reads are recorded only while this is on: who opened the artifact and which
+    version, at most once per reader every 15 minutes. Visitors of a public link are counted
+    without a name.</p>
+  <div class="pd-tiles">
+    <div class="pd-tile"><span class="pd-tile__label">Total opens</span><span class="pd-tile__value" id="pd-reads-total">—</span></div>
+    <div class="pd-tile"><span class="pd-tile__label">Unique readers</span><span class="pd-tile__value" id="pd-reads-unique">—</span></div>
+    <div class="pd-tile"><span class="pd-tile__label">Anonymous opens</span><span class="pd-tile__value" id="pd-reads-anonymous">—</span></div>
+    <div class="pd-tile"><span class="pd-tile__label">Last opened</span><span class="pd-tile__value" id="pd-reads-last">—</span></div>
+  </div>
+  <p class="pd-note" id="pd-readers-summary"></p>
   <div class="data-table-wrap" id="pd-readers-table-wrap" hidden>
     <table class="data-table" id="pd-readers-table">
-      <thead><tr><th>Reader</th><th>Version</th><th>Last read</th></tr></thead>
+      <thead><tr><th>Reader</th><th>Version</th><th class="num">Opens</th><th>Last opened</th></tr></thead>
       <tbody id="pd-readers-tbody"></tbody>
     </table>
   </div>
@@ -337,27 +504,27 @@
 {% endif %}
 
 {# ── Change webhooks (wave 2 Task 5, spec §3) ────────────────────────────
-   Manage-only. The secret is shown exactly once, right after creation. #}
+   Manage-only. The secret is shown exactly once, right after creation.
+   "Send test" delivers once, synchronously, and shows the answer inline. #}
 {% if can_manage %}
 {{ detail.section_open('Webhooks', icon='link') }}
   <p class="pd-note">Notify an external URL when this Artifact changes — a new version,
     a comment, a proposal, or a read.</p>
   <div class="pd-form-row">
-    {{ ds.drawer_field(id='pd-webhook-url', label='URL', placeholder='https://example.com/hooks/agnes') }}
-  </div>
-  <div class="pd-form-row" id="pd-webhook-events">
-    <label class="cdw-check"><input type="checkbox" value="version" checked> Version</label>
-    <label class="cdw-check"><input type="checkbox" value="comment" checked> Comment</label>
-    <label class="cdw-check"><input type="checkbox" value="proposal" checked> Proposal</label>
-    <label class="cdw-check"><input type="checkbox" value="read"> Read</label>
-  </div>
-  <div class="pd-form-row">
+    {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='pd-grow') }}
     {{ ds.button('Add webhook', variant='secondary', size='sm', id='pd-webhook-add') }}
   </div>
-  <div class="ds-drawer__err" id="pd-webhook-err" hidden></div>
+  <fieldset class="pd-events" id="pd-webhook-events">
+    <legend>Notify on</legend>
+    <label class="pd-event"><input type="checkbox" value="version" checked> New version</label>
+    <label class="pd-event"><input type="checkbox" value="comment" checked> Comment</label>
+    <label class="pd-event"><input type="checkbox" value="proposal" checked> Proposal</label>
+    <label class="pd-event"><input type="checkbox" value="read"> Read</label>
+  </fieldset>
+  <p class="pd-err" id="pd-webhook-err" hidden></p>
   <div class="data-table-wrap">
     <table class="data-table" id="pd-webhooks-table">
-      <thead><tr><th>URL</th><th>Events</th><th>Active</th><th></th></tr></thead>
+      <thead><tr><th>URL</th><th>Events</th><th>Status</th><th></th></tr></thead>
       <tbody id="pd-webhooks-tbody"><tr><td colspan="4">Loading…</td></tr></tbody>
     </table>
   </div>
@@ -409,8 +576,7 @@
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
        {'key': 'Your level', 'val': level|capitalize},
        {'key': 'Comments', 'val': {'off': 'Off', 'anyone': 'Anyone signed in', 'shared': 'Contributors+'}.get(pub.comments_mode, '')},
-       {'key': 'Updated', 'html': True,
-        'val': ('<time datetime="' ~ pub.updated_at.isoformat() ~ '">' ~ pub.updated_at.isoformat()[:10] ~ '</time>') if pub.updated_at else ''},
+       {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},
      ]) }}
 {{ detail.side_close() }}
 
@@ -440,6 +606,74 @@
 {% endif %}
 {{ detail.cols_close() }}
 </div>
+
+{# ── Compare versions ─────────────────────────────────────────────────────
+   Opened from a version row's "Compare with head". Two tabs:
+   * Changes — the JSON diff (`GET /api/artifacts/{id}/diff/{a}..{b}?fmt=json`)
+     rendered as a colour-coded line diff with unchanged runs folded, plus
+     the `queries.json` diff when either side has one. Built with
+     createElement/textContent only: the diff text is author content.
+   * Side by side — the two versions as they render. Author HTML is only
+     ever rendered on the publications host (spec §8.1: its sandbox CSP and
+     `frame-ancestors` do not admit this origin as a parent), so this tab
+     opens the host's own side-by-side view, where both versions sit in
+     sandboxed frames, rather than framing them here. #}
+{% if versions and pub.head_version %}
+<div id="pd-compare-modal" class="modal-backdrop modal-overlay pd-compare" role="dialog" aria-modal="true" aria-labelledby="pd-compare-title">
+  <div class="modal-card">
+    <div class="pd-compare__head">
+      <h3 id="pd-compare-title">Compare versions</h3>
+      <span class="pd-compare__pick">
+        <span class="fbar-select"><select id="pd-compare-from" aria-label="Older version">
+          {% for v in versions %}<option value="{{ v.number }}">v{{ v.number }}</option>{% endfor %}
+        </select></span>
+        <span aria-hidden="true">→</span>
+        <span class="fbar-select"><select id="pd-compare-to" aria-label="Newer version">
+          {% for v in versions %}<option value="{{ v.number }}">v{{ v.number }}</option>{% endfor %}
+        </select></span>
+      </span>
+      <span class="pd-compare__stats" id="pd-compare-stats"></span>
+      {{ ds.button('Close', variant='secondary', size='sm', id='pd-compare-close', klass='pd-compare__close') }}
+    </div>
+    {{ ds.tabs(kind='button', aria_label='Comparison view', items=[
+         {'label': 'Side by side', 'data_tab': 'side', 'id': 'pd-compare-tab-side', 'active': False},
+         {'label': 'Changes', 'data_tab': 'changes', 'id': 'pd-compare-tab-changes', 'active': True},
+       ]) }}
+    <div class="pd-compare__body">
+      <div class="pd-compare__pane" id="pd-compare-changes" role="tabpanel" aria-labelledby="pd-compare-tab-changes">
+        <p class="pd-compare__kind" id="pd-compare-kind"></p>
+        <div class="pd-diff" id="pd-compare-diff"></div>
+        <div class="pd-compare__queries" id="pd-compare-queries" hidden>
+          <h4>Data queries (queries.json)</h4>
+          <div class="pd-diff" id="pd-compare-queries-diff"></div>
+        </div>
+      </div>
+      <div class="pd-compare__pane" id="pd-compare-side" role="tabpanel" aria-labelledby="pd-compare-tab-side" hidden>
+        {% if pub.url %}
+        <div class="pd-compare__side">
+          <div class="pd-compare__version">
+            <h4 id="pd-compare-side-from-title">Older version</h4>
+            <p>As readers saw it.</p>
+            <a class="btn btn-secondary btn-sm" id="pd-compare-side-from" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+          </div>
+          <div class="pd-compare__version">
+            <h4 id="pd-compare-side-to-title">Newer version</h4>
+            <p>As readers see it now.</p>
+            <a class="btn btn-secondary btn-sm" id="pd-compare-side-to" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+          </div>
+        </div>
+        <div class="pd-compare__sidecta">
+          <a class="btn btn-primary" id="pd-compare-visual" href="{{ pub.url }}" target="_blank" rel="noopener">Open both side by side ↗</a>
+          <span class="pd-note">Opens on the artifact's own site, where both versions render next to each other.</span>
+        </div>
+        {% else %}
+        {{ detail.empty('No publications host is configured, so the versions cannot be rendered here.', icon='file') }}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}

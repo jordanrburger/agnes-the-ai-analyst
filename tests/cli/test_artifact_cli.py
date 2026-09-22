@@ -447,6 +447,30 @@ def test_webhook_remove(runner, api):
     assert "removed" in result.output
 
 
+def test_webhook_test_reports_the_receiver_status(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/webhooks/wh1/test",
+        httpx.Response(200, json={"status_code": 204, "ok": True, "error": None, "duration_ms": 31}),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "test", "p1", "wh1"])
+    assert result.exit_code == 0, result.output
+    assert "HTTP 204" in result.output
+
+
+def test_webhook_test_exits_nonzero_when_the_receiver_fails(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/webhooks/wh1/test",
+        httpx.Response(
+            200, json={"status_code": 500, "ok": False, "error": "the receiver answered HTTP 500", "duration_ms": 9}
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "test", "p1", "wh1"])
+    assert result.exit_code == 1
+    assert "HTTP 500" in result.output
+
+
 def test_invite_no_propose(runner, api):
     api.route(
         "POST",

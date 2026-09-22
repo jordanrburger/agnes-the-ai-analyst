@@ -378,6 +378,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{publication_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{publication_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
+    # "Send test" from the detail page: an agent wiring up a receiver wants
+    # to verify it just as much as a person clicking the button does.
+    "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC

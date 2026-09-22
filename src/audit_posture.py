@@ -829,6 +829,7 @@ POSTURE: dict[str, str] = {
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
     "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
+    "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -2322,6 +2323,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_refresh": "publication.data.refresh",
     "artifact_reads": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
+    "artifact_webhook_test": "artifact.webhook.test",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",

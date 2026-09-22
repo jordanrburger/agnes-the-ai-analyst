@@ -3446,9 +3446,10 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/comments/{thread_id}/resolve
 - /api/artifacts/{publication_id}/invitations
 - /api/artifacts/{publication_id}/invitations/{invitation_id} — `PATCH` (may_propose) and `DELETE` (revoke)
-- /api/artifacts/{publication_id}/reads — manage-only: recent reads plus a `{readers, anonymous, last_read_at, by_version}` summary (wave 2 Task 5, spec §3).
+- /api/artifacts/{publication_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`guest`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
 - /api/artifacts/{publication_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once.
 - /api/artifacts/{publication_id}/webhooks/{webhook_id} — `DELETE` (manage).
+- /api/artifacts/{publication_id}/webhooks/{webhook_id}/test — `POST` (manage): delivers one signed `kinds: ["test"]` notification synchronously through the same SSRF-pinned transport as real deliveries and answers `{status_code, ok, error, duration_ms}` (`200` even when the receiver fails — that is the answer). Never counts toward the failure/auto-disable counter.
 - /api/artifacts/{publication_id}/data-settings
 - /api/artifacts/{publication_id}/data
 - /api/artifacts/{publication_id}/data/refresh
@@ -3571,11 +3572,11 @@ it later; `data ID [--refresh]` reads the live-data manifest (optionally
 enqueuing a refresh first); `data-settings ID [--mode …] [--identity …]
 [--cadence N] [--remote/--no-remote]` reads with no flags, writes
 otherwise; `reads ID` is the readership summary; `webhook add|list|
-remove` manages change webhooks. `agnes admin artifacts audience
+remove|test` manages change webhooks (`test` sends one delivery now). `agnes admin artifacts audience
 ACCOUNT --groups a,b|--clear` (`cli/commands/admin_artifacts.py`) sets or
 clears a service account's live-data audience. MCP foundation tools:
 `artifact_create|update|propose|promote|get|list|versions|diff|comments|
-comment|share|data|refresh|data_settings|reads|webhook_add`,
+comment|share|data|refresh|data_settings|reads|webhook_add|webhook_test`,
 `design_system_list|get`, `admin_artifacts_gc|audience` — `artifact_
 create`/`update`/`propose` also accept `queries`. `agnes publish` and the
 `publication_*`/`admin_publications_gc` MCP tool names remain registered

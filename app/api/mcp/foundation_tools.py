@@ -854,6 +854,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_data_settings",
     "artifact_reads",
     "artifact_webhook_add",
+    "artifact_webhook_test",
     "design_system_list",
     "design_system_get",
     "admin_artifacts_gc",
@@ -7047,6 +7048,32 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/webhooks",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def artifact_webhook_test(publication_id: str, webhook_id: str) -> dict:
+        """Send one test delivery to an artifact's change webhook now — owner or manager only.
+
+        The receiver gets a normal signed ``artifact.changed`` body with
+        ``kinds: ["test"]``. The answer says how it responded; a refused or
+        unreachable receiver is reported in ``error``, not raised. A test
+        never counts toward the webhook's failure/auto-disable counter.
+
+        Args:
+            publication_id: The artifact's id.
+            webhook_id:     The webhook's id (``artifact webhook list``).
+
+        Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
+        ``POST /api/artifacts/{id}/webhooks/{webhook_id}/test`` and
+        ``agnes artifact webhook test``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
                 headers=headers_fn(),
                 timeout=30,
             )

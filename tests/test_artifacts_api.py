@@ -611,6 +611,50 @@ def test_trash_and_purge_require_trashed_first(client: TestClient, auth_headers,
 
 
 # ---------------------------------------------------------------------------
+# Webhook "Send test" (detail-page redesign)
+# ---------------------------------------------------------------------------
+def test_webhook_test_route_delivers_and_reports(client, auth_headers, fake_service, monkeypatch):
+    pid = client.post("/api/artifacts", json={"markdown": "# Hooked"}, headers=auth_headers).json()["id"]
+    seen: dict = {}
+
+    def _send(*, publication_id, webhook_id):
+        seen["args"] = (publication_id, webhook_id)
+        return {"status_code": 204, "ok": True, "error": None, "duration_ms": 12}
+
+    monkeypatch.setattr(fake_service, "send_test_webhook", _send)
+    r = client.post(f"/api/artifacts/{pid}/webhooks/awh_1/test", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"status_code": 204, "ok": True, "error": None, "duration_ms": 12}
+    assert seen["args"] == (pid, "awh_1")
+
+
+def test_webhook_test_route_answers_200_when_the_receiver_fails(client, auth_headers, fake_service, monkeypatch):
+    """A failing receiver is the answer being asked for, not an API error."""
+    pid = client.post("/api/artifacts", json={"markdown": "# Hooked"}, headers=auth_headers).json()["id"]
+    monkeypatch.setattr(
+        fake_service,
+        "send_test_webhook",
+        lambda **_: {"status_code": None, "ok": False, "error": "timed out", "duration_ms": 10000},
+    )
+    r = client.post(f"/api/artifacts/{pid}/webhooks/awh_1/test", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["ok"] is False and r.json()["error"] == "timed out"
+
+
+def test_webhook_test_route_404s_an_unknown_webhook(client, auth_headers, fake_service, monkeypatch):
+    from src.artifacts.errors import NotFound
+
+    pid = client.post("/api/artifacts", json={"markdown": "# Hookless"}, headers=auth_headers).json()["id"]
+
+    def _send(*, publication_id, webhook_id):
+        raise NotFound("no such webhook")
+
+    monkeypatch.setattr(fake_service, "send_test_webhook", _send)
+    r = client.post(f"/api/artifacts/{pid}/webhooks/awh_missing/test", headers=auth_headers)
+    assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
 # DuckDB fail-clean contract — no override, hits the REAL PG-only repos
 # ---------------------------------------------------------------------------
 def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):

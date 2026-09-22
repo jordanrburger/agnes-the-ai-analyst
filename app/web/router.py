@@ -14163,6 +14163,48 @@ def publications_handoff(
 # each route below picks up at call time.
 
 
+#: The Data panel's refresh cadences, seconds -> label (plain language, no
+#: "seconds" field to type into).
+_ARTIFACT_CADENCE_CHOICES = [
+    (900, "Every 15 minutes"),
+    (3600, "Hourly"),
+    (21600, "Every 6 hours"),
+    (86400, "Daily"),
+]
+
+
+def _artifact_backing_accounts() -> list[dict]:
+    """The technical accounts an artifact's shared data may run under, each
+    with the NAMES of the groups it may serve (``audience_names``). Empty on
+    any failure (including the DuckDB app-state backend, where the audience
+    column does not exist) — the panel then explains how to get one."""
+    from src.repositories import user_groups_repo, users_repo
+
+    try:
+        accounts = users_repo().list_artifact_backing_accounts()
+    except Exception:
+        return []
+    try:
+        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+    except Exception:
+        group_names = {}
+    for account in accounts:
+        account["audience_names"] = [
+            group_names.get(gid, gid) for gid in account.get("artifact_audience_group_ids") or []
+        ]
+    return accounts
+
+
+def _any_remote_table_registered() -> bool:
+    """Whether any registered table is queried live (``query_mode='remote'``)."""
+    from src.repositories import table_registry_repo
+
+    try:
+        return any((t.get("query_mode") or "") == "remote" for t in table_registry_repo().list_all())
+    except Exception:
+        return False
+
+
 def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
     """The groups one publication is shared with, each with its level.
 
@@ -14347,26 +14389,14 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
     # manage-only section on this page already follows.
     data_settings = None
     backing_accounts: list = []
+    remote_tables_available = False
     if at_least(level, "manage"):
         try:
             data_settings = svc.data_settings(pub["id"])
         except Exception:
             data_settings = None
-        try:
-            accounts = users_repo().list_artifact_backing_accounts()
-        except Exception:
-            accounts = []
-        try:
-            from src.repositories import user_groups_repo
-
-            group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
-        except Exception:
-            group_names = {}
-        for account in accounts:
-            account["audience_names"] = [
-                group_names.get(gid, gid) for gid in account.get("artifact_audience_group_ids") or []
-            ]
-        backing_accounts = accounts
+        backing_accounts = _artifact_backing_accounts()
+        remote_tables_available = _any_remote_table_registered()
 
     return templates.TemplateResponse(
         request,
@@ -14387,6 +14417,13 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "shared_with": _publication_shared_with(svc.repo, pub["id"]),
             "data_settings": data_settings,
             "backing_accounts": backing_accounts,
+            # The warehouse-tables switch only means something when the
+            # instance HAS a live-queried (`query_mode='remote'`) table;
+            # otherwise it is a control with no effect, so it is not drawn.
+            "remote_tables_available": remote_tables_available,
+            # The cadence select's fixed choices; a stored value outside them
+            # is still offered (and selected) rather than silently replaced.
+            "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
         },
     )
 

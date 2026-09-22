@@ -26,6 +26,9 @@ class _FakeRepo:
     def get(self, publication_id: str) -> dict | None:
         return dict(self._pub) if publication_id == self._pub["id"] else None
 
+    def invitations_for(self, publication_id: str) -> list[dict]:
+        return [{"id": "pin_1", "name": "External reviewer"}]
+
 
 class _FakeReads:
     def __init__(self, *, record_result: bool = True) -> None:
@@ -41,6 +44,42 @@ class _FakeReads:
 
     def list(self, publication_id: str, *, limit: int = 200) -> list[dict]:
         return [{"id": "ard_1"}]
+
+    def readers(self, publication_id: str, *, limit: int = 200) -> list[dict]:
+        return [
+            {
+                "user_id": "u1",
+                "guest_id": None,
+                "anonymous": False,
+                "opens": 3,
+                "last_read_at": "2026-09-22T10:00:00+00:00",
+                "version_number": 2,
+            },
+            {
+                "user_id": None,
+                "guest_id": "pin_1",
+                "anonymous": False,
+                "opens": 1,
+                "last_read_at": "2026-09-22T09:00:00+00:00",
+                "version_number": 1,
+            },
+            {
+                "user_id": None,
+                "guest_id": None,
+                "anonymous": True,
+                "opens": 5,
+                "last_read_at": "2026-09-22T08:00:00+00:00",
+                "version_number": 2,
+            },
+            {
+                "user_id": "u_gone",
+                "guest_id": None,
+                "anonymous": False,
+                "opens": 1,
+                "last_read_at": "2026-09-21T08:00:00+00:00",
+                "version_number": 1,
+            },
+        ]
 
 
 class _FakeWebhooks:
@@ -161,3 +200,28 @@ def test_reads_summary_shape():
 
     assert result["summary"]["readers"] == 1
     assert result["recent"] == [{"id": "ard_1"}]
+
+
+def test_reads_summary_names_each_reader(monkeypatch):
+    """Access analytics lists people, not ids: a user by name and email, a
+    guest by the name on their invitation, a public-link visitor as
+    "Anonymous" — and a user who no longer exists by their id rather than
+    a blank row."""
+
+    class _Users:
+        def get_by_id(self, user_id: str) -> dict | None:
+            return {"u1": {"id": "u1", "name": "Ada Lovelace", "email": "ada@example.com"}}.get(user_id)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    svc = _service(_pub(readership_enabled=True))
+
+    readers = svc.reads_summary("pub_1")["readers"]
+
+    assert [(r["kind"], r["name"], r["email"]) for r in readers] == [
+        ("user", "Ada Lovelace", "ada@example.com"),
+        ("guest", "External reviewer", None),
+        ("anonymous", "Anonymous", None),
+        ("user", "u_gone", None),
+    ]
+    assert readers[0]["opens"] == 3 and readers[0]["version_number"] == 2
+    assert readers[0]["last_read_at"] == "2026-09-22T10:00:00+00:00"
