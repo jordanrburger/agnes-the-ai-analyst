@@ -439,7 +439,14 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
             ),
         )
 
-    state = sync_state_repo().get_table_state(ref) or {}
+    # #2606: resolve through the shared helper, never the raw `ref`. A
+    # `key_kind='name'` row belonging to an unregistered table whose NAME
+    # equals this table's id would otherwise render as this table's rows,
+    # size and last sync — the registry list already refuses that row, so a
+    # detail view that accepts it is the same bug on a quieter surface.
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
     rows = state.get("rows")
     out["title"] = table.get("name") or ref
     out["subtitle"] = table.get("id") or ref

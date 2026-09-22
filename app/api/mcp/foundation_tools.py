@@ -25,6 +25,7 @@ from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -39,6 +40,7 @@ from src.mcp_tooling import (
     paginate_text_response,
     progressive_tool,
 )
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -500,6 +502,22 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
+    # rules for a named business metric. Triple-surface with GET /api/metrics
+    # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
+    #
+    # These exist because the registry had NO agent surface at all. The
+    # neighbouring semantic tools do not substitute for them:
+    # `get_semantic_context` resolves against Ossie DOCUMENTS, so a metric
+    # imported by `agnes admin metrics import` (`source='yaml_import'`) or
+    # authored in the UI is invisible to it, and `knowledge_search` returns a
+    # metric's name and description but never its SQL. A chat sandbox with no
+    # `agnes` binary (the kai-agent provider renders CLAUDE.md with
+    # `has_cli=False`) therefore had no way to read a canonical definition
+    # before writing metric SQL — the one thing the workspace prompt tells it
+    # never to invent.
+    "metrics_list",
+    "metric_get",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -550,6 +568,23 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "effective_access",
     "skills",
     "chat_skills",
+    # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
+    # IA parity task 6). Triple-surface with GET /api/chat/suggestions +
+    # `agnes chat suggestions`.
+    "chat_suggestions",
+    # Caller identity + instance offering (spec §5.5, desktop/web IA parity
+    # task 7). Triple-surface with GET /api/me + `agnes whoami` (top-level
+    # alias of `agnes auth whoami`).
+    "whoami",
+    # Unified Library — read/write parity with `agnes library list|show|
+    # add|remove` and GET/POST/DELETE /api/library* (spec §5.1-§5.2,
+    # desktop/web IA parity task 13). `stack_browse`/`marketplace_search`
+    # remain the per-service discovery halves this joins on all three
+    # surfaces.
+    "library_list",
+    "library_show",
+    "library_add",
+    "library_remove",
     "stack_browse",
     "stack_subscribe",
     "stack_unsubscribe",
@@ -766,6 +801,12 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
     "data_app_set_data_identity",
+    # Declarative claim of which data package(s) a LINKED app is built on
+    # (issue #2554) — PG-only (A3 ratchet). Triple-surface with
+    # PATCH /api/data-apps/{slug} + `agnes app set-data-packages`. A hosted
+    # app sources this from its own repo's agnes-config/tables.json instead —
+    # no tool needed there, it's applied automatically at deploy time.
+    "data_app_set_data_package_ids",
     # App-owned tables (data-apps write-back path, task C) — triple-surface
     # with /api/data-apps/{slug}/tables* + `agnes app tables list/show/
     # declare/append/delete` (show has no MCP tool — see DATA_APP_TOOL_NAMES).
@@ -811,6 +852,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_share_get",
     "data_app_share",
     "data_app_set_data_identity",
+    "data_app_set_data_package_ids",
     "data_app_tables_list",
     "data_app_table_declare",
     "data_app_table_append",
@@ -938,6 +980,30 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
 #: change for moderation), so "admin-gated" is not by itself a reason to hide.
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
+
+#: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
+#: the FULL record — `sql`, every `sql_variants` entry, `validation`,
+#: `expression`, `filters` — which is the wrong payload for a discovery call:
+#: unbounded in the number of metrics registered, and duplicating what
+#: `metric_get` exists to serve. Everything omitted here is one `metric_get`
+#: away; `description_text` is the flattened description the REST layer
+#: already computes (`with_description_text`).
+_METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
+    {
+        "id",
+        "name",
+        "display_name",
+        "category",
+        "type",
+        "unit",
+        "grain",
+        "description_text",
+        "dimensions",
+        "synonyms",
+        "table_name",
+        "tables",
+    }
+)
 
 
 #: Foundation tool families whose whole surface depends on one instance feature
@@ -1377,6 +1443,135 @@ def register_foundation_tools(
                 params={"q": query, "limit": k},
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def metrics_list(category: str = "", offset: int = 0) -> dict:
+        """List the registered business metrics you can see (RBAC-filtered).
+
+        The metric REGISTRY — canonical definitions an admin imported
+        (`agnes admin metrics import`), authored in the UI, or a connector
+        mirrored in. Returns `{"metrics": [...], "count": n}`; each entry
+        carries `id` (`<category>/<name>`), `name`, `category`, `grain` and
+        `description_text`. It does NOT carry the SQL — call `metric_get`
+        with an `id` for that.
+
+        Reach for this BEFORE writing SQL for any business metric, and use
+        the definition it points at rather than inventing a calculation. A
+        metric whose table(s) you cannot reach is silently omitted, so an
+        empty list can mean "none registered" or "none you can see".
+
+        Neighbours, because they answer different questions: `glossary_search`
+        defines a business TERM, `get_semantic_context` reads objects out of
+        an Ossie semantic-model document, and `knowledge_search` finds a
+        metric by name but never returns its SQL.
+
+        `count` is how many metrics MATCH, which is not always how many
+        this response carries: a page over the output budget is trimmed from
+        the tail. `metrics_next_offset` is `null` when you have seen them
+        all, otherwise call again with `offset=metrics_next_offset` (same
+        `category`) to continue exactly where this page left off — the same
+        contract as `collection_get`'s `files_next_offset`.
+
+        Args:
+            category: Optional category filter (e.g. ``revenue``); empty
+                      (default) lists every category.
+            offset:   Where to resume, from a previous response's
+                      ``metrics_next_offset``. Default 0, the first page.
+
+        Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
+        """
+        params = {"category": category} if category else None
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            payload = r.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("metrics"), list):
+            return payload
+        # The REST row is the whole registry record — canonical `sql`, every
+        # entry of `sql_variants`, `validation`. Forwarding it made the
+        # docstring above ("does NOT carry the SQL") false and put an
+        # unbounded, multi-kilobyte-per-metric payload on a DISCOVERY call.
+        # Project to the index fields; `metric_get` is the one that carries SQL.
+        projected = [
+            {k: v for k, v in m.items() if k in _METRIC_INDEX_FIELDS} if isinstance(m, dict) else m
+            for m in payload["metrics"]
+        ]
+        total = len(projected)
+        start = min(max(offset, 0), total)
+        # Compaction alone would be a REACHABILITY hole: it drops from the
+        # tail, and `category` was the only narrowing input, so a category
+        # whose page does not fit had metrics no call could ever return —
+        # their ids unobtainable, and `metric_get` needs an id. Paging makes
+        # the tail reachable instead of merely disclosed.
+        result = compact_listing(
+            {**payload, "metrics": projected[start:], "count": total, "offset": start},
+            "metrics_list",
+            list_field="metrics",
+            text_fields=("description_text",),
+            shortened_note="{shortened} of {total} metrics on this page carry a shortened description_text",
+            dropped_note=(
+                "{dropped} of {total} metrics did not fit this page — see `metrics_next_offset` "
+                "on this response to continue exactly where it left off"
+            ),
+            next_step=(
+                "call `metric_get(metric_id=...)` for a metric's SQL and business rules; "
+                "continue the list with `offset=metrics_next_offset`, or narrow with `category=`."
+            ),
+            item_noun="metric",
+        )
+        kept = len(result["metrics"]) if isinstance(result.get("metrics"), list) else 0
+        if kept == 0 and start < total:
+            # `compact_listing` withheld everything: the budget is smaller than
+            # its own response envelope. Restoring the projected row here would
+            # hand back precisely the oversized payload compaction exists to
+            # prevent, `description_text` and all (caught in review on this PR).
+            # Emit the ID ALONE — the one field `metric_get` needs, and the
+            # smallest thing that still advances the offset. `kept` is set
+            # regardless of whether a row even had an id, because a page that
+            # cannot name its metric must still not stall the walk.
+            row = projected[start]
+            ident = {"id": row["id"]} if isinstance(row, dict) and row.get("id") else None
+            result["metrics"] = [ident] if ident else []
+            # No note of our own. `compact_listing` has already set `truncated`
+            # and said why ("the budget is smaller than the response envelope
+            # itself; raise it") — the correct diagnosis, which this tool
+            # cannot improve on and must not pay for twice. This branch runs
+            # precisely when there is no room, so the id is the ONLY thing
+            # added: the row carrying nothing but an `id` says "id only" more
+            # cheaply than a sentence can, and `metrics_next_offset` below
+            # says where to continue.
+            result["truncated"] = True
+            kept = 1
+        result["metrics_next_offset"] = (start + kept) if (start + kept) < total else None
+        return result
+
+    @tool(read_only=True)
+    async def metric_get(metric_id: str) -> dict:
+        """Read one metric's canonical SQL and business rules.
+
+        This is the definition to ADAPT — never write your own calculation
+        for a metric that is registered here. Carries `sql`, `description`,
+        `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
+        pre-built breakdown variants) and `sql_variants`.
+
+        Args:
+            metric_id: The metric's id as `metrics_list` reports it, i.e.
+                       ``<category>/<name>`` (e.g. ``revenue/mrr``).
+
+        Mirrors ``GET /api/metrics/{metric_id}`` and
+        ``agnes catalog --metrics --show <id>``. Raises for an unknown id
+        (404) and for a metric whose table(s) you cannot reach (403).
+        """
+        # `safe="/"` because the id IS a path (`<category>/<name>`) and the
+        # route is a `:path` converter — but `?` and `#` in a raw id would
+        # start a query or a fragment and silently truncate the request, and
+        # nothing in `MetricCreate.id` or the YAML importer rejects them
+        # (caught in review on this PR).
+        quoted = quote(metric_id.lstrip("/"), safe="/")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -2479,6 +2674,207 @@ def register_foundation_tools(
                 f"{base_url}/api/chat/skills",
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def chat_suggestions() -> dict:
+        """Your chat empty state's "Suggested for you" starter prompts (spec §5.4).
+
+        The same server-side selection the web ``/chat`` page's Dashboard
+        fetches — ``app.chat.suggestions.build_suggestions``, keyed off your
+        own RBAC-scoped table count and admin status. Every item's
+        ``action.text`` is a ready-to-send opener: send it as your next
+        chat message (or via ``@delegate``) to start that guided
+        conversation.
+
+        Returns ``{"items": [{"id", "label", "description", "icon",
+        "action": {"kind", "text"}, "sources": [...]}]}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/suggestions",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def whoami() -> dict:
+        """Who you are and what this instance offers you (spec §5.5).
+
+        The same composition ``agnes whoami --json`` and the desktop's
+        bootstrap read use: your identity (account id, name, email,
+        credential kind, admin/elevation state), the rail's own feature
+        flags (``can_chat``, ``can_agent_profiles``, ``can_news``,
+        ``password_auth``, ``data_apps``), the instance's brand and
+        externally reachable ``web_url``, and your onboarding journey
+        progress. Useful for an agent turn that needs to know its own
+        authority or which instance it is talking to before acting.
+
+        Returns ``{"account_id", "name", "first_name", "email", "is_admin",
+        "admin_elevated", "credential", "features", "brand", "instance",
+        "journey"}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/me",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    def _library_path(kind: str, item_id: str) -> str:
+        """Percent-encode `kind`/`item_id` before they reach an f-string URL
+        path (task-13 final-review I-2).
+
+        An f-string interpolation of an LLM-controlled `kind`/`item_id` —
+        the house convention this file otherwise uses everywhere (`_issue_
+        ref` above is the same class of fix for `report_issue`/
+        `issue_comment`) — let `library_show(kind="..", item_id="../api/
+        admin/users")` build `GET /api/library/../../api/admin/users`, which
+        httpx's URL parser collapses to `GET /api/admin/users` with the
+        caller's own bearer token: a tool declared `read_only` and scoped to
+        "the Library" became an arbitrary-path GET.
+
+        Plain `urllib.parse.quote()` alone does not close this: `.` sits in
+        `quote()`'s hardcoded always-safe set (letters, digits, `_.-~` —
+        `safe=` can only ADD allowed characters, never remove one of those),
+        so a segment that is EXACTLY `.` or `..` survives quoting completely
+        unchanged and httpx's dot-segment normalization (RFC 3986 §5.2.4)
+        still collapses it — verified: `quote("..", safe="")` returns `".."`
+        verbatim. Encoding a literal `.` to `%2E` by hand for exactly that
+        case defeats it: FastAPI decodes `%2E` back to `.` when it reads the
+        path parameter, so a legitimate id that happens to be `.`/`..`
+        round-trips to the exact same string, while the wire request itself
+        never contains the reserved dot-segment syntax for httpx (or any
+        intermediate proxy) to normalize.
+
+        `kind` never legitimately contains a `/`; `item_id` does for exactly
+        one kind (a curated plugin's `<marketplace_id>/<plugin_name>`), so
+        each `/`-delimited component is encoded on its own rather than the
+        whole string at once — one dot-segment component must not escape
+        just because its neighbours in the same `item_id` are ordinary text.
+        """
+        from urllib.parse import quote
+
+        def _segment(raw: str) -> str:
+            if raw in (".", ".."):
+                return raw.replace(".", "%2E")
+            return quote(raw, safe="")
+
+        kind_enc = _segment(kind)
+        item_enc = "/".join(_segment(part) for part in item_id.split("/"))
+        return f"{kind_enc}/{item_enc}"
+
+    @tool(read_only=True)
+    async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
+        """Everything you can draw on, grouped as the Library groups it.
+
+        The unified view across governed data, documents, memory, recipes,
+        apps, skills, plugins and agent templates — ``stack_browse`` and
+        ``marketplace_search``/``store`` listings are the per-service halves
+        of this one list.
+
+        Args:
+            tab:    ``knowledge`` or ``capabilities``; empty for both.
+            query:  Substring to match against names and descriptions.
+            limit:  Rows per page; 0 (default) leaves it to the server's own
+                    default rather than this tool re-hardcoding it (mirrors
+                    ``agnes library list``'s own reasoning — see
+                    ``cli/commands/library.py``). Capped server-side at 200;
+                    a higher value answers a typed ``400 invalid_query``.
+            cursor: The previous call's ``next_cursor``, to fetch the next
+                    page. Omit for the first page.
+
+        Returns the ``GET /api/library`` body: tabs -> sections -> rows,
+        each row carrying ``access.actions`` telling you whether
+        ``library_add``/``library_remove`` would work on it, and a
+        ``next_cursor`` — pass it back as ``cursor`` to keep paging until it
+        is absent.
+        """
+        params: dict = {}
+        if tab:
+            params["tab"] = tab
+        if query:
+            params["query"] = query
+        if limit > 0:
+            params["limit"] = limit
+        if cursor:
+            params["cursor"] = cursor
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def library_show(kind: str, item_id: str) -> dict:
+        """One Library row's detail model plus its access block.
+
+        The detail fields depend on the row's ``kind`` (a plugin's version
+        and inner skills/agents, a data package's tables and sync state, a
+        hosted app's state and URL, and so on) — use ``library_list`` first
+        to find the ``kind``/``item_id`` pair.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list`` (e.g.
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row", "detail", "access"}`` — the same body
+        ``GET /api/library/{kind}/{item_id}`` and `agnes library show`
+        render.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library/{_library_path(kind, item_id)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_add(kind: str, item_id: str) -> dict:
+        """Add a Library row to what your agents can use.
+
+        Dispatches to the same underlying service each specialist page
+        already uses (data packages/memory domains via ``stack_subscribe``,
+        skills/agent templates/plugins via the store/marketplace). Use
+        ``library_show`` first to confirm ``access.actions.add.available``
+        — an action a row does not offer answers a typed refusal naming why.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change (or already-unchanged, if it was already a member).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_remove(kind: str, item_id: str) -> dict:
+        """Remove a Library row from what your agents can use.
+
+        The mirror of ``library_add`` — dispatches to the same underlying
+        service each specialist page already uses. Idempotent: removing a
+        row that is already not a member returns it unchanged.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -4189,7 +4585,6 @@ def register_foundation_tools(
     async def report_issue(
         title: str,
         body: str | None = None,
-        kind: str = "bug",
         page_url: str | None = None,
         context: dict | None = None,
     ) -> dict:
@@ -4203,8 +4598,10 @@ def register_foundation_tools(
         Args:
             title: One line, what is wrong (≤200 chars).
             body: What happened (≤8000 chars).
-            kind: bug | wrong_answer | request | question | other.
-            page_url: Page or object the problem is about.
+            page_url: URL of the page the problem is on — http, https, or
+                a path on this instance. Anything else is refused
+                (``400 invalid_page_url``), because the issue drawer renders
+                it as a link; name the object in ``context`` instead.
             context: Free-form JSON; string values are capped at 300 chars
                 server-side.
 
@@ -4218,7 +4615,6 @@ def register_foundation_tools(
             for k, v in {
                 "title": title,
                 "body": body,
-                "kind": kind,
                 "page_url": page_url,
                 "context": context,
             }.items()
@@ -4235,11 +4631,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def list_my_issues(status: str = "open", limit: int = 50) -> dict:
+    async def list_my_issues(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50) -> dict:
         """List the caller's own issue reports, scoped server-side to the caller.
 
         Args:
-            status: open | resolved | all.
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
+                ``awaiting_customer`` is set by the support tracker and means the
+                reporter is the one being waited on; ``active`` covers it and ``open``
+                both, which is why it is the default rather than ``open``.
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/mine`` and ``agnes issue list``; an admin
@@ -4261,7 +4660,8 @@ def register_foundation_tools(
         report at all when the caller is an admin.
 
         Args:
-            issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+            issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
+                support tracker's key (``TEAG-123``, case-insensitive).
 
         Mirrors ``GET /api/issues/{issue_id}`` and ``agnes issue show``.
         """
@@ -4295,11 +4695,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def issue_queue_list(status: str = "open", limit: int = 100) -> dict:
+    async def issue_queue_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
         """List every issue report, across every reporter (admin only).
 
         Args:
-            status: open | resolved | all.
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
             limit: Max rows to return.
 
         Mirrors ``GET /api/admin/issues`` and ``agnes admin issue list``.
@@ -5193,7 +5593,9 @@ def register_foundation_tools(
         ``state``) or ``linked`` (an externally-hosted app, e.g. on Keboola,
         whose ``url`` opens the remote app directly). Returns a list of app
         summaries — ``slug``, ``name``, ``kind``, ``state``, ``url``,
-        ``effective_description``, and metadata; secrets are never included.
+        ``effective_description``, ``data_package_ids`` (declarative claim of
+        which data package(s) — by id only, never expanded — the app is
+        built on), and metadata; secrets are never included.
 
         Args:
             kind: Optional filter — ``"hosted"`` or ``"linked"``; empty
@@ -5222,6 +5624,13 @@ def register_foundation_tools(
 
         Args:
             slug: The app's slug (from ``data_apps_list``).
+
+        Includes ``data_package_ids`` — the data package(s) this app
+        declares it's built on, by id only (declarative metadata, never
+        enforced, never expanded into package names/descriptions/table
+        lists here — that would leak a package's contents to a caller with
+        no grant on it). Resolve an id with ``agnes stack add data_package
+        <id>``, which answers ``403 no_grant`` if you don't have one.
 
         Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
         """
@@ -5514,7 +5923,9 @@ def register_foundation_tools(
     # would name no action (test_every_tool_title_says_what_calling_it_does),
     # so this pins one explicitly rather than adding a TITLE_OVERRIDES entry.
     @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-    async def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+    async def data_app_share(
+        slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+    ) -> dict:
         """Set which groups a hosted data app is shared with — app owner or Admin only.
 
         Sets the DESIRED END STATE: replaces the whole audience list rather
@@ -5527,10 +5938,21 @@ def register_foundation_tools(
                       ``data_app_share_get``'s ``available_groups``.
                       Empty/omitted (default) shares with no named group.
             everyone: Share with the whole workspace in addition to ``groups``.
+            confirm_broad_share: Required when sharing broadly (any group, or
+                      ``everyone``) on an app that has declared data
+                      packages (``data_app_get``'s ``data_package_ids``) and
+                      is still in ``owner`` data identity — in that mode
+                      every viewer sees the OWNER's own row-level slice of
+                      those packages, not their own, which is easy to
+                      trigger by accident. Without it, that combination
+                      answers ``409 broad_share_needs_confirmation`` and
+                      nothing is shared. Never set this without asking the
+                      user first — same "ask before sharing" rule as any
+                      other call to this tool.
 
         Returns the same shape as ``data_app_share_get``. Mirrors
         ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-        --group ... [--everyone] [--private]``.
+        --group ... [--everyone] [--private] [--confirm-broad-share]``.
         """
         available = await _fetch_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
@@ -5539,7 +5961,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.put(
                 f"{base_url}/api/sharing/data_app/{slug}",
-                json={"group_ids": group_ids},
+                json={"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5548,7 +5970,9 @@ def register_foundation_tools(
         return _share_state_dict(state, available)
 
     @tool(read_only=False, idempotent=True)
-    async def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+    async def data_app_set_data_identity(
+        slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+    ) -> dict:
         """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
         ``"owner"`` (today's default) runs the app's server-side data calls as
@@ -5557,8 +5981,15 @@ def register_foundation_tools(
         always the creator. Redeploys the app when it's already running.
 
         Args:
-            slug:          The app's slug.
-            data_identity: ``"owner"`` or ``"viewer"``.
+            slug:                The app's slug.
+            data_identity:       ``"owner"`` or ``"viewer"``.
+            confirm_broad_share: Required (``True``) if setting ``"owner"``
+                                  would leave an ALREADY broadly-shared app
+                                  with data packages declared — every viewer
+                                  would then see the owner's own row-level
+                                  slice, not their own. Refused with
+                                  ``409 broad_share_needs_confirmation``
+                                  otherwise (issue #2554).
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
@@ -5569,7 +6000,53 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.patch(
                 f"{base_url}/api/data-apps/{slug}",
-                json={"data_identity": data_identity},
+                json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_set_data_package_ids(
+        slug: str, package_ids: list[str], confirm_broad_share: bool = False
+    ) -> dict:
+        """Declare which data package(s) a LINKED or EXTERNAL-hosted data app is built on — app owner or Admin only.
+
+        Purely declarative metadata (issue #2554): it does not narrow what
+        the app itself can read and nothing enforces it. It exists so
+        ``data_app_get``/``data_apps_list`` can say what an app is built on
+        without opening its source.
+
+        **Linked and external-hosted apps only** — neither has a repo Agnes
+        ever reads, so this is their only write path. An **internal-hosted**
+        app declares this in its own repo's ``agnes-config/tables.json``
+        instead, applied automatically on every deploy — calling this on an
+        internal-hosted app is refused with ``400
+        hosted_app_data_package_ids_via_deploy``.
+
+        Args:
+            slug:                The linked or external-hosted app's slug.
+            package_ids:         The full desired list of ``data_packages.id``
+                                  values (replaces whatever was declared
+                                  before; ``[]`` clears it).
+            confirm_broad_share: Required (``True``) if declaring a non-empty
+                                  ``package_ids`` would leave an ALREADY
+                                  broadly-shared, ``owner``-identity app with
+                                  packages declared — refused with
+                                  ``409 broad_share_needs_confirmation``
+                                  otherwise (issue #2554).
+
+        Returns the updated app dict (``data_package_ids`` echoes what was
+        just set). Mirrors ``PATCH /api/data-apps/{slug}`` and
+        ``agnes app set-data-packages``. Postgres-backed instances only (A3
+        PG-first ratchet) — a DuckDB-backed instance answers
+        ``501 requires_postgres_backend``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.patch(
+                f"{base_url}/api/data-apps/{slug}",
+                json={"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5707,6 +6184,48 @@ def register_foundation_tools(
         except Exception:
             return False
 
+    async def _live_preview_url(slug: str) -> str | dict | None:
+        """``/apps/<slug>/`` when the proxy would already serve this app, the
+        ``data_apps_disabled`` payload when the feature is off, else ``None``
+        (open the placeholder instead).
+
+        Keyed on ``REACHABLE_STATES`` — the proxy's OWN branch table, pinned
+        to it by ``tests/test_data_apps_proxy.py::test_reachable_states_
+        matches_what_the_proxy_actually_serves`` — and deliberately not on
+        ``_serialize``'s ``reachable``, which additionally requires
+        ``hosted_serving_possible()``. The preview iframe is exempt from that
+        gate: it carries a per-app ``data-app-preview:<slug>`` token, which
+        ``data_apps_proxy::_same_origin_serving_refused`` accepts on the main
+        origin. An instance with no ``subdomain_base`` previews fine, and
+        reading ``reachable`` here would wrongly refuse it.
+
+        ``data_apps_disabled`` is reported, not swallowed. It used to fall
+        into the soft-fail below, which was only harmless while the caller
+        always made a SECOND call carrying a ``url`` — that one hits the
+        grant endpoint and surfaces the refusal. The one-call flow this
+        lookup exists to enable removes that second chance, so absorbing the
+        404 here would leave the pane spinning on "Setting up your app…"
+        with nothing to recover from (caught in review on this PR).
+
+        Everything else fails soft: a slug this caller cannot read, any other
+        HTTP error, or a body with no usable ``state`` returns ``None`` — i.e.
+        the placeholder pane this call opened before the lookup existed. The
+        lookup can make the preview better, never worse.
+        """
+        from app.api.data_apps import REACHABLE_STATES
+
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            if r.status_code != 200:
+                return None
+            state = str((r.json() or {}).get("state") or "")
+        except Exception:
+            return None
+        return f"/apps/{slug}/" if state in REACHABLE_STATES else None
+
     @tool(read_only=False)
     async def agnes_data_app_preview(slug: str, url: str = "") -> dict:
         """Open or refresh the in-chat split-pane preview of a hosted data app.
@@ -5715,20 +6234,34 @@ def register_foundation_tools(
         forwards this tool's return value verbatim into a render directive
         the web chat frontend switches on.
 
-        Call this TWICE per preview cycle: first with an empty ``url`` (the
-        default) the moment a scaffold/dev deploy is kicked off — this opens
-        a placeholder pane immediately (spec §7 mandate), before the app is
-        actually reachable. Once the dev deploy is healthy (poll
-        ``data_app_get`` in short steps), call again with the real ``url``
-        (typically ``/apps/<slug>/``) to swap the pane to the live app —
-        this second call mints a short-TTL scoped preview grant
+        To show an app that ALREADY EXISTS, call this ONCE with just the
+        ``slug``. An app the proxy serves (``running``/``sleeping``/
+        ``deploying``) goes straight to the live pane: this resolves
+        ``/apps/<slug>/`` itself and mints the short-TTL scoped preview grant
         (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads
         without a cross-origin login.
 
+        **Never withhold this call while polling ``data_app_get`` for
+        ``running``.** A ``sleeping`` app is woken ONLY by an inbound request
+        to the proxy, so that poll waits on a state change that only the
+        iframe it is gating can cause, and the pane spins forever. The
+        iframe's own load IS the wake: the proxy answers a sleeping app with
+        the holding page, whose JS polls ``/readiness`` and reloads.
+
+        Two calls are for AUTHORING, where the app does not exist yet. There
+        the first call (empty ``url``, the moment a scaffold/dev deploy is
+        kicked off) opens a placeholder pane immediately (spec §7 mandate);
+        once the dev deploy is healthy, call again with the real ``url`` to
+        swap the pane to the live app. An app that is not up yet
+        (``created``/``stopped``/``error``, or a slug this caller cannot
+        read) opens that same placeholder.
+
         Args:
             slug: The (draft or prod) app's slug.
-            url:  Empty (default) for the placeholder call; the app's URL
-                  (e.g. ``/apps/<slug>/``) to swap to the live pane.
+            url:  Leave empty (default) and this resolves it — the live URL
+                  for an app the proxy already serves, else a placeholder.
+                  Pass it explicitly to force one; an explicit ``url`` always
+                  wins over the lookup.
 
         Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
         ``null`` on the placeholder call. The live-URL call mints the scoped
@@ -5739,6 +6272,15 @@ def register_foundation_tools(
         friendly ``data_apps_disabled`` payload (not an error) if data apps are
         disabled on this instance.
         """
+        if not url:
+            # An app the proxy already serves needs no placeholder handshake,
+            # and waiting for one DEADLOCKS on a sleeping app — see
+            # `_live_preview_url`. Resolve it here so the fix holds whatever
+            # cadence the caller was told; failing soft keeps the placeholder.
+            resolved = await _live_preview_url(slug)
+            if isinstance(resolved, dict):
+                return resolved  # data_apps_disabled — say so, don't spin
+            url = resolved or ""
         if not url:
             return {"render": "data_app_preview", "slug": slug, "url": None}
         async with httpx.AsyncClient() as c:

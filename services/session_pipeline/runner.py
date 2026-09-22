@@ -21,7 +21,7 @@ from typing import Any
 
 import duckdb
 
-from services.session_pipeline.contract import ProcessorResult, SessionProcessor
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionProcessor
 from services.session_pipeline.lib import compute_file_hash
 from src.repositories import (
     session_processor_state_repo,
@@ -436,6 +436,11 @@ def run_processor(
 
         attempts += 1
 
+        # The tick's deadline travels with the call so a processor's LLM
+        # budget is "what is left of this tick", never a fixed cap that can
+        # start at second 149 of a 150-second tick and run on for two more
+        # minutes (Devin Review on #2700).
+        _tick_token = TICK_DEADLINE.set(loop_start + time_budget_seconds if time_budget_seconds is not None else None)
         try:
             result = processor.process_session(
                 jsonl_path,
@@ -453,6 +458,8 @@ def run_processor(
             stats["errors"] += 1
             stats["errors_detail"].append({"session": session_key, "error": str(e)})
             continue
+        finally:
+            TICK_DEADLINE.reset(_tick_token)
 
         if not isinstance(result, ProcessorResult):
             # Defensive: Protocol can't enforce the return type at runtime,

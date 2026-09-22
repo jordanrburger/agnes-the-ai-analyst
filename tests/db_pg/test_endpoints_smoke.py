@@ -280,11 +280,23 @@ class TestMetricsProbeSmoke:
 
 class TestMeSmoke:
     COVERED_ROUTES = {
+        "GET /api/me",
         "GET /api/me/home-stats",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
     }
+
+    def test_me_identity(self, seeded_app_both):
+        """GET /api/me (spec §5.5, task-7-review I-2) — must answer 200 on
+        both app-state backends; `external_identity` in particular touches
+        a Postgres-only repo (A3) and must degrade to `None` rather than a
+        500 on the DuckDB side."""
+        r = seeded_app_both["client"].get("/api/me", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["is_admin"] is True
+        assert "external_identity" in body
 
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
@@ -752,6 +764,26 @@ class TestChatCitationSmoke:
             headers=_admin_headers(seeded_app_both),
         )
         assert r.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Chat "Suggested for you" (spec §5.4, desktop-web IA parity Task 6) —
+# final-review C-1: had no smoke/behavioral coverage on either app-state
+# backend.
+# ---------------------------------------------------------------------------
+
+
+class TestChatSuggestionsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/chat/suggestions",
+    }
+
+    def test_suggestions_answer_the_shape_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/chat/suggestions", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert "items" in body
+        assert isinstance(body["items"], list)
 
 
 # ---------------------------------------------------------------------------
@@ -1385,7 +1417,7 @@ class TestAdminDoctorSmoke:
     def test_new_instance_doctor_report_shape(self, seeded_app_both):
         """The doctor reads users/groups/grants/agents through the repo
         factories, so running it on both backends is a genuine parity check —
-        a backend-split read inside any of the six checks would surface here."""
+        a backend-split read inside any of the seven checks would surface here."""
         r = seeded_app_both["client"].post(
             "/api/admin/doctor/new-instance",
             headers=_admin_headers(seeded_app_both),
@@ -1401,6 +1433,7 @@ class TestAdminDoctorSmoke:
             "chat-grant",
             "agent-scope",
             "app-state-backend",
+            "support-mirror",
             "branding",
         ]
         for check in body["checks"]:
@@ -2132,6 +2165,108 @@ class TestMyStackSmoke:
 
 
 # ---------------------------------------------------------------------------
+# Library (desktop-web IA parity, spec §5.1-§5.2) — final-review C-1: none of
+# the four routes had ANY smoke/behavioral coverage on both app-state
+# backends. `build_library_model` fans out over ~10 repositories, so this is
+# the mechanism that would have caught a new route answering differently on
+# the frozen DuckDB backend than on Postgres.
+# ---------------------------------------------------------------------------
+
+
+class TestLibrarySmoke:
+    COVERED_ROUTES = {
+        "GET /api/library",
+        "GET /api/library/{kind}/{item_id}",
+        "POST /api/library/{kind}/{item_id}/membership",
+        "DELETE /api/library/{kind}/{item_id}/membership",
+    }
+
+    def test_list_answers_the_closed_envelope_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/library", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert set(body) == {"generated_for", "definitions", "counts", "tabs", "next_cursor", "load_errors"}
+        assert body["generated_for"]["credential"] == "session"
+
+    def test_show_a_data_package_row_on_both_backends(self, seeded_app_both):
+        """A Library data-package row resolves via `StackResolver.browse` —
+        grant-based, not admin god-mode (same rule `_seed_library_rows` in
+        `tests/test_vocabulary_catalog.py` documents) — so this needs a real
+        grant even for the admin caller, or `_resolve_row` sees no row at
+        all and 404s. `requirement="available"` is passed explicitly
+        (matching every real caller — `POST /api/admin/grants`'s own
+        Pydantic model always supplies one, `app/api/access.py:1209`):
+        leaving it `None` answers `available` on DuckDB (a column DEFAULT)
+        but stores a genuine SQL NULL on Postgres, which
+        `StackResolver._grants`'s `requirement == "required"`/`"available"`
+        split matches neither bucket of — an omitted `requirement` is a
+        fixture bug, not a backend one, so this test does not lean on either
+        column default."""
+        from src.repositories import (
+            data_packages_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        pkg_id = data_packages_repo().create(
+            name="Smoke Test Package",
+            slug="library-smoke-package",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        everyone = user_groups_repo().get_by_name("Everyone")
+        members = user_group_members_repo()
+        # "Auto-membership" is a UX label, not a seeded row (task-13-review
+        # T12 fixture note, `tests/test_vocabulary_catalog.py`): the admin
+        # caller needs an actual `user_group_members` row here too, same as
+        # any other user, or `StackResolver.browse` sees no grant at all.
+        if not members.has_membership("admin1", everyone["id"]):
+            members.add_member("admin1", everyone["id"], source="test")
+        resource_grants_repo().create(
+            group_id=everyone["id"],
+            resource_type="data_package",
+            resource_id=pkg_id,
+            assigned_by="admin1",
+            requirement="available",
+        )
+        r = seeded_app_both["client"].get(
+            f"/api/library/data_package/{pkg_id}", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["row"]["id"] == pkg_id
+        assert "detail" in body and "access" in body
+
+    def test_show_an_unknown_row_is_a_typed_404_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/library/data_package/does-not-exist", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404
+        assert r.json()["detail"]["error"] == "not_found"
+
+    def test_membership_add_then_remove_round_trips_on_both_backends(self, seeded_app_both):
+        """`files` (a Collection the caller owns) needs no RBAC grant setup —
+        the smallest fixture that exercises the full dispatch + re-read cycle
+        (`_dispatch_membership` -> `add_artefact`/`remove_artefact`)."""
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "Library Smoke Collection"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        corpus_id = rc.json()["id"]
+
+        ra = client.post(f"/api/library/files/{corpus_id}/membership", headers=h)
+        assert ra.status_code in (200, 201)
+        assert ra.json()["row"]["access"]["member"] is True
+
+        rr = client.delete(f"/api/library/files/{corpus_id}/membership", headers=h)
+        assert rr.status_code == 200
+        assert rr.json()["row"]["access"]["member"] is False
+
+
+# ---------------------------------------------------------------------------
 # CLI — CliRunner through in-process transport
 # ---------------------------------------------------------------------------
 
@@ -2525,6 +2660,7 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments",
         "PUT /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/screenshot",
+        "GET /api/issues/{issue_id}/attachments/{attachment_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2591,6 +2727,26 @@ class TestIssueReportsSmoke:
         assert got.status_code == 200, got.text
         assert got.headers["content-type"].startswith("image/png")
         assert got.content == _ISSUE_PNG
+
+    def test_comment_attachment_404s_when_there_is_nothing_to_serve(self, seeded_app_both):
+        """The route's reachable shape on a report with no synced attachment.
+
+        A ref only ever arrives through an inbound tracker push, which this
+        class does not stage — so what is asserted here is the answer for an
+        id that names nothing, which is also the answer for one whose bytes
+        have not landed. The depth (a ref stored, fetched, and served, and
+        another report's id refused) is in
+        tests/db_pg/test_issue_comment_attachments_pg.py.
+        """
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
+            )
+            return
+        row = self._file(s).json()
+        got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
+        assert got.status_code == 404, got.text
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both
@@ -2687,6 +2843,157 @@ class TestIssueReportsSmoke:
             return
         assert answered.status_code == 200, answered.text
         assert answered.json()["ok"] is True
+
+
+class TestAgentSessionAnswerRoutesSmoke:
+    """The two card-answer routes, on BOTH backends.
+
+    Unlike their SSE sibling (`POST .../messages`, exempted below because an
+    open stream does not fit this harness) these are ordinary `202` JSON
+    POSTs, so they are covered here for real rather than excluded. What the
+    sweep adds over `tests/test_agent_sessions_api.py` is the per-backend
+    half: the session row, its agent, and the CHAT grant all resolve the same
+    way on DuckDB and on Postgres, and the DuckDB side answers TYPED — the
+    refusal is `202 {outcome: "failed", reason: "unknown_request"}`, never a
+    500.
+    """
+
+    COVERED_ROUTES = {
+        "POST /api/v1/sessions/{session_id}/approvals/{request_id}",
+        "POST /api/v1/sessions/{session_id}/questions/{request_id}",
+    }
+
+    #: The one card the fake runtime is holding. Anything else is unknown to
+    #: it, which is what the routes must report rather than accept.
+    OPEN_CARD = "appr-open"
+
+    @staticmethod
+    def _seed_session(env) -> str:
+        """An agent owned by **analyst1** plus a session bound to it, and the
+        chat grant `require_session_principal` re-checks on every call.
+
+        Not admin1 on purpose: Admin short-circuits every authorization check,
+        so a route exercised as an admin proves only that god-mode works.
+        """
+        import uuid as _uuid
+
+        from app.chat.types import Surface
+        from src.repositories import (
+            agents_repo,
+            chat_session_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+        with contextlib.suppress(Exception):
+            user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+        with contextlib.suppress(Exception):
+            resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Answer Smoke", slug="answer-smoke")
+        session = chat_session_repo().create_session(
+            user_email="analyst@test.com",
+            surface=Surface.API,
+            agent_id=agent_id,
+        )
+        return session.id
+
+    @classmethod
+    def _patch_manager(cls, monkeypatch) -> None:
+        """A runtime holding exactly one card, so both outcomes are reachable
+        without a sandbox: the open id is accepted, anything else comes back
+        as the typed refusal."""
+        from app.api import agent_sessions
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        class _OneCardManager:
+            async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+                if request_id != cls.OPEN_CARD:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+                return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+            async def deliver_question_answer(
+                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None
+            ):
+                if request_id != cls.OPEN_CARD:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+                return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+        monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: _OneCardManager())
+
+    @staticmethod
+    def _headers(env) -> dict:
+        return {"Authorization": f"Bearer {env['analyst_token']}"}
+
+    def test_answering_an_open_approval_card_succeeds_on_both_backends(self, seeded_app_both, monkeypatch):
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/{self.OPEN_CARD}",
+            json={"decision": "allow"},
+            headers=self._headers(env),
+        )
+        assert r.status_code == 202, r.text
+        assert r.json() == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_answering_an_open_question_card_succeeds_on_both_backends(self, seeded_app_both, monkeypatch):
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/questions/{self.OPEN_CARD}",
+            json={"answers": {"Which environment?": "staging"}},
+            headers=self._headers(env),
+        )
+        assert r.status_code == 202, r.text
+        assert r.json() == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_an_unknown_card_is_refused_typed_on_both_backends(self, seeded_app_both, monkeypatch):
+        """The refusal the runtime reports must survive the round trip on
+        either backend — `202` with a typed body, never a 500."""
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        for suffix, payload in (
+            ("approvals/appr-gone", {"decision": "allow"}),
+            ("questions/ques-gone", {"dismissed": True}),
+        ):
+            r = env["client"].post(
+                f"/api/v1/sessions/{session_id}/{suffix}",
+                json=payload,
+                headers=self._headers(env),
+            )
+            assert r.status_code == 202, r.text
+            assert r.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_a_malformed_answer_is_rejected_on_both_backends(self, seeded_app_both, monkeypatch):
+        """`400`, not a 500 and not a silent dismissal — the same shape on
+        either backend."""
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        bad_decision = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/{self.OPEN_CARD}",
+            json={"decision": "maybe"},
+            headers=self._headers(env),
+        )
+        assert bad_decision.status_code == 400, bad_decision.text
+        assert bad_decision.json()["detail"]["code"] == "invalid_decision"
+
+        both_halves = env["client"].post(
+            f"/api/v1/sessions/{session_id}/questions/{self.OPEN_CARD}",
+            json={"answers": {"Q": "A"}, "dismissed": True},
+            headers=self._headers(env),
+        )
+        assert both_halves.status_code == 400, both_halves.text
+        assert both_halves.json()["detail"]["code"] == "invalid_answer"
 
 
 KNOWN_UNTESTED = {
@@ -4482,6 +4789,99 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
+
+
+class TestAgentPromptBindingSmoke:
+    """Admin binding of an agent's system prompt to an IWT repo file
+    (2026-09-21 git-bound-agent-prompts design).
+
+    Backed by a PG-only repository, so this is also the fail-clean check: on
+    DuckDB the two routes that touch it must answer a TYPED 501, never a raw
+    500. The PUT's 404 precedes any repo touch (`agents` is a full pair), so
+    it is deterministic on both backends.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/admin/agents/{agent_id}/prompt-binding",
+        "GET /api/admin/agents/prompt-bindings",
+        "PUT /api/admin/agents/{agent_id}/prompt-binding",
+        "DELETE /api/admin/agents/{agent_id}/prompt-binding",
+    }
+
+    @staticmethod
+    def _seed_agent() -> str:
+        """A live agent to bind against. All three routes validate the agent
+        now, so a synthetic id would only ever exercise the 404 path."""
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(
+            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
+        )
+        return agent_id
+
+    @staticmethod
+    def _url(agent_id: str) -> str:
+        return f"/api/admin/agents/{agent_id}/prompt-binding"
+
+    _URL = "/api/admin/agents/smoke-agent/prompt-binding"
+
+    def test_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        """The existence check runs before the PG-only repo is touched, so a
+        typo'd id is a 404 everywhere rather than a 501 on one backend."""
+        r = seeded_app_both["client"].get(self._URL, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_get_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["source_mode"] == "editor"
+
+    def test_put_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            self._URL,
+            json={"git_path": "agents/nobody.md"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_delete_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 204, r.text
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(self._URL, headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+
+    def test_inventory_listing(self, seeded_app_both):
+        """On DuckDB this must 501 rather than answer 200 with every agent in
+        editor mode — a card full of Bind buttons for a feature that cannot
+        work is worse than one that says why it is unavailable."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert "agents" in r.json()
 
 
 def _collect_covered_routes() -> set:

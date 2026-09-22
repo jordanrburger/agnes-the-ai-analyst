@@ -23,12 +23,26 @@ import re
 
 from src.identifier_validation import is_safe_identifier
 
+#: Reasonable size bounds on a `data_package_ids` declaration (issue #2554
+#: hardening, Devin Review on #2599) — every id is interpolated verbatim into
+#: API responses, MCP tool results, and `_guard_data_app_broad_share`'s hint
+#: string, so an unbounded list or an unbounded single id is a real
+#: (if minor) resource/readability risk with no legitimate use case beyond
+#: these caps. Shared by the Pydantic field constraint
+#: (`app/api/data_apps.py::PatchDataAppRequest.data_package_ids`) and this
+#: module's own `parse_data_package_ids`, so the two write paths can't drift.
+MAX_DATA_PACKAGE_IDS = 50
+MAX_DATA_PACKAGE_ID_LENGTH = 200
+
 __all__ = [
+    "MAX_DATA_PACKAGE_IDS",
+    "MAX_DATA_PACKAGE_ID_LENGTH",
     "SYSTEM_COLUMNS",
     "SchemaConflict",
     "SchemaError",
     "diff_schema",
     "idempotency_part_tag",
+    "parse_data_package_ids",
     "parse_tables_file",
     "payload_size_bytes",
     "source_name_for",
@@ -277,6 +291,56 @@ def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
         if not isinstance(name, str) or not isinstance(decl, dict):
             raise SchemaError("tables_file_invalid_shape", {"table": name})
     return tables
+
+
+def parse_data_package_ids(raw: str, *, max_bytes: int = 262144) -> list[str] | None:
+    """Parse the optional top-level `data_packages` key of an
+    `agnes-config/tables.json` blob — the data package(s) declared as what a
+    hosted app is built on (issue #2554).
+
+    Returns `None` when the key is absent: a deploy whose file doesn't
+    mention `data_packages` at all leaves the app's already-recorded
+    declaration untouched, rather than silently clearing it. An explicit
+    empty list (`"data_packages": []`) is a real value — the app declares no
+    package — and comes back as `[]`, not `None`.
+
+    Raises `SchemaError("tables_file_invalid_shape", ...)` when the key is
+    present but not a list of strings, longer than `MAX_DATA_PACKAGE_IDS`, or
+    contains an id longer than `MAX_DATA_PACKAGE_ID_LENGTH` — same code
+    `parse_tables_file` uses for the outer shape, so a caller that already
+    handles that one error handles this too.
+
+    Every ID is returned exactly as written — validating that an ID
+    actually resolves to a data package is the caller's job (declarative
+    metadata, not enforcement; see `src/data_apps/packages.py`).
+    """
+    if not isinstance(raw, str):
+        raise SchemaError("tables_file_invalid_json", {})
+    if len(raw.encode("utf-8")) > max_bytes:
+        raise SchemaError("tables_file_too_large", {"max_bytes": max_bytes})
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SchemaError("tables_file_invalid_json", {"error": str(exc)}) from exc
+    if not isinstance(data, dict):
+        raise SchemaError("tables_file_invalid_shape", {})
+    if "data_packages" not in data:
+        return None
+    value = data["data_packages"]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise SchemaError("tables_file_invalid_shape", {"field": "data_packages"})
+    if len(value) > MAX_DATA_PACKAGE_IDS:
+        raise SchemaError(
+            "tables_file_invalid_shape",
+            {"field": "data_packages", "max": MAX_DATA_PACKAGE_IDS, "count": len(value)},
+        )
+    for v in value:
+        if len(v) > MAX_DATA_PACKAGE_ID_LENGTH:
+            raise SchemaError(
+                "tables_file_invalid_shape",
+                {"field": "data_packages", "max_length": MAX_DATA_PACKAGE_ID_LENGTH},
+            )
+    return value
 
 
 def validate_idempotency_key(key: object) -> str | None:

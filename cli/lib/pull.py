@@ -145,6 +145,22 @@ class PullResult:
     # server_only). Empty on every ordinary pull; non-empty is the audit
     # trail for a name that would otherwise have resolved to stale rows.
     snapshot_views_blocked: list[str] = field(default_factory=list)
+    # Table ids pruned this run specifically because they flipped to
+    # `server_only` while the caller REMAINED authorized (still listed,
+    # RBAC grant intact) — the "your correct move is now `agnes snapshot
+    # create`" case, as opposed to a full de-authorization (revoked grant
+    # or deleted table), which prunes the same parquet but names nothing
+    # here since a snapshot fetch would 403 there too. Empty on every
+    # ordinary pull; always empty against a pre-this-feature server whose
+    # manifest carries no `server_only` marker at all.
+    server_only_removed: list[str] = field(default_factory=list)
+    # Subset of `server_only_removed` whose manifest row also carries
+    # `access_policy: true` -- `server_only` alone does NOT imply a policy is
+    # attached (a registry table can be globally server_only, or a package
+    # can simply be unsubscribed for this analyst), so `agnes pull`'s hint
+    # must not claim a `snapshot create` fetch is "policy-applied" for a
+    # table with no policy to apply (Devin review, PR #2519).
+    server_only_policied: list[str] = field(default_factory=list)
     # #2536 (follow-up to #1979) — table ids `agnes pull` auto-fetched into
     # `user/snapshots/<table_id>.parquet` this run because they carry an
     # access policy, have no existing local copy, and their estimated scan
@@ -1604,6 +1620,11 @@ def run_pull(
         # before the admin flipped the flag keeps a local view alive and the
         # table stays locally queryable despite server-only distribution.
         server_only_names = {tid for tid, info in server_tables.items() if info.get("server_only")}
+        # `server_only` alone doesn't mean a policy is attached (a registry
+        # table can be globally server_only with no policy at all) -- kept
+        # separate so the pull hint below doesn't call an unpolicied
+        # snapshot fetch "policy-applied" (Devin review, PR #2519).
+        policied_names = {tid for tid in server_only_names if server_tables[tid].get("access_policy")}
         # #1129 review — names a snapshot view must NOT take. The prune above
         # makes a de-authorized or server_only id unresolvable by deleting its
         # parquet and letting the step 6 rebuild skip it. That leaves the name
@@ -1616,12 +1637,21 @@ def run_pull(
         # working — but it makes the sentence above ("the view rebuild would
         # resurrect it") true of the server copy and false of the name.
         #
+        # Accumulated in a set, not appended straight onto `result.
+        # server_only_removed`: a table that changed sync strategy can leave
+        # BOTH a flat `<id>.parquet` and a partitioned `<id>/` on disk (see
+        # `resolve_local_parquet_glob` in app/utils.py), so both loops below
+        # can hit the same id — appending from each would double it (Devin
+        # review: a single switched table counted, and reported, twice).
+        newly_server_only: set[str] = set()
         if parquet_dir.exists() and (authorized_names is not None or server_only_names):
             for pq_file in sorted(parquet_dir.glob("*.parquet")):
                 stem = pq_file.stem
                 authorized = authorized_names is None or stem in authorized_names
                 if authorized and stem not in server_only_names:
                     continue
+                if authorized and stem in server_only_names:
+                    newly_server_only.add(stem)
                 pq_file.unlink(missing_ok=True)
                 local_tables.pop(stem, None)
                 result.tables_removed += 1
@@ -1637,9 +1667,13 @@ def run_pull(
                 authorized = authorized_names is None or tid in authorized_names
                 if authorized and tid not in server_only_names:
                     continue
+                if authorized and tid in server_only_names:
+                    newly_server_only.add(tid)
                 shutil.rmtree(tdir, ignore_errors=True)
                 local_tables.pop(tid, None)
                 result.tables_removed += 1
+            result.server_only_removed.extend(sorted(newly_server_only))
+            result.server_only_policied.extend(sorted(newly_server_only & policied_names))
 
         # Computed AFTER the prune, so "still resolves locally" is the truth and
         # not a prediction — and persisted, because the signal it is derived

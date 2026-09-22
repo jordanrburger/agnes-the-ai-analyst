@@ -70,6 +70,8 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `enabled` | `false` | Any non-true-ish string (`"false"`, `"no"`, `"off"`, `"0"`, `""`) is treated as disabled, not truthy — an `${ENV_VAR}` substitution that resolves to one of those strings does not accidentally turn the feature on. |
 | `model` | `""` (blank) | Blank means **the instance's own `ai.model`** — whatever the rest of Agnes uses, which may be a frontier model. It is not a cheap default. Because this feature makes one call per conversation, pinning a small structured-extraction model here is the cost control: measured locally, a small model costs roughly $0.0024/conversation. `/admin/session-analysis` shows the model actually resolved. |
 | `corpora` | `[]` (both) | Subset of `["chat", "analyst"]`. An empty list, an absent key, or a list containing only unrecognized values all mean "run both corpora". An unrecognized entry inside an otherwise-valid list is silently dropped, not rejected. |
+| `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
+| `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
@@ -113,21 +115,37 @@ answers `400` for an unregistered processor and would otherwise paint
 | `session-processor:facets` | `analyst` | `POST /api/admin/run-session-processor?processor=facets` |
 | `session-facets` | `chat` | `POST /api/jobs` with `{"kind": "session-facets"}` (LIGHT lane worker job) |
 
-Both fire on `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds; default `3600`,
-i.e. `every 1h`). That env var is the **only** thing that sets the cadence:
-`FacetsProcessor.cadence_minutes = 60` mirrors the default and satisfies the
-`SessionProcessor` contract, but nothing reads it — no processor's real
-cadence is derived from that attribute. Hourly is deliberate: every tick can
-spend real LLM money, so this runs an order of magnitude less often than the
-cheap local processors.
+Both fire on the cadence `session_analysis.interval` sets (see
+[Configuration](#configuration)). `SCHEDULER_SESSION_FACETS_INTERVAL`
+(seconds) overrides it for one deployment without a config edit — an
+override, not the source. `FacetsProcessor.cadence_minutes = 60` mirrors the
+default and satisfies the `SessionProcessor` contract, but nothing reads it —
+no processor's real cadence is derived from that attribute. Hourly by default
+is deliberate: every tick can spend real LLM money, so this runs an order of
+magnitude less often than the cheap local processors.
+
+Whatever the duration says, the row is registered in the schedule grammar
+`is_table_due` reads, which counts in minutes and hours — so a weekly cadence
+appears in `/admin/scheduler-runs` as `every 168h`, not `every 1w`. The
+ceiling is one week: past that, `max_conversations_per_run` means a busy
+instance can accumulate a backlog it never drains, so the clamp is a
+guardrail against configuring that by accident. A long cadence is safe across
+restarts — the scheduler persists `last_run` to `state/scheduler_last_run.json`,
+so a weekly job neither re-fires on every boot nor loses its place.
 
 Each tick is additionally bounded by `max_conversations_per_run` (see
 [Configuration](#configuration)), by the chat driver's own 240s wall-clock
 budget, and — on the analyst side — by the session-pipeline runner's 150s
-per-tick budget. Running out of budget is not a failure on either side: the
-chat driver leaves its watermark where it was and re-reads the same page next
-tick (the conversations it already finished are cache hits); the analyst
-runner leaves the unvisited sessions unmarked and picks them up next tick.
+per-tick budget. These are now real bounds on the LLM call itself, not just
+on when the driver starts one: the chat driver passes its REMAINING tick
+budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
+not start the call at all), and the analyst driver passes a fixed 120s cap
+per call. Either way, the provider client's own timeout cuts a call already
+in flight at that deadline instead of running to the provider's worst case.
+Running out of budget is not a failure on either side: the chat driver leaves
+its watermark where it was and re-reads the same page next tick (the
+conversations it already finished are cache hits); the analyst runner leaves
+the unvisited sessions unmarked and picks them up next tick.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from

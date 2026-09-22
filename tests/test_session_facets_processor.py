@@ -30,9 +30,11 @@ _LLM_PAYLOAD = {
 class FakeExtractor:
     def __init__(self):
         self.calls = 0
+        self.timeouts = []
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
+        self.timeouts.append(timeout_s)
         return dict(_LLM_PAYLOAD)
 
 
@@ -202,6 +204,21 @@ def test_processes_a_session_and_upserts(tmp_path):
     row = repo.rows[("analyst", "s1")]
     assert row["task_category"] == "data-analysis"
     assert row["task_succeeded"] is True
+
+
+def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
+    """Outside a budgeted runner tick (TICK_DEADLINE unset: the one-shot
+    path) the analyst driver passes a fixed per-call cap — matching
+    src.anonymization_ner.DEFAULT_TIMEOUT_S, the existing convention for an
+    LLM call with no caller-side deadline of its own."""
+    from services.session_processors.facets import _LLM_CALL_TIMEOUT_S
+
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    assert extractor.timeouts == [_LLM_CALL_TIMEOUT_S]
+    assert _LLM_CALL_TIMEOUT_S == 120.0
 
 
 def test_skips_when_conversation_end_is_unchanged(tmp_path):
@@ -454,3 +471,78 @@ def test_the_cache_is_read_one_row_at_a_time(tmp_path):
 
     assert calls["per_row"] == 1
     assert calls["whole_corpus"] == 0, "the analyst driver re-read the whole corpus"
+
+
+def test_inside_a_tick_the_call_gets_what_is_left_of_it(tmp_path):
+    """Devin Review on #2700: a fixed 120s cap let the last session of a
+    150s tick run two minutes past it. Inside a budgeted tick the call gets
+    min(cap, remaining)."""
+    import time
+
+    from services.session_pipeline.contract import TICK_DEADLINE
+
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    token = TICK_DEADLINE.set(time.monotonic() + 30.0)
+    try:
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    finally:
+        TICK_DEADLINE.reset(token)
+    assert len(extractor.timeouts) == 1
+    assert 25.0 < extractor.timeouts[0] <= 30.0, extractor.timeouts
+
+
+def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
+    """Below the floor the LLM is not even asked: the raise leaves the session
+    unprocessed for the next tick instead of paying for a call that cannot
+    finish."""
+    import time
+
+    from connectors.llm.exceptions import LLMTimeoutError
+    from services.session_pipeline.contract import TICK_DEADLINE
+
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    token = TICK_DEADLINE.set(time.monotonic() + 2.0)
+    try:
+        with pytest.raises(LLMTimeoutError, match="retried next tick"):
+            proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    finally:
+        TICK_DEADLINE.reset(token)
+    assert extractor.calls == 0
+    assert repo.rows == {}
+
+
+def test_run_processor_hands_the_tick_deadline_to_the_processor(tmp_path, monkeypatch):
+    """The runner sets TICK_DEADLINE around every process_session call when
+    it has a time budget, and clears it again afterwards."""
+    import time
+
+    from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+    from services.session_pipeline.runner import run_processor
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    session_dir = tmp_path / "user_sessions"
+    (session_dir / "alice").mkdir(parents=True)
+    (session_dir / "alice" / "one.jsonl").write_text(_write_session(tmp_path).read_text())
+
+    seen: list[float | None] = []
+
+    class Recorder:
+        name = "recorder"
+
+        def process_session(self, session_path, username, session_key, conn, **kwargs):
+            seen.append(TICK_DEADLINE.get())
+            return ProcessorResult(items_count=0)
+
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    t0 = time.monotonic()
+    stats = run_processor(conn, Recorder(), session_data_dir=session_dir, time_budget_seconds=30.0)
+    assert stats["processed"] == 1, stats
+    assert len(seen) == 1 and seen[0] is not None
+    assert t0 + 25.0 < seen[0] <= t0 + 30.0 + 1.0
+    assert TICK_DEADLINE.get() is None, "the deadline must not leak past the call"

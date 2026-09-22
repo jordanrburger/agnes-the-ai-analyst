@@ -402,6 +402,13 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            # The metric REGISTRY (`metric_definitions`) — the canonical SQL
+            # and business rules an agent must adapt rather than invent.
+            # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
+            # `agnes catalog --metrics [--show <id>]`. Foundation-only: both
+            # are plain HTTP self-calls, and the stdio set is closed.
+            "metrics_list",
+            "metric_get",
             # Open semantic-layer contract (Task 12) — read-only search + get
             # over canonical Ossie semantic models, RBAC-filtered on the
             # linked Data Package's grant. Triple-surface with GET
@@ -560,6 +567,16 @@ class TestToolRegistration:
             # Web chat composer slash-menu catalog (issue #780). Triple-surface
             # with GET /api/chat/skills + `agnes chat skills`.
             "chat_skills",
+            # Desktop/web IA parity (spec 2026-09-15): triple-surface siblings
+            # of GET /api/chat/suggestions, GET /api/me and GET|POST|DELETE
+            # /api/library* (`agnes chat suggestions`, `agnes whoami`,
+            # `agnes library list|show|add|remove`).
+            "chat_suggestions",
+            "whoami",
+            "library_list",
+            "library_show",
+            "library_add",
+            "library_remove",
             # Chat composer "+" upload (#966) — upload a file into the chat
             # workspace without leaving the conversation. Triple-surface with
             # POST /api/chat/uploads + `agnes chat upload`. The server-hosted
@@ -656,6 +673,10 @@ class TestToolRegistration:
             "data_app_share_get",
             "data_app_share",
             "data_app_set_data_identity",
+            # Declared data package(s) a linked app is built on (issue #2554)
+            # — triple-surface with PATCH /api/data-apps/{slug} and
+            # `agnes app set-data-packages`.
+            "data_app_set_data_package_ids",
             # App-owned tables (data-apps write-back path, task C) — triple-
             # surface with /api/data-apps/{slug}/tables* + `agnes app tables
             # list/show/declare/append/delete` (show has no MCP tool).

@@ -35,6 +35,7 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
+from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 from src.session_analysis.llm_model import extractor_model
 
@@ -165,6 +166,7 @@ def _resolved_model(cfg: dict | None) -> str:
     # `ai:` block exists, so it beats quoting "unknown" — which the price
     # table deliberately charges at the most expensive tier.
     return pinned or "unknown"
+
 
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
@@ -311,10 +313,15 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    interval_minutes = (cfg or {}).get("interval_minutes")
     return {
         "enabled": cfg is not None,
         "corpora": list((cfg or {}).get("corpora") or []),
-        "interval_minutes": (cfg or {}).get("interval_minutes"),
+        "interval_minutes": interval_minutes,
+        # The same words the operator typed into `session_analysis.interval`,
+        # formatted here rather than in the page's JS so the duration
+        # vocabulary has exactly one home (src/scheduler.py).
+        "interval_label": format_duration_minutes(interval_minutes) if interval_minutes else None,
         "max_conversations_per_run": (cfg or {}).get("max_conversations_per_run"),
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),

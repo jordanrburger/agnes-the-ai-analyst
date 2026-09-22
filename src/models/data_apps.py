@@ -2,13 +2,16 @@
 
 Mirrors the DuckDB DDL (``src/db.py``'s ``_DATA_APPS_CREATE_SQL`` / shared by
 fresh-install and ``_v95_to_v96``) and the Alembic migration
-``migrations/versions/0043_data_apps_v96.py`` column-for-column — with ONE
-Postgres-only exception, ``data_identity`` (revision ``0113``): the DuckDB
-app-state ladder is frozen (A3), so that column exists on this side alone and
-every reader defaults its absence to ``'owner'``
-(``src.data_apps.identity.data_identity_of``). Cross-engine behavior parity
-(not just schema) is covered by ``tests/db_pg/test_data_apps_contract.py``;
-the raw-SQL PG repository lives at ``src/repositories/data_apps_pg.py``.
+``migrations/versions/0043_data_apps_v96.py`` column-for-column — with TWO
+Postgres-only exceptions, ``data_identity`` (revision ``0113``) and
+``data_package_ids`` (revision ``0123``): the DuckDB app-state ladder is
+frozen (A3), so these columns exist on this side alone and every reader
+defaults their absence to ``'owner'`` / ``[]`` respectively
+(``src.data_apps.identity.data_identity_of`` /
+``src.data_apps.packages.declared_package_ids_of``). Cross-engine behavior
+parity (not just schema) is covered by
+``tests/db_pg/test_data_apps_contract.py``; the raw-SQL PG repository lives
+at ``src/repositories/data_apps_pg.py``.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -62,6 +66,9 @@ class DataApp(Base):
     # 0113 (PG-only): 'owner' | 'viewer' — whose grants the app reads data
     # with. NOT NULL with a server default so existing rows read 'owner'.
     data_identity: Mapped[str] = mapped_column(String, server_default=text("'owner'"), nullable=False)
+    # 0123 (PG-only): declarative list of `data_packages.id` this app is built
+    # on — never an enforcement boundary, see module docstring.
+    data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.

@@ -44,7 +44,8 @@ This workspace is connected to {{ server.url }}.
   source of truth (covers all `query_mode` values: `local`, `remote`, `materialized`).
 - Do not use DESCRIBE/SHOW COLUMNS — use the `schema` tool instead.
 - Table and column names are not definitions: before computing a business metric,
-  look up what the term MEANS with `glossary_search` / `get_semantic_context`.
+  read its registered definition with `metrics_list` then `metric_get` — and look
+  up what a business TERM means with `glossary_search` / `get_semantic_context`.
 - Data is served live from the server — `query` runs server-side. There is nothing
   to sync here and no laptop workspace to initialize.
 {% else %}- Before computing any business metric: run `agnes catalog --metrics --show <category>/<name>`
@@ -138,10 +139,16 @@ all three are by design — not errors to fix:
 2. `agnes catalog --metrics --show <category>/<name>` — read the canonical SQL + business rules
 3. Read the `Notes:` section if present — it carries caveats and flags pre-built breakdowns (e.g. a `by_company` variant). When a note references one, run `agnes catalog --metrics --show <category>/<name> --json` to get that variant's full SQL from the `sql_variants` field
 4. Adapt the canonical SQL; never invent metric calculations
-{% else %}1. Look the metric up with `glossary_search` / `get_semantic_context` — what a business term MEANS here is not derivable from table or column names
-2. Read the canonical SQL and business rules those return, including any caveats and pre-built breakdowns they flag
-3. Adapt that SQL; never invent metric calculations
-{% endif %}{% if semantic_layer.has_models %}
+{% else %}1. `metrics_list` — the registered metrics + categories you can see (`metrics_list(category="…")` to narrow)
+2. `metric_get("<category>/<name>")` — the canonical SQL and business rules for one of them
+3. Read the `notes` field if present — it carries caveats and flags pre-built breakdowns (e.g. a `by_company` variant), whose full SQL is in `sql_variants`
+4. Adapt the canonical SQL; never invent metric calculations
+
+`metrics_list`/`metric_get` are the METRIC REGISTRY. `glossary_search` and `get_semantic_context` are the neighbouring lookups for what a business TERM means and for objects declared in a semantic-model document — they do not see a metric that was imported or authored straight into the registry, so do not treat them as a substitute here.
+{% endif %}{% if metrics.count %}
+This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count != 1 }} you can see{% if metrics.categories %}, in: {{ metrics.categories | join(", ") }}{% endif %}.
+{% endif %}
+{% if semantic_layer.has_models %}
 A registered metric here is a *projection* of this instance's semantic layer — see "## Semantic layer" below for the fuller model (datasets, relationships, constraints) it was generated from.
 {% endif %}
 
@@ -167,21 +174,24 @@ when the model declares glossary terms) — **read those files directly**
 rather than calling `agnes semantic-model context` on every turn; they are
 the same document, already scoped to what you can see. Every file starts
 with a header comment: `generated_at`, `content_hash`, `source_slug`,
-`ttl_seconds`. Trust the file as-is until `ttl_seconds` has elapsed since
-`generated_at` ({{ semantic_layer.cache_ttl_hours }}h by default). Once
-that TTL has passed, don't just keep reading the stale file — verify first:
-call `agnes semantic-model context <type>` (or the MCP `get_semantic_context`
-tool) and compare its `model_hashes["<slug>"]` against the file's own
-`content_hash`; if they differ, run `agnes pull` before relying on the
-cache again. `agnes semantic-model validate-query` is always checked live
-against the server regardless of cache age, so always validate a query
-against it before running it, even between pulls.
+`ttl_seconds`. Don't compute staleness yourself from those fields — run
+`agnes semantic-model cache-status` (or `agnes semantic-model cache-status
+<slug>` for one model) and trust its verdict and exit code instead: it
+parses the header, checks `ttl_seconds` against `generated_at`, and — only
+once the TTL has actually elapsed — makes the one live round trip needed to
+compare the file's `content_hash` against the server's current value, so
+you never spend a turn on that arithmetic or an unnecessary network call.
+Re-run `agnes pull` when it reports a slug as changed; otherwise keep
+reading the local file. `agnes semantic-model validate-query` is always
+checked live against the server regardless of cache age, so always
+validate a query against it before running it, even between pulls.
 
 ```
 agnes semantic-model context dataset metric relationship    # the WHOLE layer, compact, in ONE call
 agnes semantic-model context metric --id <a> --id <b>       # full detail for several metrics, one call
 agnes semantic-model schema dataset metric relationship     # the object schema, straight from the source
 agnes semantic-model validate-query "<SQL>"                 # check a query against it before running it
+agnes semantic-model cache-status                           # is my local semantic cache still trustworthy?
 agnes glossary search "<term>"                              # what a business term means here
 agnes semantic-model apply <file.yml>                       # write a definition back (admins apply it live; everyone else submits it for review)
 ```

@@ -401,9 +401,7 @@ def test_unsupported_content_type_rejected(client: TestClient) -> None:
         "application/x-rtf",
     ],
 )
-def test_upload_rtf_whose_type_the_machine_does_not_know(
-    client: TestClient, data_dir: Path, content_type: str
-) -> None:
+def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, data_dir: Path, content_type: str) -> None:
     """A `.rtf` uploads on every machine, not just the ones that register it.
 
     #2592: the allowlist was written in content types, but a browser reads
@@ -423,9 +421,7 @@ def test_upload_rtf_whose_type_the_machine_does_not_know(
     # Really on disk, not merely blessed by the validator.
     from app.chat.workdir import _safe_email_dir
 
-    uploaded = (
-        data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "notes.rtf"
-    )
+    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "notes.rtf"
     assert uploaded.exists()
 
 
@@ -549,6 +545,72 @@ def test_response_includes_hint(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert "hint" in body, f"expected 'hint' field in response, got: {list(body.keys())}"
+
+
+# ---------------------------------------------------------------------------
+# delivery_warning (mid-conversation upload ceiling — TEAG-95)
+# ---------------------------------------------------------------------------
+
+
+def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> None:
+    """A file under the per-turn ceiling never gets a ``delivery_warning``.
+
+    The default test app has no ``chat_config`` on ``app.state``, so the
+    endpoint falls back to ``load_chat_config`` on a data dir with no
+    ``instance.yaml``; the engine provider is pinned explicitly so the ambient
+    ``AGNES_CHAT_PROVIDER`` cannot decide the outcome. The size check alone
+    must still gate the warning.
+    """
+    from app.chat.config import ChatConfig
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
+
+
+def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> None:
+    """A file over ``MAX_TURN_UPLOAD_BYTES`` on the engine provider gets a warning.
+
+    Engine provider pinned explicitly, as above — this is the fix's core
+    case: a file too big to ride an engine turn used to succeed silently.
+    """
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body.get("delivery_warning"), f"expected a delivery_warning, got: {body}"
+    assert str(MAX_TURN_UPLOAD_BYTES // 1024) in body["delivery_warning"]
+    # The existing next-step hint is unaffected by the new field.
+    assert body.get("hint")
+
+
+def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
+    """The docker provider bind-mounts uploads live, so no ceiling applies."""
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="docker")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
 
 
 def test_empty_filename_rejected(client: TestClient) -> None:

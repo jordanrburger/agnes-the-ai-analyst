@@ -1,6 +1,6 @@
 ---
 name: agnes-data-apps-extras
-description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use whenever a chat user asks you to build, edit, or ship a dashboard/web app; loads alongside the general dataapp-development skill, never instead of it.
+description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use whenever a chat user asks you to build, edit, or ship a dashboard/web app, or to show, open or preview one that already exists; loads alongside the general dataapp-development skill, never instead of it.
 ---
 
 # Agnes data-apps extras
@@ -101,12 +101,27 @@ than reusing a stale one.
 
 ## 3. Preview cadence
 
-Call `agnes_data_app_preview(slug)` with no `url` as soon as the dev deploy
-starts — this opens a placeholder pane immediately so the user isn't staring
-at nothing. Hold the **live** call (`agnes_data_app_preview(slug,
-url="/apps/<draft_slug>/")`) until the real dashboard is pushed *and* the dev
-deploy is healthy: poll `data_app_get(draft_slug)` in short steps (≤5s), not
-one long sleep. Once the live preview is up, ask the user via
+**Showing an app that already exists** — the user says "show me X", "ozobraz
+mi X", or you want to point at something already deployed — is ONE call:
+`agnes_data_app_preview(slug)`, no `url`, nothing to poll. The tool resolves
+the live URL itself for any app the proxy serves (`running`, `sleeping`,
+`deploying`).
+
+Do **not** poll `data_app_get` waiting for `running` before showing it. A
+`sleeping` app — the normal state of anything idle for 30 minutes — is woken
+only by an inbound request to the proxy, so that poll waits on a state change
+that only the iframe it is gating can cause, and the pane spins on "Setting up
+your app…" forever. The iframe's own load is the wake: the proxy answers a
+sleeping app with a holding page whose JS polls readiness and reloads.
+
+**Authoring a NEW app** is the two-call cadence, because there the app really
+is still coming up. Call `agnes_data_app_preview(slug)` with no `url` as soon
+as the dev deploy starts — this opens a placeholder pane immediately so the
+user isn't staring at nothing. Hold the **live** call
+(`agnes_data_app_preview(slug, url="/apps/<draft_slug>/")`) until the real
+dashboard is pushed *and* the dev deploy is healthy: poll
+`data_app_get(draft_slug)` in short steps (≤5s), not one long sleep. Once the
+live preview is up, ask the user via
 `AskUserQuestion`: **"Publish" or "Make changes"** — and stop there. Never
 promote on your own initiative; promotion is always an explicit user choice.
 If the user asks for changes, keep iterating on the draft branch and re-open

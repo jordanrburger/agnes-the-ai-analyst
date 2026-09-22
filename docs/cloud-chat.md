@@ -1359,9 +1359,14 @@ older image resolved `mcp` 2.x through `claude-agent-sdk`'s floor-only
 requirement, the `agnes` stdio MCP server the runner registers failed to
 import, and the agent ran with no Agnes foundation or passthrough tools at
 all. The runner now writes a `mcp server 'agnes' did not connect` line to
-the sandbox log when that happens. After upgrading Agnes, rebuild the image —
+the sandbox log when that happens. Since contract `5` the image also carries
+`jq`: the workspace `CLAUDE.md` tells the agent to read one catalog row with
+`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`, and on an
+older image that pipe dies with `jq: command not found` — the turn carries on
+down a worse discovery path, with that one line in the transcript as the only
+trace (#2691). After upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `4`:
+— and confirm the contract label reads `5`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size

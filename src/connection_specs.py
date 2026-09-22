@@ -289,4 +289,46 @@ def reject_secret_values(config: Dict[str, Any]) -> None:
 def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
     spec = connection_spec(source_type)
     reject_secret_values(config)
-    return spec.validate(config)
+    validated = spec.validate(config)
+    _reject_pinned_endpoint_override(source_type, validated)
+    return validated
+
+
+def _reject_pinned_endpoint_override(source_type: str, config: dict[str, Any]) -> None:
+    """Refuse a connection row whose endpoint contradicts a deployment pin
+    (``AGNES_CONFIG_ENDPOINT_LOCKS``, #2515).
+
+    A connection row's ``config.stack_url`` / ``config.host`` is where that
+    connection's stored credential is SENT, and the row is admin-editable
+    through ``/api/admin/source-connections`` — the same redirection the pin
+    closes on the ``instance.yaml`` leaf, through the newer door. Pinning only
+    the leaf would have left this open on every instance that has registered a
+    connection, because the settings resolvers are row-first (Devin Review on
+    PR #2636).
+
+    Enforced here rather than at each endpoint because every create and update
+    reaches :func:`validate_connection_config` — the same chokepoint that
+    already refuses a secret value pasted into ``config``.
+
+    ``ValueError`` is the contract this module's validators already raise, and
+    what the admin API turns into a 4xx.
+    """
+    from src.orchestrator_security import normalize_endpoint, pinned_connection_endpoint
+
+    pin = pinned_connection_endpoint(source_type)
+    if pin is None:
+        return
+    field, pinned = pin
+    raw = str(config.get(field) or "").strip()
+    # Compared canonically, so a row that a connector's own normalization
+    # would accept is not refused here for case or a default port — the two
+    # ends disagreeing is what let a valid pin store a row the client then
+    # rejected (Devin Review on PR #2647).
+    given = normalize_endpoint(raw)
+    if not given or given == normalize_endpoint(pinned):
+        return
+    raise ValueError(
+        f"{source_type} connection config.{field} is pinned to {pinned} by the deployment "
+        f"(AGNES_CONFIG_ENDPOINT_LOCKS) and cannot be set to {raw!r} — it is where this "
+        "connection's credential is sent. Remove the lock on the deployment side first."
+    )

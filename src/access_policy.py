@@ -1367,7 +1367,12 @@ def _mapping_table_state(mapping_row: dict) -> tuple[str, Any]:
     sync -- never a live ``COUNT(*)``.
     """
     from src.repositories import sync_state_repo
-    from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
+    from src.sync_state_key import (
+        COUNT_UNAVAILABLE_MARKER,
+        KEY_KIND_ID,
+        KEY_KIND_NAME,
+        KEY_KIND_UNKNOWN,
+    )
 
     if (mapping_row.get("query_mode") or "").lower() == "remote":
         return "remote_unknown", None
@@ -1386,13 +1391,23 @@ def _mapping_table_state(mapping_row: dict) -> tuple[str, Any]:
     # legacy one always won: zero rows on it vetoed a healthy mapping
     # table, and rows on it hid a mapping table that is genuinely empty
     # now (#1979, review follow-up).
+    #
+    # #2606: the row now says which of the two it is (`key_kind`), so a hit
+    # it contradicts is refused rather than taken -- an orphan keyed by the
+    # NAME of an unregistered table no longer answers for a live mapping
+    # table whose `id` happens to equal that name. A legacy `'unknown'` row
+    # (and every row on the DuckDB app-state backend, which has no such
+    # column) is still accepted from either direction, exactly as before.
     state = None
-    for key in dict.fromkeys((mapping_row.get("id"), mapping_row.get("name"))):
-        if not key:
+    for key, refuses in (
+        (mapping_row.get("id"), KEY_KIND_NAME),
+        (mapping_row.get("name"), KEY_KIND_ID),
+    ):
+        if not key or (state is not None):
             continue
-        state = sync_state_repo().get_table_state(key)
-        if state:
-            break
+        candidate = sync_state_repo().get_table_state(key)
+        if candidate and (candidate.get("key_kind") or KEY_KIND_UNKNOWN) != refuses:
+            state = candidate
 
     if not state:
         return "never_synced", None

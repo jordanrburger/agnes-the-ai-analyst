@@ -17,6 +17,7 @@ turn, and the expensive call is worth skipping in that case.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,8 @@ from typing import Any
 import duckdb
 
 from connectors.llm.base import StructuredExtractor
-from services.session_pipeline.contract import ProcessorResult
+from connectors.llm.exceptions import LLMTimeoutError
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
@@ -48,6 +50,34 @@ _CHAT_SESSION_PREFIX = "chat-"
 _LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
 
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
+
+#: Upper bound on one ``extract_facets`` call's wall clock, passed as
+#: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
+#: the tick (``TICK_DEADLINE``) if that is smaller, so the last session of a
+#: tick cannot run two minutes past it; outside a budgeted tick (the one-shot
+#: path) this cap is the only lever. Matches
+#: ``src.anonymization_ner.DEFAULT_TIMEOUT_S``, the existing convention for
+#: an LLM call with no caller-side deadline of its own.
+_LLM_CALL_TIMEOUT_S = 120.0
+
+#: Below this much remaining tick budget the call is not started at all: the
+#: runner is about to stop visiting candidates anyway, and a five-second LLM
+#: call is a paid failure, not an answer. The raise leaves the session
+#: unprocessed, so the next tick picks it up first thing.
+_MIN_CALL_TIMEOUT_S = 5.0
+
+
+def _call_budget() -> float:
+    deadline = TICK_DEADLINE.get()
+    if deadline is None:
+        return _LLM_CALL_TIMEOUT_S
+    remaining = deadline - time.monotonic()
+    if remaining < _MIN_CALL_TIMEOUT_S:
+        raise LLMTimeoutError(
+            f"facets: {remaining:.1f}s of the tick budget left, below the {_MIN_CALL_TIMEOUT_S:.0f}s floor; "
+            "the session is retried next tick"
+        )
+    return min(_LLM_CALL_TIMEOUT_S, remaining)
 
 
 def _content_text(content: Any) -> str:
@@ -280,7 +310,7 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(record, self._extractor, model=self._model)
+        facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_call_budget())
         if not repo.upsert(facets.to_row()):
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row

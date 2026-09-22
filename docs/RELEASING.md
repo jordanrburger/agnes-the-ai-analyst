@@ -780,7 +780,7 @@ follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `rapid` | every `main` merge, within ~5 min |
-| daily | `daily` | once a day, at 05:00 UTC |
+| daily | `daily` | once a day, at 03:00 UTC |
 
 `:stable` is the older name of the rapid channel and still moves with it on
 every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
@@ -801,15 +801,15 @@ Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
 older name `standard`) or a CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
-plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
-that moment (midnight in New York under EST, 01:00 under EDT). Nothing
-changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:daily` digest once a day. A build
-that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
-build still in its smoke test at 05:00 UTC can be promoted before it is
-rolled back; revert `:daily` as shown below.
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
+at that moment, 03:00 UTC — 05:00 CEST / 04:00 CET. Nothing changes on the VM:
+`agnes-auto-upgrade.sh` keeps its 5-minute tick (self-healing included) and
+sees a new `:daily` digest once a day. A build that `rollback.yml` reverts
+before 03:00 UTC never reaches daily instances. A build still in its smoke test
+at 03:00 UTC can be promoted before it is rolled back; revert `:daily` as shown
+below.
 
-**Promote now** instead of waiting for 05:00 UTC:
+**Promote now** instead of waiting for 03:00 UTC:
 
 ```bash
 gh workflow run promote-daily.yml \
@@ -905,11 +905,43 @@ is published as `infra-vMAJOR.MINOR.PATCH` git tags (separate from app CalVer
 tags). Bump on any module-API change; downstream infra repos pin to the tag in
 their `source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-v1.X.Y"`.
 
-After merging a module change to `main`:
+After merging a module change to `main`, publish the tag with the script —
+never `git tag` by hand:
+
 ```bash
-git tag infra-vX.Y.Z origin/main
-git push origin infra-vX.Y.Z
+scripts/release-infra-module.sh infra-vX.Y.Z          # --dry-run to rehearse
 ```
+
+Or run the **Release infra module** workflow (`workflow_dispatch`), which wraps
+the same script.
+
+The tag it creates points at a commit whose tree holds *only* `infra/modules`,
+so a consumer that adds `&depth=1` fetches ~600 KB instead of cloning the
+repository (measured: 11 s against 148 s). Every module keeps its original path
+inside that tree — `customer-instance` and `cloud-pg` ship together, because
+`cloud-pg`'s README has consumers pin both to the same tag — so a pin without
+`&depth=1` resolves exactly as before. Existing consumers need no change, and
+adopting the flag is per-repo and optional:
+
+```hcl
+source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-vX.Y.Z&depth=1"
+```
+
+The published commit carries its source commit as parent, so `git log infra-vX.Y.Z`
+still shows where the module came from.
+
+Because that tree holds only the module, it carries no `.github/workflows`, and
+GitHub reads a tag push's workflows from the tagged commit — so pushing the tag
+starts no workflow run at all. Propagation is therefore asked for by name:
+`propagate-infra-tag.yml` takes a `workflow_dispatch` with the tag, the workflow
+dispatches it after the push, and the script does the same when `gh` is
+available (otherwise it prints the command).
+
+The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
+PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
+would work for neither half: GitHub starts no workflow run from an event a
+`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
+the secret the workflow refuses and the local script remains the way to publish.
 
 ### Replacing a VM after a startup-script change
 

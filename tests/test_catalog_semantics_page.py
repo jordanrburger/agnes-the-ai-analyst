@@ -370,7 +370,10 @@ class TestCatalogSemanticsLinkFromCatalog:
         from pathlib import Path
 
         library = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-        router = Path("app/web/router.py").read_text(encoding="utf-8")
+        # The `library_definitions` dict (incl. `browse_href`) is built inside
+        # `build_library_model` now — moved from `library_page`'s own body
+        # into app/library_model.py (see that module's docstring).
+        router = Path("app/library_model.py").read_text(encoding="utf-8")
         # The door is the Definitions row's CTA, and its TARGET is resolved
         # server-side (`browse_href`) rather than written into the template —
         # so the link is asserted in both halves, or a change to either could
@@ -386,19 +389,18 @@ class TestCatalogSemanticsLinkFromCatalog:
         # that made the link better rather than worse.
         browse = router.split('"browse_href"', 1)[1].split("}", 1)[0]
         assert "/semantic-layer?tab=all_metrics" in browse, (
-            "the door's target is gone from the router"
+            "the door's target is gone from the model"
         )
         assert "/semantic-layer?tab=all_metrics" in router, (
-            "the route no longer resolves the metric registry as a landing"
+            "the model no longer resolves the metric registry as a landing"
         )
         assert "/catalog/semantics" not in library, (
             "library.html still emits the retired URL — the 308 is for links Agnes "
             "does not control, not for its own emitters"
         )
-        # Not asserted on router.py: that module DEFINES the 308 handler, so
-        # the string is supposed to be there. What must not happen is the
-        # /library route resolving a reader ONTO it, which is the same claim
-        # narrowed to the value the row actually links.
+        # Not asserted on the 308 handler's own module: what must not happen
+        # is the /library route resolving a reader ONTO it, which is the same
+        # claim narrowed to the value the row actually links.
         browse = router.split('"browse_href"', 1)[1].split("}", 1)[0]
         assert "/catalog/semantics" not in browse
 

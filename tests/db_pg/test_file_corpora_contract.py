@@ -40,7 +40,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -125,6 +125,27 @@ def test_get_by_slug_excludes_soft_deleted(repo):
     corpus_id = repo.create(name="Ghost", slug="ghost", description=None, created_by="u")
     repo.soft_delete(corpus_id)
     assert repo.get_by_slug("ghost") is None
+
+
+def test_slugs_for_ids_returns_a_dict_keyed_by_id(repo):
+    id_a = repo.create(name="A", slug="slugs-a", description=None, created_by="u")
+    id_b = repo.create(name="B", slug="slugs-b", description=None, created_by="u")
+    assert repo.slugs_for_ids([id_a, id_b]) == {id_a: "slugs-a", id_b: "slugs-b"}
+
+
+def test_slugs_for_ids_omits_unknown_ids(repo):
+    id_a = repo.create(name="A", slug="slugs-known", description=None, created_by="u")
+    assert repo.slugs_for_ids([id_a, "col_nonexistent"]) == {id_a: "slugs-known"}
+
+
+def test_slugs_for_ids_excludes_soft_deleted(repo):
+    corpus_id = repo.create(name="Ghost", slug="slugs-ghost", description=None, created_by="u")
+    repo.soft_delete(corpus_id)
+    assert repo.slugs_for_ids([corpus_id]) == {}
+
+
+def test_slugs_for_ids_empty_input_returns_empty_dict_without_a_query(repo):
+    assert repo.slugs_for_ids([]) == {}
 
 
 def test_list_returns_all_live_corpora(repo):

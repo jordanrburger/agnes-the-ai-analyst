@@ -875,9 +875,13 @@ def _read_last_sync_for_tc(tc: Dict[str, Any]):
     # always-empty DuckDB one (get_system_db() is DuckDB-only).
     try:
         from src.repositories import sync_state_repo
+        from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
         repo = sync_state_repo()
-        state = repo.get_table_state(tc.get("id") or tc.get("name"))
+        # #2606: same rule as the parent-process watermark read in
+        # `app/api/sync.py` — resolve the row through the shared helper so a
+        # foreign row cannot supply this table's `changedSince`.
+        state = fetch_sync_state_row_for_registry_row(tc, repo.get_table_state)
         if not state or state.get("status") == "error":
             return None
         return state.get("last_sync")

@@ -235,6 +235,101 @@ class TestCreateTtl:
         assert meta is not None
         assert meta.expires_at is None
 
+    def test_create_no_ttl_on_policied_table_defaults_expiry(self, tmp_path, monkeypatch):
+        """No --ttl + a policied fetch (X-Agnes-Policy-Fingerprint header
+        present) defaults to `_DEFAULT_POLICIED_TTL` instead of no expiry."""
+        import pyarrow as pa
+        from cli.commands import snapshot as snap_mod
+
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"")
+
+        table = pa.table({"a": [1]})
+        monkeypatch.setattr(
+            snap_mod,
+            "api_post_arrow_with_headers",
+            lambda *a, **k: (table, {"X-Agnes-Policy-Fingerprint": "fp1"}),
+        )
+        monkeypatch.setattr(snap_mod, "api_post_json", lambda *a, **k: {"estimated_scan_bytes": 0})
+
+        class _FakeConn:
+            def execute(self, *a, **k):
+                return self
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(snap_mod, "_open_duckdb", lambda *a, **k: _FakeConn())
+
+        default_delta = snap_mod._parse_duration(snap_mod._DEFAULT_POLICIED_TTL)
+        before = datetime.now(timezone.utc)
+        snap_mod.create_cmd(
+            table_id="t",
+            select=None,
+            where=None,
+            limit=None,
+            order_by=None,
+            as_name="policied_default",
+            estimate=False,
+            no_estimate=True,
+            force=False,
+            ttl=None,
+        )
+        after = datetime.now(timezone.utc)
+
+        meta = read_meta(tmp_path / "user" / "snapshots", "policied_default")
+        assert meta is not None
+        assert meta.expires_at is not None
+        exp = datetime.fromisoformat(meta.expires_at)
+        assert before + default_delta - timedelta(seconds=5) <= exp
+        assert exp <= after + default_delta + timedelta(seconds=5)
+
+    def test_create_ttl_none_on_policied_table_opts_out(self, tmp_path, monkeypatch):
+        """`--ttl none` explicitly opts out of the policied-fetch default."""
+        import pyarrow as pa
+        from cli.commands import snapshot as snap_mod
+
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"")
+
+        table = pa.table({"a": [1]})
+        monkeypatch.setattr(
+            snap_mod,
+            "api_post_arrow_with_headers",
+            lambda *a, **k: (table, {"X-Agnes-Policy-Fingerprint": "fp1"}),
+        )
+        monkeypatch.setattr(snap_mod, "api_post_json", lambda *a, **k: {"estimated_scan_bytes": 0})
+
+        class _FakeConn:
+            def execute(self, *a, **k):
+                return self
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(snap_mod, "_open_duckdb", lambda *a, **k: _FakeConn())
+
+        for ttl_value in ("none", "None", " NONE "):
+            snap_mod.create_cmd(
+                table_id="t",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                as_name="policied_opt_out",
+                estimate=False,
+                no_estimate=True,
+                force=True,
+                ttl=ttl_value,
+            )
+            meta = read_meta(tmp_path / "user" / "snapshots", "policied_opt_out")
+            assert meta is not None
+            assert meta.expires_at is None
+
 
 class TestPullLazySweep:
     """`agnes pull` sweeps expired snapshots before refreshing (#407)."""

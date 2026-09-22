@@ -158,6 +158,12 @@ class ChatMessage(Base):
     #: only (A3): the frozen DuckDB backend has no matching column and drops
     #: the value on write.
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: The web client's own id for the submit this user row came from
+    #: (migration 0133): what lets a tab that lost its socket mid-submit
+    #: tell ITS row from another tab's identical prompt. Postgres-only
+    #: (A3), same contract as `turn_id`; NULL for a row from a surface that
+    #: has no such id.
+    client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
@@ -167,6 +173,16 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("idx_chat_messages_session", "session_id", "created_at"),
         Index("idx_chat_messages_turn", "turn_id"),
+        # One row per web submit, durably (migration 0133): the coordination
+        # claim on a submit id is an hour long and its process cache is
+        # bounded, while a "Not sent" bubble can be resent any time later.
+        Index(
+            "uq_chat_messages_session_client_msg_id",
+            "session_id",
+            "client_msg_id",
+            unique=True,
+            postgresql_where=text("client_msg_id IS NOT NULL"),
+        ),
     )
 
 

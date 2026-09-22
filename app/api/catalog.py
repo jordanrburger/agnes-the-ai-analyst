@@ -140,6 +140,8 @@ def list_catalog_tables(
     # call, never one ``get_table_state`` per row — and the same defensive
     # try/except: if sync_state is unreadable, the catalog still serves the
     # base fields rather than 500ing on a polling client.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         for row in sync_state_repo().get_all_states():
@@ -151,7 +153,11 @@ def list_catalog_tables(
 
     tables = []
     for t in all_tables:
-        state = state_by_key.get(t["id"]) or state_by_key.get(t["name"])
+        # #2606: same id-then-name join as `_read_registry`, through the
+        # shared resolver so a hit the row's own `key_kind` contradicts is
+        # refused — an orphan keyed by the NAME of an unregistered table is
+        # no longer reported as this table's sync status.
+        state = sync_state_row_for_registry_row(t, state_by_key)
         ls = state.get("last_sync") if state else None
         tables.append(
             {

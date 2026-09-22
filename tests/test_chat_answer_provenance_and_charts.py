@@ -45,6 +45,7 @@ import pytest
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 SERVER_DEFAULT_TEMPLATE = Path("config/claude_md_template.txt")
 DOCKER_SANDBOX = Path("app/initial_workspace_default/docker-sandbox/Dockerfile")
+BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-analyst/SKILL.md")
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -538,6 +539,52 @@ def test_the_sandbox_image_carries_the_curated_office_package_allowlist():
     body = _read(DOCKER_SANDBOX)
     for pkg in ("python-pptx>=", "python-docx>=", "openpyxl>="):
         assert pkg in body, f"{DOCKER_SANDBOX} must bake {pkg.rstrip('>=')} in"
+
+
+def test_the_sandbox_image_carries_jq_because_the_catalog_rails_pipe_through_it():
+    """Third one of these, with an apt package instead of a pip one (#2691).
+
+    The catalog-discovery rails the sandbox agent is handed are pipes —
+    ``agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`` — and the
+    image shipped no ``jq``, so the turn died at ``jq: command not found``.
+    Nothing in the sandbox could fix that: no root, and under
+    ``chat.docker_egress_mode: none`` no route to the apt mirrors either, so
+    the agent silently degraded to a worse discovery path.
+
+    Every half is asserted, and none by substring. ``"jq" in body`` would be
+    satisfied by the *comment* above the install line explaining why jq is
+    there, so deleting the package would leave this green — hence the match on
+    the install instruction itself. And phrasing this as "IF a prompt asks for
+    jq THEN the image must ship it" would pass the day a render stops
+    producing the rail for an unrelated reason, which is exactly when a
+    vacuous guard is worth nothing: so the rails are pinned too. Dropping one
+    therefore fails here, which is the point — whoever removes it has to see
+    the package and the other rail and decide about them deliberately.
+
+    There are two rails, not one, and both reach the same sandbox: the
+    rendered workspace ``CLAUDE.md``, and the built-in ``agnes-analyst``
+    marketplace skill, which ``seed_builtin_marketplace`` publishes and
+    ``WorkdirManager``'s convergence lays into the workspace as a plugin tree
+    (``_reconcile_marketplace_tree``). The first guard written here covered
+    only the prompt, which would have let someone retire that one rail and
+    delete a package the skill still needs.
+    """
+    md = _rendered_server_default_claude_md(is_sandbox=True)
+    assert "| jq " in md, (
+        "the sandbox prompt no longer pipes a command through jq — if that is deliberate, "
+        f"check {BUILTIN_ANALYST_SKILL} too and, if neither rail is left, drop jq from "
+        f"{DOCKER_SANDBOX} and delete this guard in the same change"
+    )
+    assert "| jq " in _read(BUILTIN_ANALYST_SKILL), (
+        f"the built-in agnes-analyst skill no longer pipes through jq — same call as above, "
+        f"the other rail is the rendered {SERVER_DEFAULT_TEMPLATE}"
+    )
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\bjq\b", body), (
+        f"{DOCKER_SANDBOX} must install jq: the workspace CLAUDE.md pipes "
+        "`agnes catalog --json` through it and a sandbox can neither install nor "
+        "download it at runtime"
+    )
 
 
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():

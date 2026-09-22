@@ -41,6 +41,19 @@
          treated as ON by the readers, so the switch can only ever be an
          explicit `false`. #}
       window._agOnboardingEnabled = {{ onboarding_enabled() | tojson }};
+      {# The instance's short brand, read by tour.js's `brandShort()` for the
+         popover header and the final step's "Take {brand} to my tools"
+         (#2596). Stamped HERE for both reasons the switch above is: this
+         partial is included from base.html AND base_ds.html, so every page
+         carries it, and it is a classic non-deferred script rather than a
+         module. Stamping it in base_ds.html alone left the three pages still
+         extending base.html (the catalog detail views) with the global
+         undefined — and the rail's checklist can launch the tour from any of
+         them, so a white-labelled instance still read "Agnes is showing you
+         around" there: the very bug #2596 fixes, surviving on three pages.
+         Unlike chat_onboarding.js, tour.js has no server-rendered element to
+         read a `data-brand-short` off, so this global is its only seam. #}
+      window._agBrandShort = {{ instance_brand_short | default('Agnes', true) | tojson }};
     </script>
     <!-- Lucide sprite loader (#1503) — injects vendor/lucide-sprite.svg inline
          so `ds.icon()` / `iconEl()` can use SAME-DOCUMENT <use href="#name">

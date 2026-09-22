@@ -24,7 +24,7 @@ class _FakeState:
     def __init__(self):
         self.errors: dict[str, str] = {}
 
-    def set_error(self, key, err):
+    def set_error(self, key, err, key_kind=None):
         self.errors[key] = err
 
     def get_table_state(self, _key):
