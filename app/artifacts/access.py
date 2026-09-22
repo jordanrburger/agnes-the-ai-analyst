@@ -95,6 +95,33 @@ def may_comment(level: str | None, publication: dict, *, is_guest: bool) -> bool
     return False
 
 
+def audience_ok(publication: dict, group_ids: list[str]) -> bool:
+    """Whether ``group_ids`` — the groups an artifact is (or would be)
+    shared with — are all within the reach of its ``shared``-mode backing
+    account (Task 4, spec §2.1/§2.3).
+
+    Always ``True`` when the artifact's data isn't ``shared`` at all: the
+    audience rule exists to keep a service account's authority from being
+    handed to a group it was never scoped for, and that risk only exists
+    once a ``data_identity_user_id`` is running queries on every reader's
+    behalf. A ``shared`` artifact with no backing account, or one whose
+    audience is unset (``None``), refuses everything — the same fail-closed
+    reading :meth:`src.artifacts.service.PublicationsService.
+    _require_audience_covers` uses from the settings side.
+    """
+    if (publication.get("data_mode") or "none") != "shared":
+        return True
+    identity = publication.get("data_identity_user_id")
+    if not identity:
+        return False
+    from src.repositories import users_repo
+
+    audience = users_repo().artifact_audience(identity)
+    if audience is None:
+        return False
+    return set(group_ids) <= set(audience)
+
+
 def require_publication_level(required: str):
     """Dependency factory: ``(user, publication, level)`` or 404/403.
 

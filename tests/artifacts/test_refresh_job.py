@@ -1,0 +1,148 @@
+"""The ``artifacts-refresh`` worker kind (Task 4, spec §2.1/§2.3).
+
+Generation fencing itself (a superseded run writes nothing) is
+``LiveDataService.refresh_shared``'s job and already covered end-to-end by
+``tests/artifacts/test_live_data.py``. What THIS file covers is the worker
+wiring on top of it: the kind is registered on the LIGHT lane,
+``enqueue_refresh`` dedupes a queued/running job, and the handler's
+coordination lease + not-found/trashed skip.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.coordination.memory import MemoryCoordinationBackend
+from app.worker.kinds import _run_artifacts_refresh, register_all_kinds
+from app.worker.registry import JOB_KINDS, LIGHT_LANE
+
+
+def test_artifacts_refresh_is_registered_on_the_light_lane():
+    JOB_KINDS.clear()
+    register_all_kinds()
+    kind = JOB_KINDS["artifacts-refresh"]
+    assert kind.lane is LIGHT_LANE
+    assert kind.handler is _run_artifacts_refresh
+
+
+def test_missing_publication_id_raises():
+    with pytest.raises(RuntimeError):
+        _run_artifacts_refresh({})
+
+
+def test_handler_skips_when_publication_not_found(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+
+    class _EmptyRepo:
+        def get(self, publication_id):
+            return None
+
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: _EmptyRepo())
+
+    out = _run_artifacts_refresh({"publication_id": "does-not-exist", "requested_by": "u1", "generation": 1})
+    assert out == {"skipped": "not_found"}
+
+
+def test_handler_skips_a_trashed_publication(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+
+    class _TrashedRepo:
+        def get(self, publication_id):
+            return {"id": publication_id, "status": "trashed"}
+
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: _TrashedRepo())
+
+    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 1})
+    assert out == {"skipped": "not_found"}
+
+
+def test_handler_skips_when_lease_already_held(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    backend.lease_acquire("artifacts-refresh:p1", "someone-else", ttl_s=300)
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "src.repositories.publications_repo",
+        lambda: (_ for _ in ()).throw(AssertionError("should not resolve repo when lease is held")),
+    )
+
+    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 1})
+    assert out == {"skipped": "lock_held"}
+    assert calls == []
+
+
+def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+
+    publication = {"id": "p1", "status": "draft", "data_mode": "shared"}
+
+    class _Repo:
+        def get(self, publication_id):
+            assert publication_id == "p1"
+            return publication
+
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: _Repo())
+
+    class _FakeLiveData:
+        def __init__(self):
+            self.calls = []
+
+        def refresh_shared(self, pub, *, actor_user_id):
+            self.calls.append((pub["id"], actor_user_id))
+            return {"generation": 2, "refreshed": True}
+
+    fake = _FakeLiveData()
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake)
+
+    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 2})
+    assert out == {"generation": 2, "refreshed": True}
+    assert fake.calls == [("p1", "u1")]
+    # The lease was released — a second call can acquire it again.
+    assert backend.lease_acquire("artifacts-refresh:p1", "someone-else", ttl_s=10) is True
+
+
+# -- enqueue_refresh dedup (real Postgres jobs table) -----------------------
+
+
+def _upgrade(pg_engine) -> None:
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parents[2]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+def test_enqueue_refresh_dedupes_a_queued_job(pg_engine, monkeypatch):
+    _upgrade(pg_engine)
+    from src.repositories.artifact_data_pg import ArtifactDataPgRepository
+    from src.repositories.jobs_pg import JobsPgRepository
+    from src.repositories.publications_pg import PublicationsPgRepository
+
+    jobs = JobsPgRepository(pg_engine)
+    data_repo = ArtifactDataPgRepository(pg_engine)
+    pub_repo = PublicationsPgRepository(pg_engine)
+
+    from src.artifacts.live_data import LiveDataService
+
+    live = LiveDataService(
+        repo=pub_repo,
+        data_repo=data_repo,
+        store=None,
+        runner=None,
+        cache=None,
+        limits={},
+        jobs_repo=jobs,
+    )
+
+    job_id_1 = live.enqueue_refresh("pub-1", "u1")
+    job_id_2 = live.enqueue_refresh("pub-1", "u1")
+    assert job_id_1 == job_id_2

@@ -356,6 +356,18 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{publication_id}/versions/{number}/promote": ("artifact promote", "artifact_promote"),
     "/api/artifacts/{publication_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
     "/api/artifacts/{publication_id}/comments": ("artifact comments", "artifact_comments"),
+    # Live data (wave 2 Task 4, spec §2.1/§2.3/§6). REST landed in Task 4;
+    # the CLI/MCP names below are Task 7's — until it lands these three
+    # entries fail `test_cli_covers_all_endpoints`/`test_mcp_covers_all_
+    # endpoints` on purpose (the same forcing-function role every other
+    # `_COHORT` entry plays), not a Task 4 defect.
+    "/api/artifacts/{publication_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
+    "/api/artifacts/{publication_id}/data": ("artifact data", "artifact_data"),
+    "/api/artifacts/{publication_id}/data/refresh": ("artifact data --refresh", "artifact_refresh"),
+    "/api/admin/service-accounts/{service_account_id}/artifact-audience": (
+        "admin artifacts audience",
+        "admin_artifacts_audience",
+    ),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
@@ -2524,20 +2536,17 @@ _EXEMPT: dict[str, str] = {
         "agnes artifact comment delete (Task 9 CLI); no MCP tool for deleting a thread"
     ),
     "/api/artifacts/{publication_id}/invitations": (
-        "agnes artifact invite (Task 9 CLI); guest invitations are a human workflow, "
-        "deliberately no MCP tool"
+        "agnes artifact invite (Task 9 CLI); guest invitations are a human workflow, deliberately no MCP tool"
     ),
     "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
-        "agnes artifact invite --revoke (Task 9 CLI); same reasoning as the invitations "
-        "list above"
+        "agnes artifact invite --revoke (Task 9 CLI); same reasoning as the invitations list above"
     ),
     "/api/admin/artifacts/usage": (
         "agnes admin artifacts usage (Task 9 CLI, admin-only); no MCP tool — storage "
         "visibility is an operator surface, not an agent one"
     ),
     "/api/admin/artifacts/{publication_id}/transfer-ownership": (
-        "agnes admin artifacts transfer-ownership (Task 9 CLI, admin-only); no MCP "
-        "tool, same reasoning as usage above"
+        "agnes admin artifacts transfer-ownership (Task 9 CLI, admin-only); no MCP tool, same reasoning as usage above"
     ),
     "/api/design-systems/{ref}/versions": (
         "agnes design-system version (Task 9 CLI); design_system_list/get (spec §15) "
@@ -2547,8 +2556,7 @@ _EXEMPT: dict[str, str] = {
         "agnes design-system fork (Task 9 CLI); no MCP tool, same reasoning as versions above"
     ),
     "/api/design-systems/{ref}/versions/{number}": (
-        "agnes design-system delete (Task 9 CLI, covers one version or the whole system); "
-        "no MCP tool"
+        "agnes design-system delete (Task 9 CLI, covers one version or the whole system); no MCP tool"
     ),
     "/api/admin/design-systems/import-examples": (
         "admin one-shot bootstrap, web-only: the Import-starter-systems button on "
@@ -2565,8 +2573,7 @@ _EXEMPT: dict[str, str] = {
         "session file) is web-only"
     ),
     "/api/collections/{collection_id}/files/{file_id}/publish": (
-        "the Library file detail page's Publish action; same reasoning as the chat "
-        "publish endpoint above"
+        "the Library file detail page's Publish action; same reasoning as the chat publish endpoint above"
     ),
     # Per-user session status stream (2026-09-16). The ticket exists solely to
     # open the browser's live status socket (WS /api/chat/status/stream) — the

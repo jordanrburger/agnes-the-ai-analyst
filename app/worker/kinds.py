@@ -1379,6 +1379,77 @@ def _run_publications_reconcile(payload: dict) -> dict:
     return result
 
 
+#: Coordination lease TTL for one ``artifacts-refresh`` run — comfortably
+#: above the query-timeout-bounded worst case (``artifacts.limits.
+#: query_timeout_s``, default 60, times a manifest's query count), same
+#: rationale as ``_RECONCILE_LEASE_TTL_S`` in ``src.artifacts.gc``.
+_ARTIFACTS_REFRESH_LEASE_TTL_S = 300
+
+
+def _run_artifacts_refresh(payload: dict) -> dict:
+    """``artifacts-refresh`` (Task 4, spec §2.1/§2.3) — run a ``shared``
+    artifact's queries under its data identity and store the results.
+
+    Payload: ``{"publication_id", "requested_by", "generation"}`` —
+    ``generation`` is the target generation :meth:`src.artifacts.live_data.
+    LiveDataService.enqueue_refresh` computed at enqueue time; it names WHAT
+    this job was queued for but is not itself passed into
+    ``refresh_shared``, which recomputes and fences its own generation at
+    commit time (see that method's docstring). That fencing — write nothing
+    when a newer run already landed — is what makes running this handler
+    twice for the same artifact safe, so a coordination lease here is a
+    cheap early-exit for the common case, not the correctness mechanism.
+
+    A lease held by another run (or the artifact having vanished/been
+    trashed) is a clean skip, never a retry-worthy failure — the dedup this
+    job exists to provide already collapsed concurrent requests onto one
+    queued row; a second one finding the lease held has nothing left to do.
+    """
+    publication_id = payload.get("publication_id")
+    if not publication_id:
+        raise RuntimeError("artifacts-refresh: payload missing publication_id")
+
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+    from src.artifacts.live_data import live_data_service
+    from src.repositories import publications_repo
+
+    lease_name = f"artifacts-refresh:{publication_id}"
+    this_holder = default_holder_id()
+    held_by_us: str | None = None
+    try:
+        if coordination().lease_acquire(lease_name, this_holder, ttl_s=_ARTIFACTS_REFRESH_LEASE_TTL_S):
+            held_by_us = this_holder
+        else:
+            logger.info("artifacts-refresh: lease for %s already held — skipping", publication_id)
+            return {"skipped": "lock_held"}
+    except CoordinationUnavailable:
+        logger.warning("artifacts-refresh: coordination backend unavailable; proceeding unserialized")
+
+    try:
+        publication = publications_repo().get(publication_id)
+        if publication is None or publication.get("status") == "trashed":
+            logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", publication_id)
+            return {"skipped": "not_found"}
+        result = live_data_service().refresh_shared(publication, actor_user_id=payload.get("requested_by"))
+        log_safe(
+            user_id=payload.get("requested_by"),
+            action="publication.data.refresh",
+            resource=f"publication:{publication_id}",
+            params={"generation": result.get("generation"), "refreshed": result.get("refreshed")},
+            result="success",
+            client_kind="scheduler",
+        )
+        return result
+    finally:
+        if held_by_us is not None:
+            try:
+                coordination().lease_release(lease_name, held_by_us)
+            except CoordinationUnavailable:
+                pass
+
+
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
 #: C.15). A plain constant, not an env knob — the live incident this fixes
 #: was an UNBOUNDED in-request run (the scheduler's 600s CLIENT timeout was
@@ -2017,6 +2088,20 @@ def register_all_kinds() -> None:
             # how long THIS worker holds the job claim).
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-refresh",
+            handler=_run_artifacts_refresh,
+            lane=LIGHT_LANE,
+            # Bounded by ``artifacts.limits.query_timeout_s`` per query times
+            # a manifest's query count — comfortably under the LIGHT-lane
+            # default; the per-publication coordination lease inside the
+            # handler (not this job-claim lease) is what stops two runs for
+            # the same artifact overlapping.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(

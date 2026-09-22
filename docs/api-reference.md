@@ -1046,6 +1046,13 @@ interactive session and never Admin-group-eligible.
 - Revoking one of its tokens reuses the existing
   `DELETE /auth/admin/tokens/{token_id}` (admin-on-behalf already works
   there — no new endpoint).
+- `PUT`/`GET /api/admin/service-accounts/{service_account_id}/artifact-audience`
+  — the groups this account may serve `shared`-mode artifact live data to
+  (wave 2 Task 4, spec §2.1/§2.3). Body `{"group_ids": [...] | null}`; `null`
+  clears the account's authority to back an artifact at all, `[]` is a real,
+  narrower "may serve no group". Checked by `app.artifacts.access.audience_ok`
+  on every artifact data request and by the sharing API's `409
+  audience_exceeded` refusal.
 
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the three guards (no interactive session, no Admin group, PAT-only minting).
@@ -3439,6 +3446,9 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/comments/{thread_id}/resolve
 - /api/artifacts/{publication_id}/invitations
 - /api/artifacts/{publication_id}/invitations/{invitation_id}
+- /api/artifacts/{publication_id}/data-settings
+- /api/artifacts/{publication_id}/data
+- /api/artifacts/{publication_id}/data/refresh
 - /api/admin/artifacts/usage
 - /api/admin/artifacts/{publication_id}/transfer-ownership
 - /api/admin/artifacts/gc — enqueue the three GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/artifacts/gc.py`, job-kind names predate the rename). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).
@@ -3467,6 +3477,23 @@ proposal's `outdated` flag meaningful). Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `publications.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset.
+
+**Live data** (wave 2 Task 4, spec §2.1/§2.3/§6). `GET`/`PUT
+…/data-settings` (manage) read/write `data_mode` (`none`/`shared`/`viewer`),
+`data_identity_user_id`, `refresh_min_interval_s`, `remote_allowed` and
+`public_snapshot_allowed`; switching to `shared` (or widening the artifact's
+sharing while already `shared`) needs the backing account's
+`artifact_audience` to cover every group the artifact is shared with —
+`409 audience_exceeded` otherwise (`app.artifacts.access.audience_ok`, also
+enforced from the sharing side by `PUT /api/sharing/publication/{id}`).
+Every settings write bumps `share_generation`, invalidating any data token
+already issued. `GET …/data` (read) returns the manifest plus the current
+`shared`-mode snapshots — the main-origin, script-facing counterpart to the
+reader host's `GET /_pub/p/{share_id}/data`. `POST …/data/refresh` (manage)
+enqueues the `artifacts-refresh` worker job (deduplicated per artifact) and
+returns `{"job_id"}` immediately; the job itself runs
+`LiveDataService.refresh_shared` under the artifact's data identity, fenced
+so a superseded run writes nothing.
 
 **Errors.** `PublicationError` (`src/artifacts/errors.py`) is the one
 translation every surface (REST, reader host, CLI, MCP) shares:
@@ -3965,6 +3992,14 @@ queue (`share_requests`) is Postgres-only (A3 ratchet) — see
 DuckDB-backed instance the approval step simply isn't active, so a
 non-admin's agent share falls back to the pre-C6 instant grant instead of a
 `501`. Only the admin queue endpoints answer `501` there.
+
+**`publication` — the artifact-live-data audience rule (wave 2 Task 4).**
+When a `publication`'s live data is `shared` (see `/api/artifacts` above),
+`PUT /api/sharing/publication/{id}` refuses (`409 audience_exceeded`) a
+`group_ids` set the backing service account's `artifact_audience` does not
+fully cover — the same check `PUT .../data-settings` applies from the
+settings side. Every successful publication share (levels included) bumps
+`share_generation`, invalidating outstanding data tokens.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}

@@ -32,12 +32,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
-from app.instance_config import publications_config
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_publication_level
-from src.audit_helpers import log_safe
+from app.auth.dependencies import get_current_user
+from app.instance_config import publications_config
 from src.artifacts.errors import PublicationError
+from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -491,6 +491,78 @@ async def revoke_invitation(
         resource=pub["id"],
         params={"invitation_id": invitation_id},
     )
+
+
+# ---------------------------------------------------------------------------
+# live data (wave 2, Task 4, spec §2.1/§2.3/§6)
+# ---------------------------------------------------------------------------
+class DataSettingsUpdate(BaseModel):
+    data_mode: Literal["none", "shared", "viewer"] | None = None
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int | None = None
+    remote_allowed: bool | None = None
+    public_snapshot_allowed: bool | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+@router.get("/{publication_id}/data-settings")
+async def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    _user, pub, _level = ctx
+    return svc.data_settings(pub["id"])
+
+
+@router.put("/{publication_id}/data-settings")
+async def set_data_settings(
+    body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    user, pub, level = ctx
+    fields = body.fields()
+    try:
+        updated = svc.set_data_settings(actor=_actor(user, level=level), publication_id=pub["id"], **fields)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.data_settings.update", resource=pub["id"], params=fields)
+    return updated
+
+
+@router.get("/{publication_id}/data")
+async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
+    the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
+    ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
+    to one reader's own refresh, which this route — caller-agnostic by
+    ``require_publication_level`` — has no single viewer identity for."""
+    from src.artifacts.live_data import live_data_service
+
+    _user, pub, _level = ctx
+    live = live_data_service()
+    manifest = live.manifest_for(pub)
+    snapshots = {
+        entry["name"]: live.snapshot(pub, entry["name"])
+        for entry in manifest["queries"]
+        if pub.get("data_mode") == "shared"
+    }
+    return {**manifest, "snapshots": snapshots}
+
+
+@router.post("/{publication_id}/data/refresh", status_code=202)
+async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    from src.artifacts.live_data import live_data_service
+
+    user, pub, _level = ctx
+    try:
+        job_id = live_data_service().enqueue_refresh(pub["id"], human_id(user))
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.data.refresh",
+        resource=pub["id"],
+        params={"job_id": job_id},
+    )
+    return {"job_id": job_id}
 
 
 __all__ = ["PublicationCreate", "VersionSubmit", "router"]

@@ -612,3 +612,34 @@ def _aware_iso(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def live_data_service() -> LiveDataService:
+    """Build the real service (Task 4) — the worker refresh job and the
+    ``/api/artifacts/{id}/data*`` routes call this, never the constructor
+    directly, so both get the same wiring: the real catalog query runner
+    (``app.api.query.run_catalog_query``), the real object store, and the
+    instance coordination backend as the viewer-mode cache.
+
+    Not cached — ``publications_limits()`` is editable in
+    ``/admin/server-config`` and a service pinned at import time would keep
+    serving yesterday's limits, same rationale as
+    :func:`src.artifacts.service.service`.
+    """
+    from app.coordination.factory import coordination
+    from app.instance_config import publications_limits
+    from src.artifacts.query_runner import CatalogRunner
+    from src.artifacts.store import publications_object_store
+    from src.repositories import artifact_data_repo, publications_repo
+
+    return LiveDataService(
+        repo=publications_repo(),
+        data_repo=artifact_data_repo(),
+        store=publications_object_store(),
+        runner=CatalogRunner(),
+        cache=coordination(),
+        limits=publications_limits(),
+    )
+
+
+__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service"]
