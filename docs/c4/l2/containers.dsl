@@ -52,6 +52,8 @@
         wkMirror = component "Distribution mirror" "Uploads changed parquet to the object store; never moves or rewrites the extracts tree." "Python"
         wkMaintenance = component "DuckLake maintenance" "merge_adjacent_files, expire_snapshots, cleanup_old_files, catalog VACUUM — mutually exclusive with a rebuild." "Python"
         wkArtifactsGc = component "Artifacts GC" "Drains the blob-deletion outbox, expires reserved uploads past their grace period, and reconciles the bucket against metadata." "Python"
+        wkArtifactsRefresh = component "Artifacts live-data refresh" "artifacts-refresh: runs a shared-mode artifact's queries.json under its backing service account and stores one fenced snapshot per query." "Python"
+        wkArtifactsWebhook = component "Artifacts webhook delivery" "artifact-webhook-deliver: HMAC-SHA256-signed artifact.changed notifications, same SSRF-hardened transport as agent webhooks." "Python"
     }
 
     scheduler = container "Scheduler" "Holds no state of its own. Calls REST on offset cadences with a shared secret." "Python" {

@@ -41,3 +41,4 @@
     apiArtifacts -> objectStore "Streams artifact blobs; presigns downloads" "S3"
     apiArtifacts -> appState "artifacts tables" "SQL"
     apiArtifacts -> apiAccess "Artifact-level checks (read / contribute / manage)"
+    apiArtifacts -> analytics "Runs artifact live-data queries (queries.json), same catalog runner as apiQuery" "SQL"

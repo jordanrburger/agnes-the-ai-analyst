@@ -189,6 +189,179 @@ a revoked invitation, or an expired one all refuse the same way an invalid
 guest credential always does. A manager sets `may_propose` at invite time
 (`POST …/invitations`) or later (`PATCH …/invitations/{id}`).
 
+## Live data
+
+Wave 2 (spec §2). An artifact's `data_mode` (`none` default, `shared`, or
+`viewer`) lets its `queries.json` bundle (next to `index.html` in a
+version, §2.2 above) run against the analytics catalog and render inside
+the document via a small injected helper — without giving the document
+itself any credential of its own.
+
+**`queries.json` format:**
+
+```json
+{"schema": 1,
+ "queries": [{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) FROM sales GROUP BY 1",
+              "description": "Revenue by region", "max_rows": 5000}]}
+```
+
+`name` is `^[a-z][a-z0-9_]{0,63}$` (also the object key
+`artifacts/{id}/data/{name}.json` and the `Agnes.data(name)` argument), up
+to 50 queries per bundle, SQL capped at 20 000 chars. Validation
+(`src/artifacts/queries.py`) reuses `POST /api/query`'s own
+`_assert_select_only` guard — a SELECT/CTE only — plus its own refusal of
+`ATTACH`/`DETACH`/`INSTALL`/`LOAD`/`COPY`/`EXPORT DATABASE`/`IMPORT
+DATABASE`/`read_*()`/`glob()`/`parquet_scan()`/any `s3://`-style URL, so a
+future relaxation of the query route's own list can never quietly widen
+what an artifact may execute. `max_rows` defaults to 5000 and is hard-capped
+at 50 000 regardless of what the bundle asks; a `query_mode='remote'` table
+is refused unless the artifact's `remote_allowed` is set (a remote query
+costs money on somebody else's warehouse and a document can re-run it on
+every reader's visit). Re-validated at every run, never trusted from
+publish time — a table can turn remote, or `remote_allowed` can be switched
+off, while the (immutable) bundle keeps saying what it said.
+
+**Two modes, two different products:**
+
+- **`shared`** — every query runs under one admin-managed *service
+  account* (a `users` row with `kind='service'`, §Admin below), and every
+  reader sees the SAME snapshot: a dashboard. Results are stored as JSON
+  objects in the artifact's own bucket prefix
+  (`artifacts/{id}/data/{name}.json`) and a `publication_data` row per
+  query tracks `row_count`/`truncated`/`last_error`/`refreshed_at`, so the
+  panel survives a process restart and every reader reads the same object
+  without re-running SQL.
+- **`viewer`** — every query runs as the *reader themselves*, so table
+  access policies bind to that person: a per-rep report. The result is
+  never stored — only cached, per viewer, in the coordination backend, keyed
+  by `(artifact, viewer, queries-hash)` and TTL'd to the refresh cadence —
+  because a bucket object is one bug away from becoming every reader's data.
+
+**Cadence and failure.** The artifact's `refresh_min_interval_s` (floored
+at `publications.limits.min_refresh_interval_s`, defaulting to
+`default_refresh_interval_s` when unset) gates how often a refresh may run
+at all; an early request is answered, not refused — the previous snapshot
+plus `next_allowed_at`, since the caller is a document rendering a panel and
+a `429` would just make it show nothing. A `shared` refresh is enqueued as
+the `artifacts-refresh` worker job (deduplicated per artifact via its
+idempotency key) and runs fenced — `generation > latest` and the head
+version unmoved — so a slow refresh superseded by a newer one writes
+nothing rather than resurrecting stale data over fresh. One failing query
+never fails the others; a failure keeps the PREVIOUS snapshot and records
+`last_error`, shown in the reader chrome — an empty result is a success
+(zero rows is an answer), a failure is not silently blanked.
+
+**The data token and the in-document helper.** A document never holds a
+long-lived credential. Each reader response mints a short-lived (15 minute)
+JWT (`typ` claim distinguishes it from an ordinary access token) bound to
+the artifact id, the rendered version number, the manifest's hash and the
+artifact's `share_generation`, carried on the injected
+`<script src="/_static/agnes-artifact.js">`. Every `/data*` call
+re-verifies it from scratch (artifact re-resolved, status/generation/level
+re-derived, the backing account's audience re-checked), so a rotated link,
+a changed sharing setting, or a revoked grant cuts data off on the very
+next call rather than when the token happens to expire. The content
+document's CSP `connect-src` is loosened from `'none'` to the reader host's
+own origin for exactly this one channel. The helper exposes
+`Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
+`Agnes.onData(fn)` and `Agnes.live(seconds)`; the reader chrome itself
+(never the author's own script) shows "Data as of …", the last error,
+truncation and a manual Refresh control.
+
+**Live data is for signed-in readers only** — `verify_data_token` refuses
+any caller with no resolved instance user (`403 sign_in_required`), which
+is why a public/anonymous or guest reader sees the document but no data
+panel: the mechanism has nowhere to bind an identity a table access policy
+or a `viewer`-mode query could run as.
+
+**Limits** (`publications.limits.*`, every key editable in
+`/admin/server-config`):
+
+| Limit | Default |
+|---|---|
+| rows per query (`max_rows_per_query`) | 5000 |
+| query timeout (`query_timeout_s`) | 60s |
+| stored/cached result size (`max_result_bytes`) | 5 MiB |
+| refreshes per artifact per actor per day (`max_refreshes_per_day`) | 500 |
+| floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
+| cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
+
+Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
+`data_mode`, `data_identity_user_id`, `refresh_min_interval_s`,
+`remote_allowed`, `public_snapshot_allowed`; `GET /api/artifacts/{id}/data`
+(read) returns the manifest plus current snapshots for scripts (CLI/MCP —
+`viewer` mode has nothing to show here, since there is no single reader
+identity outside a live request); `POST /api/artifacts/{id}/data/refresh`
+(manage) enqueues one `shared` refresh job. The reader-host counterpart —
+what the document's own script actually calls — is `GET`/`POST
+/p/{share_id}/data*`, verified via the data token above rather than a
+session.
+
+### Admin: the service-account audience rule
+
+A `shared`-mode artifact's queries run under a service account
+(`agnes admin service-account create`, or `/admin/service-accounts`), and
+that account carries its OWN `artifact_audience` — the groups it may serve
+artifact data to (`PUT`/`GET /api/admin/service-accounts/{id}/artifact-
+audience`, `{group_ids: [...]}`; an admin who has never set it gets `null`,
+meaning "may not back any artifact" — `[]` is a real, narrower "may serve
+no group", not "not configured"). Switching an artifact to `shared` mode,
+or widening its sharing while already `shared`, requires the backing
+account's `artifact_audience` to cover every group the artifact is now
+shared with — `409 audience_exceeded` otherwise
+(`app.artifacts.access.audience_ok`), checked both by `PUT …/data-settings`
+and the sharing API, and re-checked on every live `/data` call so a
+manager adding a group AFTER data settings were accepted stops the data
+flowing rather than quietly reaching people the admin never signed the
+account up for. `viewer` mode and `none` have nothing to check — a
+`viewer` refresh runs as the reader themselves, never a service account.
+
+## Readership
+
+Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
+`PATCH /api/artifacts/{id}`, manage) — disclosed to readers via the reader
+menu's About row ("Reads are recorded") whenever it is on. Once enabled,
+the reader host records at most one read per reader per artifact per
+**15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
+`/review` and `/review/frame`: a signed-in reader by `user_id`, a guest by
+`guest_id`, and a public-link visitor with neither as `anonymous: true` — a
+count, never a person. `GET /api/artifacts/{id}/reads` (manage-only)
+returns `{summary: {readers, anonymous, last_read_at, by_version},
+recent: [...]}`; not separately audited beyond the route's own read
+posture, since it exposes nothing an owner/manager could not already infer
+from the artifact itself.
+
+## Webhooks
+
+Wave 2 (spec §3), manage-only, up to
+`publications.limits.max_webhooks_per_publication` (default 5) per
+artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
+non-empty subset of `read`/`version`/`comment`/`proposal`) validates the
+URL through the same resolve-and-pin SSRF guard agent webhooks use
+(`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
+resolved address must be public) and returns the signing **secret once**;
+only `sha256(secret)` (`secret_hash`) is ever stored — Agnes forgets the
+plaintext the moment the response is sent.
+
+A subscribed event enqueues one `artifact-webhook-deliver` worker job per
+active webhook (best-effort — a fan-out hiccup never undoes the write that
+triggered it) carrying:
+
+```json
+{"event": "artifact.changed", "artifact_id": "...", "url": "https://.../p/<share_id>",
+ "kinds": ["version"], "ts": "2026-09-22T12:00:00+00:00", "event_id": "evt_..."}
+```
+
+Delivery POSTs that body with an `x-agnes-signature: sha256=<hmac>` header,
+where the HMAC-SHA256 key is `secret_hash` itself (the hex digest of
+`sha256(secret)`) — never the plaintext. A receiver verifies a delivery by
+computing `sha256(secret)` from the value it was shown once at creation,
+HMAC-SHA256-ing the raw request body with that as the key, and comparing it
+to the header. A webhook auto-deactivates after
+`agent_api.webhook_max_failures` (default 5, shared knob with agent
+webhooks) consecutive delivery failures; the owner's own `DELETE
+/api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
+
 ## Versions, proposals, review
 
 - `POST /api/artifacts` creates the artifact and
@@ -279,14 +452,26 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ### MCP tools
 
-Fourteen foundation tools, defined once in `app/api/mcp/foundation_tools.py`
+Foundation tools, defined once in `app/api/mcp/foundation_tools.py`
 and available over both transports (streamable HTTP and stdio):
 
 `artifact_create`, `artifact_update`, `artifact_propose`,
 `artifact_promote`, `artifact_get`, `artifact_list`,
 `artifact_versions`, `artifact_diff`, `artifact_comments`,
-`artifact_comment`, `artifact_share`, `design_system_list`,
-`design_system_get`, `admin_artifacts_gc`.
+`artifact_comment`, `artifact_share`, `artifact_data`, `artifact_refresh`,
+`artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`,
+`design_system_list`, `design_system_get`, `admin_artifacts_gc`,
+`admin_artifacts_audience`.
+
+`artifact_data` reads the live-data manifest plus current snapshots;
+`artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
+reads or writes `data_mode`/`data_identity_user_id`/
+`refresh_min_interval_s`/`remote_allowed`; `artifact_reads` is the
+readership summary; `artifact_webhook_add` registers a change webhook and
+returns its signing secret once; `admin_artifacts_audience` sets or clears
+a service account's live-data audience. `artifact_create`/`artifact_update`/
+`artifact_propose` also accept a `queries` argument for the `queries.json`
+bundle (see [Live data](#live-data)).
 
 The former `publication_*` tool names and `admin_publications_gc` remain
 registered as deprecated aliases.
@@ -342,7 +527,18 @@ agnes artifact restore <id>
 agnes artifact purge <id>
 agnes artifact invite <id>
 agnes artifact invitations <id>
+agnes artifact invitation-update <id> <invitation_id> --may-propose | --no-may-propose
 agnes artifact revoke-invite <id> <invitation_id>
+
+agnes artifact data <id> [--refresh]
+agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
+    [--cadence N] [--remote/--no-remote]
+agnes artifact reads <id>
+agnes artifact webhook list <id>
+agnes artifact webhook add <id> --url https://example.com/hook --events version,comment
+agnes artifact webhook remove <id> <webhook_id>
+
+agnes admin artifacts audience <service-account-id> --groups <a>,<b> | --clear
 
 agnes design-system list
 agnes design-system show <ref>
@@ -439,6 +635,22 @@ existing unlock cookie by construction, not by a revocation list.
 `X-Publication-Password` is the machine equivalent for CLI/agents. Owners,
 managers and Admins always bypass the password.
 
+**Password vs. instance login — the two gates are independent, and
+visibility runs first.** `resolve_reader_context`
+(`app/artifacts/reader_auth.py`) checks visibility (does this caller have
+ANY standing at all — an `instance` artifact with no signed-in actor and no
+guest gets the handoff redirect, not a password prompt) before it ever
+looks at the password. Only once that gate is passed does the password gate
+run, and it is a SEPARATE lock: an `instance`-visibility, password-locked
+artifact makes a reader do both — sign in via the handoff, THEN unlock —
+because the two answer different questions ("may this identity see the
+artifact at all" vs. "does this browser know the secret"). The password
+gate is bypassed by manager-and-above and by guests (their invitation is
+the grant); it is never bypassed by mere sign-in on the main origin. A
+`public`-visibility, password-locked artifact only asks for the password —
+there is no identity gate to pass first, since `public` needs no instance
+identity by definition.
+
 **Guests.** The review page reads `#invite=<id>.<secret>` from the URL
 fragment (never sent to the server in a normal request — the fragment stays
 client-side) and sends it as `X-Publication-Guest`; the secret never enters
@@ -465,6 +677,10 @@ All limits live under `publications.limits.*` (and
 | exports per artifact per client per hour | 20 |
 | invitations per artifact | 20 |
 | diff size per side | 2 MiB |
+| change webhooks per artifact (`max_webhooks_per_publication`) | 5 |
+
+Live-data limits (also `publications.limits.*`) are in
+[Live data](#live-data) above.
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin
