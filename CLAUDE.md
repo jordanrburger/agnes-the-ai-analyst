@@ -256,14 +256,17 @@ uvicorn app.main:app --reload
 # host it is actively harmful: an over-parallelised lane produces phantom
 # failures that cost more to disprove than the run was worth.
 #
-# Note what "documentation-only" means to CI, because it is narrower than it
-# looks: `scripts/ci/docs_only_change.py` ignores `docs/**` at any depth, a
-# ROOT-level `*.md` (README.md, CLAUDE.md), and `LICENSE` — nothing else. A
-# `changelog.d/` fragment is NOT root-level, so the fragment every user-visible
-# PR must add makes that PR a full build for CI regardless. Verified: a diff of
-# `docs/on-prem-deployment.md` + `changelog.d/<slug>.md` classifies as
-# `build=true`, naming the fragment. Skipping the lane locally is still right;
-# just do not expect CI to skip with you.
+# What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
+# pull request or merge-queue entry as markdown-only when every changed path is
+# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
+# runs only the `docs-tests` job: the test files whose string literals name the
+# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
+# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
+# markdown file that non-test Python code names (`docs/api-reference.md` is
+# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
+# and every push to `main`. `release.yml` keeps its own, older
+# rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
