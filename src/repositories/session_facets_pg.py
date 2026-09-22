@@ -87,20 +87,31 @@ class SessionFacetsPgRepository:
         table = SessionFacet.__table__
         insert = pg_insert(table).values(**row)
 
-        # An extraction may already have been running on a LATER conversation
-        # state when a thumb arrived: it carries a pre-feedback record, but its
-        # newer `conversation_end` takes the first branch of the freshness
-        # guard below and is accepted unconditionally — restoring the model's
-        # verdict after the sweep applied Rule 1, with the feedback cursor
-        # already past it. Refusing the whole write would be wrong (the newer
-        # transcript facets are genuinely fresher), so only the six VERDICT
-        # columns are held back, and only when the incoming row is not itself
-        # feedback-derived. An extraction that saw the thumb reconciles Rule 1
-        # inline and writes `explicit_feedback` too, so it is unaffected; a
-        # newer prompt generation rewrites everything, as a bump must.
+        # The VERDICT and the FACETS have different freshness clocks, and this
+        # is the verdict's.
+        #
+        # Two writers produce verdicts — a full extraction and the
+        # late-feedback sweep — and both read a feedback snapshot first. The
+        # conversation's own freshness pair cannot order them: an extraction
+        # that snapshotted a thumbs-down and then blocked in its LLM call
+        # writes at the same `(conversation_end, prompt_version)` as the sweep
+        # that has meanwhile applied the thumbs-up replacing it. Neither can
+        # `success_signal_source`, since BOTH rows say `explicit_feedback`.
+        # Whoever lands last wins, which is not a policy.
+        #
+        # `feedback_seen_at` is the version each verdict was computed from, so
+        # "newer feedback wins" becomes decidable. NULL orders below every
+        # timestamp — no feedback seen, an analyst row, or a row predating the
+        # column. Only the six verdict columns are held back: a stale-feedback
+        # extraction may still carry a genuinely newer transcript, and those
+        # facets should land. A prompt-version bump rewrites everything, as a
+        # bump must.
         keeps_stored_verdict = sa.and_(
-            table.c.success_signal_source == "explicit_feedback",
-            insert.excluded.success_signal_source.is_distinct_from("explicit_feedback"),
+            table.c.feedback_seen_at.isnot(None),
+            sa.or_(
+                insert.excluded.feedback_seen_at.is_(None),
+                insert.excluded.feedback_seen_at < table.c.feedback_seen_at,
+            ),
             insert.excluded.prompt_version <= table.c.prompt_version,
         )
         verdict_cols = (
@@ -110,6 +121,10 @@ class SessionFacetsPgRepository:
             "failure_category",
             "is_technical_failure",
             "success_signal_source",
+            # Travels WITH the verdict it describes. Leaving it out would let
+            # a refused write still lower the row's recorded feedback version,
+            # and the next equally-stale write would then compare as fresh.
+            "feedback_seen_at",
         )
         update_cols = {
             c.name: (
@@ -129,39 +144,15 @@ class SessionFacetsPgRepository:
                     insert.excluded.conversation_end.isnot(None),
                     sa.or_(
                         insert.excluded.conversation_end > table.c.conversation_end,
-                        # Same state: the newer EXTRACTION GENERATION wins —
-                        # except that it may not DOWNGRADE a verdict a real
-                        # user's thumb produced. An extraction that read the
-                        # conversation before the feedback arrived, and lands
-                        # after the sweep reconciled it, carries the same
-                        # freshness pair and would otherwise replace every
-                        # verdict column with its pre-feedback result. Nothing
-                        # repairs that: feedback moves neither freshness
-                        # field, and the sweep's watermark is already past the
-                        # update. This is Rule 1's precedence expressed at the
-                        # storage layer — at one conversation state and one
-                        # prompt generation, an explicit thumb outranks a
-                        # verdict inferred without it. A NEWER generation is
-                        # unaffected (the branch above), and an extraction
-                        # that DID see the feedback reconciles to
-                        # `explicit_feedback` itself and still writes.
+                        # Same state: the newer EXTRACTION GENERATION wins,
+                        # and an equivalent re-extraction at the same
+                        # generation still writes — the verdict it carries is
+                        # policed by `keeps_stored_verdict` above rather than
+                        # by refusing the whole row, so its facets land either
+                        # way.
                         sa.and_(
                             insert.excluded.conversation_end == table.c.conversation_end,
-                            sa.or_(
-                                # A newer GENERATION rewrites the row outright
-                                # — that is the entire point of a bump.
-                                insert.excluded.prompt_version > table.c.prompt_version,
-                                # Within one generation, an equivalent
-                                # re-extraction still writes, but may not
-                                # downgrade a user's own verdict.
-                                sa.and_(
-                                    insert.excluded.prompt_version == table.c.prompt_version,
-                                    sa.or_(
-                                        table.c.success_signal_source.is_distinct_from("explicit_feedback"),
-                                        insert.excluded.success_signal_source == "explicit_feedback",
-                                    ),
-                                ),
-                            ),
+                            insert.excluded.prompt_version >= table.c.prompt_version,
                         ),
                     ),
                 ),
@@ -189,6 +180,7 @@ class SessionFacetsPgRepository:
         failure_category: str | None,
         is_technical_failure: bool,
         success_signal_source: str,
+        feedback_seen_at: datetime | None = None,
     ) -> bool:
         """Rewrite ONLY the reconciled verdict on one already-stored row.
 
@@ -240,6 +232,9 @@ class SessionFacetsPgRepository:
                 failure_category=failure_category,
                 is_technical_failure=is_technical_failure,
                 success_signal_source=success_signal_source,
+                # The feedback version this verdict was computed from — what
+                # later writers order themselves against.
+                feedback_seen_at=feedback_seen_at,
             )
             .returning(table.c.thread_id)
         )

@@ -1428,3 +1428,60 @@ def test_the_feedback_window_lags_now_so_in_flight_commits_are_not_skipped(monke
     # The cursor parks at that same lagged bound, so the next window starts
     # exactly where this one stopped — no gap for a late commit to fall into.
     assert marks.feedback_value == (seen["until"], "-")
+
+
+def test_the_extraction_stamps_the_feedback_version_its_record_carried(monkeypatch):
+    """Without the stamp, nothing can order this verdict against the sweep's."""
+    import app.worker.kinds_session_facets as mod
+
+    facets, _marks = _enable(monkeypatch, mod)
+    conv = dict(
+        _CONV,
+        thread_id="c0",
+        feedback_json=[
+            {"verdict": "down", "updated_at": "2026-09-01T12:00:00+00:00"},
+            {"verdict": "down", "updated_at": "2026-09-01T12:30:00+00:00"},
+        ],
+    )
+    page = [(conv, (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0"))]
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: page)
+
+    run_session_facets({})
+
+    assert facets.rows["c0"]["feedback_seen_at"] == datetime.fromisoformat("2026-09-01T12:30:00+00:00")
+
+
+def test_a_conversation_with_no_feedback_stamps_nothing(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, _marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+
+    run_session_facets({})
+
+    assert facets.rows["c0"]["feedback_seen_at"] is None
+
+
+def test_the_sweep_stamps_the_snapshot_it_reconciled_from(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down", "updated_at": "2026-09-01T12:00:00+00:00"}]}
+
+    run_session_facets({})
+
+    assert facets.rows["c1"]["feedback_seen_at"] == datetime.fromisoformat("2026-09-01T12:00:00+00:00")
+
+
+def test_the_version_stamp_falls_back_to_created_at(monkeypatch):
+    """Feedback exported before `updated_at` was carried still orders."""
+    import app.worker.kinds_session_facets as mod
+
+    assert mod._feedback_seen_at([{"verdict": "up", "created_at": "2026-09-01T12:00:00+00:00"}]) == (
+        datetime.fromisoformat("2026-09-01T12:00:00+00:00")
+    )
+    assert mod._feedback_seen_at([]) is None
+    assert mod._feedback_seen_at([{"verdict": "up"}]) is None

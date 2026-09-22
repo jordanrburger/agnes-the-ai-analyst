@@ -807,12 +807,14 @@ def test_upsert_does_not_downgrade_an_explicit_feedback_verdict(pg_engine, monke
         failure_category="behavioral",
         is_technical_failure=False,
         success_signal_source="explicit_feedback",
+        feedback_seen_at=datetime(2026, 9, 2, 0, 59, tzinfo=UTC),
     )
 
-    # The slow extraction lands last, carrying the pre-feedback verdict.
+    # The slow extraction lands last, carrying the pre-feedback verdict — and
+    # having seen no feedback at all.
     written = repo.upsert(_row("t1", task_succeeded=True, success_signal_source="llm_verdict"))
 
-    assert written is False, "the stale extraction must not replace a user's own verdict"
+    assert written is True, "its facets are still written"
     row = repo.rows_for_threads("chat", ["t1"])["t1"]
     assert row["task_succeeded"] is False
     assert row["success_signal_source"] == "explicit_feedback"
@@ -871,7 +873,14 @@ def test_a_newer_extraction_keeps_the_user_verdict_but_updates_its_facets(pg_eng
     1 inline and writes `explicit_feedback` too, so it is unaffected.
     """
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=datetime(2026, 9, 2, 9, 0, tzinfo=UTC),
+        )
+    )
 
     written = repo.upsert(
         _row(
@@ -938,3 +947,70 @@ def test_a_newer_generation_still_replaces_a_user_verdict_outright(pg_engine, mo
     row = repo.rows_for_threads("chat", ["t1"])["t1"]
     assert row["success_signal_source"] == "llm_verdict"
     assert row["task_succeeded"] is True
+
+
+def test_an_older_feedback_snapshot_cannot_replace_a_newer_verdict(pg_engine, monkeypatch):
+    """Two `explicit_feedback` verdicts still need ordering between them.
+
+    Extraction A snapshots a thumbs-DOWN, then blocks in its LLM call. The
+    user flips to thumbs-UP. The sweep stores the success and advances its
+    cursor. A finishes and writes — and its row also says
+    `success_signal_source="explicit_feedback"`, so a guard comparing only
+    that field accepts it and restores the withdrawn failure permanently.
+
+    Ordering is what the row stores: `feedback_seen_at`, the newest feedback
+    each writer actually observed. A verdict computed from older feedback
+    never replaces one computed from newer.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    down_at = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    up_at = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    # A read the thumbs-down, but the sweep's thumbs-up lands first.
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=down_at))
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=up_at,
+    )
+
+    # Now A finishes, carrying the stale thumbs-down.
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=down_at,
+            task_summary="A's own summary",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True, "the withdrawn thumbs-down must not come back"
+    assert row["feedback_seen_at"] == up_at
+    # A's non-verdict facets are still fresher than nothing and do land.
+    assert row["task_summary"] == "A's own summary"
+
+
+def test_an_extraction_that_saw_newer_feedback_wins(pg_engine, monkeypatch):
+    """The ordering must work in both directions, not just freeze the row."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    old = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    new = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=old))
+    repo.upsert(_row("t1", task_succeeded=True, success_signal_source="explicit_feedback", feedback_seen_at=new))
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True
+    assert row["feedback_seen_at"] == new

@@ -385,15 +385,23 @@ Four details worth knowing:
   stores a newer `conversation_end` that wins outright. While any
   conversation stays unresolved the sweep holds its cursor rather than
   stepping past a thumb it has not applied. The reverse
-  race is closed in `upsert`: an extraction that is not itself
-  feedback-derived never replaces an `explicit_feedback` verdict, so one that
-  read the conversation before the thumb arrived and finished after the sweep
-  cannot restore the pre-feedback outcome. At an equal freshness pair the
-  whole write is refused; at a *newer* `conversation_end` the fresher facets
-  still land and only the six verdict columns are held back — the new
-  transcript is genuinely newer, the verdict is not. An extraction that saw
-  the thumb reconciles Rule 1 inline and is unaffected, and a prompt-version
-  bump still rewrites the row outright.
+  race is closed in `upsert`, by giving the verdict its own freshness clock.
+
+  Two writers produce verdicts — a full extraction and the sweep — and both
+  decide Rule 1 from a feedback snapshot. The conversation's own
+  `(conversation_end, prompt_version)` pair cannot order them (an extraction
+  that snapshotted one thumb and blocked in its LLM call writes at the same
+  pair as the sweep that has since applied the thumb replacing it), and
+  neither can `success_signal_source`, since both rows say
+  `explicit_feedback`. So each writer stamps `feedback_seen_at` — the newest
+  `chat_message_feedback.updated_at` it actually observed — and a verdict
+  computed from older feedback never replaces one computed from newer. NULL
+  orders below every timestamp: no feedback seen, an analyst-corpus row, or a
+  row predating the column.
+
+  Only the six verdict columns (and that stamp) are held back. A
+  stale-feedback extraction may still carry a genuinely newer transcript, and
+  those facets land either way. A prompt-version bump rewrites everything.
 - The window's upper bound lags real time by `FEEDBACK_VISIBILITY_LAG`.
   `chat_message_feedback.updated_at` comes from `current_timestamp`, fixed at
   *transaction start*, so a write can carry a timestamp older than a freshly

@@ -81,6 +81,14 @@ class SessionFacet(Base):
     llm_failure_type: Mapped[str | None] = mapped_column(String, nullable=True)
     llm_failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    #: Newest ``chat_message_feedback.updated_at`` the writer of this row
+    #: observed (migration 0135). This is what ORDERS two verdicts that both
+    #: say ``explicit_feedback`` — an extraction that snapshotted one thumb
+    #: and a sweep that saw the thumb replacing it are indistinguishable by
+    #: ``success_signal_source`` alone. NULL orders below every timestamp: no
+    #: feedback seen, an analyst-corpus row, or a row predating 0135.
+    feedback_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # -- reconciled -----------------------------------------------------
     task_succeeded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     failure_type: Mapped[str | None] = mapped_column(String, nullable=True)

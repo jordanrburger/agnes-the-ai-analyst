@@ -181,6 +181,33 @@ def _parse_ts(value: Any) -> datetime | None:
     return None
 
 
+def _feedback_seen_at(feedback: Any) -> datetime | None:
+    """Newest ``updated_at`` across a conversation's feedback rows.
+
+    The version stamp for whatever verdict is computed from this snapshot.
+    Two writers (a full extraction and the late-feedback sweep) both decide
+    Rule 1 from a feedback snapshot, and nothing else on the row can ORDER
+    two such verdicts — both say ``explicit_feedback``, at the same
+    conversation state and prompt generation. This is what makes "newer
+    feedback wins" decidable instead of "whoever committed last".
+
+    ``updated_at``, not ``created_at``: a verdict FLIP rewrites the former
+    and leaves the latter alone, and a flip is exactly the case that needs
+    ordering. ``None`` when nothing carries a usable timestamp, which orders
+    below every real one.
+    """
+    if not isinstance(feedback, list) or not feedback:
+        return None
+    stamps = []
+    for f in feedback:
+        if not isinstance(f, dict):
+            continue
+        stamp = _parse_ts(f.get("updated_at")) or _parse_ts(f.get("created_at"))
+        if stamp is not None:
+            stamps.append(stamp)
+    return max(stamps) if stamps else None
+
+
 def _feedback_rating(feedback: Any) -> int | None:
     """Single rating for the conversation, pessimistic when mixed.
 
@@ -426,6 +453,13 @@ def run_session_facets(payload: dict) -> dict:
     page = [record_from_conversation(conv) for conv, _key in raw_page]
     page = [r for r in page if r.thread_id]
 
+    # Taken from the SAME export record the verdict is computed from, never
+    # re-queried afterwards — a later read could return feedback this record
+    # never saw, and the row would then claim a freshness it does not have.
+    feedback_seen = {
+        str(conv.get("thread_id") or ""): _feedback_seen_at(conv.get("feedback_json")) for conv, _key in raw_page
+    }
+
     # Cached rows are keyed (conversation_end, prompt_version): a prompt
     # change must reprocess the backlog, not be skipped by a matching end —
     # but a row at a NEWER generation is ahead of this worker, not stale, so
@@ -472,7 +506,14 @@ def run_session_facets(payload: dict) -> dict:
                 "transient, will retry" if transient else "permanent, moving on",
             )
             return None if transient else False
-        if not facets_repo.upsert(result.to_row()):
+        row = result.to_row()
+        # Stamp the feedback version THIS record was built from, so a verdict
+        # computed from a stale snapshot cannot outrank a fresher one. Set
+        # here rather than in `to_row()`: the analyst corpus has no feedback
+        # channel, and the shared `Facets` dataclass should not grow a
+        # chat-only field.
+        row["feedback_seen_at"] = feedback_seen.get(record.thread_id)
+        if not facets_repo.upsert(row):
             # A concurrent job already stored a NEWER extraction of this same
             # conversation. Not an error and not a retry: the stored row is
             # the current one, so this conversation is handled either way.
@@ -673,6 +714,7 @@ def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedba
             failure_category=verdict.failure_category,
             is_technical_failure=verdict.is_technical_failure,
             success_signal_source=verdict.success_signal_source,
+            feedback_seen_at=_feedback_seen_at(feedback),
         ):
             return True
         # Lost the race — re-read BOTH the row and its feedback and decide
