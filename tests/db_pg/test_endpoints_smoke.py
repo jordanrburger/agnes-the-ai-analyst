@@ -4656,6 +4656,26 @@ KNOWN_UNTESTED = {
     # service/repo layer (tests/artifacts/test_service.py, tests/db_pg/
     # test_artifacts_pg.py, tests/db_pg/test_design_systems_pg.py) and through
     # the CLI contract in tests/cli/test_artifact_cli.py.
+    # Wave 2 (live data, access analytics, webhooks, audience, guest
+    # proposal toggle): same fail-clean-on-DuckDB, needs-a-created-artifact
+    # shape. Covered by tests/db_pg/test_artifacts_data_settings_api.py,
+    # tests/db_pg/test_artifacts_audience_rule.py,
+    # tests/db_pg/test_admin_service_account_audience.py,
+    # tests/test_artifacts_data_routes.py, tests/test_artifacts_webhooks.py,
+    # tests/test_artifacts_readership.py, tests/test_artifacts_guest_proposals.py
+    # and the e2e suite tests/e2e/publications/.
+    "GET /api/artifacts/{publication_id}/data-settings",
+    "PUT /api/artifacts/{publication_id}/data-settings",
+    "GET /api/artifacts/{publication_id}/data",
+    "POST /api/artifacts/{publication_id}/data/refresh",
+    "GET /api/artifacts/{publication_id}/reads",
+    "GET /api/artifacts/{publication_id}/webhooks",
+    "POST /api/artifacts/{publication_id}/webhooks",
+    "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}",
+    "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
+    "PATCH /api/artifacts/{publication_id}/invitations/{invitation_id}",
+    "GET /api/admin/service-accounts/{service_account_id}/artifact-audience",
+    "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience",
     "GET /api/artifacts",
     "POST /api/artifacts",
     "GET /api/artifacts/{publication_id}",
