@@ -53,6 +53,30 @@ __all__ = [
 # ── extraction ────────────────────────────────────────────────────────────
 
 
+def _arguments(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """The call's arguments, under whichever key the payload used.
+
+    ``args`` FIRST, because that is what Agnes actually persists and serves:
+    `app/chat/message_parts.py::build_message_parts` writes
+    ``{"type": "tool", "tool": ..., "args": {...}}`` and its
+    ``parts_to_tool_calls`` projection keeps the same key. Reading only
+    ``input`` -- as this did until #2531's review -- left every live argument
+    ``None``, which silently disabled the whole inline-evidence shortcut:
+    `fact_edges(include_claims=1)` graded as a MISSING citation, manufacturing
+    exactly the regression this module exists to detect. The tests missed it
+    because their fixtures were written from the same wrong assumption.
+
+    ``input`` stays as a fallback for a transcript exported in the Anthropic
+    tool-use shape; a non-dict value is dropped rather than carried into
+    grading.
+    """
+    for key in ("args", "input"):
+        value = raw.get(key)
+        if isinstance(value, dict):
+            return value
+    return None
+
+
 def extract_tool_calls(messages: Iterable[dict[str, Any]]) -> list[ToolCall]:
     """Ordered tool calls from a ``GET /api/chat/sessions/{id}/messages`` body.
 
@@ -73,11 +97,13 @@ def extract_tool_calls(messages: Iterable[dict[str, Any]]) -> list[ToolCall]:
         # Defensive at the row level, not just the part level: this parses a
         # payload fetched over HTTP on a best-effort path, and an
         # AttributeError here would cost an already-completed run the caller
-        # cannot re-run for free.
+        # cannot re-run for free. Same reason every container below is
+        # type-checked before it is iterated: `parts` arriving as a scalar
+        # must skip the row, not raise through `fetch_tool_calls`.
         if not isinstance(message, dict):
             continue
         parts = message.get("parts")
-        if parts:
+        if isinstance(parts, list) and parts:
             for part in parts:
                 if not isinstance(part, dict) or part.get("type") != "tool":
                     continue
@@ -87,15 +113,21 @@ def extract_tool_calls(messages: Iterable[dict[str, Any]]) -> list[ToolCall]:
                     # blank-named call -- a phantom entry in the sequence is
                     # worse than a missing one, because it grades.
                     continue
-                calls.append(ToolCall(name=str(name), ordinal=len(calls), arguments=part.get("input")))
+                calls.append(ToolCall(name=str(name), ordinal=len(calls), arguments=_arguments(part)))
             continue
-        for raw in message.get("tool_calls") or []:
+        # `parts` present but unreadable falls through here on purpose: an
+        # unusable ordered array is exactly the case the positionless list
+        # exists to cover.
+        raw_calls = message.get("tool_calls")
+        if not isinstance(raw_calls, list):
+            continue
+        for raw in raw_calls:
             if not isinstance(raw, dict):
                 continue
             name = raw.get("name") or raw.get("tool")
             if not name:
                 continue
-            calls.append(ToolCall(name=str(name), ordinal=len(calls), arguments=raw.get("input")))
+            calls.append(ToolCall(name=str(name), ordinal=len(calls), arguments=_arguments(raw)))
     return calls
 
 
@@ -163,8 +195,37 @@ def _bare(name: str) -> str:
 
 
 def _truthy_inline(call: ToolCall, names: frozenset[str]) -> bool:
-    args = call.arguments or {}
+    # `arguments` is normalized to dict|None on extraction, but a ToolCall can
+    # also be rehydrated straight from a record file (`records.read_record`),
+    # where nothing vouches for its shape.
+    args = call.arguments if isinstance(call.arguments, dict) else {}
     return any(bool(args.get(n)) for n in names)
+
+
+def _first_match(calls: Sequence[ToolCall], step: ChainStep, *, cursor: int, inline_from: int) -> int | None:
+    """Index of the first call that satisfies ``step``, or ``None``.
+
+    A TOOL match must come at or after ``cursor`` -- the call after whichever
+    one satisfied the previous step. That is what makes a ``ChainSpec`` a
+    SEQUENCE rather than a set of names that occurred somewhere.
+
+    An INLINE-ARGUMENT match may start one call earlier, at ``inline_from``,
+    which is the call that satisfied the previous step. The shortcut means the
+    evidence came back WITH the traversal, so `fact_edges(include_claims=1)`
+    is a single call satisfying `traverse` and then `cite`; demanding a later
+    call would fail the very run the shortcut exists to bless.
+    """
+    best: int | None = None
+    for i in range(cursor, len(calls)):
+        if _bare(calls[i].name) in step.tools:
+            best = i
+            break
+    for i in range(inline_from, len(calls)):
+        if _truthy_inline(calls[i], step.inline_arguments):
+            if best is None or i < best:
+                best = i
+            break
+    return best
 
 
 def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
@@ -174,6 +235,15 @@ def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
     `fact_claims` that precedes every `fact_search` cannot be citing one, and
     crediting it would let an unrelated earlier call paper over an abandoned
     chain.
+
+    The steps are graded IN ORDER, each from where the previous one matched
+    (see :func:`_first_match`). Scanning the whole suffix independently per
+    step -- as this did until #2531's review -- proved only that every step's
+    name occurred at some point after entry, so `search, cite, traverse` came
+    back `completed=True` when the citation could not possibly have been of
+    the traversal. The prescribed chain is `search -> traverse -> cite`, and a
+    grader that cannot tell that apart from its own permutations measures
+    nothing the answer grader was not already measuring.
     """
     sequence = tuple(c.name for c in calls)
     entry_ordinals = [c.ordinal for c in calls if _bare(c.name) in spec.entry]
@@ -192,11 +262,19 @@ def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
 
     reached: list[str] = []
     missing: list[str] = []
+    cursor = 0  # first call a TOOL match may use
+    last_match = -1  # the call that satisfied the previous step
     for step in spec.steps:
-        satisfied = any(_bare(c.name) in step.tools for c in in_chain) or any(
-            _truthy_inline(c, step.inline_arguments) for c in in_chain
-        )
-        (reached if satisfied else missing).append(step.label)
+        at = _first_match(in_chain, step, cursor=cursor, inline_from=max(last_match, 0))
+        if at is None:
+            # A missing step does not advance the cursor: the later steps are
+            # still graded from here, so the result names EVERY label that
+            # never happened rather than stopping at the first gap.
+            missing.append(step.label)
+            continue
+        reached.append(step.label)
+        last_match = at
+        cursor = at + 1
 
     return ChainResult(
         spec=spec.name,

@@ -17,3 +17,13 @@
   regression of exactly the kind this grader exists to avoid. Matching now
   compares the final `__`-delimited segment; `ChainResult.sequence` still
   records the name as observed.
+- **A round now prints the chain grade, not just a file count.** `run_eval run`
+  ends with one line — how many of the runs that entered the chain completed it,
+  and how many transcripts went unobserved — so the grader reports to an
+  operator rather than only to its own tests. Steps are graded in the
+  prescribed ORDER: a citation taken before the traversal no longer completes
+  `search -> traverse -> cite`, while a single `fact_edges(include_claims=1)`
+  still satisfies both, which is what the inline-evidence shortcut means.
+  Arguments are read from `args`, the key Agnes actually persists and serves —
+  reading `input` left every live argument empty and silently disabled that
+  shortcut, grading a correctly-cited run as a missing citation.

@@ -316,7 +316,15 @@ class ChatSurface(AgentSurface):
             return None
         if not isinstance(messages, list):
             return None
-        return extract_tool_calls(messages)
+        try:
+            return extract_tool_calls(messages)
+        except Exception:  # noqa: BLE001 - see the docstring: never cost the run
+            # `extract_tool_calls` type-checks every container it walks, so
+            # this should be unreachable. It is here because the cost of being
+            # wrong is asymmetric: an unforeseen payload shape must lose the
+            # OBSERVATION, never the answer that has already been paid for and
+            # cannot be re-run for free.
+            return None
 
     def _poll_job(self, client: httpx.Client, job_id: str, timeout_s: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_s
