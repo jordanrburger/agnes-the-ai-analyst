@@ -184,6 +184,10 @@ POSTURE: dict[str, str] = {
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
+    # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
+    # The handler writes nothing itself — AuditFallbackMiddleware emits this
+    # action on its behalf, same shape as `run` immediately above.
+    "POST /api/admin/session-analysis/topics/refit": "session_topics_refit",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -933,6 +937,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",

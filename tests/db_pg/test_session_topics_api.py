@@ -1,0 +1,180 @@
+"""Admin API for session-analysis topic clustering (design 2026-09-16, Task 9).
+
+Uses ``seeded_app_both`` (``tests/db_pg/conftest.py``), NOT the plain
+``seeded_app`` from ``tests/conftest.py``: that fixture seeds its users into
+DuckDB only, so a test that flips the backend under it gets a 401 "User not
+found" rather than the behaviour it means to assert. ``seeded_app_both`` is
+parametrized on ``state_backend`` (``"duckdb"`` / ``"pg"``), seeds a user into
+whichever backend is active, and returns a dict with ``client``,
+``admin_token``, ``analyst_token`` and a ``backend`` key — the real shape (see
+the fixture itself), not the ``tokens["admin"]``-style guess an earlier draft
+of this test assumed.
+
+Never build the app per test (CLAUDE.md -> "Writing tests: never build the
+app per test") — ``seeded_app_both`` builds it once per test via
+``create_app()``, which is the fixture's own cost to pay, not a second one
+stacked on top here.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def client(seeded_app_both):
+    return seeded_app_both["client"]
+
+
+@pytest.fixture
+def tokens(seeded_app_both):
+    return seeded_app_both
+
+
+def test_duckdb_backend_degrades_cleanly_rather_than_500(seeded_app_both):
+    """On DuckDB this PG-only feature must answer a readable empty state or a
+    typed 501 — never an unhandled 500."""
+    if seeded_app_both["backend"] != "duckdb":
+        pytest.skip("DuckDB-side behaviour")
+    r = seeded_app_both["client"].get(
+        "/api/admin/session-analysis/topics",
+        headers=_h(seeded_app_both["admin_token"]),
+    )
+    assert r.status_code in (200, 501)
+    if r.status_code == 501:
+        assert r.json()["error"] == "requires_postgres_backend"
+    else:
+        assert r.json()["available"] is False
+
+
+def test_topics_requires_admin(client, tokens):
+    r = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["analyst_token"]))
+    assert r.status_code in (401, 403)
+
+
+def test_topics_reports_each_unavailable_reason_distinctly(client, tokens, monkeypatch):
+    """Five gates, five messages. In particular a degraded embedder must NOT
+    be reported as a missing extra: one is fixed by restarting a worker, the
+    other by rebuilding an image."""
+    import app.api.admin_session_analysis as api
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: None)
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+    assert body["available"] is False
+    assert "not enabled" in body["reason"]
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+    assert body["available"] is False
+    assert "embeddings" in body["reason"]
+
+    monkeypatch.setattr(
+        api,
+        "last_degradation_from_jobs",
+        lambda: {"reason": "embedder_degraded", "at": "2026-09-16T12:00:00+00:00"},
+    )
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+    assert body["available"] is False
+    assert "restart" in body["reason"].lower()
+    assert "agnes[embeddings]" not in body["reason"]
+
+
+def test_topics_returns_an_empty_state_rather_than_an_error_with_no_run(client, tokens):
+    r = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"]))
+    assert r.status_code == 200
+    assert r.json()["topics"] == []
+
+
+def test_topic_conversations_requires_admin(client, tokens):
+    r = client.get("/api/admin/session-analysis/topics/1", headers=_h(tokens["analyst_token"]))
+    assert r.status_code in (401, 403)
+
+
+def test_topic_conversations_empty_state_with_no_run(client, tokens):
+    r = client.get("/api/admin/session-analysis/topics/1", headers=_h(tokens["admin_token"]))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["topic_id"] == 1
+    assert body["conversations"] == []
+
+
+def test_refit_enqueues_under_the_shared_fixed_key(client, tokens, monkeypatch):
+    import app.api.admin_session_analysis as api
+    from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY
+
+    seen = {}
+
+    class _Jobs:
+        def enqueue(self, kind, payload, idempotency_key=None):
+            seen.update(kind=kind, key=idempotency_key)
+            return "job-1"
+
+    monkeypatch.setattr(api, "jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+
+    r = client.post(
+        "/api/admin/session-analysis/topics/refit",
+        headers=_h(tokens["admin_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json() == {"status": "enqueued", "reason": None}
+    assert seen == {"kind": "session-topics-fit", "key": FIT_IDEMPOTENCY_KEY}
+    assert FIT_IDEMPOTENCY_KEY == "session-topics-fit"
+
+
+def test_refit_skips_rather_than_enqueues_when_unavailable(client, tokens, monkeypatch):
+    """When clustering is off, refit must not touch jobs_repo() at all."""
+    import app.api.admin_session_analysis as api
+
+    called = {"enqueue": False}
+
+    class _Jobs:
+        def enqueue(self, *a, **k):
+            called["enqueue"] = True
+            return "job-1"
+
+    monkeypatch.setattr(api, "jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: None)
+
+    r = client.post(
+        "/api/admin/session-analysis/topics/refit",
+        headers=_h(tokens["admin_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json()["status"] == "skipped"
+    assert r.json()["reason"] is not None
+    assert called["enqueue"] is False
+
+
+def test_refit_requires_admin(client, tokens):
+    r = client.post(
+        "/api/admin/session-analysis/topics/refit",
+        headers=_h(tokens["analyst_token"]),
+    )
+    assert r.status_code in (401, 403)
+
+
+def test_all_three_routes_declare_an_audit_posture():
+    from src.audit_posture import POSTURE, READ_POSTURE
+
+    assert READ_POSTURE["GET /api/admin/session-analysis/topics"]
+    assert READ_POSTURE["GET /api/admin/session-analysis/topics/{topic_id}"]
+    assert POSTURE["POST /api/admin/session-analysis/topics/refit"] == "session_topics_refit"
+
+
+def test_the_refit_action_is_in_the_audit_catalog():
+    from src.audit_events import CATALOG, is_cataloged
+
+    assert "session_topics_refit" in CATALOG
+    assert is_cataloged("session_topics_refit")

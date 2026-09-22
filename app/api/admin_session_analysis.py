@@ -21,6 +21,12 @@ what is already knowable — the per-conversation cost and how many
 conversations are already analysed — and lets an optional ``conversations``
 query parameter turn that into a total when the operator supplies one. A
 fabricated total would be worse than none.
+
+The ``topics`` routes (design 2026-09-16) are a fourth thing bolted onto the
+same admin surface rather than a new module: they read/drive the clustering
+tier built on top of ``session_facets`` and share this file's dependency
+style (``require_admin``, the empty-state-not-error convention) with the
+routes above.
 """
 
 from __future__ import annotations
@@ -32,11 +38,20 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.access import require_admin
-from app.instance_config import get_session_analysis_config
+from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_config
+from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
+from src.ingest.embeddings import embedding_capability
 from src.llm_pricing import cost_usd
-from src.repositories import session_facets_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    jobs_repo,
+    session_facet_embeddings_repo,
+    session_facets_repo,
+    session_topics_repo,
+)
 from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import MAX_RESPONSE_TOKENS
+from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
@@ -109,6 +124,11 @@ def _since(days: int) -> datetime:
     """
     start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_of_today - timedelta(days=days - 1)
+
+#: Shape returned by ``/topics`` and ``/topics/{topic_id}`` whenever
+#: clustering is unavailable — one literal, reused so every unavailable
+#: branch answers with the exact same zeroed fields.
+_EMPTY_DRIFT = {"total": 0, "incremental": 0}
 
 
 def _resolved_model(cfg: dict | None) -> str:
@@ -475,3 +495,139 @@ def backfill_estimate(
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
     }
+
+
+def _clustering_availability() -> tuple[dict | None, str | None]:
+    """(config, unavailable_reason). Five gates, five distinct messages.
+
+    Nesting matters: ``get_session_analysis_config()`` is only consulted
+    when ``get_session_analysis_clustering_config()`` itself came back
+    ``None`` — which is exactly the one case where the two possible reasons
+    ("session analysis itself is off" vs. "session analysis is on but
+    clustering is off") need telling apart. Checking the base config
+    unconditionally would report "session analysis is not enabled" even
+    when a caller has a real clustering config in hand (as every gate test
+    past the first one does), masking the other three gates entirely.
+
+    ``embedding_capability()`` returns False BOTH when the extra is absent
+    and when a load/encode already failed — and this endpoint runs in the
+    api process, which has no view of a worker process's cached model at
+    all. Only the persisted signal (``last_degradation_from_jobs``) can tell
+    the two apart, and telling them apart is the difference between
+    "rebuild your image" and "restart your worker". Checked BEFORE
+    ``embedding_capability()`` for that reason.
+    """
+    cfg = get_session_analysis_clustering_config()
+    if cfg is None:
+        if get_session_analysis_config() is None:
+            return None, "session analysis is not enabled"
+        return None, "session-analysis clustering is not enabled"
+    # last_degradation_from_jobs(), NOT degradation_state(): the worker's
+    # in-process global is invisible here, in the api process. This reads
+    # the marker the assign job persisted into jobs.error, which is the only
+    # channel that crosses the process boundary.
+    degraded = last_degradation_from_jobs()
+    if degraded is not None:
+        return None, (f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover")
+    if not embedding_capability():
+        return None, "clustering requires the agnes[embeddings] extra (the -rich image)"
+    return cfg, None
+
+
+@router.get("/topics")
+def get_topics(_user: dict = Depends(require_admin)) -> dict:
+    """Active clustering run, its topics, drift, and the pending-embedding backlog.
+
+    Answers with ``available: false`` and zeroed fields rather than an error
+    whenever clustering can't run right now — same empty-state convention as
+    ``/summary`` above — and separately, an ``available: true`` empty state
+    (``topics: []``) when clustering is on but no run has completed yet.
+    """
+    cfg, reason = _clustering_availability()
+    if reason is not None:
+        return {
+            "available": False,
+            "reason": reason,
+            "run": None,
+            "topics": [],
+            "drift": dict(_EMPTY_DRIFT),
+            "pending_embeddings": 0,
+        }
+    assert cfg is not None  # narrows for mypy: _clustering_availability's contract
+
+    try:
+        topics_repo = session_topics_repo()
+        embeddings_repo = session_facet_embeddings_repo()
+    except RequiresPostgresBackend:
+        return {
+            "available": False,
+            "reason": "requires the Postgres app-state backend",
+            "run": None,
+            "topics": [],
+            "drift": dict(_EMPTY_DRIFT),
+            "pending_embeddings": 0,
+        }
+
+    run = topics_repo.active_run()
+    return {
+        "available": True,
+        "reason": None,
+        "run": run,
+        "topics": topics_repo.topics_for(run["id"]) if run else [],
+        "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
+        # Reported SEPARATELY from drift, never folded into it: drift is
+        # computed over rows that already have an assignment, so a growing
+        # never-embedded backlog is invisible to it.
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION),
+    }
+
+
+@router.get("/topics/{topic_id}")
+def get_topic_conversations(
+    topic_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Members of one topic, most representative (nearest centroid) first."""
+    _cfg, reason = _clustering_availability()
+    if reason is not None:
+        return {"topic_id": topic_id, "conversations": [], "reason": reason}
+
+    try:
+        repo = session_topics_repo()
+    except RequiresPostgresBackend:
+        return {
+            "topic_id": topic_id,
+            "conversations": [],
+            "reason": "requires the Postgres app-state backend",
+        }
+
+    run = repo.active_run()
+    if run is None:
+        return {"topic_id": topic_id, "conversations": [], "reason": "no active topic run"}
+    return {
+        "topic_id": topic_id,
+        "conversations": repo.sample_conversations(run["id"], topic_id, limit),
+        "reason": None,
+    }
+
+
+@router.post("/topics/refit")
+def refit_topics(_user: dict = Depends(require_admin)) -> dict:
+    """Enqueue a fit under the SAME fixed key the assign job uses.
+
+    Sharing the key means clicking this during an automatic fit joins that
+    run rather than racing a second KMeans over the same corpus — the jobs
+    table's partial unique index covers status IN ('queued', 'running'). No
+    manual audit write here: the route is declared in ``src.audit_posture``
+    under the real action ``session_topics_refit``, so
+    ``AuditFallbackMiddleware`` writes it on the handler's behalf, exactly
+    as the sibling ``/run`` endpoint above already relies on for
+    ``session_analysis.run``.
+    """
+    _cfg, reason = _clustering_availability()
+    if reason is not None:
+        return {"status": "skipped", "reason": reason}
+
+    jobs_repo().enqueue("session-topics-fit", {"reason": "admin_requested"}, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    return {"status": "enqueued", "reason": None}
