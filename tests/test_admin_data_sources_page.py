@@ -3233,7 +3233,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         # not be wired — the SharePoint-specific `testSpConn` is.
         assert "testSpConn('sp-conn-1')" in html
         assert "testConn('sp-conn-1')" not in html
-        assert "openSpSettingsRename('sp-conn-1')" in html
+        assert "openSettingsRename('sp-conn-1')" in html
         assert 'href="/admin/extraction"' in html
         assert "deleteConn('sp-conn-1')" in html
 
@@ -3277,6 +3277,16 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert "Add tables…" in html
         assert "testConn('sf-conn-1')" in html
         assert "deleteConn('sf-conn-1')" in html
+
+    def test_non_sharepoint_menu_offers_a_generic_rename(self):
+        """TCRD-347 item 2: a half-finished Keboola connection left at its
+        generated "Untitled project <epoch>" name — or any other non-
+        SharePoint connection — must be reachable through Rename, not just
+        Delete. Generalizes the SharePoint-only rename UI rather than
+        duplicating it per source type."""
+        for source_type, conn_id in (("keboola", "kbc-conn-2"), ("snowflake", "sf-conn-2")):
+            html = self._run({"id": conn_id, "source_type": source_type, "name": "Untitled project 1700000000"})
+            assert f"toggleRenameRow('{conn_id}')" in html, f"no generic Rename in the {source_type} menu"
 
     def test_rotate_storage_token_reads_set_token_when_unset(self):
         """TCRD-347 item 7: matches the Semantic-layer token row's own
@@ -3493,6 +3503,35 @@ console.log(_connectionCardHtml({json.dumps(row)}));
         html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola"})
         assert "Run now" not in html
         assert 'id="sp-runnow-btn-kbc-conn-1"' not in html
+
+
+class TestGenericRenameOnTheCard(TestManageScopesButtonOnTheCard):
+    """TCRD-347 item 2: a half-finished Keboola connection named e.g.
+    "Untitled project 1700000000" used to be reachable only through
+    Delete — the inline rename row + Save/Cancel pair SharePoint's own
+    Settings panel already had, generalized onto the generic (non-
+    SharePoint, non-derived) card's own Name fact rather than duplicated."""
+
+    def test_a_non_sharepoint_card_has_a_name_fact_with_rename(self):
+        html = self._run({"id": "kbc-conn-3", "source_type": "keboola", "name": "Untitled project 1700000000"})
+        assert "Untitled project 1700000000" in html
+        assert "toggleRenameRow('kbc-conn-3')" in html
+        assert 'id="rename-row-kbc-conn-3"' in html
+        assert 'id="rename-input-kbc-conn-3"' in html
+        assert "saveRename('kbc-conn-3')" in html
+
+    def test_the_sharepoint_card_uses_the_same_generic_functions(self):
+        """Not a parallel implementation: SharePoint's own rename row was
+        renamed onto the same toggleRenameRow/saveRename pair, not kept as
+        a second, SharePoint-only copy."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        source = read_admin_data_sources_source()
+        assert "toggleSpRenameRow" not in source
+        assert "openSpSettingsRename" not in source
+        assert "saveSpRename" not in source
+        assert "sp-rename-row-" not in source
+        assert "sp-rename-input-" not in source
 
 
 class TestOpenSpWizardForConnection:
