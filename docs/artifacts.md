@@ -303,7 +303,7 @@ request that carries a bad token is refused, never downgraded to this path.
 | rows per query (`max_rows_per_query`) | 5000 |
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
-| refreshes per artifact per actor per day (`max_refreshes_per_day`) | 500 |
+| refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 

@@ -227,6 +227,22 @@ class PublicationsPgRepository:
         )
         return _row(row)
 
+    def lock_in(self, conn: Connection, publication_id: str) -> dict[str, Any] | None:
+        """:meth:`get_in` with a row lock held until the caller's transaction ends.
+
+        Promotion validates a proposal's queries against the publication's
+        ``remote_allowed`` and then moves the head; the lock keeps a concurrent
+        settings write from changing the answer between the two.
+        """
+        row = (
+            conn.execute(
+                sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE id = :v FOR UPDATE"), {"v": publication_id}
+            )
+            .mappings()
+            .first()
+        )
+        return _row(row)
+
     def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
         return self._one("share_id = :v", share_id)
 

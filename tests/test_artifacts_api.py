@@ -140,7 +140,9 @@ class FakePublicationsRepo:
         the ``mine``/``all`` split and the status/title filters of
         :meth:`list_for_user`. The real query is covered end to end in
         ``tests/db_pg/test_artifact_user_tags_pg.py``."""
-        rows = self.list_for_user(user_id, group_ids=group_ids, status=filters.get("status"), q=filters.get("q"), limit=1000)
+        rows = self.list_for_user(
+            user_id, group_ids=group_ids, status=filters.get("status"), q=filters.get("q"), limit=1000
+        )
         if view == "mine":
             rows = [r for r in rows if r["owner_user_id"] == user_id]
         elif view == "shared":
@@ -171,6 +173,15 @@ class FakePublicationsRepo:
         if fields:
             self._pubs[publication_id].update(fields)
             self._pubs[publication_id]["updated_at"] = _now()
+
+    def bump_share_generation(self, conn, publication_id: str) -> int:
+        row = self._pubs[publication_id]
+        row["share_generation"] = int(row.get("share_generation") or 0) + 1
+        return row["share_generation"]
+
+    def lock_in(self, conn, publication_id: str) -> dict | None:
+        row = self._pubs.get(publication_id)
+        return dict(row) if row else None
 
     def rotate_share_id(self, publication_id: str) -> str:
         new_id = self._new_id("shr_")
@@ -611,9 +622,7 @@ def test_comment_thread_roundtrip(client: TestClient, auth_headers, created_pub)
 
 
 def test_invitation_create_and_revoke(client: TestClient, auth_headers, created_pub):
-    r = client.post(
-        f"/api/artifacts/{created_pub['id']}/invitations", json={"name": "Guest A"}, headers=auth_headers
-    )
+    r = client.post(f"/api/artifacts/{created_pub['id']}/invitations", json={"name": "Guest A"}, headers=auth_headers)
     assert r.status_code == 201, r.text
     body = r.json()
     assert "secret" in body and "secret_hash" not in body
