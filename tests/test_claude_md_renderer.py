@@ -989,6 +989,16 @@ def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
     assert "`agnes auth whoami` reports" not in sandbox_section
     metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
     assert "`agnes catalog --metrics`" not in metrics
+    # ...and the replacement must name the tools that actually read the
+    # METRIC REGISTRY. This branch used to send the agent to
+    # `glossary_search`/`get_semantic_context` alone, which resolve against
+    # Ossie documents and therefore cannot see a metric imported or authored
+    # straight into `metric_definitions` — the agent was told to look a metric
+    # up somewhere it could not be found.
+    assert "`metrics_list`" in metrics
+    assert "`metric_get(" in metrics
+    # The neighbours are still named, now as neighbours rather than as the
+    # answer, so the agent knows which question each one settles.
     assert "glossary_search" in metrics
 
 

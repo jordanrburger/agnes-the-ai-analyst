@@ -27,6 +27,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.switches import SWITCHES
+from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.snowflake.settings import (
@@ -62,7 +63,7 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import is_valid_schedule
+from src.scheduler import is_valid_schedule, parse_duration_minutes
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -358,6 +359,13 @@ def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
     from src.orchestrator_security import get_config_endpoint_locks
 
     return get_config_endpoint_locks().get(path)
+
+
+def normalize_endpoint(url: str) -> str:
+    """Re-export of the canonical endpoint form both pin comparisons use."""
+    from src.orchestrator_security import normalize_endpoint as _normalize
+
+    return _normalize(url)
 
 
 def _validate_endpoint_locks_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -801,6 +809,33 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: nothing on screen would explain the difference, so the write is rejected
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Reject a cadence the resolver would not be able to read.
+
+    `get_session_analysis_config` is deliberately forgiving — it runs on a
+    scheduler tick, where a typo must degrade the cadence rather than take
+    the tick down, so an unreadable `interval` silently becomes the default.
+    That makes the save the only moment a typo can be caught while the
+    operator is still looking at it. Same split as `extraction.schedule`
+    above: loud here, forgiving at read time.
+    """
+    patch = sections.get("session_analysis")
+    if not isinstance(patch, dict):
+        return
+
+    interval = patch.get("interval")
+    if interval is None or interval == "":
+        return
+    if parse_duration_minutes(interval) is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "session_analysis.interval must be a duration like '1 day', "
+                f"'1 week', '12h' or '90m' (a bare number means minutes), got {interval!r}"
+            ),
+        )
 
 
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1699,13 +1734,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "enabled corpus registers its own scheduler row."
             ),
         },
+        "interval": {
+            "kind": "string",
+            "hint": (
+                "How often each enabled corpus is swept, as a duration: "
+                "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
+                "minutes. Clamped 5 minutes to 1 week; the default is "
+                "hourly. Wins over `interval_minutes` when both are set. "
+                "Read at scheduler start, so a change needs a scheduler "
+                "restart to take effect."
+            ),
+        },
         "interval_minutes": {
             "kind": "int",
             "default": _session_analysis_default("interval_minutes"),
             "hint": (
-                "How often each enabled corpus is swept, in minutes. "
-                "Clamped 5-1440; the default is hourly. Read at scheduler "
-                "start, so a change needs a scheduler restart to take effect."
+                "The same cadence as `interval`, in minutes — kept working "
+                "for configs that predate the duration vocabulary. Prefer "
+                "`interval`, which can say `1 week`. Clamped 5-10080."
             ),
         },
         "max_conversations_per_run": {
@@ -4338,6 +4384,11 @@ async def update_server_config(
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
 
+    # session_analysis.interval: a duration the resolver can actually read.
+    # The resolver falls back silently by design, so this is the only place a
+    # typo surfaces to the operator who made it.
+    _validate_session_analysis_section(request.sections)
+
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
     # The client form does the same scrub, but an API caller round-tripping
@@ -6275,6 +6326,14 @@ def _read_registry():
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
@@ -6289,7 +6348,7 @@ def _read_registry():
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None
@@ -6856,7 +6915,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -10310,9 +10377,76 @@ async def list_access_policy_revisions(
     }
 
 
+# Per-process dedup for the on-demand profile fired by `policy_builder_columns`
+# below, keyed by `table_id`. Plain `threading.Lock`, not `asyncio.Lock` --
+# `_profile_table_on_demand_bg` runs in Starlette's threadpool (BackgroundTasks
+# hands a plain `def` off to `run_in_threadpool`), not the asyncio event loop
+# the endpoint itself runs on. Only prevents a second subprocess for the SAME
+# worker process firing twice in quick succession (e.g. the admin re-opening
+# or refreshing the builder modal); a multi-worker deployment can still run
+# this once per worker, which is accepted -- `ProfileRepository.save` is an
+# idempotent upsert, so a duplicate run wastes CPU, not correctness.
+_ON_DEMAND_PROFILE_LOCK = threading.Lock()
+_ON_DEMAND_PROFILE_INFLIGHT: set[str] = set()
+
+
+def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | None, parquet_target: str) -> None:
+    """One-table background profile for the policy builder's column-sample
+    authoring aid.
+
+    The post-sync profiler (`app/api/sync.py`'s `for table_name in
+    table_names[:10]`) only ever profiles the first 10 tables per source, so
+    any table beyond that limit never gets a profile no matter how many times
+    sync runs -- its column samples in the Access Policy modal are
+    permanently empty, not just "not yet run". `policy_builder_columns` fires
+    this the first time it finds no saved profile for a table that DOES have
+    synced local parquet.
+
+    Runs in Starlette's threadpool: `BackgroundTasks` hands a plain `def` off
+    to `run_in_threadpool` rather than awaiting it on the event loop, which is
+    what keeps `run_subprocess_job`'s blocking `subprocess.run` from stalling
+    every other request (see `register_table` above for the same reasoning on
+    a different route). Uses the same subprocess-isolated worker
+    (`src._profiler_worker`) sync.py's own profile loop uses, just a single
+    table and a much shorter timeout -- nobody synchronously waits on this,
+    but a runaway subprocess should still be bounded.
+
+    Best-effort, mirroring `app/api/sync.py`'s own profile loop: never
+    raises, just logs. The dedup entry is always released in `finally` so a
+    failed run doesn't wedge the table out of ever being retried.
+    """
+    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+
+    try:
+        try:
+            profile = run_subprocess_job(
+                "src._profiler_worker",
+                {
+                    "table_name": name,
+                    "table_id": table_id,
+                    "parquet_path": parquet_target,
+                },
+                timeout_sec=60,
+            )
+            profile_repo().save(table_id, profile)
+        except SubprocessJobError as pe:
+            logger.warning(
+                "on-demand profile for %s failed: %s\n  stderr tail: %s",
+                table_id,
+                pe,
+                pe.stderr[-500:],
+            )
+        except Exception as exc:
+            logger.warning("on-demand profile for %s failed: %s", table_id, exc)
+    finally:
+        with _ON_DEMAND_PROFILE_LOCK:
+            _ON_DEMAND_PROFILE_INFLIGHT.discard(table_id)
+
+
 @router.get("/registry/{table_id}/policy/columns")
 async def policy_builder_columns(
     table_id: str,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
@@ -10360,6 +10494,35 @@ async def policy_builder_columns(
     profile = profile_repo().get(table_id) or profile_repo().get(name)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
+    # No profile yet -- kick off a one-table on-demand background profile
+    # (see `_profile_table_on_demand_bg`) so column samples eventually show
+    # up instead of staying permanently empty for a table the post-sync
+    # profiler's `[:10]`-per-source limit never reaches. `resolve_local_
+    # parquet_glob` returns `None` when nothing has synced locally yet --
+    # same as today, nothing to profile. A `*`-glob result (partitioned/hive
+    # layout) is a deliberate scope limit: sync.py's own profiler loop only
+    # ever handles the flat `data/<table>.parquet` layout, and this on-demand
+    # path does not try to be smarter than that.
+    profiling = False
+    if profile is None:
+        parquet_target = resolve_local_parquet_glob(table_id, row.get("source_type"), registry_name=name)
+        if parquet_target and "*" not in parquet_target:
+            with _ON_DEMAND_PROFILE_LOCK:
+                already_running = table_id in _ON_DEMAND_PROFILE_INFLIGHT
+                if not already_running:
+                    _ON_DEMAND_PROFILE_INFLIGHT.add(table_id)
+            if already_running:
+                profiling = True
+            else:
+                background.add_task(
+                    _profile_table_on_demand_bg,
+                    table_id,
+                    name,
+                    row.get("source_type"),
+                    parquet_target,
+                )
+                profiling = True
+
     columns = []
     for col_row in base_rows:
         col_name, col_type = col_row["name"], col_row["type"]
@@ -10402,6 +10565,10 @@ async def policy_builder_columns(
         # `columns_error` the human sentence it renders when it is false.
         "schema_available": columns_error is None,
         "columns_error": columns_error,
+        # True exactly when this call just fired the on-demand background
+        # profile above and no profile exists yet -- the modal polls again
+        # shortly after instead of rendering "no samples" as a dead end.
+        "profiling": profiling,
     }
 
 
@@ -10643,8 +10810,11 @@ async def unregister_table(
     # and, since ids are derived from names, handing it to whatever is
     # registered at that reused id next. Reading the row inside the lock too
     # means the 404 and the drop cannot disagree with a concurrent
-    # re-registration. Released before the filesystem/sync_state cleanup
-    # below, which no other writer of this id contends for.
+    # re-registration. Released before the filesystem cleanup below, which no
+    # other writer of this id contends for. The sync_state cleanup DOES
+    # contend — a replacement registration can sync between the verdict and
+    # the delete — so it retakes this lock per candidate key rather than
+    # riding this one, which covers only `table_id` (#2606).
     with _access_policy_write_lock(table_id):
         existing = repo.get(table_id)
         if not existing:
@@ -10734,15 +10904,83 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
-    try:
-        sync_state_repo().clear_for_table(name)
-    except Exception as e:
-        logger.warning(
-            "Failed to clear sync_state for unregistered table %s: %s — "
-            "manifest may still advertise the dropped row to agnes pull",
-            table_id,
-            e,
-        )
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
+    #
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    for _key in dict.fromkeys((table_id, name)):
+        if not _key:
+            continue
+        try:
+            # Under the per-table registry write lock FOR THIS KEY, not the
+            # one the drop above took. The registry read, the ownership
+            # verdict and the DELETE have to be one critical section against
+            # a registration at this id: taking a snapshot outside it let a
+            # replacement register and sync between the read and the delete,
+            # and the cleanup then deleted the replacement's fresh row and
+            # its whole history from a registry view that predated it (Devin
+            # Review on #2633). `register_table` takes this same lock, so
+            # holding it here serialises the two.
+            with _access_policy_write_lock(_key):
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _live_tables = table_registry_repo().list_all()
+                _owner = registry_row_for_sync_state_row(
+                    _row,
+                    {t["id"]: t for t in _live_tables},
+                    {t["name"]: t for t in _live_tables},
+                )
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+        except Exception as e:
+            # Fail CLOSED, as this whole block does: without a verdict we
+            # leave the row. Deleting another table's history is not
+            # recoverable; leaving ours behind is — the manifest withholds an
+            # ownerless row anyway, and re-running the unregister clears it.
+            logger.warning(
+                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                "manifest may still advertise the dropped row to agnes pull; re-running "
+                "the unregister clears it",
+                _key,
+                table_id,
+                e,
+            )
 
     audit_repo().log(
         user_id=user.get("id"),
@@ -10795,7 +11033,7 @@ async def configure_instance(
         # claiming a stack the instance never talks to. Refuse instead of
         # storing something inert — same 409 the server-config editor gives.
         _pinned_stack = _pinned_endpoint(("data_source", "keboola", "stack_url"))
-        if _pinned_stack is not None and request.keboola_url.rstrip("/") != _pinned_stack.rstrip("/"):
+        if _pinned_stack is not None and normalize_endpoint(request.keboola_url) != normalize_endpoint(_pinned_stack):
             raise HTTPException(
                 status_code=409,
                 detail={

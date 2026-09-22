@@ -254,6 +254,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent_prompt.bind": AuditEvent(
+        "agent_prompt.bind",
+        "mutation",
+        "An agent's system prompt was bound to a template-repo file.",
+    ),
+    "agent_prompt.unbind": AuditEvent(
+        "agent_prompt.unbind",
+        "mutation",
+        "An agent's system-prompt git binding was removed.",
+    ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
     ),
@@ -509,6 +519,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.session.delete": AuditEvent(
         "agent.session.delete", "mutation", "A multi-turn agent-API session was deleted (archived)."
+    ),
+    "agent.session.approval": AuditEvent(
+        "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
+    ),
+    "agent.session.question": AuditEvent(
+        "agent.session.question", "mutation", "A question card on an agent-API session was answered or dismissed."
     ),
     "agent.webhook.create": AuditEvent("agent.webhook.create", "mutation", "An outbound agent webhook was registered."),
     "agent.webhook.delete": AuditEvent("agent.webhook.delete", "mutation", "An outbound agent webhook was deleted."),
@@ -1086,6 +1102,16 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
+    "library.membership_added": AuditEvent(
+        "library.membership_added",
+        "mutation",
+        "A caller added a Library row to their agents' stack through the unified Library surface.",
+    ),
+    "library.membership_removed": AuditEvent(
+        "library.membership_removed",
+        "mutation",
+        "A caller removed a Library row from their agents' stack through the unified Library surface.",
+    ),
     "stack.artefact_remove": AuditEvent(
         "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."
     ),
@@ -1321,6 +1347,31 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    "data_app.set_data_package_ids": AuditEvent(
+        "data_app.set_data_package_ids",
+        "mutation",
+        "A linked data app's declared data_package_ids (which data package(s) "
+        "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
+        "IDs only, never expanded package contents — see issue #2554.",
+    ),
+    "data_app.broad_share_risk_on_deploy": AuditEvent(
+        "data_app.broad_share_risk_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids on a data app that "
+        "was ALREADY broadly shared while still in 'owner' data identity — "
+        "the exact risky state the sharing endpoint's confirm_broad_share "
+        "guard exists to catch, reached here with no interactive caller to "
+        "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
+    ),
+    "data_app.missing_package_grant_on_deploy": AuditEvent(
+        "data_app.missing_package_grant_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids that one or more of "
+        "the app's existing sharing audience has no grant on — independent "
+        "of data_identity (owner or viewer), a recipient with no grant on a "
+        "declared package has no standing to reach it through this app. "
+        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
     ),
     # App-owned tables (data-apps write-back path, task C) —
     # src/data_apps/tables_service.py.

@@ -2,7 +2,7 @@ name: Promote :daily
 
 # Daily release channel. Instances that pin `image_tag = "daily"` get at most
 # one upgrade a day: this workflow re-points `:daily` at the build `:rapid`
-# (every main merge) holds at 05:00 UTC. The VM side is unchanged —
+# (every main merge) holds at 03:00 UTC. The VM side is unchanged —
 # agnes-auto-upgrade.sh keeps ticking every 5 minutes and simply sees a new
 # digest once a day.
 #
@@ -15,7 +15,7 @@ name: Promote :daily
 
 on:
   schedule:
-    - cron: '0 5 * * *'
+    - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       source_tag:

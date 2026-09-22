@@ -30,8 +30,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
@@ -41,7 +43,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.utils import get_data_dir
-from src.models.issue_reports import ISSUE_STATUSES
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["issues"])
@@ -50,6 +52,28 @@ _MAX_CONTEXT_BYTES = 32 * 1024
 _MAX_CONTEXT_STRING = 300
 _MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+#: The only media types a synced attachment is served AS, and therefore the
+#: only ones a browser may render in place. Everything else is handed back as
+#: ``application/octet-stream`` with a download disposition.
+#:
+#: An allowlist rather than a blocklist of dangerous types, for the reason
+#: ``issue_markdown.js`` gives at length about its own parser: the file was
+#: uploaded by whoever can reach the customer's support tracker, and a
+#: blocklist is only ever as complete as the last bypass somebody found.
+#: ``image/svg+xml`` is deliberately ABSENT — an SVG is a document that can
+#: carry script, and serving one inline on this origin would hand that script
+#: the reporter's session.
+#:
+#: **Deliberately not the same list as ``_PREVIEW_INLINE_MEDIA``** in
+#: ``collections.py`` / ``chat_session_files.py``, which those two keep
+#: identical to each other on purpose. Theirs key off a trusted file
+#: extension and include ``pdf``; this one tests a media-type string the
+#: tracker supplied about a file an outsider uploaded, so a PDF viewer on
+#: this origin is a door worth not opening, and ``avif``/``bmp`` are here
+#: because a screenshot tool may produce them.
+_INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
+
 
 #: How long the operator mirror waits for a screenshot the client said it is
 #: about to upload, before posting the summary without one. Comfortably longer
@@ -126,6 +150,74 @@ def _clean(value: str | None) -> str | None:
         return None
     s = value.strip()
     return s or None
+
+
+#: The URL schemes a stored ``page_url`` may carry.
+#:
+#: The field is rendered as the drawer's "Page" anchor, in the signed-in
+#: session of whoever opens the report — the admin queue at ``/admin/issues``
+#: and the reporter's own ``/me/issues``, which share one ``renderContext``
+#: (``js/issue_pages.js``) outside its ``IS_ADMIN`` branch. And it is
+#: client-supplied on every write path that reaches it: the web dialog
+#: fills it from ``window.location.href``, but ``POST /api/issues`` is what
+#: the MCP ``report_issue`` tool and ``agnes issue report`` call, with
+#: whatever the caller passed. That renderer refuses an unsafe destination
+#: too (``safeUrl`` in ``js/issue_markdown.js``). Refusing here as well is
+#: not the same guard twice: it is what keeps the scheme out of the ROW, and
+#: the row has two readers that are not that renderer — the operator webhook
+#: mirror (``app.services.issue_notifier``) and the support forwarder
+#: (``app.services.support_sender``), each of which hands the URL to a chat
+#: client or an external tracker that links it under rules neither of them
+#: controls.
+#:
+#: Same answer as ``safeUrl``, deliberately: http, https, mailto, or no
+#: scheme at all, which is a path relative to this instance. See that
+#: function for why a protocol-relative ``//host`` and its backslash
+#: spellings are refused with the script schemes. The two cannot share a
+#: definition across the language boundary, so what they share instead is the
+#: corpus that judges them: ``tests/helpers/unsafe_urls.py`` drives both.
+_SAFE_URL_SCHEMES = frozenset({"http", "https", "mailto"})
+_URL_SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
+_PROTOCOL_RELATIVE = re.compile(r"^[/\\][/\\]")
+
+#: Everything a browser ignores while resolving a scheme. ``java\tscript:``
+#: navigates, so it has to be JUDGED as the ``javascript:`` it is rather than
+#: as the harmless-looking string a prefix test on the raw value sees. Wider
+#: than the JS probe's ``[\u0000-\u0020\u007f]`` by non-ASCII whitespace and
+#: the BOM, which ``safeUrl`` drops in its ``trim()`` instead — a character
+#: in neither set can be part of a scheme, so the server reads a scheme
+#: wherever the renderer does and sometimes where it does not. Strictly the
+#: safe direction: nothing stored here is a destination that renderer would
+#: then refuse to link.
+_SCHEME_NOISE = re.compile(r"[\s\x00-\x20\x7f\ufeff]")
+
+
+def _page_url(value: str | None) -> str | None:
+    """Trimmed ``page_url``, or a typed 400 when the drawer could not link it.
+
+    Refused rather than quietly nulled. The caller believes they attached the
+    page the problem is on, and a 201 that silently dropped it is worse for
+    them than an error naming what to send: a CLI user re-runs, and an agent
+    reading the typed code retries without the field. It is also what the
+    rest of this endpoint does with a value it cannot accept
+    (``context_too_large``).
+
+    The probe is thrown away and the ORIGINAL is what gets stored — stripping
+    for real would rewrite legitimate destinations."""
+    url = _clean(value)
+    if url is None:
+        return None
+    probe = _SCHEME_NOISE.sub("", url)
+    scheme = _URL_SCHEME.match(probe)
+    ok = scheme.group(1).lower() in _SAFE_URL_SCHEMES if scheme else not _PROTOCOL_RELATIVE.match(probe)
+    if not ok:
+        raise _err(
+            400,
+            "invalid_page_url",
+            "page_url must be http, https, mailto, or a path relative to this instance",
+            "it is rendered as a link in the issue drawer, so a destination that cannot be one is not stored",
+        )
+    return url
 
 
 def _cap_context(ctx: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -249,12 +341,57 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     return row
 
 
+def attachment_dir(issue_id: str) -> Path:
+    """Where one report's fetched support attachments live.
+
+    **Exported, and this module owns it**, for the reason
+    ``support_sender._read_screenshot`` already states about ``_screenshot_dir``:
+    re-deriving the layout in the writer would encode it twice and fail
+    silently the day it moves. The sender imports this rather than rebuilding
+    ``${DATA_DIR}/issues/<id>/attachments`` for itself.
+    """
+    return _screenshot_dir(issue_id) / "attachments"
+
+
+def attachment_rel_path(issue_id: str, attachment_id: str) -> str:
+    """What goes in ``issue_comment_attachments.stored_path``.
+
+    Beside the directory it describes, so the string and the path cannot drift
+    into disagreeing about the same file.
+    """
+    return f"issues/{issue_id}/attachments/{attachment_id}"
+
+
 def _screenshot_dir(issue_id: str) -> Path:
     base = (Path(get_data_dir()) / "issues").resolve()
     target = (base / issue_id).resolve()
     if not target.is_relative_to(base):
         raise _err(400, "issue_not_found", "invalid issue id")
     return target
+
+
+def _content_disposition(raw: Any, *, inline: bool) -> str:
+    """A ``Content-Disposition`` for a name chosen outside this instance.
+
+    Two existing conventions are reused rather than a third invented.
+    ``sanitize_filename`` (``app/chat/artifact_harvest.py``) is this repo's
+    answer to a filename from an untrusted author: it strips CR/LF and quotes
+    before taking the basename, which is what stops header injection and
+    quote-breakout. Then the two disposition shapes come from
+    ``app/api/attachments.py``, which already solves exactly this — plain
+    ``filename="…"`` when the name survives percent-quoting unchanged, RFC
+    5987 ``filename*`` otherwise, both of which every client parses.
+
+    So a screenshot named in Czech downloads under its own name instead of a
+    row of underscores, and nothing here needed a new rule.
+    """
+    from app.chat.artifact_harvest import sanitize_filename
+
+    name = sanitize_filename(str(raw or ""))
+    quoted = quote(name)
+    if quoted == name:
+        return f'{"inline" if inline else "attachment"}; filename="{name}"'
+    return f"{'inline' if inline else 'attachment'}; filename*=utf-8''{quoted}"
 
 
 def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
@@ -267,10 +404,20 @@ def _clamp(limit: int) -> int:
 
 
 def _status_or_400(status: str | None) -> str | None:
+    """One filter token in, a repository filter out.
+
+    ``all`` is no filter. ``active`` is every status that is not ``resolved``,
+    which is what the Open tab and the CLI defaults send: the repository
+    filters on exact equality, so ``open`` alone would hide a report the
+    tracker moved to ``awaiting_customer`` from the view its reporter reads.
+    Both are filters rather than stored values, so neither is in
+    ``ISSUE_STATUSES`` and both have to be named here.
+    """
     if status in (None, "", "all"):
         return None
-    if status not in ISSUE_STATUSES:
-        raise _err(400, "invalid_status", f"status must be one of {', '.join(ISSUE_STATUSES)} or all")
+    if status != ISSUE_STATUS_ACTIVE and status not in ISSUE_STATUSES:
+        accepted = ", ".join((*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE))
+        raise _err(400, "invalid_status", f"status must be one of {accepted} or all")
     return status
 
 
@@ -288,6 +435,9 @@ async def create_issue(
     title = _clean(body.title)
     if not title:
         raise _err(400, "missing_title", "title is required")
+    # Before the context walk: a refused page_url should not first pay for
+    # capping and re-encoding up to 32 KB of context it is about to discard.
+    page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     row = repo.create(
         title=title,
@@ -296,7 +446,7 @@ async def create_issue(
         created_by=reporter_id,
         created_by_email=reporter_email,
         source_surface=_surface(request),
-        page_url=_clean(body.page_url),
+        page_url=page_url,
         context=context,
         # Persisted, because the send queue is the other reader: without it a
         # worker tick cannot tell a report awaiting an upload from any other
@@ -485,6 +635,86 @@ async def get_screenshot(
     )
 
 
+@router.get("/api/issues/{issue_id}/attachments/{attachment_id}")
+async def get_comment_attachment(
+    issue_id: str,
+    attachment_id: str,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Stream a file that came with a comment synced from the support tracker.
+
+    **The same ownership check the screenshot route applies**, and for the
+    same reason: this is the reporter's own thread, and an admin reads it in
+    the course of supporting them. ``_owned_or_admin`` runs first and the
+    lookup is then scoped to that report, so naming another report's
+    attachment id answers 404 rather than serving it.
+
+    404 covers three states on purpose — no such file, bytes not fetched yet,
+    and a file that could not be fetched at all. They are one answer to a
+    reader (the picture is not here), and the page says which by rendering
+    the filename in the image's place rather than by reading a status code.
+
+    The headers mirror :func:`get_screenshot`'s. ``nosniff`` is the
+    load-bearing one here rather than a copied habit: the media type is the
+    tracker's string about a file somebody outside this instance uploaded, so
+    a browser must not be free to decide it knows better. Anything that is
+    not an image is sent as a download rather than opened on this origin.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    attachment = repo.get_attachment(row["id"], attachment_id)
+    if not attachment or not attachment.get("stored_path"):
+        raise _err(404, "issue_not_found", "no such attachment on this issue")
+
+    # Rebuilt from the containment helper rather than joined onto the stored
+    # path: `stored_path` is a record of where the bytes went, and treating a
+    # database string as a filesystem path is how a path check gets skipped.
+    #
+    # **Re-validated here even though nothing can store an unsafe id.** The
+    # fetch refuses one before it ever builds a path
+    # (`support_sender._SAFE_ATTACHMENT_ID`), so a row with `stored_path` set
+    # has already passed. That is an argument about another module's behaviour,
+    # made at the point where this one appends an outside-chosen string to a
+    # directory — which is exactly the implicit coupling the security playbook
+    # says not to rely on ("validate AND realpath-contain"). It costs one
+    # regex.
+    name = str(attachment["external_attachment_id"])
+    if not ATTACHMENT_ID_RE.match(name):
+        raise _err(404, "issue_not_found", "no such attachment on this issue")
+    # `attachment_dir` already resolves and contains; appending a name the
+    # shared pattern has just cleared cannot leave that directory.
+    path = attachment_dir(row["id"]) / name
+    if not path.is_file():
+        raise _err(404, "issue_not_found", "attachment file is missing")
+
+    media_type = str(attachment["media_type"] or "").split(";", 1)[0].strip().lower()
+    inline = media_type in _INLINE_MEDIA_TYPES
+    return FileResponse(
+        path,
+        # Never the tracker's string verbatim: an allowlisted image type, or
+        # the generic one. A media type is a browser instruction, and this
+        # one is chosen by whoever uploaded the file.
+        media_type=media_type if inline else "application/octet-stream",
+        headers={
+            "Content-Disposition": _content_disposition(attachment["filename"], inline=inline),
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            # **`no-cache`, not `no-store`, and the difference is one fetch per
+            # image per drawer open.** These bytes are immutable: the file is
+            # written once, named by the tracker's own id, and a row leaves the
+            # fetch queue when it lands, so nothing rewrites that URL.
+            # `no-store` would re-download every screenshot in a thread every
+            # time it is opened. `no-cache` still revalidates on each view —
+            # the response stays private and the check still runs — and
+            # `FileResponse` answers a matching `If-None-Match` with a 304.
+            # `get_screenshot` keeps `no-store` correctly: it serves a fixed
+            # filename that a re-upload really does replace.
+            "Cache-Control": "private, no-cache",
+            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+        },
+    )
+
+
 @router.get("/api/issues/mine")
 async def list_my_issues(
     status: str | None = None,
@@ -656,9 +886,15 @@ async def unlink_external(
     re-asserts ownership on its next push, so an unnecessary unlink undoes
     itself — which is also why this is safe to offer at all.
 
-    **No web button, deliberately.** ``/admin/issues`` names this command in
-    the banner instead: a button next to Resolve would make an act that
-    hands status back a convenience click.
+    **``/admin/issues`` offers this, and the ``reason`` is what keeps it
+    deliberate** — the page's Clear button ships disabled, prefills nothing,
+    and arms only from what an admin has typed. The banner named the CLI
+    command instead until a permanently-stamped report needed releasing from
+    the web. Such a report usually still resolves locally (``resolve()``
+    guards on ``external_key``, and ``mark_external_error`` will not stamp a
+    row that has one) — but nothing else puts it back in the send queue once
+    the cause is fixed, and an inbound push can COALESCE a key onto a parked
+    row without clearing the stamp, after which Resolve refuses it too.
 
     ``404`` when there is no such report, ``409 not_externally_managed``
     when nothing was linked — never a silent 200, which would put an audit

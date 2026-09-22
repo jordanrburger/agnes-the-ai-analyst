@@ -4,6 +4,8 @@ import logging
 import os
 from typing import Any
 
+from src.scheduler import parse_duration_minutes
+
 logger = logging.getLogger(__name__)
 
 
@@ -1147,8 +1149,438 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+_GENERIC_INSTANCE_NAME = "AI Harness"
+
+
+def _instance_brand_is_configured() -> bool:
+    """True when the operator set ``instance.brand`` (env or YAML) to a real
+    value. Mirrors :func:`get_instance_brand`'s own resolution order, but
+    with an EMPTY default at the ``get_value`` call — that function's own
+    default is already ``"Agnes"``, so it cannot tell "the operator typed
+    Agnes" apart from "nobody set this at all"; this only needs the latter.
+    """
+    raw = os.environ.get("AGNES_INSTANCE_BRAND")
+    if raw is None:
+        raw = get_value("instance", "brand", default="")
+    return bool((raw or "").strip())
+
+
+def _read_instance_id_file(path) -> str:
+    """The id stored in `path`, or `""` when there is none to read.
+
+    `""` covers a missing file, an unreadable one, AND a file that exists
+    but holds nothing usable — the remnant of a first boot that died between
+    creating the file and writing to it (`_publish_instance_id` exists so
+    that window is gone, but a file left by an older build is still out
+    there). An empty id is never a legitimate value: it would make
+    `generated_for.instance_id` an empty string on every response forever,
+    so it reads as "absent" and gets regenerated.
+    """
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _exclusive_create_instance_id(path, value: str) -> str:
+    """Create `path` holding `value`, only if it does not exist yet.
+
+    The create-only primitive for filesystems where `os.link` is not
+    available (the `os.link` publish below is preferred because it also
+    closes the crash window). `O_CREAT | O_EXCL` is the compare-and-set:
+    exactly one of N concurrent processes creates the file and every other
+    one gets `FileExistsError` and reads the winner's value, so identity can
+    never split (Devin Review on #2529, round 5 — the earlier fallback was a
+    plain `os.replace`, which is last-writer-wins: two replicas could each
+    replace and each return their OWN id).
+
+    Returns the id now in the file — `value` when this call created it, the
+    winner's value when it lost the race, and `""` when the file exists but
+    is still the empty remnant of an interrupted boot (the caller repairs).
+    """
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return _read_instance_id_file(path)
+    try:
+        os.write(fd, value.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    # Verified by re-reading the FINAL path, never by assuming our own write
+    # won (Devin Review on #2529, round 6): between the exclusive create and
+    # this write the name existed but was zero bytes, and a repairer that
+    # sampled it in that window could have replaced the file underneath us —
+    # we would then have written into an unlinked inode and reported an id
+    # nobody can read back. Reading the path is what makes both sides report
+    # the id that is actually persisted.
+    return _read_instance_id_file(path) or value
+
+
+def _publish_instance_id(path, value: str) -> str:
+    """Put `value` in `path` atomically; return whichever id ended up there.
+
+    The id file is only ever PUBLISHED complete — written to a temp file in
+    the same directory, fsynced, and only then given its final name (the
+    same publish-by-rename shape the parquet writers use). The previous
+    version opened the destination itself with `O_CREAT | O_EXCL` and wrote
+    into it afterwards, so a crash in between left a zero-byte
+    `.instance_id` that every later boot read as "" (Devin Review on
+    #2529) — identity and the Library answering with an empty instance id,
+    until someone deleted the file by hand.
+
+    `os.link` keeps the concurrency guarantee the `O_EXCL` version had: it
+    is an atomic create-only publish, so exactly one of N racing first boots
+    wins and every loser reads the winner's id instead of overwriting it.
+    ONLY `FileExistsError` means "someone else won"; any other `OSError`
+    (`EPERM`, `ENOTSUP`, a filesystem with no hard links at all) means the
+    publish mechanism is unavailable, and that falls back to the exclusive
+    create above — never to a bare `os.replace`, which would let two
+    replicas return two different ids for one instance.
+    """
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".instance_id.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(value)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)
+            # Same read-back verification as the exclusive create above: the
+            # persisted value is the answer, never our own assumption.
+            return _read_instance_id_file(path) or value
+        except FileExistsError:
+            existing = _read_instance_id_file(path)
+            if existing:
+                # Lost the race to a concurrent creator — its id is the
+                # instance's id, ours is thrown away.
+                return existing
+            return _repair_empty_instance_id(path, tmp, value)
+        except OSError:
+            # Hard links unavailable on this filesystem — fall back to the
+            # exclusive create, which is still compare-and-set.
+            published = _exclusive_create_instance_id(path, value)
+            return published or _repair_empty_instance_id(path, tmp, value)
+    finally:
+        # `os.link` leaves the temp name behind (the content now has two
+        # names); `os.replace` consumed it. Either way nothing may be left
+        # in the state dir.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+#: How long a repairer waits for another process's in-progress publish
+#: before treating the zero-byte file as a genuine crash remnant, and how
+#: long a caller that lost the repair lock waits for the winner's value.
+#: Generous on purpose: the wait costs nothing when the file really is an
+#: abandoned remnant (nobody else is publishing, so the first re-read after
+#: the grace period still shows empty), while a real in-progress creator
+#: publishes within microseconds.
+#: How long a caller that lost the repair lock waits for the winner's value
+#: before looking at whether the holder is still alive.
+_REPAIR_WAIT_SECONDS = 2.0
+#: The shorter of the two: how long a repairer HOLDING the lock waits for a
+#: possible in-progress exclusive creator to write its bytes. An exclusive
+#: creator publishes within microseconds of taking the name, so this is four
+#: orders of magnitude of headroom — and it is paid at most once per
+#: instance, only when a genuine remnant is being repaired.
+_CREATE_GRACE_SECONDS = 0.5
+_REPAIR_POLL_SECONDS = 0.02
+#: A lock this old is abandoned even if some process still answers to its
+#: recorded pid (a pid can be reused). Deliberately GENEROUS — minutes, not
+#: the seconds a waiter is willing to block: breaking a live holder's lock is
+#: how two repairers end up publishing two different ids, and the repair
+#: itself is a handful of filesystem operations, so any real holder is gone
+#: from here long before this elapses (Devin Review on #2529, round 11).
+_REPAIR_LOCK_MAX_AGE_SECONDS = 600.0
+
+
+def _await_instance_id(path, deadline: float) -> str:
+    """Poll `path` until it holds an id or `deadline` passes."""
+    import time
+
+    while True:
+        existing = _read_instance_id_file(path)
+        if existing or time.monotonic() >= deadline:
+            return existing
+        time.sleep(_REPAIR_POLL_SECONDS)
+
+
+def _lock_owner_token() -> str:
+    """What this process writes into the repair lock: its pid and the wall
+    time it took the lock. Wall time, not `monotonic`, because the reader is
+    a DIFFERENT process."""
+    import os as _os
+    import time
+
+    return f"{_os.getpid()} {time.time():.3f}"
+
+
+def _lock_is_abandoned(lock) -> bool:
+    """Whether the repair lock may be broken.
+
+    ONLY two things justify it (Devin Review on #2529, round 11 — a plain
+    timeout does not): the recorded owner is gone, or the lock is older than
+    `_REPAIR_LOCK_MAX_AGE_SECONDS`. A slow holder is still a holder; taking
+    its lock away is exactly how two repairers publish two different ids.
+
+    An unreadable or malformed lock counts as abandoned — it cannot name an
+    owner to protect, and something has to be able to clear it.
+    """
+    import os as _os
+    import time
+
+    try:
+        raw = lock.read_text().strip()
+    except OSError:
+        return True
+    parts = raw.split()
+    if len(parts) != 2:
+        return True
+    try:
+        pid, taken_at = int(parts[0]), float(parts[1])
+    except ValueError:
+        return True
+    if time.time() - taken_at > _REPAIR_LOCK_MAX_AGE_SECONDS:
+        return True
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return True  # the owner is gone
+    except PermissionError:
+        return False  # alive, owned by another user
+    except OSError:
+        return False
+    return False
+
+
+def _repair_empty_instance_id(path, tmp, value: str) -> str:
+    """Replace the zero-byte remnant of an interrupted boot with a real id.
+
+    Every hard rule here comes from one failure mode (Devin Review on #2529,
+    rounds 6 and 11 — "concurrent repair splits instance identity"):
+
+    - **Never unlink the id file.** A lock-free read seeing zero bytes does
+      not prove the file is abandoned: it may belong to an exclusive creator
+      that has not written yet, and deleting it makes that creator write
+      into an orphaned inode and report an id that was never persisted. The
+      replacement is published OVER the remnant with `os.replace`.
+    - **Only one repairer at a time.** `os.replace` on its own is
+      last-writer-wins, so the repair is serialized by an `O_EXCL` lock file
+      beside the id — the same create-only primitive the publish uses.
+      Everyone who loses the lock waits for the winner's value instead of
+      publishing one of their own.
+    - **Never break a LIVE lock.** A waiter that gave up waiting checks
+      whether the holder still exists (`os.kill(pid, 0)`) and how old the
+      lock is; only a dead owner or a lock older than
+      `_REPAIR_LOCK_MAX_AGE_SECONDS` may be cleared, and clearing it
+      restarts the whole read-then-repair sequence rather than assuming
+      anything about what the previous holder had done.
+    - **Release only your OWN lock.** The holder re-reads the lock before
+      unlinking it: if it was broken and retaken while this call was slow,
+      the file at that path belongs to somebody else and must not be
+      removed.
+    - **Wait before concluding "remnant".** Under the lock the file is
+      re-read, and then polled for a grace period: an in-progress creator
+      publishes in microseconds, whereas a real remnant stays empty for the
+      whole wait (and only costs that wait once per instance, ever).
+    """
+    import time
+
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
+    lock = path.with_name(path.name + ".repair.lock")
+    token = _lock_owner_token()
+    try:
+        lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        # Another process is repairing right now — its value is the
+        # instance's id.
+        waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
+        if waited:
+            return waited
+        if not _lock_is_abandoned(lock):
+            # A live holder that is merely slow: keep waiting for ITS value
+            # rather than starting a competing repair.
+            waited = _await_instance_id(path, time.monotonic() + _REPAIR_LOCK_MAX_AGE_SECONDS)
+            if waited:
+                return waited
+            if not _lock_is_abandoned(lock):
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+        try:
+            os.unlink(str(lock))
+        except OSError:
+            pass
+        # Start over from the top: the id file may have been published while
+        # we waited, and the next attempt must see that rather than assume.
+        return _repair_empty_instance_id(path, tmp, value)
+    try:
+        os.write(lock_fd, token.encode())
+        os.fsync(lock_fd)
+    except OSError:
+        pass
+    try:
+        # Re-read UNDER the lock: the previous holder may have just
+        # published, in which case there is nothing left to repair.
+        existing = _await_instance_id(path, time.monotonic() + _CREATE_GRACE_SECONDS)
+        if existing:
+            return existing
+        os.replace(tmp, path)
+        return _read_instance_id_file(path) or value
+    finally:
+        os.close(lock_fd)
+        try:
+            if lock.read_text().strip() == token:
+                os.unlink(str(lock))
+        except OSError:
+            pass
+
+
+def _persisted_instance_id() -> str:
+    """Read-or-create the plain, non-secret instance id file.
+
+    Deliberately its OWN helper rather than `app.secrets._load_or_generate`
+    (task-2-review Finding 4): that helper is built for genuinely sensitive
+    values (`.jwt_secret`, `.session_secret`) and chmods the file `0600` and
+    logs "Auto-generated <secret> -> <path>" — both wrong for an identifier
+    that is meant to be read by any caller of `GET /api/library` and is not
+    a credential. Reuses `app.secrets._state_dir()` purely for the directory
+    resolution (`${STATE_DIR}` env var, else `${DATA_DIR}/state`) — the same
+    private-but-already-reused-in-this-file helper `load_instance_config`
+    calls a few functions up for the overlay path — not for the
+    generate-and-persist behavior itself.
+
+    A file that exists but holds nothing usable is treated as ABSENT and
+    regenerated (`_read_instance_id_file`), so an interrupted first boot
+    repairs itself on the next call instead of pinning the instance's
+    identity to "" forever. A file holding anything else is never rewritten:
+    the value could have been placed there deliberately by an operator, and
+    this function's job is to have ONE stable id, not to enforce a format.
+    """
+    import uuid
+
+    from app.secrets import _state_dir
+
+    env_override = os.environ.get("AGNES_INSTANCE_ID", "")
+    if env_override:
+        return env_override
+    path = _state_dir() / ".instance_id"
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
+    if path.exists():
+        logger.warning(
+            "instance id file %s is empty — regenerating it (an interrupted first boot can leave one behind)",
+            path,
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    generated = uuid.uuid4().hex
+    value = _publish_instance_id(path, generated)
+    if value == generated:
+        logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
+    return value
+
+
+def get_instance_id() -> str:
+    """Stable per-instance identifier — `generated_for.instance_id` in
+    `GET /api/library` (and, from Task 7 on, `GET /api/me`).
+
+    An explicit `instance.id` in `instance.yaml` wins when set (an operator
+    running several instances behind one Terraform module may want a
+    predictable value). Otherwise a persisted id under `${STATE_DIR}/.
+    instance_id` (`_persisted_instance_id`), generated once and reused
+    forever — deliberately never a per-process random value, which would
+    make every replica of the SAME instance, or the same instance across a
+    restart, report a different identity. Stability across processes (not
+    just within one) is what `tests/test_api_library.py::
+    test_instance_id_is_stable_across_processes` proves, via a subprocess
+    re-import rather than two calls in the same interpreter.
+    """
+    configured = get_value("instance", "id")
+    if configured:
+        return str(configured)
+    return _persisted_instance_id()
+
+
 def get_instance_name() -> str:
-    return get_value("instance", "name", default="AI Harness")
+    """Deployment display name for page titles, email subjects and the login
+    page's H1 — see :func:`get_instance_brand` for how this differs from the
+    *product* brand.
+
+    ``"AI Harness"`` is both this function's own fallback AND the literal
+    placeholder ``config/instance.yaml.example`` ships for this key, so an
+    operator who white-labels the product (sets ``instance.brand``, a logo,
+    brand copy) without separately touching ``instance.name`` ends up with
+    that value "set" to the vendor's own generic placeholder rather than
+    truly absent (#2596) — every page title then read "... — AI Harness"
+    even though the instance was, in every way that mattered to the
+    operator, branded. Since ~85 templates consume this value directly with
+    no brand-aware fallback of their own, the fix lives here rather than at
+    each call site: when the resolved name is empty OR is that placeholder
+    verbatim, fall through to the instance brand when THAT has been
+    customized. An instance that customized neither knob keeps the
+    vendor-neutral placeholder — silently becoming "Agnes" instead would
+    trade one unattributed default for another (see
+    ``app/services/instance_doctor.py::check_branding``, which treats a bare
+    "Agnes" the same way).
+
+    Resolution: ``instance.name`` YAML (no env override) > the instance
+    brand, if customized > ``"AI Harness"``.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return value
+    if _instance_brand_is_configured():
+        return get_instance_brand()
+    return _GENERIC_INSTANCE_NAME
+
+
+def _configured_instance_name() -> str:
+    """``instance.name`` as a stripped string, or ``""`` when unset.
+
+    One function because :func:`get_instance_name` and
+    :func:`_instance_name_is_derived` must agree byte for byte about what the
+    operator configured — two copies of this normalization is two chances for
+    the admin config surface to disagree with the page titles.
+
+    ``str()`` is not defensive dressing: YAML parses an unquoted ``name:
+    2026`` as an int and ``name: yes`` as a bool, nothing type-checks this
+    key on the way in, and the admin panel is not its only writer. Calling
+    ``.strip()`` on that scalar raised ``AttributeError`` out of a resolver
+    that ~85 templates and all three auth emails call, so a single unquoted
+    line in ``instance.yaml`` took out ``/login`` and every rendered page.
+    The previous one-line resolver never touched string methods and so
+    survived it — this is a regression the fallback introduced, not a
+    pre-existing hazard.
+    """
+    return str(get_value("instance", "name", default="") or "").strip()
+
+
+def _instance_name_is_derived() -> bool:
+    """True when :func:`get_instance_name` answered from the BRAND rather
+    than from ``instance.name``.
+
+    Read by ``app/api/config_surface.py``, which otherwise infers the source
+    tier from "the value differs from the built-in default, so yaml supplied
+    it" — an inference this derivation breaks. Without it the admin config
+    surface reports ``source: "yaml"`` for a row whose ``instance.yaml`` has
+    no ``name:`` line at all, and an operator debugging config goes looking
+    for a key that is not there.
+
+    Deliberately the same two conditions ``get_instance_name`` itself
+    branches on, in the same order, and reading the key through the same
+    :func:`_configured_instance_name` — a second opinion about when the
+    derivation fires is exactly the drift this predicate exists to avoid.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return False
+    return _instance_brand_is_configured()
 
 
 def get_instance_subtitle() -> str:
@@ -2596,9 +3028,48 @@ _SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
 SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # key: (default, lo, hi)
     "max_conversations_per_run": (500, 1, 10000),
-    "interval_minutes": (60, 5, 1440),
+    # Ceiling is one week, not one day: "sweep less often than daily" is a
+    # reasonable thing to want from a feature where every tick spends LLM
+    # money, and 1440 made it unsayable. It stops at a week because the
+    # `max_conversations_per_run` cap means a slower cadence can leave a
+    # busy instance with a backlog it never drains.
+    "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
 }
+
+
+def _resolve_session_analysis_interval() -> int:
+    """Minutes between sweeps, clamped to the block's bounds.
+
+    Two spellings, one resolved int. ``interval`` is a duration an operator
+    writes ("1 day", "1 week", "12h"); ``interval_minutes`` is the original
+    int key, kept working because every instance already running carries it.
+    ``interval`` wins when both are set — it is the one someone added on
+    purpose.
+
+    An unparsable ``interval`` falls through to ``interval_minutes`` rather
+    than to the default, so a typo in the new key cannot throw away a valid
+    value in the old one. Nothing here raises: this is read on a scheduler
+    tick, and a typo should degrade the cadence, not take the tick down.
+    """
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    raw = get_value("session_analysis", "interval", default=None)
+    # Emptiness is a string question, and only strings are asked it: `str()`
+    # on a large enough int raises the same 4300-digit ValueError as `int()`
+    # on a long enough string, so stringifying an arbitrary YAML scalar just
+    # to test it for blankness would raise before the parser was reached.
+    if raw is not None and (not isinstance(raw, str) or raw.strip()):
+        parsed = parse_duration_minutes(raw)
+        if parsed is not None:
+            return max(lo, min(hi, parsed))
+        logger.warning(
+            "session_analysis.interval=%r is not a duration I can read "
+            "(try '1 day', '12h', '90m') — falling back to interval_minutes",
+            raw,
+        )
+    return _clamped_int(
+        get_value("session_analysis", "interval_minutes", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_session_analysis_config() -> dict | None:
@@ -2631,7 +3102,7 @@ def get_session_analysis_config() -> dict | None:
         return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
 
     max_per_run = _bounded("max_conversations_per_run")
-    interval_minutes = _bounded("interval_minutes")
+    interval_minutes = _resolve_session_analysis_interval()
     max_concurrent = _bounded("max_concurrent")
 
     return {

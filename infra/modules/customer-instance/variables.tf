@@ -251,6 +251,17 @@ variable "prod_instance" {
     # Empty = this VM's name, which is what an operator filters on anyway
     # (until now the line was absent and the logs said `unknown`).
     deployment_env = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env`, merged over
+    # it for THIS VM only. Same shape and rules; startup-script-owned, so it
+    # lands on VM recreate rather than on apply.
+    #
+    # It scopes which VM gets the .env LINE, not which VM may read the
+    # secret: every VM in this module call shares one SA (see the OAuth note
+    # in main.tf), so the grant is fleet-wide either way and a per-VM SA
+    # refactor is tracked separately. Every destination env var must be
+    # distinct across this map, the module-wide one and the multiline one —
+    # they share one .env namespace and a collision is refused at plan time.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane on this VM: a Redis coordination backend + the
     # `extraction-worker` compose service (AGNES_ROLE=worker), which makes the
     # deployment role-split. Per-VM (like dispatcher_enabled) and OFF by
@@ -517,10 +528,15 @@ variable "dev_instances" {
     # silently drops attributes absent from the type during conversion, so a
     # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
     # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place GCE
-    # resize (no VM change); the filesystem still needs an online
-    # `resize2fs` on the VM afterwards — the startup script only formats a
-    # fresh disk. Shrinking is refused by GCE.
+    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
+    # and leaves the VM running. The startup script grows the filesystem onto
+    # the bigger device, but only at boot, and this resource ignores
+    # `metadata_startup_script` changes — so a VM provisioned before that
+    # script version needs a replacement (`-replace`) to pick it up. On a
+    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
+    # immediately and without an outage. A smaller value is not an in-place
+    # shrink: the provider plans a replacement of `google_compute_disk.data`,
+    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")
@@ -593,6 +609,10 @@ variable "dev_instances" {
     otlp_headers_secret  = optional(string, "")
     otlp_capture_content = optional(bool, false)
     deployment_env       = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env` — see
+    # prod_instance for the full contract (and for why this scopes the .env
+    # line, not read access); same default, same "must be on the type" rule.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane (Redis coordination + extraction-worker) — see
     # prod_instance for the full contract; same defaults ("auto" mem limit),
     # OFF by default so a module bump alone never moves existing VMs.
@@ -807,6 +827,18 @@ variable "keboola_stack_url" {
   description = "Keboola Stack URL (used when data_source = keboola)."
   type        = string
   default     = ""
+
+  # This value is written into `/opt/agnes/.env`, which the startup script
+  # later runs through `set -a; . .env` before `docker compose up` — and
+  # `pin_keboola_endpoints` additionally interpolates it into
+  # `config_endpoint_locks`. Either path would execute `$(...)` or a backtick
+  # as root during VM startup, so the same alphabet guard the two #2515
+  # inputs carry applies here: validating only those two left this one as the
+  # way around them (Devin Review on PR #2647).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/-]*$", var.keboola_stack_url))
+    error_message = "keboola_stack_url may contain only letters, digits and . _ : / - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "pin_keboola_endpoints" {
@@ -821,12 +853,16 @@ variable "pin_keboola_endpoints" {
     save touching it is refused (409).
 
     OFF by default, and deliberately so. It asserts that ONE stack URL serves
-    both the data source and the auth provider, which is the ordinary
-    deployment but not a guarantee: an instance whose `auth.keboola.*` points
-    somewhere else would have its sign-in re-pointed by the pin. Turn it on
-    per instance once you have confirmed the single-stack assumption holds —
-    the app-side default is "nothing pinned", so until then behaviour is
-    unchanged. A no-op unless `keboola_stack_url` is set.
+    this whole instance: both the data source and the auth provider, AND every
+    `source_connections` row of that type. Neither is a guarantee — an
+    instance whose `auth.keboola.*` points elsewhere would have its sign-in
+    re-pointed, and on a deployment that genuinely spans stacks (the registry
+    provisions one connection per Keboola project and they need not share a
+    stack) a connection on another stack stops resolving, loudly, rather than
+    being redirected. Turn it on per instance once you have confirmed the
+    single-stack assumption holds — the app-side default is "nothing pinned",
+    so until then behaviour is unchanged. A no-op unless `keboola_stack_url`
+    is set.
   EOT
   type        = bool
   default     = false
@@ -847,6 +883,18 @@ variable "config_endpoint_locks" {
   EOT
   type        = string
   default     = ""
+
+  # The rendered startup script writes this into `/opt/agnes/.env`, which the
+  # same script later runs through `set -a; . .env` before `docker compose up`
+  # — so a value carrying `$(...)`, a backtick or a quote would execute as
+  # root during VM startup (Devin Review on PR #2636). The legal alphabet of a
+  # `<dotted.key.path>=<https url>` list has no shell metacharacter in it, so
+  # the value is held to that alphabet here, at the one place a human types
+  # it, rather than escaped somewhere downstream.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "llm_base_url_host_allowlist" {
@@ -864,6 +912,14 @@ variable "llm_base_url_host_allowlist" {
   EOT
   type        = string
   default     = ""
+
+  # Same reason as `config_endpoint_locks` above: this reaches a sourced
+  # `.env`, and a comma-separated `host[:port]` list (bracketed for IPv6) has
+  # no shell metacharacter in its alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:,\\[\\]-]*$", var.llm_base_url_host_allowlist))
+    error_message = "llm_base_url_host_allowlist may contain only letters, digits and . _ : , [ ] - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "image_repo" {
@@ -921,6 +977,23 @@ variable "caddy_image" {
   validation {
     condition     = var.caddy_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.caddy_image))
     error_message = "caddy_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
+variable "boot_image" {
+  description = <<-EOT
+    The Compute Engine image the VM's boot disk is created from, as
+    "<project>/<image>" or "<project>/<family>". The default keeps the
+    Ubuntu 24.04 LTS family, which the provider resolves when the VM is
+    created and does not follow afterwards. An exact image pins the operating
+    system; changing it replaces the VM.
+  EOT
+  type        = string
+  default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
+    error_message = "boot_image must be \"<project>/<image or family>\", for example \"ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20260918\"."
   }
 }
 

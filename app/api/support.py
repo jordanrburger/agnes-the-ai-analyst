@@ -35,6 +35,13 @@ Five things about this route, each of which has a failure mode behind it:
   emailed reply as support in their own thread. Defaulting an unknown value
   picks one of those two lies silently; a 400 is visible.
 
+* **A comment's attachments arrive as REFS, never as bytes.** The push names
+  each file (id, filename, media type, size) and this instance fetches the
+  bytes afterwards, through the outbound credentials it already holds. A
+  thread carrying three screenshots therefore costs the same push as one
+  carrying none, and a push that is refused for any other reason has not
+  moved a single byte of anybody's file.
+
 * **An unknown issue is skipped, not fatal.** A report deleted locally must
   not wedge the rest of the batch: the sweep would re-push the same batch
   every hour and every other change in it would fail behind the one that
@@ -49,12 +56,12 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import support_config
-from src.models.issue_reports import COMMENT_AUTHOR_KINDS, ISSUE_STATUSES
+from src.models.issue_reports import ATTACHMENT_ID_RE, COMMENT_AUTHOR_KINDS, ISSUE_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +89,30 @@ _MAX_BODY_BYTES = 5 * 1024 * 1024
 _MAX_COMMENT_BODY = 8000
 _MAX_ID = 128
 _MAX_NAME = 300
+
+#: How many files one comment may name. A ref costs nothing to store and the
+#: bytes are fetched afterwards, so this bounds abuse rather than a real
+#: reply — an agent attaching more than a couple of screenshots to one
+#: message is already unusual, and a push naming thousands would have this
+#: instance fetch them one at a time for as long as it took.
+_MAX_ATTACHMENTS = 25
+
+#: A media type is stored and handed back as a response header; nothing here
+#: parses it. Long enough for a real ``application/vnd.…`` carrying
+#: parameters.
+_MAX_MEDIA_TYPE = 255
+
+#: A sanity bound on a number that is shown to a reporter and reserved
+#: against, NOT a mirror of the sender's own fetch ceiling — that one is the
+#: sender's to enforce and may change without this receiver hearing about it,
+#: which is the cross-repo coupling `_MAX_COMMENT_BODY` deliberately accepts
+#: and this one deliberately does not.
+_MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
+
+#: How long the request-path fetch may run before it leaves the rest to the
+#: worker. Comfortably more than one file on a healthy link, and far less than
+#: a worker tick.
+_REQUEST_FETCH_BUDGET_SECONDS = 60.0
 
 #: The one constraint whose violation means "a concurrent push won the race",
 #: which is retryable. Matched by name against the driver's error text so any
@@ -195,6 +226,92 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
     return value
 
 
+def _canonical_key(value: str | None) -> str | None:
+    """The tracker's key, stored the way every surface hands it back.
+
+    This is the only place the key ENTERS, and every surface that offers it
+    to a reader trims what they give back: the drawer, `agnes issue show`,
+    the `?report=` deep link, the MCP tools. Stored padded, the key shown and
+    the key stored differ and nobody can act on what they see — the lookup's
+    own `BTRIM` (`IssueReportsPgRepository.get`) is the belt to this brace.
+
+    Deliberately NOT folded into `_text`: that is shared with the comment
+    BODY, which is the tracker user's prose. Trimming an identifier is
+    canonicalization; trimming prose is editing it, and this receiver has no
+    business doing that silently. Blank is already `None` by the time it gets
+    here (`_text`'s `required=False` branch), which must stay — `''` reads as
+    externally managed to `resolve()`'s `external_key IS NULL` guard.
+    """
+    return value.strip() if value else None
+
+
+def _size(value: Any, field: str) -> int:
+    """A byte count, as an integer, bounded at both ends.
+
+    ``bool`` is excluded explicitly because it is an ``int`` in Python, and a
+    payload carrying ``true`` here is malformed rather than one byte long —
+    the same trap ``_parse`` sidesteps on ``contract_version``.
+    """
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise _Invalid(f"{field} must be an integer number of bytes")
+    if value < 0 or value > _MAX_ATTACHMENT_SIZE:
+        raise _Invalid(f"{field} must be between 0 and {_MAX_ATTACHMENT_SIZE} bytes")
+    return value
+
+
+def _attachments(raw: Any) -> list[dict[str, Any]]:
+    """The files one comment names. Refs only — the bytes are fetched later.
+
+    Absent and empty are the same thing, deliberately: every comment written
+    before this field existed carries no key, and a sender that has nothing
+    to declare should not have to send an empty list to say so.
+
+    Duplicate ids within one comment are refused rather than collapsed. They
+    cannot come from a well-formed snapshot, the unique index would abort the
+    whole transaction on the second one anyway, and answering 400 here says
+    which payload was wrong instead of surfacing as a retryable-looking 409
+    the sender would repeat for ever.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise _Invalid("comment attachments must be a list")
+    if len(raw) > _MAX_ATTACHMENTS:
+        raise _Invalid(f"a comment may carry at most {_MAX_ATTACHMENTS} attachments")
+
+    parsed: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _Invalid("each attachment must be an object")
+        # `_canonical_key` for the reason it exists: this is an identifier,
+        # not prose. Stored padded it would pass here and then fail the
+        # sender's own path check, so the file would be stamped permanently
+        # and lost to a space, and the minted URL in the comment body could
+        # never match it either.
+        external_id = _canonical_key(_text(item.get("id"), "attachment id", max_length=_MAX_ID))
+        # **Refused here rather than stored and stamped later.** Three layers
+        # enforce this shape (the fetch will not build a path from it, the
+        # serve route will not read one back), so a ref outside it is a row
+        # whose only future is a `fetch_error` recording that validation was
+        # skipped. Saying 400 tells the sender which payload was wrong, which
+        # is what this receiver does with every other unusable value.
+        if not external_id or not ATTACHMENT_ID_RE.match(external_id):
+            raise _Invalid("attachment id must be 1-128 characters of A-Z, a-z, 0-9, _ or -")
+        if external_id in seen:
+            raise _Invalid("attachment ids must be unique within a comment")
+        seen.add(external_id)
+        parsed.append(
+            {
+                "external_attachment_id": external_id,
+                "filename": _text(item.get("filename"), "attachment filename", max_length=_MAX_NAME),
+                "media_type": _text(item.get("media_type"), "attachment media_type", max_length=_MAX_MEDIA_TYPE),
+                "size_bytes": _size(item.get("size"), "attachment size"),
+            }
+        )
+    return parsed
+
+
 def _comment(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each comment must be an object")
@@ -211,6 +328,7 @@ def _comment(raw: Any) -> dict[str, Any]:
             raw.get("author_display_name"), "comment author_display_name", required=False, max_length=_MAX_NAME
         ),
         "created_at": _timestamp(raw.get("created_at"), "comment created_at"),
+        "attachments": _attachments(raw.get("attachments")),
     }
 
 
@@ -225,7 +343,7 @@ def _change(raw: Any) -> dict[str, Any]:
         raise _Invalid("comments must be a list")
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
-        "external_key": _text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID),
+        "external_key": _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)),
         "status": status,
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
@@ -260,7 +378,7 @@ def _parse(body: bytes) -> list[dict[str, Any]]:
 
 
 @router.post("/api/support/changes")
-async def receive_support_changes(request: Request) -> JSONResponse:
+async def receive_support_changes(request: Request, background: BackgroundTasks) -> JSONResponse:
     """Apply a batch of external-tracker changes; 200 only once durable."""
     secret = support_config.push_secret()
     if not secret:
@@ -293,7 +411,7 @@ async def receive_support_changes(request: Request) -> JSONResponse:
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
-    applied = stale = unknown = conflicts = comments_added = 0
+    applied = stale = unknown = conflicts = comments_added = attachments_added = 0
     for change in changes:
         try:
             result = repo.apply_external_change(**change)
@@ -324,6 +442,7 @@ async def receive_support_changes(request: Request) -> JSONResponse:
         if result["applied"]:
             applied += 1
             comments_added += result["comments_added"]
+            attachments_added += result["attachments_added"]
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
@@ -346,8 +465,39 @@ async def receive_support_changes(request: Request) -> JSONResponse:
             "unknown": unknown,
             "conflicts": conflicts,
             "comments_added": comments_added,
+            "attachments_added": attachments_added,
         },
     )
+
+    if attachments_added:
+        # **After the response, never inside it.** The push is 200 once the
+        # refs are durable; the bytes are a second, slower conversation with
+        # the tracker, and making the sender wait for it would put a file
+        # download inside a request whose timeout the sender chose for a JSON
+        # write. The refs are already stored, so if this task never runs — a
+        # restart, an instance that cannot reach the tracker outbound — the
+        # ``support-sync`` worker fetches them on its next tick and the only
+        # cost is the delay.
+        #
+        # Bounded by `fetch_pending_attachments`'s own batch: this is a
+        # synchronous callable, so Starlette runs it in the bounded anyio
+        # worker pool, and an unbounded drain here would hold a request
+        # thread for as long as the tracker took to hand over every file.
+        import time
+
+        from app.services.support_sender import fetch_pending_attachments
+
+        # **Bounded in TIME as well as in count.** This runs on the bounded
+        # anyio worker pool, shared with every synchronous route handler and
+        # every blocking auth dependency, and a batch of ten against a slow
+        # tracker would hold one of those threads for minutes. A short budget
+        # takes the files this push is most likely waiting on and leaves the
+        # rest to the worker, which exists for exactly that.
+        background.add_task(
+            fetch_pending_attachments,
+            limit=min(attachments_added, 3),
+            deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
+        )
     body: dict[str, Any] = {
         "ok": not conflicts,
         "applied": applied,
@@ -355,6 +505,7 @@ async def receive_support_changes(request: Request) -> JSONResponse:
         "unknown": unknown,
         "conflicts": conflicts,
         "comments_added": comments_added,
+        "attachments_added": attachments_added,
     }
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator

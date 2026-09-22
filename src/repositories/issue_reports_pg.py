@@ -18,6 +18,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
 _ROW_SELECT = """
@@ -69,6 +71,28 @@ class IssueNotExternallyManaged(Exception):
         self.status = status
 
 
+def _with_status(where: str, params: dict[str, Any], status: str | None) -> tuple[str, dict[str, Any]]:
+    """Narrow a list/count WHERE on one status filter token.
+
+    Shared by ``_list`` and ``_count`` because they answer the same question
+    and must answer it identically: the envelope pairs the rows with the
+    count, so a clause that drifted between the two would report a total the
+    list cannot contain and mis-set ``truncated``. Both alias the table ``r``
+    so this is one string rather than two that have to agree.
+
+    ``ISSUE_STATUS_ACTIVE`` is not a stored value. It means "not resolved", so
+    it covers ``awaiting_customer`` as well as ``open``: the Open tab and every
+    CLI default send it, and with exact equality a report the tracker parked on
+    the reporter would otherwise vanish from the view that reporter looks at.
+    ``None`` is no filter at all, which is what ``all`` resolves to upstream.
+    """
+    if not status:
+        return where, params
+    if status == ISSUE_STATUS_ACTIVE:
+        return f"{where} AND r.status <> 'resolved'", params
+    return f"{where} AND r.status = :status", {**params, "status": status}
+
+
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
     ctx = d.get("context_json")
@@ -83,12 +107,113 @@ class IssueReportsPgRepository:
 
     # -- reads ---------------------------------------------------------
     def get(self, issue_ref: str) -> dict[str, Any] | None:
-        m = _NUMBER_RE.match(issue_ref.strip())
-        where = "r.number = :n" if m else "r.id = :id"
-        params = {"n": int(m.group(1))} if m else {"id": issue_ref.strip()}
+        """Resolve one report from any identifier a person can be holding.
+
+        Three forms, and this is the ONLY place any of them is resolved, so
+        ``agnes issue show``, the MCP ``get_issue`` tool, the REST route and
+        the web deep link all answer the same question the same way. A
+        resolver that varied by caller is the thing to avoid: it would make
+        "which ids work" a property of the surface you happened to use.
+
+        * ``42`` / ``#42`` — the local number.
+        * ``iss_…`` — the row id, exact.
+        * ``TEAG-123`` — the support tracker's key (``external_key``), added
+          once the list and the drawer started SHOWING that key as the
+          report's identifier: the identifier on screen has to be the
+          identifier a link takes, or the first thing a reader copies fails.
+          Nothing enforces uniqueness on it (the namespace is the tracker's),
+          so a key matching more than one report resolves to NOTHING rather
+          than to a guess — see the ambiguity branch below.
+
+        **This resolves; it does not authorize.** Every user-facing caller
+        checks ownership on the row that comes back
+        (``app/api/issues.py::_owned_or_admin``) or is admin-gated before it
+        calls at all, so a tracker key reaches exactly what an ``iss_`` id
+        for the same report would, and nothing more.
+
+        Case and padding: the number and the id are exact, because both are
+        generated and nobody retypes them. The tracker key is folded on BOTH
+        sides — case, because it is the one form a person copies out of an
+        email and ``teag-123`` for ``TEAG-123`` is the obvious thing they will
+        type; and surrounding whitespace, because the stored value is the
+        tracker's string byte for byte (``app/api/support.py::_text`` checks
+        ``value.strip()`` for emptiness but stores the original), while every
+        surface that hands the key BACK to a reader trims it. Without the
+        column side of that, a report whose key arrived padded was visible on
+        screen and unreachable by the identifier shown — the one thing this
+        was added to prevent. Canonicalizing at the write boundary is the
+        deeper fix; it needs a backfill and code this does not own.
+
+        A purely numeric ref is ALWAYS the local number, never a numeric
+        tracker key — that predates tracker keys, it is what ``#42`` has
+        always meant, and silently preferring the other would change what
+        existing links resolve to.
+
+        One statement, not a cheap id lookup with a fallback, and that is
+        deliberate: the fallback version did measurably more work for a ref
+        that matches nothing than for one that matches a report the caller
+        may not see, which is a timing side-channel on exactly the
+        distinction the 404 is written to hide.
+
+        Both arms of the ``OR`` must stay indexed, and that is not a tuning
+        note — a disjunction is only as indexed as its worst arm, so an
+        unindexed ``UPPER(external_key)`` does not merely make tracker-key
+        lookups slow, it takes the ORDINARY ``iss_…`` read down with it and
+        turns every drawer open into a sequential scan. Migration 0131 adds
+        the matching functional partial index; the predicate here is written
+        to match it (``external_key IS NOT NULL``), and
+        ``test_no_ref_form_costs_a_scan_of_every_report`` asserts the plan
+        rather than trusting that it stays that way.
+        """
+        ref = issue_ref.strip()
+        if not ref:
+            # No writer can store a blank `external_key` (``mark_external_filed``
+            # raises, ``app/api/support.py::_text`` maps blank to NULL) and no
+            # id is empty — but an empty ref must miss by construction here,
+            # not by relying on that.
+            return None
+        m = _NUMBER_RE.match(ref)
+        if m:
+            where, params = "r.number = :n", {"n": int(m.group(1))}
+        else:
+            # `external_key IS NOT NULL` is redundant against a non-empty
+            # `:ref` (SQL never matches NULL) and kept as the statement of
+            # intent: NULL is the NORMAL state here — its absence is the
+            # outbound send queue — so most rows must never be candidates.
+            #
+            # The id sorts first, so nothing an external tracker writes can
+            # shadow a row addressed by its own id. `LIMIT 2` is how the
+            # ambiguity below is detected — see the branch after the query.
+            where = (
+                "(r.id = :ref OR (r.external_key IS NOT NULL "
+                "AND UPPER(BTRIM(r.external_key)) = UPPER(:ref)))"
+            )
+            params = {"ref": ref}
+        order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 2" if not m else ""
         with self._engine.connect() as conn:
-            row = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}"), params).mappings().first()
-        return _row(row) if row else None
+            rows = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}{order}"), params).mappings().all()
+        if not rows:
+            return None
+        if m or rows[0]["id"] == ref:
+            # The number and the id are unique, so a match on either is the
+            # answer however many tracker keys also collided with it.
+            return _row(rows[0])
+        if len(rows) > 1:
+            # An AMBIGUOUS tracker key resolves to nothing, rather than to the
+            # newest of the candidates. Picking one was the earlier answer and
+            # it was wrong: every write surface resolves a ref and then mutates
+            # the row it got back (`add_comment`, `resolve`, `unlink_external`),
+            # so a deterministic-but-arbitrary winner does not merely show the
+            # wrong report, it redirects a comment or a resolution onto it
+            # (Devin Review). Refusing is the safe failure — the reporter is
+            # told the ref is not available and the `iss_` id, which is never
+            # ambiguous, still works.
+            #
+            # This is NOT a uniqueness constraint by another name: nothing is
+            # refused at WRITE time, so a tracker that pushes a duplicate key
+            # still syncs. Only the ambiguous READ declines to guess.
+            return None
+        return _row(rows[0])
 
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)
@@ -97,10 +222,82 @@ class IssueReportsPgRepository:
         return self._list("TRUE", {}, status=status, limit=limit)
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
-        return self._count("created_by = :uid", {"uid": user_id}, status)
+        return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
+
+    def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
+        """Whether any report is still waiting to reach an external tracker.
+
+        The row states ``_deliver_report`` refuses to send
+        (``app/services/support_sender.py``): not filed, not permanently
+        refused, not resolved locally. Not the backoff or the screenshot
+        wait — those decide WHEN a report goes, and a report held by one of
+        them is still waiting.
+
+        **The cutover is applied only once one is configured.** This is the
+        set-shaped form of ``support_config.cutover_excludes``, in SQL
+        because it asks the question of a whole table rather than of a row in
+        hand; that function carries the reasoning, including why an absent
+        cutover excludes nothing here and everything in
+        ``list_pending_reports``. The two are pinned against each other by
+        ``test_the_two_surfaces_agree_on_which_reports_are_waiting``, because
+        writing this rule twice is how the log line and the admin notice came
+        to disagree about it.
+
+        **The row-state triple below is stated in three places** and a fourth
+        as the partial index that backs the queue
+        (``src/models/issue_reports.py``): here, in ``_deliver_report``, and
+        in :meth:`list_pending_reports`. The first two are the pair this
+        method's question belongs to and the test above pins them together.
+        :meth:`list_pending_reports` shares the triple but answers a
+        different question — whether a report should go NOW, so it adds the
+        backoff and the screenshot wait and reads an absent cutover as "send
+        nothing". Left alone deliberately: it is the delivery queue, and
+        folding the shared clause out of it to remove a duplication that is
+        not currently wrong would put a refactor through the one query whose
+        failure loses reports.
+
+        "Any report at all" was the wrong question and said so on screen: an
+        instance that mirrored for months and then retired its tracker has
+        every row carrying an ``external_key``, and the caller
+        (``app/web/router.py::_support_mirror_gap``) rendered "nothing here is
+        mirrored" over a queue visibly showing tracker links. Same trap
+        :meth:`any_external_category` was written to avoid, from the other
+        side.
+
+        ``EXISTS`` rather than a count, for the reason that method gives: the
+        answer is a boolean and Postgres can stop at the first row. This runs
+        on a page render, so a count would grow with the table for ever to
+        answer a question that never needed the total.
+        """
+        where = "external_key IS NULL AND external_error IS NULL AND status <> 'resolved'"
+        params: dict[str, Any] = {}
+        if cutover_at is not None:
+            where += " AND created_at >= :cutover"
+            params["cutover"] = cutover_at
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports WHERE {where})"), params).scalar()
+            )
+
+    def any_external_category(self) -> bool:
+        """Whether ANY report carries a triage category.
+
+        Read by the web pages to decide whether the Category column exists.
+        The configuration alone is not enough: an operator who retires the
+        tracker turns the inbound push off, but the categories it already
+        stored stay on their rows, and hiding the column would take real,
+        still-true data off the page. ``EXISTS`` rather than a count — the
+        answer is a boolean and Postgres can stop at the first match.
+        """
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT EXISTS (SELECT 1 FROM issue_reports WHERE external_category IS NOT NULL)")
+                ).scalar()
+            )
 
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -368,6 +565,7 @@ class IssueReportsPgRepository:
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
+                    "attachments_added": 0,
                 }
 
             owner = conn.execute(
@@ -397,11 +595,13 @@ class IssueReportsPgRepository:
             }
 
             added = 0
+            attachments_added = 0
             for comment in comments:
                 external_id = str(comment["id"])
                 if external_id in seen:
                     continue
                 seen.add(external_id)
+                comment_row_id = f"isc_{uuid4().hex[:16]}"
                 conn.execute(
                     sa.text(
                         """
@@ -414,7 +614,7 @@ class IssueReportsPgRepository:
                         """
                     ),
                     {
-                        "id": f"isc_{uuid4().hex[:16]}",
+                        "id": comment_row_id,
                         "issue_id": issue_id,
                         # Denormalized from `issue_reports.created_by` so the
                         # internal table row-filters without a join. Miss it
@@ -434,6 +634,45 @@ class IssueReportsPgRepository:
                         "display_name": comment.get("author_display_name"),
                     },
                 )
+                # The files that came with it, as REFS. Inside the same
+                # transaction as the comment on purpose: a comment whose
+                # attachments were written separately could be visible in the
+                # thread with its images missing and nothing queued to fetch
+                # them, and the sender — which got its 200 — would never
+                # re-push it.
+                #
+                # Only ever reached for a comment this push is INSERTING. A
+                # comment already held was skipped above, so a re-pushed
+                # snapshot cannot add refs to it; that is what keeps the
+                # unique index from firing on an ordinary re-push, and it
+                # means an attachment added to an existing tracker comment
+                # after the fact does not arrive. The tracker does not permit
+                # that (a file is attached by writing a comment), and were it
+                # ever to, the fix is a diff against the held refs rather
+                # than dropping this guard.
+                for attachment in comment.get("attachments") or ():
+                    attachments_added += 1
+                    conn.execute(
+                        sa.text(
+                            """
+                            INSERT INTO issue_comment_attachments
+                              (id, comment_id, issue_id, external_attachment_id,
+                               filename, media_type, size_bytes)
+                            VALUES
+                              (:id, :comment_id, :issue_id, :external_attachment_id,
+                               :filename, :media_type, :size_bytes)
+                            """
+                        ),
+                        {
+                            "id": f"ica_{uuid4().hex[:16]}",
+                            "comment_id": comment_row_id,
+                            "issue_id": issue_id,
+                            "external_attachment_id": attachment["external_attachment_id"],
+                            "filename": attachment["filename"],
+                            "media_type": attachment["media_type"],
+                            "size_bytes": attachment["size_bytes"],
+                        },
+                    )
                 added += 1
 
             if added:
@@ -442,7 +681,147 @@ class IssueReportsPgRepository:
                     {"id": issue_id},
                 )
 
-        return {"applied": True, "reason": "applied", "comments_added": added}
+        return {
+            "applied": True,
+            "reason": "applied",
+            "comments_added": added,
+            "attachments_added": attachments_added,
+        }
+
+    def list_pending_attachments(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Files named by a synced comment whose bytes are not here yet.
+
+        **The absence of ``stored_path`` is the queue**, the same way a NULL
+        ``external_key`` is the send queue: nothing marks a row as pending,
+        so a transient failure needs no cleanup and a crash mid-fetch leaves
+        the row exactly as re-fetchable as it was.
+
+        Ordered by the schedule and then by age so a wedged file yields its
+        slot — see migration ``0134``. Served by the partial index, which
+        covers precisely this WHERE.
+
+        **Selecting is not claiming, and that is accepted rather than
+        overlooked.** No row is locked and no schedule is bumped, so a push's
+        background task and a worker tick running together can pick the same
+        rows and fetch the same file twice. It costs a repeated download, never
+        a wrong result: the write publishes atomically under a unique temporary
+        name and :meth:`mark_attachment_stored` is idempotent. Claiming would
+        mean ``FOR UPDATE SKIP LOCKED`` and a row that stays claimed when a
+        process dies mid-fetch — a stuck file needing a sweeper — which is the
+        worse trade for a queue whose entire failure mode is "try again later".
+        The report and comment queues have the same shape for the same reason.
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, issue_id, external_attachment_id, filename, media_type, size_bytes, attempts
+                      FROM issue_comment_attachments
+                     WHERE stored_path IS NULL
+                       AND fetch_error IS NULL
+                       AND next_attempt_at <= current_timestamp
+                     ORDER BY next_attempt_at, created_at
+                     LIMIT :limit
+                    """
+                ),
+                {"limit": max(1, int(limit))},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def get_attachment(self, issue_id: str, external_attachment_id: str) -> dict[str, Any] | None:
+        """One file on one report, for the serve route.
+
+        Scoped by ``issue_id`` rather than found by its id alone, and that is
+        the authorization rather than a convenience: the caller has already
+        established that this reporter may read THIS report, so a row that
+        does not belong to it must not be reachable by naming its id.
+
+        Two comments may legitimately reference one file, so this can match
+        more than one row; it prefers a row whose bytes have landed, because
+        every such row points at the same file and only one of them can serve
+        it.
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, issue_id, external_attachment_id, filename, media_type,
+                           size_bytes, stored_path, fetch_error
+                      FROM issue_comment_attachments
+                     WHERE issue_id = :issue_id
+                       AND external_attachment_id = :external_attachment_id
+                     ORDER BY (stored_path IS NULL), created_at
+                     LIMIT 1
+                    """
+                ),
+                {"issue_id": issue_id, "external_attachment_id": external_attachment_id},
+            ).mappings().first()
+            return dict(row) if row else None
+
+    def mark_attachment_stored(self, attachment_id: str, *, stored_path: str) -> None:
+        """Record that the bytes landed. Clears any earlier failure counter.
+
+        ``attempts`` is reset rather than left standing: it exists to pace
+        retries, and a row that has succeeded has nothing left to pace. Left
+        behind it would only mislead whoever reads the table next.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_attachments "
+                    "SET stored_path = :path, attempts = 0, fetch_error = NULL WHERE id = :id"
+                ),
+                {"id": attachment_id, "path": stored_path},
+            )
+
+    def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """A transient fetch failure: back off, and leave the row fetchable.
+
+        The same exponential shape as :meth:`record_failed_comment_send`, for
+        the same starvation: the window is ``ORDER BY next_attempt_at LIMIT
+        n``, so a handful of files that keep failing would otherwise occupy
+        every tick and a screenshot a reporter is waiting for right now would
+        never be attempted.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comment_attachments
+                           SET attempts = attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(attempts, 12))
+                                   )
+                               )
+                         WHERE id = :id
+                        RETURNING attempts
+                        """
+                    ),
+                    {
+                        "id": attachment_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+        """Stamp a NON-retryable fetch failure, and stay clearable.
+
+        For a file the tracker will never hand over: one past its response
+        ceiling, or one deleted over there. Everything else backs off
+        instead — stamp a blip here and that file is stranded for ever, which
+        is the contract ``external_error`` already carries one level up.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
+                {"id": attachment_id, "err": error},
+            )
 
     def oldest_pending_comment_id(self, issue_id: str) -> str | None:
         """The id of the oldest not-yet-sent reporter comment on one issue.
@@ -990,9 +1369,7 @@ class IssueReportsPgRepository:
 
     # -- helpers -------------------------------------------------------
     def _list(self, where: str, params: dict[str, Any], *, status: str | None, limit: int) -> list[dict[str, Any]]:
-        if status:
-            where += " AND r.status = :status"
-            params = {**params, "status": status}
+        where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -1007,11 +1384,11 @@ class IssueReportsPgRepository:
         return [_row(r) for r in rows]
 
     def _count(self, where: str, params: dict[str, Any], status: str | None) -> int:
-        if status:
-            where += " AND status = :status"
-            params = {**params, "status": status}
+        where, params = _with_status(where, params, status)
         with self._engine.connect() as conn:
-            return int(conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports WHERE {where}"), params).scalar() or 0)
+            return int(
+                conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports r WHERE {where}"), params).scalar() or 0
+            )
 
     def _update_comment(self, comment_id: str, set_clause: str, params: dict[str, Any]) -> None:
         """Comment-level sibling of :meth:`_update`.

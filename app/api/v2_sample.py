@@ -111,14 +111,20 @@ def _not_synced_detail(table_id: str, *, registry_name: str | None = None) -> st
     try:
         from src.repositories import sync_state_repo
 
-        err = ""
-        for key in dict.fromkeys((registry_name, table_id)):
-            if not key:
-                continue
-            state = sync_state_repo().get_table_state(key) or {}
-            err = state.get("error") or ""
-            if err:
-                break
+        # #2606: through the shared resolver rather than raw name/id probes —
+        # a `key_kind='name'` row belonging to an unregistered table would
+        # otherwise report ITS last sync error as this table's reason for
+        # having no data.
+        from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+        state = (
+            fetch_sync_state_row_for_registry_row(
+                {"id": table_id, "name": registry_name},
+                sync_state_repo().get_table_state,
+            )
+            or {}
+        )
+        err = state.get("error") or ""
         if err:
             detail += f"; last sync error: {str(err)[:300]}"
     except Exception:

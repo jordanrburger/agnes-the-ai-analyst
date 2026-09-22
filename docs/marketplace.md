@@ -19,9 +19,19 @@ FastAPI can read their contents from disk.
   scheduler container raced the app's long-lived DB handle and 500-ed on
   `Could not set lock on file`.
 - Manual re-sync from the UI ("Sync now") hits `POST /api/marketplaces/{id}/sync`.
-- PATs for private repos persist to `${DATA_DIR}/state/.env_overlay` (chmod 600)
-  as `AGNES_MARKETPLACE_<SLUG>_TOKEN`. DuckDB stores only the env-var name
-  (`token_env`), never the secret.
+- PATs for private repos persist through the shared `persist_overlay_token`
+  helper (`app/secrets.py`), whose backend depends on `$AGNES_VAULT_KEY` —
+  the registry stores only the env-var name (`token_env`), never the secret,
+  in every case:
+  - **key present and a valid Fernet key** (production): Fernet-encrypted into
+    the `system_secrets` table, namespaced `env_overlay/<name>`, and an
+    `env-overlay-changed` event tells the other processes to re-read it.
+  - **key absent** (deliberately keyless / single-process): the legacy path —
+    `${DATA_DIR}/state/.env_overlay` (chmod 600) as
+    `AGNES_MARKETPLACE_<SLUG>_TOKEN`.
+  - **key set but malformed**: the write is refused with
+    `VaultKeyInvalidError` rather than silently falling back to that plaintext
+    file.
 - **Any git host, not just GitHub.** The token is handed to git through a
   per-invocation credential helper reading `$AGNES_TOKEN` / `$AGNES_USERNAME`
   from the subprocess environment — never argv, never `.git/config`. The Basic

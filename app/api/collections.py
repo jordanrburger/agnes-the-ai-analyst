@@ -621,6 +621,35 @@ async def search_collections(
     return payload
 
 
+def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
+    """A collection's metadata + a bounded preview of its files — same shape
+    `GET /api/collections/{collection_id}` returns, shared with
+    `build_library_detail` for the Library's `files` kind (spec §3.3:
+    "collections/files: files and formats"). Every Library `files` row,
+    loose file included, names a `file_corpora` row (a loose file is
+    modeled as a single-file collection), so one lookup covers both.
+
+    Returns ``None`` when the collection does not exist. RBAC is NOT
+    re-checked here (unlike the route, which still gates itself with
+    `require_collection_access`): a Library `files` row only exists for a
+    collection `build_library_model` already decided this caller may see.
+    `user`/`conn` are accepted for signature symmetry with the other
+    `_DETAIL_BUILDERS` entries and are unused.
+    """
+    row = file_corpora_repo().get(collection_id)
+    if not row:
+        return None
+    cf_repo = corpus_files_repo()
+    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
+    files_total = cf_repo.count_for_corpus(collection_id)
+    return {
+        **_collection_out(row),
+        "files": [_file_out(f) for f in files],
+        "files_total": files_total,
+        "files_truncated": files_total > len(files),
+    }
+
+
 @router.get("/{collection_id}")
 async def get_collection(
     collection_id: str,
@@ -639,18 +668,10 @@ async def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
-    row = file_corpora_repo().get(collection_id)
-    if not row:
+    payload = collection_detail_payload(collection_id, user, None)
+    if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    cf_repo = corpus_files_repo()
-    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
-    files_total = cf_repo.count_for_corpus(collection_id)
-    return {
-        **_collection_out(row),
-        "files": [_file_out(f) for f in files],
-        "files_total": files_total,
-        "files_truncated": files_total > len(files),
-    }
+    return payload
 
 
 def _purge_derived_tabular_rows(corpus_id: str) -> None:

@@ -50,4 +50,17 @@ if [ "${1:-}" = "--list" ]; then
 fi
 
 echo "typecheck-core: checking ${#CORE_MODULES[@]} module(s)"
-"${MYPY[@]}" "${CORE_MODULES[@]}" --ignore-missing-imports
+# --follow-imports=silent: mypy still READS every import (so the types the
+# core module depends on are real, and `assert_never` still sees the full
+# enum), but it reports errors only for the modules named above.
+#
+# Without it the gate judged whatever its subject happened to import. That
+# graph is not a property of the typed core: adding one import to a core
+# module pulled ~20 unrelated files into the verdict and failed CI on errors
+# in `app/coordination/redis_backend.py`, `src/net/ssrf_safe_client.py` and
+# others nobody had touched (2026-09-18, PR #2647). It also made the gate's
+# result depend on how far imports RESOLVED, which differs between a local
+# checkout and CI — the same command passed locally and failed there.
+#
+# The script announces "checking N module(s)"; this makes that true.
+"${MYPY[@]}" "${CORE_MODULES[@]}" --ignore-missing-imports --follow-imports=silent

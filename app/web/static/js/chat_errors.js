@@ -60,6 +60,18 @@ export const SAY = {
   instanceUnavailable: "This workspace is restarting or temporarily unavailable — try again in a minute.",
   noAccess: "You don't have access to do that.",
   serverFault: "Agnes couldn't process that. Try again in a moment.",
+  // TEAG-126: the server told us this exact submit never made it into the
+  // conversation — an exception between receiving it and persisting it,
+  // answered as a frame instead of just dropping the socket (chat.js's
+  // `_restoreUndeliveredSubmits` is what marks the bubble as not sent, with
+  // its Resend and Discard; this is only the sentence). Said the same way
+  // whether a reconnect or this frame is what caught it, so the reader sees
+  // one sentence for "I don't know if that went through" everywhere it can
+  // happen.
+  undeliveredSubmit: "Your last message did not reach Agnes. It is marked as not sent — use Resend to try again, or Discard it.",
+  // The row was saved but the hand-off to the agent failed: no refill, a
+  // resend would be a second copy of a message that is already on screen.
+  undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",
 };
 
 /** The cap sentence WITH the numbers, when the refusal carried them.
@@ -178,7 +190,7 @@ export function refusalCopy(refusal, fallback) {
 // widening this one to any 5xx would repaint those red-for-a-reason
 // messages too, not just a failed connection ATTEMPT.
 const _TRANSIENT_RE =
-  /(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota|concurrency_cap|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up/i;
+  /(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota|concurrency_cap|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
 // The reader's own next step, or somebody's: a smaller file, a different
 // type, fewer attachments, a grant to ask for, a setting an admin has not
 // filled in yet. A caution, not a fault — `not_configured` in particular is
@@ -265,6 +277,14 @@ export function chatErrorCopy(raw, kind, opts) {
     if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
     return msg || "No answer provided, so Agnes stopped here. " +
       "Reply and it will pick up from this point.";
+  }
+  // ws_stream's reader_loop (app/api/chat.py): an exception between
+  // receiving this submit and persisting it — the socket used to just
+  // close on it (TEAG-126), which looked identical to the message never
+  // having reached the tab at all. Keyed on the kind alone: there is no
+  // sender-facing detail to add to it.
+  if (/delivery_failed/i.test(k)) {
+    return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +

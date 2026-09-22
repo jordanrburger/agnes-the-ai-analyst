@@ -174,7 +174,8 @@ authoritative schema is in [`docs/curated-marketplace-format.md`](curated-market
 - Forgetting to register the repo in `/admin/marketplaces` — pushing to
   the repo alone does nothing; Agnes only knows about repos in its registry.
 - Putting the PAT in the repo URL — store PATs out-of-band via the
-  admin UI; they persist to `${DATA_DIR}/state/.env_overlay`, not git.
+  admin UI, which persists them server-side (vaulted, or the keyless
+  overlay file), never in git.
 
 **Internals reference:** [`docs/marketplace.md`](marketplace.md).
 

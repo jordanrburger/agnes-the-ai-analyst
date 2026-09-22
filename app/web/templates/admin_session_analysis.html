@@ -919,7 +919,7 @@
     if (!resp.ok) return;
     const st = await resp.json();
     $('m-state').textContent    = st.enabled ? 'On' : 'Off';
-    $('m-interval').textContent = st.interval_minutes ? st.interval_minutes + ' min' : '—';
+    $('m-interval').textContent = st.interval_label || (st.interval_minutes ? st.interval_minutes + ' min' : '—');
     $('m-corpora').textContent  = (st.corpora || []).join(' + ') || '—';
     $('m-model').textContent    = st.model || '—';
     $('m-cap').textContent      = st.max_conversations_per_run

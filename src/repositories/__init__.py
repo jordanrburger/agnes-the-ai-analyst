@@ -176,6 +176,8 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
+    "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
     "knowledge_digests_repo",
     # Chat sandbox secret broker tickets
@@ -228,9 +230,9 @@ __all__ = [
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
-    # Human annotations on a session (0129_session_annotations) — Postgres-only
+    # Human annotations on a session (0135_session_annotations) — Postgres-only
     "session_annotations_repo",
-    # Named filter sets on the sessions browser (0130_session_saved_views) — Postgres-only
+    # Named filter sets on the sessions browser (0136_session_saved_views) — Postgres-only
     "session_saved_views_repo",
 ]
 
@@ -620,6 +622,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "facts_prompt": {
         PG: ("src.repositories.facts_prompt_pg", "FactsPromptPgRepository"),
     },
+    # Agent system-prompt git bindings (2026-09-21 git-bound-agent-prompts
+    # design) — PG-only, A3 ratchet. Rows in the same SHARED
+    # `instance_templates` table keyed `agent:<id>`, so this too adds no
+    # schema of its own. The binding could not live on `agents`: that is a
+    # frozen pre-A3 pair and the DuckDB ladder is frozen, so new mirrored
+    # columns there are forbidden.
+    "agent_prompt_bindings": {
+        PG: ("src.repositories.agent_prompt_bindings_pg", "AgentPromptBindingsPgRepository"),
+    },
     # Built-in extraction run observability (2026-08-31 extraction-
     # observability-ui design §7.1) — PG-only, A3 ratchet: no DuckDB
     # backend. Separate from "jobs" (a frozen pair that owns lifecycle and
@@ -833,12 +844,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
-    # Human annotations on a session (0129_session_annotations) —
+    # Human annotations on a session (0135_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
     "session_annotations": {
         PG: ("src.repositories.session_annotations_pg", "SessionAnnotationsPgRepository"),
     },
-    # Named filter sets on the sessions browser (0130_session_saved_views) —
+    # Named filter sets on the sessions browser (0136_session_saved_views) —
     # POSTGRES-ONLY under the A3 ratchet.
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
@@ -1203,6 +1214,15 @@ def facts_prompt_repo() -> Any:
     return _build("facts_prompt")
 
 
+def agent_prompt_bindings_repo() -> Any:
+    """Git bindings for agent system prompts (shared ``instance_templates``
+    table, keys ``agent:<id>``). PG-only — raises
+    ``RequiresPostgresBackend`` on a DuckDB-backed instance, which
+    ``src.initial_workspace.resolve_agent_prompt`` reads as "no bindings
+    here" and answers with the agent's stored prompt."""
+    return _build("agent_prompt_bindings")
+
+
 def extraction_runs_repo() -> Any:
     """Per-run state for the built-in extraction pipeline (2026-08-31
     extraction-observability-ui design §7.1) — what is running now, and the
@@ -1415,13 +1435,13 @@ def session_facets_repo() -> Any:
     return _build("session_facets")
 
 
-# Human annotations on a session (0129_session_annotations) — POSTGRES-ONLY.
+# Human annotations on a session (0135_session_annotations) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_annotations_repo() -> Any:
     return _build("session_annotations")
 
 
-# Named filter sets on the sessions browser (0130_session_saved_views) —
+# Named filter sets on the sessions browser (0136_session_saved_views) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")

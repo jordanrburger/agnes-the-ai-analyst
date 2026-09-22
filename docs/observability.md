@@ -336,7 +336,7 @@ different populations on one screen.
 ### What a human decided about a session
 
 Counters say what a session did; `session_facets` says what a model
-concluded about it. `session_annotations` (Postgres-only, migration `0129`)
+concluded about it. `session_annotations` (Postgres-only, migration `0135`)
 is the only place a PERSON's reading lands: tags, a note, a review state and
 a plain good/bad `rating`, one row per session, each write stamped with who
 and when and audited as `admin.session_annotated`. `PUT
@@ -399,7 +399,7 @@ and shows the same rows to everybody.
 The picker only claims a view while the filters still are that view: editing
 any filter by hand, sorting, or resetting drops it back to `None`.
 
-Postgres-only (`session_saved_views`, migration `0130`, A3 ratchet); a
+Postgres-only (`session_saved_views`, migration `0136`, A3 ratchet); a
 DuckDB-backed instance answers the typed `501` and the page hides the
 control, the same way it hides the annotation filters.
 

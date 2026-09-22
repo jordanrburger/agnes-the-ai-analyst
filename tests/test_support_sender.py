@@ -17,6 +17,7 @@ misconfiguration and not this report's fault — stays in the queue.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -112,6 +113,12 @@ def test_the_file_payload_carries_the_contract_shape(monkeypatch):
     assert body["op"] == "file"
     assert body["issue"]["id"] == "iss_abc123"
     assert body["issue"]["number"] == 42
+    # `kind` is off the contract. `_row()` still carries one — the column is
+    # NOT NULL DEFAULT 'bug' and a programmatic caller can still set it — so
+    # this proves the sender DROPS it rather than the fixture never having had
+    # one to send.
+    assert _row()["kind"] == "bug"
+    assert "kind" not in body["issue"]
     assert body["reporter"]["email"] == "analyst@example.com"
     assert body["context"]["page_url"] == "https://agnes.example.com/chat"
     assert body["context"]["app_version"] == "0.101.0"
@@ -445,3 +452,112 @@ def test_closing_the_client_releases_it_and_is_safe_to_repeat():
     assert sender._shared_client is None
     assert client.is_closed
     sender.close_client()  # twice in a row is a no-op, not an error
+
+
+class TestAnInstanceThatMirrorsNothingSaysSo:
+    """#2655: reports accepted, none mirrored, nothing anywhere saying why.
+
+    The warning is wired into `_deliver_report` and not into `_post`, boot or
+    import, because this is the one place BOTH halves of the ambiguity are
+    known at once: a report exists and wants filing, and nothing can file it.
+    `_post` is not even reached on a bare instance — `cutover_at()` is None,
+    so delivery returns before any send — which is why the log was empty on
+    production.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _forget_previous_warnings(self):
+        """`support_config._warned` is process-global; a warn-once assertion
+        is meaningless on a set somebody else already primed."""
+        from app import support_config
+
+        support_config._warned.clear()
+        yield
+        support_config._warned.clear()
+
+    @pytest.fixture
+    def _unconfigured(self, monkeypatch):
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET", "AGNES_SUPPORT_CUTOVER_AT"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *p, default=None: default)
+
+    def _repo(self, monkeypatch, *rows):
+        by_id = {row["id"]: row for row in rows}
+
+        class _Repo:
+            def get(self, issue_id):
+                return by_id.get(issue_id)
+
+            def mark_external_filed(self, issue_id, *, external_key):
+                by_id[issue_id]["external_key"] = external_key
+                return True
+
+        monkeypatch.setattr(sender, "_repo", lambda: _Repo())
+
+    def _warnings(self, caplog) -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+    def test_delivering_a_report_it_cannot_mirror_says_so_once(self, monkeypatch, caplog, _unconfigured):
+        self._repo(monkeypatch, _row(id="iss_1"), _row(id="iss_2"))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_1") is False
+            assert sender.deliver_report("iss_2") is False
+            assert sender.deliver_report("iss_1") is False
+        (said,) = self._warnings(caplog)
+        assert "AGNES_SUPPORT_INTAKE_URL" in said
+        assert "AGNES_SUPPORT_INTAKE_SECRET" in said
+
+    def test_a_configured_instance_is_not_warned_about(self, monkeypatch, caplog):
+        """The pytestmark fixture sets both credentials; the cutover is what
+        is left, and with it set the mirror genuinely works."""
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2020-01-01T00:00:00+00:00")
+        self._repo(monkeypatch, _row(id="iss_1"))
+        _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-9"}))
+        with caplog.at_level(logging.WARNING):
+            sender.deliver_report("iss_1")
+        assert self._warnings(caplog) == []
+
+    def test_a_report_already_filed_says_nothing(self, monkeypatch, caplog, _unconfigured):
+        """The warning sits AFTER the preconditions on purpose. A row already
+        filed, errored or resolved does not want mirroring, so it is not
+        evidence of the ambiguity and must not speak for it."""
+        self._repo(monkeypatch, _row(id="iss_1", external_key="SUP-1"))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_1") is True
+        assert self._warnings(caplog) == []
+
+    def test_a_report_a_configured_cutover_excludes_says_nothing(self, monkeypatch, caplog):
+        """The cutover is set, the credentials are not, and this report
+        predates the cutover. Setting the credentials would still not send
+        it, so naming them would point the operator at a repair that moves
+        nothing. Same boundary the /admin/issues notice applies."""
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *p, default=None: default)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-18T00:00:00+00:00")
+        self._repo(monkeypatch, _row(id="iss_old", created_at=datetime(2026, 9, 17, tzinfo=UTC)))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_old") is False
+        assert self._warnings(caplog) == []
+
+    def test_a_report_after_a_configured_cutover_still_says_so(self, monkeypatch, caplog):
+        """The other side of the same boundary: this one WOULD go once the
+        credentials exist, so the credentials are worth naming."""
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *p, default=None: default)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-16T00:00:00+00:00")
+        self._repo(monkeypatch, _row(id="iss_new", created_at=datetime(2026, 9, 17, tzinfo=UTC)))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_new") is False
+        (said,) = self._warnings(caplog)
+        assert "AGNES_SUPPORT_INTAKE_URL" in said
+        assert "AGNES_SUPPORT_CUTOVER_AT" not in said, "the cutover is set; only what is missing is named"
+
+    def test_an_instance_with_no_reports_says_nothing(self, monkeypatch, caplog, _unconfigured):
+        """Nothing calls `_deliver_report` without a report, and a row that
+        has vanished under the background task is not one either."""
+        self._repo(monkeypatch)
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_gone") is False
+        assert self._warnings(caplog) == []

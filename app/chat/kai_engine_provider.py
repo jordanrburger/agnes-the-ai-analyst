@@ -101,8 +101,9 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 import httpx
 
@@ -229,7 +230,7 @@ class _StdinFrames:
     torn write cannot desync the stream.
     """
 
-    def __init__(self, queue: "asyncio.Queue[dict]") -> None:
+    def __init__(self, queue: asyncio.Queue[dict]) -> None:
         self._queue = queue
         self._buf = bytearray()
         self._closed = False
@@ -287,6 +288,12 @@ class _TurnState:
         #: approvals: the two retire through different frames, and membership
         #: here is also the single-resolution claim (see ``_resolve_question``).
         self.pending_questions: set[str] = set()
+        #: request_id → its `_expire_question` sleeper, so a question answered
+        #: promptly does not leave a task asleep for the rest of its timeout
+        #: (30 minutes by default). Without this the handle held one live task
+        #: per question asked, for as long as each question's window lasted,
+        #: however fast the person answered (Devin review round 4).
+        self.question_expiries: dict[str, asyncio.Task] = {}
         #: SSE payloads that failed to parse — counted so a contract drift
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
@@ -314,12 +321,12 @@ class KaiEngineHandle:
         user_email: str,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]],
-        transport: Optional[httpx.AsyncBaseTransport] = None,
+        transport: httpx.AsyncBaseTransport | None = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
-        fail_reason: Optional[str] = None,
-        uploads_dir: Optional[Path] = None,
+        fail_reason: str | None = None,
+        uploads_dir: Path | None = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -331,7 +338,7 @@ class KaiEngineHandle:
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
-        self._token: Optional[str] = None
+        self._token: str | None = None
         self._token_expires_at = 0
         self._client = httpx.AsyncClient(
             transport=transport,
@@ -342,18 +349,18 @@ class KaiEngineHandle:
                 pool=_CONNECT_TIMEOUT_SECONDS,
             ),
         )
-        self._frames: "asyncio.Queue[dict]" = asyncio.Queue()
+        self._frames: asyncio.Queue[dict] = asyncio.Queue()
         self.stdin = _StdinFrames(self._frames)
         self.stdout = _FrameReader()
         self.stderr = _FrameReader()
         self.stderr.feed_eof()
-        self._exit: "asyncio.Future[int]" = asyncio.get_running_loop().create_future()
-        self._turn_task: Optional[asyncio.Task] = None
+        self._exit: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        self._turn_task: asyncio.Task | None = None
         #: The in-flight turn's translation state — so a web approval decision
         #: (which arrives outside the turn task) can retire the card from the
         #: same pending set the turn's own resolution paths use, keeping every
         #: card resolved exactly once.
-        self._turn_state: Optional[_TurnState] = None
+        self._turn_state: _TurnState | None = None
         #: Calls (tool + arguments) the user answered "Allow for session" on.
         #: Lives as long as this handle — the live session on this gateway —
         #: which is the same lifetime the native runner's gate gives its own
@@ -439,7 +446,8 @@ class KaiEngineHandle:
         self.stdout.feed_eof()
         try:
             await self._client.aclose()
-        except Exception:  # noqa: BLE001 - closing a client must not fail teardown
+        # closing a client must not fail teardown
+        except Exception:
             logger.debug("kai engine handle: client close failed", exc_info=True)
 
     # --- auth --------------------------------------------------------------
@@ -472,7 +480,7 @@ class KaiEngineHandle:
         engine 409s concurrent turns per chat), which is the same
         keep-for-after-the-turn ordering the in-sandbox runner applies.
         """
-        get_task: "asyncio.Task | None" = None
+        get_task: asyncio.Task | None = None
         try:
             self.stdout.feed_frame({"type": "runner_ready"})
             if self._fail_reason:
@@ -490,7 +498,7 @@ class KaiEngineHandle:
                 if self._turn_task is not None:
                     waits.add(self._turn_task)
                 done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-                frame: Optional[dict] = None
+                frame: dict | None = None
                 if get_task in done:
                     frame = get_task.result()
                     get_task = None
@@ -632,7 +640,7 @@ class KaiEngineHandle:
                 "timeout_seconds": self._question_timeout_seconds,
             }
         )
-        self._spawn_side_task(self._expire_question(state, tool_call_id))
+        state.question_expiries[tool_call_id] = self._spawn_side_task(self._expire_question(state, tool_call_id))
 
     async def _expire_question(self, state: _TurnState, request_id: str) -> None:
         """Backstop for a question nobody answers.
@@ -653,6 +661,9 @@ class KaiEngineHandle:
         ``runner.TurnStopSignal.request_stop``.
         """
         await asyncio.sleep(self._question_timeout_seconds)
+        # Past the sleep this task IS the resolution path — drop its own
+        # registry entry so nothing tries to cancel it mid-flight.
+        state.question_expiries.pop(request_id, None)
         if request_id not in state.pending_questions:
             # Answered (or retired) in the moment before this woke — the user
             # IS there, and nothing needs stopping.
@@ -710,8 +721,8 @@ class KaiEngineHandle:
         request_id: str,
         decision: str,
         *,
-        answers: Optional[dict] = None,
-        reason: Optional[str] = None,
+        answers: dict | None = None,
+        reason: str | None = None,
     ) -> None:
         """Send one question outcome to the engine and retire the card.
 
@@ -724,6 +735,9 @@ class KaiEngineHandle:
         if request_id not in state.pending_questions:
             return
         state.pending_questions.discard(request_id)
+        # The card is retired, so its backstop has nothing left to do.
+        # The card is retired, so its backstop has nothing left to do.
+        self._cancel_question_expiry(state, request_id)
         answered = decision == "answered"
         body: dict = {"toolUseId": request_id, "approved": answered}
         if answered:
@@ -742,24 +756,30 @@ class KaiEngineHandle:
                 json=body,
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - the card must still be retired
+        # the card must still be retired
+        except Exception:
             logger.warning("kai engine handle: question answer post failed for %s", self._chat_id, exc_info=True)
-            self.stdout.feed_frame(
-                {
-                    "type": "error",
-                    "kind": "engine_question_failed",
-                    "message": "The answer could not be delivered to the engine.",
-                }
-            )
-            # Retired anyway: this call claimed the request above, so nothing
-            # else will resolve it, and a live card over a tool call that will
-            # never receive this answer is worse than an honest "cancelled".
+            # Resolution BEFORE the terminal error, not after: `app.api.
+            # agent_sessions._event_stream` and `cli/commands/chat.py::
+            # _send_turn` both stop consuming at the first RUN_ERROR, so a
+            # resolution emitted after one never reaches the client and the
+            # card stays on screen with live buttons over a tool call that
+            # will never receive the answer. Retired as "cancelled" because
+            # this call claimed the request above — nothing else will resolve
+            # it (spec Decision 8).
             self.stdout.feed_frame(
                 {
                     "type": "question_resolved",
                     "request_id": request_id,
                     "decision": "cancelled",
                     "reason": "the answer could not be delivered to the engine",
+                }
+            )
+            self.stdout.feed_frame(
+                {
+                    "type": "error",
+                    "kind": "engine_question_failed",
+                    "message": "The answer could not be delivered to the engine.",
                 }
             )
             return
@@ -788,7 +808,8 @@ class KaiEngineHandle:
                 },
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - the turn is already over
+        # the turn is already over
+        except Exception:
             logger.debug(
                 "kai engine handle: could not deny abandoned question %s on %s",
                 request_id,
@@ -816,10 +837,24 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
             return False
 
-    def _spawn_side_task(self, coro) -> None:
+    def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._side_tasks.add(task)
         task.add_done_callback(self._side_tasks.discard)
+        return task
+
+    @staticmethod
+    def _cancel_question_expiry(state: _TurnState, request_id: str) -> None:
+        """Drop `request_id`'s expiry sleeper, cancelling it if it is still
+        asleep.
+
+        Never cancels the CURRENT task: the timeout path runs inside that very
+        sleeper (`_expire_question` → `_resolve_question`), and cancelling
+        itself there would abort the resolution it is in the middle of.
+        """
+        task = state.question_expiries.pop(request_id, None)
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
 
     def _start_turn(self, text: str) -> None:
         self._stop_requested = False
@@ -847,14 +882,15 @@ class KaiEngineHandle:
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
             return True
-        except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
+        # a failed stop must not kill the handle
+        except Exception:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
     async def _post_approval(
         self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
     ) -> None:
-        """Forward a web approval decision, then resolve the card.
+        """Retire the card for a web approval decision, then forward it.
 
         ``request_id`` is the engine's ``toolCallId`` verbatim (that is what
         the approval_request frame carried). ``allow_session`` reaches the
@@ -884,6 +920,76 @@ class KaiEngineHandle:
         sink both already tolerate a resolution for a card they never drew.
         """
         approved = decision in ("allow", "allow_session")
+        # The pending-set membership check is the single-resolution claim —
+        # the same one `_resolve_question` already makes. Claimed BEFORE any
+        # await, so two decisions that race (a Submit against the expiry, a
+        # duplicate from a reconnected client, an answer for a card this turn
+        # never raised) cannot both get past it. Without it every non-empty id
+        # was posted upstream, and the second post's 404 fed a terminal
+        # `engine_approval_failed` error frame that ends the whole stream
+        # (spec Decision 5).
+        #
+        # `silent`/`remembered` callers answer a call NO card was raised for,
+        # so they legitimately hold no pending entry — they pass their own id
+        # in and are exempt from the claim.
+        state = self._turn_state
+        claimed = silent or remembered
+        if not claimed:
+            if state is None or request_id not in state.pending_approvals:
+                logger.info(
+                    "kai engine handle: approval decision for unknown/already-resolved request %s — dropped",
+                    request_id,
+                )
+                return
+            state.pending_approvals.discard(request_id)
+        # The resolution goes out BEFORE the POST, not after it.
+        #
+        # What the frame MEANS, precisely: this card is retired and the
+        # decision below is the one SUBMITTED for it — never that the engine
+        # has applied it. Nothing on this stream ever promises application
+        # (`Delivery`'s `delivered` says the same thing for the HTTP route),
+        # and if the POST fails the error frame at the bottom of this method
+        # carries the same `request_id` with `card_state: "delivery_failed"`.
+        #
+        # The claim above already retired this card locally, so the frame is
+        # true the moment it is fed; feeding it after the network round trip
+        # made the ORDER depend on scheduling instead. The engine is released
+        # by this very POST, so it can be streaming the gated call's output
+        # while this coroutine is still awaiting the response — and the reader
+        # task can win. The client then paints a completed tool line under a
+        # card that still has live buttons: the same defect the question path
+        # was fixed for, and one flake of
+        # `tests/test_kai_engine_stub.py::test_approval_scenario_blocks_the_
+        # turn_until_a_decision_arrives` under parallel CI load.
+        #
+        # It also subsumes the old failure-path ordering (resolution before
+        # the terminal `error`, which both the SSE stream and the CLI stop
+        # consuming at): there is now no path on which the card is retired
+        # late. What the failure branch below loses is the `cancelled`
+        # decision it used to show; the card now carries the decision the USER
+        # actually took, and the error frame — which is what ends the stream —
+        # is what says it never reached the engine. Built as ONE dict literal
+        # (never mutated afterwards): `tests/test_agent_sse.py`'s emitter/
+        # mapper drift guard parses this module's AST and only sees literal
+        # keys (spec Decision 8).
+        if not silent:
+            if remembered:
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": request_id,
+                        "decision": "deny" if not approved else decision,
+                        "remembered": True,
+                    }
+                )
+            else:
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": request_id,
+                        "decision": "deny" if not approved else decision,
+                    }
+                )
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -892,36 +998,65 @@ class KaiEngineHandle:
                 json={"toolUseId": request_id, "approved": approved},
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - resolution frame must still go out
+        except Exception:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
+            # No second resolution here — the card was retired above, and two
+            # resolutions for one card is exactly what the single-resolution
+            # claim exists to prevent. The error frame carries the card's id
+            # and `card_state: "delivery_failed"` instead (Devin review round
+            # 7), so a consumer can mark THAT card as not-delivered rather than
+            # having to infer it from a bare stream error: the resolution it
+            # already drew said the decision was SUBMITTED, and this is what
+            # says it never arrived.
             self.stdout.feed_frame(
                 {
                     "type": "error",
                     "kind": "engine_approval_failed",
                     "message": "The approval decision could not be delivered to the engine.",
+                    "request_id": request_id,
+                    "card_state": "delivery_failed",
                 }
             )
             return
-        # Retire the card from the turn's own pending set so the engine's
-        # later tool-output (or turn end) does not resolve it a second time
-        # with a contradicting decision.
+        # The card was retired from the turn's pending set by the claim above
+        # (or was never in it, for the silent/remembered callers), so the
+        # engine's later tool-output — or turn end — cannot resolve it a
+        # second time with a contradicting decision.
+        # Remembered only once the engine has taken the decision: a post that
+        # failed approved nothing, so a later identical call must ask again.
+        if state is not None and decision == "allow_session":
+            key = state.approval_keys.get(request_id)
+            if key:
+                self._session_approved.add(key)
+
+    def knows_approval(self, request_id: str) -> bool:
+        """Whether this handle still holds ``request_id`` parked and unresolved.
+
+        Synchronous and side-effect free, so `ChatManager.deliver_approval_
+        decision` can ask BEFORE writing to stdin and report an honest
+        `unknown_request` instead of an `accepted_local` for a decision this
+        handle is about to drop on the floor (spec Decision 5). Duck-typed:
+        the native runner handle has no such method and the manager's
+        `getattr` lookup leaves it on today's path, where a duplicate answer
+        is a harmless no-op at the gate.
+        """
         state = self._turn_state
-        if state is not None:
-            state.pending_approvals.discard(request_id)
-            if decision == "allow_session":
-                key = state.approval_keys.get(request_id)
-                if key:
-                    self._session_approved.add(key)
-        if silent:
-            return
-        resolved: dict[str, Any] = {
-            "type": "approval_resolved",
-            "request_id": request_id,
-            "decision": "deny" if not approved else decision,
-        }
-        if remembered:
-            resolved["remembered"] = True
-        self.stdout.feed_frame(resolved)
+        return state is not None and request_id in state.pending_approvals
+
+    def knows_question(self, request_id: str) -> bool:
+        """Whether this handle still holds question ``request_id`` parked.
+
+        The question twin of :meth:`knows_approval`, and for the same reason:
+        ``_resolve_question`` claims membership in ``pending_questions`` and
+        silently DROPS an id it does not hold, so without this probe
+        ``ChatManager.deliver_question_answer`` wrote the frame, reported
+        ``accepted_local``, and the caller waited forever for a resolution
+        nobody would ever emit (Devin review round 2). Synchronous and
+        side-effect free; duck-typed, so the native runner handle (where a
+        duplicate answer is a harmless no-op at the gate) keeps today's path.
+        """
+        state = self._turn_state
+        return state is not None and request_id in state.pending_questions
 
     def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
         """``(file parts, the text to send, the entries the parts carry, the
@@ -1139,7 +1274,8 @@ class KaiEngineHandle:
                 f"no engine activity for {int(_SSE_READ_TIMEOUT_SECONDS)}s; giving up on the turn",
             )
             return
-        except Exception as exc:  # noqa: BLE001 - a failed turn ends, the handle survives
+        # a failed turn ends, the handle survives
+        except Exception as exc:
             logger.exception("kai engine turn failed for %s", self._chat_id)
             await self._stop_within_budget("failed-turn")
             self._emit_turn_failure(state, f"engine turn failed: {exc}")
@@ -1210,8 +1346,13 @@ class KaiEngineHandle:
             self._spawn_side_task(self._deny_abandoned_question(request_id))
         # Cleared, not merely reported: a pending expiry task holds this same
         # state object and must find the id gone, or it would post a timeout
-        # decision for a card that is already retired.
+        # decision for a card that is already retired. The sleepers themselves
+        # are cancelled rather than left to wake into a finished turn.
         state.pending_questions.clear()
+        for expiry in list(state.question_expiries.values()):
+            if expiry is not asyncio.current_task() and not expiry.done():
+                expiry.cancel()
+        state.question_expiries.clear()
         content = state.text()
         if content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -1301,6 +1442,7 @@ class KaiEngineHandle:
                 # tool has an outcome while the card is still on screen with
                 # live buttons. Retire it, exactly as the approval branch does.
                 state.pending_questions.discard(tool_call_id)
+                self._cancel_question_expiry(state, tool_call_id)
                 self.stdout.feed_frame(
                     {
                         "type": "question_resolved",
@@ -1379,8 +1521,8 @@ class KaiEngineProvider:
         self,
         *,
         base_url: str,
-        mint: Optional[Callable[[str, str], tuple[str, int]]] = None,
-        transport: Optional[httpx.AsyncBaseTransport] = None,
+        mint: Callable[[str, str], tuple[str, int]] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
@@ -1402,9 +1544,7 @@ class KaiEngineProvider:
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
         self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
-    def _handle(
-        self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Optional[Path] = None
-    ) -> KaiEngineHandle:
+    def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
@@ -1415,7 +1555,7 @@ class KaiEngineProvider:
             )
         except ValueError:
             question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
-        fail_reason: Optional[str] = None
+        fail_reason: str | None = None
         try:
             uuid.UUID(chat_id)
         except (ValueError, TypeError):
@@ -1446,7 +1586,7 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str) -> Optional[Path]:
+    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
 
         ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace

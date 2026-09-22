@@ -17,7 +17,7 @@
 
 {% set page_hero_eyebrow = "Content" %}
 {% set page_hero_title = "Issue reports" %}
-{% set page_hero_subtitle = "Bugs, wrong answers, missing features and questions reported from inside the product, across every reporter." %}
+{% set page_hero_subtitle = "Everything reported from inside the product, across every reporter." %}
 {% set page_hero_plain = True %}
 
 {% block head_extra %}
@@ -29,7 +29,7 @@
 {% block toolbar %}
 <div class="fbar" id="iss-filter-bar">
   <div class="fbar-seg" role="tablist" aria-label="Status" id="iss-status-filter">
-    <button type="button" class="fbar-seg__btn is-active" data-status="open" role="tab" aria-selected="true">Open</button>
+    <button type="button" class="fbar-seg__btn is-active" data-status="active" role="tab" aria-selected="true">Open</button>
     <button type="button" class="fbar-seg__btn" data-status="resolved" role="tab" aria-selected="false">Resolved</button>
     <button type="button" class="fbar-seg__btn" data-status="all" role="tab" aria-selected="false">All</button>
   </div>
@@ -37,7 +37,30 @@
 {% endblock %}
 
 {% block page %}
-<div id="iss-page" data-mode="admin">
+<div id="iss-page" data-mode="admin"
+     data-category="{{ 1 if support_tracker_categorizes else 0 }}">
+  {#
+    Server-rendered rather than toggled from issue_pages.js: it is a property
+    of the instance, not of the rows the current filter happened to return.
+    When it renders at all is `app/web/router.py::_support_mirror_gap`.
+  #}
+  {% if support_mirror_gap %}
+  {% call ds.info_panel_accent(title="Some reports here are waiting for a tracker", accent="info") %}
+    <p>Reports on this instance are waiting to reach an external support tracker and cannot, and
+    their reporters are not told so. Rows already carrying a tracker key are unaffected. Leaving
+    mirroring off is a valid choice; this only says which configuration is in force. Mirroring
+    needs each of these, and every one below is currently unset or unusable:</p>
+    <ul>
+      {% for name, why in support_mirror_gap %}
+      <li><code>{{ name }}</code> &mdash; {{ why }}</li>
+      {% endfor %}
+    </ul>
+    <p>These are read from this server's environment.
+    <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can live under
+    <code>support:</code> in <code>instance.yaml</code> instead; the secret is environment-only and
+    is not settable from this admin interface.</p>
+  {% endcall %}
+  {% endif %}
   <div id="iss-loading" class="iss-loading">Loading…</div>
   <div id="iss-empty" class="empty-state" hidden>
     <p>No reports yet.</p>
@@ -47,9 +70,9 @@
     <table class="data-table" id="iss-table">
       <thead>
         <tr>
-          <th>#</th>
+          <th>ID</th>
           <th>Reporter</th>
-          <th>Kind</th>
+          {% if support_tracker_categorizes %}<th>Category</th>{% endif %}
           <th>Status</th>
           <th>Replies</th>
           <th>Age</th>
@@ -66,5 +89,26 @@
 {% endblock %}
 
 {% block scripts %}
+{# issue_markdown.js first: both are `defer`, so document order is execution order. #}
+<script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
+{# The reply box's markdown editor. Last, because issue_pages.js is what
+   calls its `mount` — and optional by construction: if it or the CodeMirror
+   bundle it lazy-loads is missing, the reply box stays the plain textarea it
+   is in this template and no toolbar is ever built. #}
+{#
+  CodeMirror's URL, cache-busted, for js/issue_editor.js to inject on the
+  first drawer open — ~490 KB that a reader who only looks at the list of
+  reports never downloads.
+
+  Stamped HERE rather than in _app_scripts.html, where the other two lazy
+  vendor URLs live, because that partial is on EVERY page and those two have
+  callers on every page. This one has exactly two. It is not merely wasteful
+  there: `/admin/tables` carries a guard that its access-policy box is a
+  plain textarea with no syntax-highlighting dependency, and it looks for the
+  string "codemirror" in the rendered page — which a global stamp puts there
+  on a page that loads no editor at all.
+#}
+<script>window._agCodeMirrorUrl = "{{ static_url('vendor/codemirror.min.js') }}";</script>
+<script defer src="{{ static_url('js/issue_editor.js') }}"></script>
 {% endblock %}

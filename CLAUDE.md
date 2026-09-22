@@ -126,7 +126,20 @@ What stops the orphan existing is the connector side: every
 `rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
 nothing-to-build branches rather than returning `skipped` with the file
 untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes; see #2606.
+row — this change withholds rather than deletes.
+
+A `sync_state` row an earlier rebuild already wrote is therefore still on
+disk, and telling it apart from a live table's used to be impossible:
+`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
+nothing recording which, so an orphan keyed by a name that equals a live
+table's id resolved onto that table on every reader. `sync_state.key_kind`
+(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
+one resolver that decides the key (`src/sync_state_key.py`) and honoured by
+the one helper every reader resolves through. Postgres-only under the A3
+ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
+backend, keeps the legacy id-first/name-second resolution until its next sync
+stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
+is not manifested and not mirrored.
 
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 
@@ -233,6 +246,27 @@ uv lock
 
 # Run FastAPI locally
 uvicorn app.main:app --reload
+
+# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
+# actually cover docs and stop there — they finish in seconds:
+#   python3 scripts/verify_syncmap.py
+#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
+#                    tests/test_ci_docs_only_change.py -q
+# A lane over prose buys nothing CI is not about to compute, and on a shared
+# host it is actively harmful: an over-parallelised lane produces phantom
+# failures that cost more to disprove than the run was worth.
+#
+# What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
+# pull request or merge-queue entry as markdown-only when every changed path is
+# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
+# runs only the `docs-tests` job: the test files whose string literals name the
+# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
+# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
+# markdown file that non-test Python code names (`docs/api-reference.md` is
+# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
+# and every push to `main`. `release.yml` keeps its own, older
+# rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
@@ -477,6 +511,8 @@ Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightl
 
 Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
 
+The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
+
 ## Access control
 
 Two layers, no role hierarchy:
@@ -606,7 +642,7 @@ the right tool:
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `--lane fast` → `/agnes-review`. The full suite is CI's job on the push. Fix and re-run each gate until it passes. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, vendor-agnostic, scope discipline). Routes to the `agnes-conventions` playbooks. |
+| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
@@ -665,8 +701,8 @@ closed vocabulary, never left undeclared — enforced by
 `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, and
 `tests/test_audit_read_posture.py`.
 
-### Vendor-agnostic public repo — no customer-specific content
-This repo is the public source-available distribution. **Nothing customer-specific belongs in code, config defaults, comments, docs, commit messages, or PR titles/bodies** — no specific deployments or brands, cloud project IDs, internal hostnames, runbook paths, internal SA emails, or cross-references to private repos. Frame motivations abstractly ("behind a TLS-terminating reverse proxy"); use placeholders in examples (`example.com`, `<your-host>`, `<install-dir>`). Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff and PR body for customer-specific tokens.
+### Customer-specific content stays out of what ships
+The GitHub repository is private, so docs, PRs, commits and planning material may name Keboola's own private repositories (`keboola/agnes-fleet`, the infra repos) and Linear issues. What still matters is what ships: the Docker image is built from this repo and runs on every customer's instance, and the code is licensed source-available (PolyForm Small Business). Everything `.dockerignore` does not exclude reaches every customer — code, comments, config defaults, templates, and root-level files such as `README.md`, `CLAUDE.md` and `CHANGELOG.md` (and therefore every `changelog.d/` fragment). **Nothing that identifies one customer belongs there**: no customer or deployment names or brands, cloud project IDs, internal hostnames, service-account emails, instance slugs, or secrets. Frame motivations abstractly ("behind a TLS-terminating reverse proxy") and use placeholders (`example.com`, `<your-host>`, `<instance>`). `docs/`, `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/` are excluded from the image: they may name internal systems and private repositories, but a specific customer instance is still written `<instance>` and no secret ever appears. Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff of shipped files for customer-specific tokens.
 
 ### Command & search UX standard
 Every user-facing read/find surface (CLI command, MCP tool, web search box)

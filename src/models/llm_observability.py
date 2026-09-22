@@ -13,6 +13,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -89,7 +90,15 @@ class ChatMessageFeedback(Base):
     __tablename__ = "chat_message_feedback"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    #: FK with ON DELETE CASCADE (migration 0130): a permanent delete and a
+    #: concurrent feedback write are two statements against two snapshots,
+    #: so only the database can refuse a rating for a conversation that is
+    #: going away (Devin Review on #2529, round 20).
+    session_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     turn_id: Mapped[str] = mapped_column(String, nullable=False)
     message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     user_id: Mapped[str] = mapped_column(String, nullable=False)

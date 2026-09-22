@@ -57,6 +57,15 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `facts_repo()` (see src/repositories/facts_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/agents/prompt-bindings": (
+        "agent_prompt_bindings_repo() is PG-only (2026-09-21 git-bound-agent-prompts design, A3 "
+        "ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/agent_prompt_bindings_pg.py. The three sibling routes carry {agent_id} "
+        "and are out of this sweep by construction; this listing is parameter-free, so it needs "
+        "the entry. The 501 is deliberate rather than a graceful empty listing: answering 200 "
+        "with every agent in editor mode would fill the admin card with Bind buttons for a "
+        "feature that cannot work on this backend."
+    ),
     "GET /api/admin/session-analysis/summary": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
@@ -78,7 +87,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
     "GET /api/admin/sessions/views": (
-        "session_saved_views_repo() is PG-only (0130_session_saved_views, A3 ratchet) -- DuckDB "
+        "session_saved_views_repo() is PG-only (0136_session_saved_views, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
     ),
     "GET /api/admin/sharepoint/extraction/runs": (

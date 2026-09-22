@@ -936,6 +936,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import is_orphan_sync_state_row, registry_row_for_sync_state_row
 
     all_tables = table_registry_repo().list_all()
     registry_by_id = {t["id"]: t for t in all_tables}
@@ -956,7 +957,25 @@ def _run_distribution_mirror(payload: dict) -> None:
         # pass's own filename contract, unrelated to this key), so every
         # filesystem / object-store touch below resolves that STEM off the
         # registry row, never off the raw sync_state key.
-        reg = registry_by_id.get(raw_table_id) or registry_by_name.get(raw_table_id) or {}
+        #
+        # #2606: which of the two the key is comes off the row's own
+        # `key_kind` through the shared resolver, so an orphan keyed by the
+        # NAME of an unregistered table can no longer land, id-first, on an
+        # unrelated live table and mirror ITS object under the orphan's hash.
+        reg = registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) or {}
+        if is_orphan_sync_state_row(state, registry_by_id, registry_by_name):
+            # Same decided policy as the manifest: a row that declares a
+            # provenance no registry row answers to is an orphan, and an
+            # orphan is not distributed — either kind, since an id-keyed row
+            # whose id is gone is what a failed unregister cleanup leaves.
+            # A legacy `'unknown'` row keeps falling through to the
+            # local/materialized checks below exactly as before.
+            logger.info(
+                "distribution mirror: skipping %r — sync_state row whose declared provenance "
+                "matches no table_registry row (see #2606)",
+                raw_table_id,
+            )
+            continue
         stem = reg.get("name") or raw_table_id
         query_mode = reg.get("query_mode") or "local"
         if query_mode not in ("local", "materialized"):

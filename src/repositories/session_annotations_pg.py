@@ -1,4 +1,4 @@
-"""Postgres-backed repository for ``session_annotations`` (0129).
+"""Postgres-backed repository for ``session_annotations`` (0135).
 
 PG-ONLY under the A3 PG-first ratchet — no DuckDB sibling, no DuckDB
 ``_REGISTRY`` backend. Resolving ``session_annotations_repo()`` on a DuckDB
