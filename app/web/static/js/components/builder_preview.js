@@ -149,9 +149,19 @@
        happened, so the service stays busy until the promise settles. */
     var onAssistant = opts.onAssistant || null;
 
+    /* The open in flight, if any: `{fail}` settles the `send` that started
+       it. Kept outside the pane state so `reset()` — which swaps that state —
+       can still settle a send made while the socket was connecting. */
+    var pendingOpen = null;
     function closeSocket() {
       if (state.socket) {
         try { state.socket.close(); } catch (e) { /* already gone */ }
+      }
+      if (pendingOpen) {
+        var p = pendingOpen; pendingOpen = null;
+        var cancelled = new Error('The conversation was closed before it connected.');
+        cancelled.kind = 'cancelled';
+        p.fail(cancelled);
       }
       state.socket = null;
       state.session = null;
@@ -227,6 +237,7 @@
                its own. */
             var own = state;
             function stale() { return own !== state || own.socket !== ws; }
+            pendingOpen = { fail: function (e) { if (onFail) onFail(e); } };
             ws.onmessage = function (ev) {
               if (stale()) return;
               var frame;
@@ -306,6 +317,7 @@
             function failOpen() {
               if (opened || failed) return;
               failed = true;
+              pendingOpen = null;   // settled below, not by closeSocket
               closeSocket();
               var e = new Error(state.err || ((opts.noun || 'The preview') + ' could not connect.'));
               e.kind = 'socket';
@@ -332,7 +344,7 @@
               }
               failOpen(); onUpdate();
             };
-            ws.onopen = function () { if (stale()) return; opened = true; state.busy = false; then(); };
+            ws.onopen = function () { if (stale()) return; opened = true; pendingOpen = null; state.busy = false; then(); };
           });
         })
         .catch(function (err) {

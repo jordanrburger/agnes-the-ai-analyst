@@ -2046,6 +2046,10 @@
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
     builderEngine.send(text + note).catch(function (err) {
+      /* The owner moved to another agent while this send was still
+         connecting: the service cancelled it, and the pane state now belongs
+         to the new agent — nothing here is ours to change. */
+      if (current() !== a || (err && err.kind === 'cancelled')) return;
       convBusy = false;
       if (conv.length && conv[conv.length - 1].role === 'user') conv.pop();
       if (shouldFallBack(err)) {

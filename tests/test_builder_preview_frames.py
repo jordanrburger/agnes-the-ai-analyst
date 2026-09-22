@@ -211,3 +211,23 @@ def test_a_queued_frame_from_the_old_socket_cannot_touch_the_new_state():
     )
     assert out["busy"] is True and out["stream"] == "", "a stale done/token must not reach the new state"
     assert out["busyAfter"] is True and out["msgs"] == ["next"]
+
+
+def test_reset_while_connecting_settles_the_pending_send():
+    """A send made while the socket was still connecting must not hang
+    forever when the builder is reset underneath it."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  let settled = null;
+  const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
+  await tick(); await tick();            // session created, socket connecting (never opened)
+  p.reset();
+  await sent; await tick();
+  console.log(JSON.stringify({ settled, newBusy: p.state.busy }));
+})();
+"""
+    )
+    assert out["settled"] == "cancelled"
+    assert out["newBusy"] is False

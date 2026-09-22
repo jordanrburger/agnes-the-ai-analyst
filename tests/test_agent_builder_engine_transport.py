@@ -139,3 +139,8 @@ def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
     reply must not land in the new transcript nor patch the old agent."""
     fn = _block(PAGE, "function engineReplyText(a, raw)", 1800)
     assert fn.count("if (current() !== a) return null;") == 2, "both the success and the failure path must check"
+
+
+def test_a_cancelled_send_for_a_builder_that_is_gone_touches_nothing():
+    send = _block(PAGE, "function sendEngineTurn(text)", 1600)
+    assert "err.kind === 'cancelled'" in send and "current() !== a" in send
