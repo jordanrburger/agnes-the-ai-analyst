@@ -50,11 +50,18 @@ class DiffError(Exception):
 
 @dataclass(frozen=True)
 class VersionText:
-    """One version's comparable text -- storage-independent, pure data."""
+    """One version's comparable text -- storage-independent, pure data.
+
+    ``queries`` is the raw ``queries.json`` text (wave 2, §4) when the version
+    carries a data manifest, else ``None`` -- it never enters the content
+    diff, only the separate ``queries_diff`` json field, since a query bundle
+    change is a different kind of edit than the document's prose.
+    """
 
     number: int
     html: str
     markdown: str | None = None
+    queries: str | None = None
 
 
 def _comparable(a: VersionText, b: VersionText) -> tuple[str, str, str]:
@@ -96,6 +103,20 @@ def _unified(a: VersionText, b: VersionText, a_lines: list[str], b_lines: list[s
     )
 
 
+def _queries_diff(a: VersionText, b: VersionText) -> dict | None:
+    """A ``queries.json`` diff section (wave 2 §4), or ``None`` when neither
+    side carries a manifest. Present-but-unchanged still reports
+    ``changed: False`` so a caller can tell "no manifest" from "no edit"."""
+    if a.queries is None and b.queries is None:
+        return None
+    a_lines = (a.queries or "").splitlines()
+    b_lines = (b.queries or "").splitlines()
+    return {
+        "changed": a.queries != b.queries,
+        "unified": _unified(VersionText(a.number, "", None), VersionText(b.number, "", None), a_lines, b_lines),
+    }
+
+
 def compute_diff(a: VersionText, b: VersionText, fmt: str, max_bytes: int) -> tuple[str, str]:
     """Diff two versions.
 
@@ -126,6 +147,7 @@ def compute_diff(a: VersionText, b: VersionText, fmt: str, max_bytes: int) -> tu
             "kind": kind,
             "stats": {"added": added, "removed": removed},
             "unified": _unified(a, b, a_lines, b_lines),
+            "queries_diff": _queries_diff(a, b),
         }
         return _CONTENT_TYPES["json"], json.dumps(payload, ensure_ascii=False)
 

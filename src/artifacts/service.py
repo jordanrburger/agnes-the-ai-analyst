@@ -298,6 +298,7 @@ class PublicationsService:
                 publication_id,
                 number,
                 author_user_id=self._user_id(actor, required=False),
+                author_guest_id=self._guest_id(actor),
                 author_agent_id=self._agent_id(actor),
                 title=document.title,
                 note=note,
@@ -460,13 +461,23 @@ class PublicationsService:
         queries: list[dict] | None = None,
     ) -> dict:
         """Add a version — ``live`` for a manager, ``proposed`` for everyone
-        else the publication's ``accept_versions_mode`` lets in."""
+        else the publication's ``accept_versions_mode`` lets in, and
+        ``proposed`` for a guest whose invitation has ``may_propose`` (spec
+        §4) regardless of ``accept_versions_mode`` — the invitation itself is
+        the grant, same as commenting (spec §8.3)."""
         from app.artifacts.access import may_submit_version
 
         publication = self._require(publication_id)
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
-        state = may_submit_version(self._level(actor, publication), publication)
+        guest_id = self._guest_id(actor)
+        if guest_id:
+            invitation = self._guest_invitation(publication_id, guest_id)
+            if invitation is None or not invitation.get("may_propose", True):
+                raise InsufficientLevel("this guest invitation may not propose versions")
+            state = "proposed"
+        else:
+            state = may_submit_version(self._level(actor, publication), publication)
         if state is None:
             raise InsufficientLevel(
                 "this publication does not accept versions from you",
@@ -904,7 +915,7 @@ class PublicationsService:
     # ------------------------------------------------------------------
     # guests
     # ------------------------------------------------------------------
-    def create_invitation(self, *, actor: Any, publication_id: str, name: str) -> dict:
+    def create_invitation(self, *, actor: Any, publication_id: str, name: str, may_propose: bool = True) -> dict:
         """Mint a guest invitation. The secret is returned ONCE and stored
         only as an argon2 hash — there is no second chance to read it."""
         publication = self._require(publication_id)
@@ -931,6 +942,7 @@ class PublicationsService:
             secret_hash=hash_secret(secret),
             created_by=self._user_id(actor),
             expires_at=datetime.now(UTC) + timedelta(days=ttl_days),
+            may_propose=bool(may_propose),
         )
         invitation = self._public_invitation(row)
         invitation["secret"] = secret
@@ -938,6 +950,13 @@ class PublicationsService:
         if review_url:
             invitation["guest_url"] = f"{review_url}#invite={row['id']}.{secret}"
         return invitation
+
+    def update_invitation(self, *, actor: Any, publication_id: str, invitation_id: str, may_propose: bool) -> dict:
+        self._require(publication_id)
+        row = self.repo.update_invitation(publication_id, invitation_id, may_propose=bool(may_propose))
+        if row is None:
+            raise NotFound("no such invitation")
+        return self._public_invitation(row)
 
     def revoke_invitation(self, *, actor: Any, publication_id: str, invitation_id: str) -> None:
         self._require(publication_id)
@@ -958,6 +977,20 @@ class PublicationsService:
             return None
         self.repo.touch_invitation(invitation_id)
         return self._public_invitation(invitation)
+
+    def _guest_invitation(self, publication_id: str, guest_id: str) -> dict | None:
+        """The still-open invitation behind a ``service_actor`` guest id.
+
+        ``guest_id`` is the invitation's own id (``ReaderContext.service_actor``
+        sets it from the ``resolve_guest`` result), so no secret is involved —
+        this only re-checks that the invitation is still open, the same way
+        every other guest write re-derives authority rather than trusting a
+        cached flag.
+        """
+        invitation = self.repo.get_invitation(publication_id, guest_id)
+        if invitation is None or not self._invitation_open(invitation):
+            return None
+        return invitation
 
     # ------------------------------------------------------------------
     # reads
@@ -1273,7 +1306,15 @@ class PublicationsService:
             number=version["number"],
             html=self.read_html_text(publication_id, version["number"]),
             markdown=self._source_markdown(version),
+            queries=self._queries_text(version),
         )
+
+    def _queries_text(self, version: dict) -> str | None:
+        """The raw ``queries.json`` text a version carries, or ``None``."""
+        if not version.get("queries_key"):
+            return None
+        data = self.store.get_bytes(version["queries_key"])
+        return data.decode("utf-8", "replace") if data is not None else None
 
     def _source_markdown(self, version: dict) -> str | None:
         """The retained Markdown for a version, or ``None``.

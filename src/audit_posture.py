@@ -823,6 +823,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
     "DELETE /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.delete",
     "POST /api/artifacts/{publication_id}/invitations": "publication.invitation.create",
+    "PATCH /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.update",
     "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
@@ -863,6 +864,12 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "publication.comment.reply",
     "POST /_pub/p/{share_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "publication.comment.delete",
+    # Guest proposals (wave 2 spec §4): a signed-in contributor or an
+    # invited guest with `may_propose` submitting a version through the
+    # reader host. Writes its own row through `_audit_version_submit` for
+    # the same reason as the comment mutations above — a guest has no user
+    # id for the fallback middleware to attribute the row to.
+    "POST /_pub/p/{share_id}/versions": "publication.version.submit",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous

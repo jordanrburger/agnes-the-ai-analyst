@@ -6945,6 +6945,11 @@
       },
       "InvitationCreate": {
         "properties": {
+          "may_propose": {
+            "default": true,
+            "title": "May Propose",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 120,
             "title": "Name",
@@ -6955,6 +6960,19 @@
           "name"
         ],
         "title": "InvitationCreate",
+        "type": "object"
+      },
+      "InvitationUpdate": {
+        "properties": {
+          "may_propose": {
+            "title": "May Propose",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_propose"
+        ],
+        "title": "InvitationUpdate",
         "type": "object"
       },
       "InviteBody": {
@@ -47052,6 +47070,80 @@
           }
         },
         "summary": "Revoke Invitation",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "operationId": "update_invitation_api_artifacts__publication_id__invitations__invitation_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Invitation Api Artifacts  Publication Id  Invitations  Invitation Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Invitation",
         "tags": [
           "artifacts"
         ]

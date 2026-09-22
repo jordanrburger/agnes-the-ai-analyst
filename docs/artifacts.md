@@ -168,8 +168,26 @@ preserved untouched — an owner can never revoke an Admin's grant from here.
 stored hashed) scoped to one artifact; they read it, read its comments,
 and write/resolve/delete only their own threads. Invitations expire
 (`publications.invitation_ttl_days`, default 90 days), are revocable by a
-manager+, and are invalidated by rotating the link. Guests cannot propose
-versions in v1 — read and comment only.
+manager+, and are invalidated by rotating the link.
+
+**Guest proposals** (wave 2). An invitation carries `may_propose` (default
+`true`); a guest with it may `POST /p/{share_id}/versions` on the reader
+host — the same body as the main API's version submit, including
+`base_version` — through the `X-Publication-Guest` header. The version
+lands `proposed` with `author_guest_id` set and `author_user_id` null,
+listed and reviewable like any other proposal, promotable only by a
+manager+. It never runs `accept_versions_mode` at all — the invitation is
+its own grant, the same way commenting is (§ above) — so a guest may
+propose even when the artifact is otherwise closed to contributions. A
+`queries.json` a guest proposal carries is validated the same as anyone
+else's (§ Queries and live data) but never executed and never changes the
+artifact's data settings; if it differs from the version it is based on,
+the versions list and `/review` show a "queries changed" badge linking to
+`/diff/{base}..{n}?format=json`, whose `queries_diff` field carries the
+manifest's own unified diff next to the content diff. `may_propose=false`,
+a revoked invitation, or an expired one all refuse the same way an invalid
+guest credential always does. A manager sets `may_propose` at invite time
+(`POST …/invitations`) or later (`PATCH …/invitations/{id}`).
 
 ## Versions, proposals, review
 
