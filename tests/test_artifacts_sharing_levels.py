@@ -44,3 +44,25 @@ def test_level_for_a_shareable_group_is_written(repo):
 def test_invalid_level_is_refused(repo):
     with pytest.raises(ValueError, match="invalid_level"):
         sharing._apply_publication_levels("p1", {"g-mine": "owner"}, actor_id="u1", is_admin=False)
+
+
+# -- the level vocabulary a caller may send (demo-kit finding) --------------
+
+
+def test_the_documented_level_names_are_accepted_case_insensitively():
+    finer, read_groups = sharing._normalize_publication_levels(
+        {"g-a": "read", "g-b": "Contribute", "g-c": "MANAGE", "g-d": " Read "}
+    )
+    assert finer == {"g-b": "contribute", "g-c": "manage"}
+    assert read_groups == ["g-a", "g-d"]
+
+
+@pytest.mark.parametrize("level", ["owner", "admin", "write", ""])
+def test_an_unknown_level_is_a_422_not_a_403(level):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as caught:
+        sharing._normalize_publication_levels({"g-a": level})
+    assert caught.value.status_code == 422
+    assert caught.value.detail["error"] == "invalid_level"
+    assert caught.value.detail["allowed"] == ["read", "contribute", "manage"]

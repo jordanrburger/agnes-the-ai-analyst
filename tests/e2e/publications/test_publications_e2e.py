@@ -496,6 +496,100 @@ def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
     assert api_manifest.json()["snapshots"]["one_row"]["row_count"] == 1
 
 
+#: A document that uses the live-data helper the way an author would: its
+#: own script, running in the sandboxed (opaque-origin) document, calls
+#: `Agnes.data` and `Agnes.refresh` and writes what it got into the page.
+_LIVE_DOC_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><title>E2E live document</title></head>
+<body>
+<p id="rows">pending</p>
+<button id="refresh" type="button">Refresh</button>
+<p id="status">idle</p>
+<script>
+function load() {
+  return Agnes.data("one_row").then(function (snap) {
+    document.getElementById("rows").textContent = "rows:" + snap.row_count;
+  }, function (err) {
+    document.getElementById("rows").textContent = "error:" + (err.code || err.status || err.message);
+  });
+}
+document.addEventListener("DOMContentLoaded", function () {
+  if (!window.Agnes) { document.getElementById("rows").textContent = "no-helper"; return; }
+  load();
+  document.getElementById("refresh").addEventListener("click", function () {
+    document.getElementById("status").textContent = "refreshing";
+    Agnes.refresh().then(function (summary) {
+      return load().then(function () {
+        document.getElementById("status").textContent = "refreshed:" + summary.status;
+      });
+    }, function (err) {
+      document.getElementById("status").textContent = "error:" + (err.code || err.status || err.message);
+    });
+  });
+});
+</script>
+</body></html>
+"""
+
+
+def test_live_data_loads_and_refreshes_from_the_sandboxed_document(publications_e2e, api, page):
+    """The browser-level contract of live data: the document runs sandboxed
+    (opaque origin, so its fetches carry `Origin: null` and pre-flight
+    because of the bearer token), and its OWN `Agnes.data` / `Agnes.refresh`
+    calls must reach the reader host and be readable — not die on CORS or an
+    `origin_not_allowed`. Everything here happens in the page; the test only
+    reads what the document wrote."""
+    _, reader_base = publications_e2e
+    identity = _make_shared_data_identity(api)
+    pub = _create_publication(api, title="E2E Live In Browser", html=_LIVE_DOC_HTML, visibility="instance")
+    _set_data_settings(
+        api,
+        pub["id"],
+        data_mode="shared",
+        data_identity_user_id=identity,
+        refresh_min_interval_s=60,
+    )
+    version_resp = api.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={
+            "base_version": pub["head_version"],
+            "html": _LIVE_DOC_HTML,
+            "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}],
+        },
+    )
+    assert version_resp.status_code in (200, 201), version_resp.text
+
+    refresh_statuses: list[int] = []
+    console: list[str] = []
+    page.on(
+        "response",
+        lambda response: refresh_statuses.append(response.status) if response.url.endswith("/data/refresh") else None,
+    )
+    page.on("console", lambda message: console.append(message.text))
+
+    # Instance visibility: the handoff signs the browser in, then the
+    # document loads with its data token. No snapshot exists yet, so the
+    # document's first read must come back as a READABLE `no_snapshot` —
+    # a CORS failure would surface as a bare fetch error with no code.
+    page.goto(_reader_url(reader_base, pub["share_id"]), wait_until="load")
+    page.wait_for_function("() => document.getElementById('rows').textContent !== 'pending'", timeout=30_000)
+    first = page.inner_text("#rows")
+    assert first == "error:no_snapshot", f"the document's own data read failed: {first!r}; console: {console}"
+
+    page.click("#refresh")
+    page.wait_for_function(
+        "() => document.getElementById('status').textContent.startsWith('refreshed:')"
+        " || document.getElementById('status').textContent.startsWith('error:')",
+        timeout=90_000,
+    )
+    status = page.inner_text("#status")
+    assert status == "refreshed:done", f"refresh from the document: {status!r}; console: {console}"
+    assert refresh_statuses and all(code in (200, 202, 429) for code in refresh_statuses), refresh_statuses
+    # `Agnes.refresh()` resolved only once the worker job had landed, so the
+    # very next read sees the new snapshot.
+    assert page.inner_text("#rows") == "rows:1"
+
+
 def test_viewer_refresh_not_stored_and_public_reader_refused(publications_e2e, api, page):
     """`viewer` mode caches per-reader, never stores an object (spec §2.1);
     a caller with no resolved instance identity is refused `sign_in_required`

@@ -2929,6 +2929,16 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Artifacts reader host, live-data routes only: a published document is
+    # sandboxed into an opaque origin, so its helper's token-authenticated
+    # fetches carry `Origin: null`, which the middleware above rejects at
+    # preflight. Added AFTER it so it runs OUTSIDE it (answers the preflight
+    # first, stamps the response last) and still INSIDE the publications-host
+    # rewrite below (which tags the scope it keys on). Inert everywhere else.
+    from app.artifacts.data_cors import ReaderDataCorsMiddleware
+
+    app.add_middleware(ReaderDataCorsMiddleware)
+
     # Data-apps subdomain rewrite (Task 8): `<slug>.<subdomain_base>` host
     # requests get `scope["path"]` rewritten to `/apps/<slug>/...` before
     # routing. Pure passthrough (a no-op) unless `data_apps.subdomain_base`

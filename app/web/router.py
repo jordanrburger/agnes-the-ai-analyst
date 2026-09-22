@@ -14117,17 +14117,29 @@ def publications_handoff(
     if effective_level(user, publication) is None:
         raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
 
+    ticket_payload = {
+        "user_id": str(user["id"]),
+        "share_id": str(publication["share_id"]),
+        "nonce_hash": n,
+        "host": host,
+    }
+    # Admin view-as: the handoff answers as the viewed-as person, and the
+    # reader session it produces must stay as read-only as the mode itself
+    # and must not outlive it. The reader host mints a `view_as` session
+    # that expires with the ticket and refuses every write.
+    from app.auth import view_as as _view_as
+
+    ticket = _view_as.active_ticket()
+    if ticket is not None and ticket.target_user_id == str(user["id"]):
+        expires_at = _view_as.ticket_expires_at(request.cookies.get(_view_as.VIEW_AS_COOKIE))
+        if expires_at is None:
+            raise HTTPException(status_code=403, detail={"error": "view_as_expired"})
+        ticket_payload["view_as"] = {"viewer_user_id": ticket.viewer_user_id, "expires_at": int(expires_at)}
+
     code = new_handoff_code()
     coordination().kv_set(
         handoff_key(code),
-        _json.dumps(
-            {
-                "user_id": str(user["id"]),
-                "share_id": str(publication["share_id"]),
-                "nonce_hash": n,
-                "host": host,
-            }
-        ),
+        _json.dumps(ticket_payload),
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
     return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)

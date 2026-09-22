@@ -75,6 +75,39 @@ logger = logging.getLogger(__name__)
 #: publication_grants.level — the only values `set_grant` accepts.
 _PUBLICATION_GRANT_LEVELS = ("contribute", "manage")
 
+#: What a caller may send in `levels` (case-insensitive): the three sharing
+#: levels of docs/artifacts.md. `read` is the plain sharing grant, not a
+#: `publication_grants` row.
+_PUBLICATION_SHARE_LEVELS = ("read", *_PUBLICATION_GRANT_LEVELS)
+
+
+def _normalize_publication_levels(levels: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Split a `levels` payload into ``(finer grants, read-only groups)``.
+
+    Names are matched case-insensitively. ``read`` needs no finer grant: the
+    group is simply shared with (merged into ``group_ids`` by the caller). An
+    out-of-vocabulary level is a malformed request, so ``422``, never the
+    ``403`` a permission refusal would read as.
+    """
+    finer: dict[str, str] = {}
+    read_groups: list[str] = []
+    for group_id, raw in levels.items():
+        level = str(raw or "").strip().lower()
+        if level not in _PUBLICATION_SHARE_LEVELS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "invalid_level",
+                    "level": raw,
+                    "allowed": list(_PUBLICATION_SHARE_LEVELS),
+                },
+            )
+        if level == "read":
+            read_groups.append(group_id)
+        else:
+            finer[group_id] = level
+    return finer, read_groups
+
 
 def _publication_levels(resource_id: str) -> dict[str, str]:
     """Current ``publication_grants`` levels for one publication.
@@ -160,7 +193,10 @@ class SetSharesRequest(BaseModel):
     )
     levels: dict[str, str] | None = Field(
         default=None,
-        description=('Publications only: group_id -> "contribute"|"manage". Ignored for every other resource type.'),
+        description=(
+            'Publications only: group_id -> "read"|"contribute"|"manage" (case-insensitive; "read" '
+            "shares the group without a finer grant). Ignored for every other resource type."
+        ),
     )
     # Data-app sharing guardrail (issue #2554) — see `_guard_data_app_broad_
     # share` below. Ignored for every other resource type.
@@ -403,6 +439,10 @@ async def put_share_state(
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
         _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
+    publication_levels: dict[str, str] | None = None
+    if resource_type == "publication" and payload.levels is not None:
+        publication_levels, read_groups = _normalize_publication_levels(payload.levels)
+        payload.group_ids = list(dict.fromkeys([*payload.group_ids, *read_groups]))
     if resource_type == "publication":
         _guard_publication_audience(resource_id, payload.group_ids)
     try:
@@ -413,8 +453,8 @@ async def put_share_state(
             actor_id=user["id"],
             is_admin=admin,
         )
-        if resource_type == "publication" and payload.levels is not None:
-            _apply_publication_levels(resource_id, payload.levels, actor_id=user["id"], is_admin=admin)
+        if publication_levels is not None:
+            _apply_publication_levels(resource_id, publication_levels, actor_id=user["id"], is_admin=admin)
         if resource_type == "publication":
             from src.repositories import publications_repo
 

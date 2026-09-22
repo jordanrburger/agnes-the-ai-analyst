@@ -96,20 +96,43 @@ def verify_secret(hashed: str, value: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def mint_viewer_cookie(user_id: str, host: str, ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS) -> str:
+#: Marks a viewer cookie minted while the main-origin session was in admin
+#: view-as (``app/auth/view_as.py``): the reader host lets it READ as the
+#: viewed-as person and refuses every write (``view_as_read_only``).
+VIEW_AS_CLAIM = "view_as"
+
+
+def mint_viewer_cookie(
+    user_id: str, host: str, ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS, *, view_as: bool = False
+) -> str:
     """Prove "this browser is ``user_id``" to the reader host, for ``ttl_s``.
 
     Bound to ``host`` through :data:`HOST_CLAIM`: a cookie minted for one
     instance's publications host is not accepted by another's, even with a
-    shared signing key.
+    shared signing key. ``view_as`` makes it a read-only session (see
+    :data:`VIEW_AS_CLAIM`).
     """
+    claims: dict[str, Any] = {HOST_CLAIM: host}
+    if view_as:
+        claims[VIEW_AS_CLAIM] = True
     return create_access_token(
         user_id,
         "",
         timedelta(seconds=ttl_s),
         typ=VIEWER_TOKEN_TYPE,
-        extra_claims={HOST_CLAIM: host},
+        extra_claims=claims,
     )
+
+
+def read_viewer_session(value: str, host: str) -> tuple[str, bool] | None:
+    """``(user_id, is_view_as)`` for a valid viewer cookie, or ``None``."""
+    payload = _payload(value, VIEWER_TOKEN_TYPE)
+    if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    subject = payload.get("sub")
+    if not subject:
+        return None
+    return str(subject), bool(payload.get(VIEW_AS_CLAIM))
 
 
 def read_viewer_cookie(value: str, host: str) -> str | None:
@@ -118,11 +141,8 @@ def read_viewer_cookie(value: str, host: str) -> str | None:
     Identity only — the caller still re-checks the user's CURRENT access, so
     a revoked grant takes effect on the next request rather than in 12 h.
     """
-    payload = _payload(value, VIEWER_TOKEN_TYPE)
-    if payload is None or payload.get(HOST_CLAIM) != host:
-        return None
-    subject = payload.get("sub")
-    return str(subject) if subject else None
+    session = read_viewer_session(value, host)
+    return session[0] if session else None
 
 
 # ---------------------------------------------------------------------------

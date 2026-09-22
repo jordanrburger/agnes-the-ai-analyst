@@ -264,14 +264,107 @@ def test_a_viewer_refresh_runs_as_the_caller_and_returns_the_rows(data_client, r
     assert [v["id"] for v in live.viewer_runs] == [READER]
 
 
-def test_a_refresh_with_a_null_origin_is_refused(data_client, reader_state, live):
-    """``Origin: null`` is what a sandboxed document sends — and every
-    published document is sandboxed, so this must not be a write channel."""
+def test_a_refresh_from_the_sandboxed_document_is_accepted(data_client, reader_state, live):
+    """``Origin: null`` is what the sandboxed document's own helper sends.
+    The data routes read no cookie — the bearer data token is the whole
+    authority — so ``null`` is accepted here, and the response carries the
+    CORS grant the browser needs to hand the body to the document."""
     token = _token(reader_state["publication"])
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers={**_auth(token), "Origin": "null"})
+    assert response.status_code == 202, response.text
+    assert live.enqueued == [("pub_1", READER)]
+    assert response.headers["access-control-allow-origin"] == "null"
+    assert "access-control-allow-credentials" not in response.headers
+    assert "origin" in response.headers["vary"].lower()
+
+
+@pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1"])
+def test_the_data_preflight_from_a_sandboxed_document_is_answered(data_client, path):
+    response = data_client.options(
+        f"/p/{SHARE}{path}",
+        headers={
+            "Origin": "null",
+            "Access-Control-Request-Method": "POST" if path.endswith("refresh") else "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert response.status_code == 204, response.text
+    assert response.headers["access-control-allow-origin"] == "null"
+    assert "authorization" in response.headers["access-control-allow-headers"]
+    assert set(response.headers["access-control-allow-methods"].replace(" ", "").split(",")) == {"GET", "POST"}
+    assert int(response.headers["access-control-max-age"]) > 0
+    assert "access-control-allow-credentials" not in response.headers
+    assert "origin" in response.headers["vary"].lower()
+
+
+def test_a_data_read_from_a_sandboxed_document_carries_the_cors_grant(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data/revenue", headers={**_auth(token), "Origin": "null"})
+    assert response.status_code == 200, response.text
+    assert response.headers["access-control-allow-origin"] == "null"
+
+
+def test_the_null_origin_grant_is_scoped_to_the_data_routes(data_client, shared_app):
+    """Everything else keeps the app-wide CORS answer: another reader route,
+    a real foreign origin on a data route, and the main origin."""
+    preflight = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
+    comments = data_client.options(f"/p/{SHARE}/comments", headers={**preflight, "Origin": "null"})
+    assert comments.headers.get("access-control-allow-origin") != "null"
+    foreign = data_client.options(f"/p/{SHARE}/data", headers={**preflight, "Origin": "https://evil.example"})
+    assert foreign.headers.get("access-control-allow-origin") not in ("null", "https://evil.example")
+    main = TestClient(shared_app, base_url=_fx.MAIN_URL).options(
+        f"/p/{SHARE}/data", headers={**preflight, "Origin": "null"}
+    )
+    assert main.headers.get("access-control-allow-origin") != "null"
+
+
+def test_a_comment_with_a_null_origin_is_still_refused(data_client, reader_state):
+    """The cookie-authenticated writes keep refusing ``Origin: null``."""
+    response = data_client.post(
+        f"/p/{SHARE}/comments", json={"body": "hi"}, headers={"Origin": "null", "Accept": "application/json"}
+    )
     assert response.status_code == 403
     assert response.json()["error"] == "origin_not_allowed"
+
+
+def test_a_view_as_data_token_reads_but_never_refreshes_the_shared_snapshot(data_client, reader_state, live):
+    token = _token(reader_state["publication"], read_only=True)
+    assert data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token)).status_code == 200
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()["can_refresh"] is False
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "view_as_read_only"
     assert live.enqueued == []
+
+
+def test_a_view_as_data_token_computes_the_viewed_as_readers_own_rows(data_client, reader_state, live):
+    """In ``viewer`` mode the refresh IS the read (the helper follows a 409
+    with it), and it only computes what the viewed-as person sees."""
+    live.mode = "viewer"
+    reader_state["publication"]["data_mode"] = "viewer"
+    token = _token(reader_state["publication"], read_only=True)
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    assert [v["id"] for v in live.viewer_runs] == [READER]
+
+
+def test_a_public_artifact_serves_data_to_a_signed_in_reader_without_a_grant(data_client, reader_state, live):
+    """Public reads for everyone, signed-in included; the data rules then
+    apply as usual (here: ``viewer`` mode, rows run as the reader)."""
+    pub = reader_state["publication"]
+    pub.update(visibility="public", instance_audience="shared", data_mode="viewer")
+    live.mode = "viewer"
+    token = _token(pub)
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    assert [v["id"] for v in live.viewer_runs] == [READER]
+
+
+def test_without_a_grant_an_instance_only_artifact_stays_closed(data_client, reader_state):
+    pub = reader_state["publication"]
+    pub.update(visibility="instance", instance_audience="shared")
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(_token(pub)))
+    assert response.status_code == 404
 
 
 def test_the_job_status_is_readable_for_this_artifact_only(data_client, reader_state):

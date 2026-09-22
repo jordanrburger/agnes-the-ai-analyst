@@ -19,3 +19,9 @@
 - **Artifacts live data:** overlapping shared refreshes can no longer overwrite each other's result objects, and superseded ones are cleaned up by the reconcile job.
 - **Artifacts:** deleting a version or purging an artifact now also removes its `queries.json` and stored live-data results.
 - **Artifacts readership:** two simultaneous page loads by the same reader no longer count as two reads.
+- **Artifacts live data:** live-data panels now load and refresh in a real browser. The sandboxed document's requests (origin `null`) were rejected by the app-wide CORS check and by the refresh route; the reader host now answers them on the token-authenticated data routes only, never with credentials, and the cookie-authenticated routes still refuse origin `null`.
+- **Artifacts:** a signed-in reader without a grant can now read a public link, like an anonymous visitor; live data still follows the artifact's data rules.
+- **Artifacts:** a reader session opened while an admin is viewing Agnes as another user is now read-only and ends with the view-as session: comments, proposals and shared-data refreshes answer `403 view_as_read_only`.
+- **Artifacts sharing:** the `levels` map accepts the documented names `read`, `contribute` and `manage` in any letter case; an unknown level is now a `422 invalid_level` instead of a `403`.
+- **Artifacts live data:** `Agnes.refresh()` on a shared-data artifact now waits for the background refresh to finish before `onData` fires, and resolves with the final status.
+- **Artifacts docs:** the limits under `publications.limits.*` are set in `instance.yaml`; the docs no longer claim they are editable in `/admin/server-config`.

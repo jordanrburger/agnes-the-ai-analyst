@@ -84,6 +84,34 @@
     });
   }
 
+  /* A shared refresh runs in a worker. Poll its status with backoff (1 s,
+     growing to 5 s) for at most JOB_WAIT_MS; resolve with the last job
+     answer, `status: "pending"` if it is still running when the wait ends.
+     A failed poll (a dead token, a network blip) ends the wait rather than
+     retrying: see WHAT IT NEVER DOES above. */
+  var JOB_WAIT_MS = 60000;
+
+  function waitForJob(jobId) {
+    var started = Date.now();
+    var delay = 1000;
+    return new Promise(function (resolve) {
+      function poll() {
+        call("/jobs/" + encodeURIComponent(jobId), { method: "GET" }).then(function (job) {
+          if (job.status === "done" || job.status === "failed") { resolve(job); return; }
+          if (Date.now() - started + delay > JOB_WAIT_MS) {
+            resolve({ job_id: jobId, status: "pending", error: null });
+            return;
+          }
+          window.setTimeout(poll, delay);
+          delay = Math.min(Math.round(delay * 1.5), 5000);
+        }, function (error) {
+          resolve({ job_id: jobId, status: "unknown", error: (error && error.code) || "job_status_unavailable" });
+        });
+      }
+      window.setTimeout(poll, delay);
+    });
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -114,15 +142,34 @@
     },
 
     /* Ask for fresh data. `shared` gets a 202 and a job id (the queries run
-       in a worker under the artifact's own account); `viewer` gets the rows
-       straight back. Either way the manifest is re-read afterwards, so
-       `freshness()` and every `onData` handler see the new state. */
+       in a worker under the artifact's own account), so this waits for that
+       job to finish (polling `/data/jobs/{id}` with backoff, at most
+       JOB_WAIT_MS) before it re-reads the manifest; `viewer` gets the rows
+       straight back. Either way `onData` handlers fire only once the new
+       snapshot is readable, and the promise resolves with the final summary:
+       the refresh answer plus `status` ("done" | "failed" | "pending" when
+       the wait ran out | "not_refreshed" inside the cadence) and `error`. */
     refresh: function () {
       return call("/refresh", { method: "POST" }).then(function (body) {
-        cache = {};
-        return loadManifest().then(function () {
-          announce();
-          return body;
+        var wait = body && body.job_id ? waitForJob(body.job_id) : Promise.resolve(null);
+        return wait.then(function (job) {
+          var summary = {};
+          for (var key in body) {
+            if (Object.prototype.hasOwnProperty.call(body, key)) { summary[key] = body[key]; }
+          }
+          if (job) {
+            summary.status = job.status;
+            summary.error = job.error || null;
+            if (job.generation !== undefined && job.generation !== null) { summary.generation = job.generation; }
+          } else {
+            summary.status = body && body.refreshed === false ? "not_refreshed" : "done";
+            summary.error = null;
+          }
+          cache = {};
+          return loadManifest().then(function () {
+            announce();
+            return summary;
+          });
         });
       });
     },

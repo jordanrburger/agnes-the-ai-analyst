@@ -73,13 +73,14 @@ window per person:
 2. In the same window, open the artifact's reader link
    (`https://hub.localhost/p/...`). The reader host sends you through the
    sign-in handoff on the main origin, which answers as the viewed-as person,
-   so the reader host signs you in as them for 12 hours.
-3. To switch person, close the private window and start a new one. Exiting
-   view-as does not sign you out of the reader host.
+   so the reader host signs you in as them, read-only, until view-as ends.
+3. To switch person, close the private window and start a new one.
 
-Caveat: this is a demo shortcut, and it rests on a gap reported to the app
-team: the reader-host session that view-as produces is a normal one, so
-comments or proposals made there are recorded as the viewed-as person.
+The reader-host session view-as produces is read-only, like view-as itself:
+reads, live data and a viewer-mode refresh work, while comments, proposals and
+a refresh of a shared dashboard answer `403 view_as_read_only`. It expires
+with the view-as ticket (30 minutes). Make those writes as yourself (the admin)
+or as a guest.
 
 **Anonymous:** a fresh private window opening the reader link directly (no
 view-as). A public artifact reads; an instance-only one sends you to sign in,

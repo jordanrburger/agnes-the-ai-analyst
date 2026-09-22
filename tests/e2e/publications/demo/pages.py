@@ -118,11 +118,13 @@ document.addEventListener("DOMContentLoaded", function () {
   }, 4000);
   $("refresh").addEventListener("click", function () {
     $("note").textContent = "Refreshing...";
+    // Resolves once the new snapshot has landed (the helper waits for a
+    // `shared` worker job); onData has already redrawn the panels by then.
     Agnes.refresh().then(function (r) {
-      // `shared` mode answers 202 with a job id: the queries run in a worker,
-      // so re-read a few times until the new snapshot lands.
-      if (r && r.job_id) { [1500, 4000, 8000].forEach(function (ms) { setTimeout(renderAll, ms); }); }
-      else { renderAll(); }
+      return renderAll().then(function () {
+        if (r.status === "failed") { $("note").textContent = "Refresh failed: " + (r.error || "unknown error"); }
+        else if (r.status === "pending") { $("note").textContent = "Refresh still running - reload in a moment."; }
+      });
     }, function (err) { $("note").textContent = "Refresh refused: " + (err.code || err.status); });
   });
 });

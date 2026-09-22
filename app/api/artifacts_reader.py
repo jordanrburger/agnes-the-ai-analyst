@@ -80,6 +80,7 @@ from app.artifacts.reader_auth import (
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
+    view_as_refresh_refused,
 )
 from app.auth.rate_limit import limiter
 from src.artifacts.errors import NotFound, PublicationError
@@ -827,11 +828,25 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     if not share_id or not user_id:
         return failure
 
+    # A handoff minted during admin view-as yields a READ-ONLY session that
+    # expires with the view-as ticket (see `app/web/router.py`).
+    import time as _time
+
+    ttl_s = DEFAULT_COOKIE_TTL_SECONDS
+    view_as = ticket.get("view_as")
+    if view_as:
+        try:
+            ttl_s = min(ttl_s, int(view_as.get("expires_at") or 0) - int(_time.time()))
+        except (AttributeError, TypeError, ValueError):
+            return failure
+        if ttl_s <= 0:
+            return failure
+
     response = RedirectResponse(f"/p/{share_id}", status_code=302)
     response.set_cookie(
         VIEWER_COOKIE,
-        mint_viewer_cookie(user_id, _host()),
-        max_age=DEFAULT_COOKIE_TTL_SECONDS,
+        mint_viewer_cookie(user_id, _host(), ttl_s, view_as=bool(view_as)),
+        max_age=ttl_s,
         httponly=True,
         secure=request.url.scheme == "https",
         samesite="lax",
@@ -843,7 +858,7 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         user_id=user_id,
         action="publication.viewer_session",
         resource=f"publication:{share_id}",
-        params={"host": _host()},
+        params={"host": _host(), "view_as": bool(view_as)},
     )
     return response
 
@@ -920,6 +935,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         user_id=str(ctx.actor["id"]),
         version_number=(version or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
+        read_only=ctx.read_only,
     )
     return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
 
@@ -1471,8 +1487,9 @@ def _data_json(payload: dict, status_code: int = 200) -> Response:
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is."""
     manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
-    if ctx.user is None:
-        # A public-snapshot reader reads; it never refreshes.
+    if ctx.user is None or view_as_refresh_refused(ctx.publication, ctx.claims):
+        # A public-snapshot reader reads; it never refreshes. Nor does a
+        # view-as session on a shared snapshot (read-only by design).
         manifest["can_refresh"] = False
     return _data_json(manifest)
 

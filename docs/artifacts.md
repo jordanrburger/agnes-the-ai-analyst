@@ -156,7 +156,9 @@ password, flip visibility to `public`, rotate the link, or purge.
 artifact's own page — the same dialog the Library uses for every other
 resource, with one addition for artifacts: each checked group carries a
 level select (Read / Contribute / Manage). Saving is one idempotent `PUT
-/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map, and
+/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map
+(`read`, `contribute` or `manage`, case-insensitive; `read` just shares the
+group, anything else is `422 invalid_level`), and
 the server reconciles `publication_grants` to exactly that end state, so
 unchecking a group also clears any contribute/manage grant it held. The
 page's **Shared with** block lists the current groups and their levels
@@ -277,7 +279,10 @@ document simply reloads for a fresh token. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
-`Agnes.onData(fn)` and `Agnes.live(seconds)`; the reader chrome itself
+`Agnes.onData(fn)` and `Agnes.live(seconds)`. In `shared` mode
+`Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
+backoff, at most 60 s) before `onData` fires, and resolves with the final
+summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
 (never the author's own script) shows "Data as of …", the last error,
 truncation and a manual Refresh control.
 
@@ -295,8 +300,8 @@ read-only (`can_refresh: false`; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
-**Limits** (`publications.limits.*`, every key editable in
-`/admin/server-config`):
+**Limits** (`publications.limits.*` in `instance.yaml`; see
+[Limits and usage](#limits-and-usage) for where they are set):
 
 | Limit | Default |
 |---|---|
@@ -453,8 +458,8 @@ Fonts are restricted to the configured allowlist
 (`publications.design_systems.font_hosts`, default
 `fonts.googleapis.com`). Limits: `publications.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
-per owner, versions per day, etc.) — every key editable in
-`/admin/server-config`.
+per owner, versions per day, etc.) — set in `instance.yaml` (see
+[Limits and usage](#limits-and-usage)).
 
 The `/artifacts/design-systems` page lists them as a card gallery, each
 card linking to its style guide on the reader host (`https://<publications
@@ -661,7 +666,10 @@ caller's CURRENT access against grants — the cookie only proves identity,
 revocation takes effect immediately, and a 12-hour ceiling bounds exposure
 even though logging out on the main origin doesn't itself reach the host.
 PATs work on the reader host too (`Authorization: Bearer`, the existing
-resolver) for CLI/agent access.
+resolver) for CLI/agent access. A `public` artifact is readable by every
+signed-in reader too, grant or not (`reader_auth.reader_level`); what they
+get as live data still follows the data rules — the backing account's
+audience for `shared`, their own access for `viewer`.
 
 **Password unlock.** `POST /unlock` checks `password_hash` under slowapi
 limits and sets `pub_unlock_<share_id>` (signed JWT, `epoch=
@@ -693,14 +701,35 @@ client-side) and sends it as `X-Publication-Guest`; the secret never enters
 the sandboxed review frame.
 
 **CSRF.** State-changing web POSTs on the reader host use the `pub_csrf`
-double-submit cookie; the reader router never authorizes a request whose
-`Origin` is `null`.
+double-submit cookie; the cookie-authenticated reader routes (comments,
+versions, unlock) never authorize a request whose `Origin` is `null`. The
+`/p/{s}/data*` routes are the one exception, by design: they read no cookie
+and are authorized only by the bearer data token, and the sandboxed document
+that calls them has an opaque origin, so `null` is what its own helper
+sends. For those routes only, and only for the literal `Origin: null`, the
+reader host answers the CORS preflight and the response with
+`Access-Control-Allow-Origin: null` (`Allow-Headers: authorization,
+content-type`, `Allow-Methods: GET, POST`, never `Allow-Credentials`) —
+`app/artifacts/data_cors.py`, ahead of the app-wide CORS middleware, which
+stays unchanged for the main origin and every other route.
+
+**Admin view-as.** A handoff made while the main-origin session is in admin
+view-as answers as the viewed-as person, so an admin can see what they see.
+The reader session it mints is marked read-only and expires with the view-as
+ticket (never the 12-hour ceiling): reads and live-data reads work, and
+every reader-host write — comments, versions, a refresh of a `shared`
+snapshot — answers `403 view_as_read_only`. A `viewer`-mode refresh still
+runs: it is how a viewer-mode read is produced, and it computes only the
+viewed-as person's own rows.
 
 ## Limits and usage
 
 All limits live under `publications.limits.*` (and
-`publications.design_systems.*`), every key editable in
-`/admin/server-config`:
+`publications.design_systems.*`) in `instance.yaml` (the `artifacts:`
+section; `publications:` is its deprecated alias). They are NOT editable in
+`/admin/server-config`: that section also holds the reader host and the
+object-store bucket, which must not be changed from a live panel. Edit
+`instance.yaml` and restart:
 
 | Limit | Default |
 |---|---|

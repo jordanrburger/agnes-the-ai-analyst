@@ -66,7 +66,7 @@ from src.artifacts.secrets import (
     nonce_hash,
     read_data_token,
     read_unlock_cookie,
-    read_viewer_cookie,
+    read_viewer_session,
 )
 
 #: The viewer cookie the handoff mints. Host-only (no ``Domain=``), so it
@@ -123,6 +123,9 @@ class ReaderContext:
     level: str | None = None
     guest: dict | None = None
     unlocked: bool = True
+    #: The viewer session was minted during admin view-as: reads work as
+    #: the viewed-as person, every write is refused (``view_as_read_only``).
+    read_only: bool = False
 
     @property
     def share_id(self) -> str:
@@ -225,6 +228,51 @@ class _Credentials:
     guest: dict | None = None
     level: str | None = None
     user: Any = field(default=None, repr=False)
+    read_only: bool = False
+
+
+def view_as_read_only_error() -> Exception:
+    """The one refusal for a write from a view-as reader session."""
+    from src.artifacts.errors import PublicationError
+
+    return PublicationError(
+        "view_as_read_only",
+        403,
+        "this reader session was opened while viewing Agnes as another user, and is read-only",
+        hint="exit view-as and open the link as yourself to make changes",
+    )
+
+
+def view_as_refresh_refused(publication: dict, claims: dict) -> bool:
+    """Whether a view-as data token (claim ``vas``) is refused a refresh.
+
+    ``shared`` mode: yes — a refresh rewrites the one snapshot every reader
+    sees and is recorded under the viewed-as person. ``viewer`` mode: no —
+    that "refresh" is how a viewer-mode READ is produced (the helper follows
+    a ``409 refresh_required`` with it); it computes only the viewed-as
+    person's own rows, which is exactly what view-as exists to show.
+    """
+    return bool(claims.get("vas")) and (publication.get("data_mode") or "none") != "viewer"
+
+
+def reader_level(user: Any, publication: dict) -> str | None:
+    """The caller's level ON THE READER HOST.
+
+    :func:`app.artifacts.access.effective_level`, plus: a ``public`` link is
+    readable by everyone, a signed-in reader without a grant included —
+    otherwise signing in would make a link an anonymous visitor can read
+    answer "no such publication". ``external_access: deny`` collapses
+    ``public`` down to ``instance``, so it opens nothing there.
+    """
+    from app.artifacts.access import effective_level
+    from app.instance_config import publications_config
+
+    level = effective_level(user, publication)
+    if level is not None:
+        return level
+    if publication.get("visibility") == "public" and publications_config().get("external_access") != "deny":
+        return "read"
+    return None
 
 
 def _publications_host() -> str:
@@ -242,12 +290,18 @@ def _viewer_user(request: Request, host: str) -> Any:
     token = request.cookies.get(VIEWER_COOKIE)
     if not token:
         return None
-    user_id = read_viewer_cookie(token, host)
-    if not user_id:
+    session = read_viewer_session(token, host)
+    if not session:
         return None
     from src.repositories import users_repo
 
-    return users_repo().get_by_id(user_id)
+    return users_repo().get_by_id(session[0])
+
+
+def _viewer_is_view_as(request: Request, host: str) -> bool:
+    """Whether the ``pub_session`` cookie was minted during admin view-as."""
+    session = read_viewer_session(request.cookies.get(VIEWER_COOKIE) or "", host)
+    return bool(session and session[1])
 
 
 def _pat_user(request: Request) -> Any:
@@ -282,19 +336,20 @@ def _guest_credential(request: Request) -> tuple[str, str] | None:
 
 
 def _credentials(request: Request, publication: dict, *, allow_guest: bool) -> _Credentials:
-    from app.artifacts.access import effective_level
-
     host = _publications_host()
-    user = _viewer_user(request, host) or _pat_user(request)
+    user = _viewer_user(request, host)
+    read_only = user is not None and _viewer_is_view_as(request, host)
+    if user is None:
+        user = _pat_user(request)
     if user is not None:
-        level = effective_level(user, publication)
+        level = reader_level(user, publication)
         if level is None:
             # Signed in and still no access: the handoff cannot help, and
             # saying "exists but not for you" leaks the link's validity.
             raise NotFound("no such publication")
         from app.artifacts.access import human_id
 
-        return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user)
+        return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
 
     if allow_guest:
         credential = _guest_credential(request)
@@ -350,6 +405,8 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     config = publications_config()
     external_denied = config.get("external_access") == "deny"
     credentials = _credentials(request, publication, allow_guest=not external_denied)
+    if credentials.read_only and request.method in _MUTATING:
+        raise view_as_read_only_error()
 
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
@@ -384,6 +441,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         level=credentials.level,
         guest=credentials.guest,
         unlocked=unlocked,
+        read_only=credentials.read_only,
     )
 
 
@@ -429,6 +487,7 @@ def mint_data_token(
     version_number: int | None = None,
     queries_hash: str | None = None,
     ttl_s: int = DATA_TOKEN_TTL_SECONDS,
+    read_only: bool = False,
 ) -> str:
     """The document's only credential (spec §2.3, §7).
 
@@ -445,20 +504,27 @@ def mint_data_token(
     ``sub`` is the reader, and it is what makes the token usable at all: a
     public or guest reader has no instance identity, their token carries
     none, and :func:`verify_data_token` refuses it.
+
+    ``read_only`` (claim ``vas``) marks a token minted for a view-as reader
+    session: it reads, and :func:`verify_data_token` refuses it a shared
+    refresh (:func:`view_as_refresh_refused`).
     """
     from app.auth.jwt import create_access_token
 
+    claims: dict[str, Any] = {
+        "art": str(publication["id"]),
+        "ver": int(version_number) if version_number is not None else None,
+        "qh": str(queries_hash or ""),
+        "gen": int(publication.get("share_generation") or 0),
+    }
+    if read_only:
+        claims["vas"] = True
     return create_access_token(
         str(user_id or ""),
         "",
         timedelta(seconds=ttl_s),
         typ=DATA_TOKEN_TYPE,
-        extra_claims={
-            "art": str(publication["id"]),
-            "ver": int(version_number) if version_number is not None else None,
-            "qh": str(queries_hash or ""),
-            "gen": int(publication.get("share_generation") or 0),
-        },
+        extra_claims=claims,
     )
 
 
@@ -485,13 +551,17 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     artifact, a rotated link, a revoked grant, a deactivated account or a
     new query set therefore cuts the data off on the next call rather than
     when the token expires.
+
+    ``Origin: null`` is ACCEPTED here, unlike on the cookie-authenticated
+    reader routes: every published document is sandboxed into an opaque
+    origin, so ``null`` is what its own helper sends, and these routes read
+    no cookie at all — the bearer data token is the whole authority, which
+    a cross-site request cannot forge. The CORS half lives in
+    :mod:`app.artifacts.data_cors`.
     """
-    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.access import at_least
     from src.artifacts.errors import PublicationError
     from src.repositories import publications_repo, users_repo
-
-    if request.method in _MUTATING and (request.headers.get("origin") or "").strip().lower() == "null":
-        raise OriginRefused()
 
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
@@ -538,9 +608,11 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
             hint="open the artifact while signed in to this Agnes instance",
         )
 
-    level = effective_level(user, publication)
+    level = reader_level(user, publication)
     if not at_least(level, "read"):
         raise NotFound("no such publication")
+    if request.method in _MUTATING and view_as_refresh_refused(publication, claims):
+        raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
 
@@ -651,8 +723,11 @@ __all__ = [
     "csrf_ok",
     "mint_csrf",
     "mint_data_token",
+    "reader_level",
     "resolve_reader_context",
     "set_csrf_cookie",
     "unlock_cookie_name",
     "verify_data_token",
+    "view_as_read_only_error",
+    "view_as_refresh_refused",
 ]

@@ -13,8 +13,11 @@ checklist of things to try, including the ones that are supposed to fail.
   (self-signed certificate: accept the browser warning once).
 - **To be someone else:** open `http://localhost:8010/admin/access?lens=simulate`, pick
   the person, press **View a page as them**, then open the reader link *in the same
-  window*. The reader host signs you in as that person. Use one private window per
-  person, and close it to switch. Details are in `README.md`.
+  window*. The reader host signs you in as that person, **read-only**, until view-as
+  ends (30 minutes): you see exactly what they see, but comments, proposals and a
+  refresh of a shared dashboard are refused (`view_as_read_only`). Do those as
+  yourself (the admin), or as a guest. Use one private window per person, and close
+  it to switch. Details are in `README.md`.
 - **Anonymous visitor:** a fresh private window that opens the reader link directly.
 - `simulate.py` changes the demo data (`bump`, `new-day`, `reset`) so you can watch
   numbers move.
@@ -43,17 +46,20 @@ admin set up for this purpose, and stored.
 
 **Steps**
 
-1. Be alice, then open the Finance dashboard reader link.
+1. Be alice, then open the Finance dashboard reader link. Her Refresh button stays
+   disabled: a view-as window is read-only.
 2. Read the KPI cards, the revenue-by-region bars and the daily revenue line.
 3. In a terminal: `simulate.py bump --region EU --pct 15`.
-4. Press **Refresh** in the dashboard. Wait a few seconds.
+4. In your own (admin) window, open the same reader link and press **Refresh**. Wait
+   a few seconds.
 5. Press **Refresh** again straight away.
 
 **What you should see**
 
 - A "Data as of ..." line with the time of the last refresh.
 - After step 4 the EU bar grows by 15 % and "Data as of" moves forward (the refresh runs
-  in the background, so the page redraws a moment later).
+  in the background; the page redraws as soon as it has finished). Alice sees the new
+  numbers when she reloads.
 - After step 5 the button is disabled and says "Next refresh possible at ...": the
   dashboard refreshes at most once a minute.
 
@@ -126,10 +132,8 @@ for anyone. The live panel must never show numbers to someone who is not signed 
   data", the top line says live data is for signed-in readers, and there is no Refresh
   button.
 - Bob: the live panel shows revenue by region *as bob's account sees it*, so only EU.
-- Alice: expected to read the report like anyone else (it is public) and see all regions.
-  **Currently she gets "no such publication" (known bug):** a signed-in reader without a
-  grant is refused on a public link that an anonymous visitor can read. The seed shares
-  the report with Sales so that bob's path works.
+- Alice: reads the report like anyone else (it is public) and sees all regions: a
+  signed-in reader needs no grant on a public link.
 
 **Checklist**
 
@@ -242,13 +246,4 @@ not cleared for.
 Found while building this demo and reported to the app team. The checklists above
 describe the intended behaviour; until these are fixed, expect the differences below.
 
-1. **Live data panels do not load in a browser.** The document runs in a locked-down
-   sandbox, and the reader host refuses its data requests (a cross-origin check rejects
-   the sandbox's "null" origin, and Refresh is refused as coming from an untrusted
-   origin). Panels say "Data unavailable (Failed to fetch)". The same data is correct
-   through the API: `seed.py` and `simulate.py --refresh` read and refresh it that way.
-2. **A signed-in reader without a grant gets "no such publication" on a public link**
-   that an anonymous visitor can read (situation c, alice).
-3. **A guest invitation only works on a public artifact** in a browser (situation d).
-4. **After Refresh on a shared dashboard the page cannot tell when the new snapshot has
-   landed**; this demo re-reads a few times, so the numbers change a few seconds later.
+1. **A guest invitation only works on a public artifact** in a browser (situation d).

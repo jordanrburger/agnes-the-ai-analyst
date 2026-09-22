@@ -194,6 +194,22 @@ def verify_ticket(raw: Optional[str]) -> Optional[ViewAsTicket]:
     )
 
 
+def ticket_expires_at(raw: str | None) -> float | None:
+    """Unix time at which this ticket stops verifying, or ``None`` if it
+    does not verify now.
+
+    Used by the artifacts reader-host handoff: a reader session minted
+    while view-as is active must not outlive the mode that produced it.
+    """
+    if verify_ticket(raw) is None:
+        return None
+    try:
+        _data, signed_at = _serializer().loads(raw, max_age=MAX_AGE_SECONDS, return_timestamp=True)
+    except (SignatureExpired, BadSignature, TypeError, ValueError):
+        return None
+    return signed_at.timestamp() + MAX_AGE_SECONDS
+
+
 # ---------------------------------------------------------------------------
 # Request-scoped state
 # ---------------------------------------------------------------------------
