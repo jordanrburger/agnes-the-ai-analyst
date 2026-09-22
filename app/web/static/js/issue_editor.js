@@ -296,12 +296,76 @@
     CodeInfo: true,
   };
 
-  /** A fence's markers are the only content on their lines, so replacing
-   *  them with nothing leaves two blank lines around the code and no cue
-   *  that it is a block at all. Inline code's backticks sit inside a line
-   *  and can go. */
-  function marksOwnLine(parentName) {
-    return parentName === "FencedCode";
+  /** The construct a marker belongs to: the span the caret has to be
+   *  outside of before the marker hides.
+   *
+   *  Its parent, except for a quote marker. A blockquote holding a code
+   *  block puts the `>` of every line after the first INSIDE the fence's
+   *  node, and read as the fence's marker it stayed on screen while the
+   *  first line's `>` hid. */
+  function ownerOf(node) {
+    var owner = node.parent;
+    if (node.name !== "QuoteMark") return owner;
+    while (owner && owner.name !== "Blockquote") owner = owner.parent;
+    return owner || node.parent;
+  }
+
+  /** Is everything on `line` outside [from, to] whitespace? */
+  function aloneOnLine(doc, line, from, to) {
+    return !doc.sliceString(line.from, from).trim() && !doc.sliceString(to, line.to).trim();
+  }
+
+  /** Hide a code block's fences while the caret is outside the block, the
+   *  same rule every inline mark follows.
+   *
+   *  A fence is the only content on its line, so replacing just the
+   *  backticks would leave a blank line above and below the code. When the
+   *  fence owns its line the LINE goes, newline included: the opening fence
+   *  takes the newline after it, the closing one the newline before it.
+   *  Replacing a line break is something CodeMirror accepts only from a
+   *  state field, which is why these decorations come from one.
+   *
+   *  A fence that shares its line (`- ` or `> ` in front of it) loses only
+   *  its backticks and info string, because the rest of that line is the
+   *  list item or quote it opens inside.
+   *
+   *  What a fence IS comes from the syntax tree, never from a pattern here:
+   *  an unterminated fence, a `~~~` one, an info string and a fence inside a
+   *  list are whatever the parser says they are, and it follows the same
+   *  CommonMark rules js/issue_markdown.js does. */
+  function hideFence(state, fence, hide) {
+    if (selectionTouches(state, fence.from, fence.to)) return;
+    var doc = state.doc;
+    var marks = [];
+    var info = null;
+    for (var child = fence.firstChild; child; child = child.nextSibling) {
+      if (child.name === "CodeMark") marks.push(child);
+      else if (child.name === "CodeInfo") info = child;
+    }
+    if (!marks.length) return;
+    var open = marks[0];
+    var openTo = info ? info.to : open.to;
+    var openLine = doc.lineAt(open.from);
+    var taken = -1; // the last position the opening fence's range consumed
+    if (aloneOnLine(doc, openLine, open.from, openTo)) {
+      taken = openLine.to < doc.length ? openLine.to + 1 : openLine.to;
+      hide(openLine.from, taken);
+    } else {
+      hide(open.from, openTo);
+    }
+    // An unterminated fence has one mark and runs to the end of the
+    // document, exactly as it renders.
+    if (marks.length < 2) return;
+    var close = marks[marks.length - 1];
+    var closeLine = doc.lineAt(close.from);
+    if (aloneOnLine(doc, closeLine, close.from, close.to)) {
+      // The newline before it, unless the opening fence already took that
+      // one: an empty block is two adjacent fence lines.
+      var from = closeLine.from > 0 && closeLine.from - 1 >= taken ? closeLine.from - 1 : closeLine.from;
+      hide(from, closeLine.to);
+    } else {
+      hide(close.from, close.to);
+    }
   }
 
   /** Constructs js/issue_markdown.js leaves as SOURCE TEXT, whose markers
@@ -350,52 +414,90 @@
   // that matters here.
   var hiddenMark = null;
 
-  function buildMarkerDecorations(v) {
+  /** Every hidden range in `state`, as a decoration set.
+   *
+   *  Over the whole document rather than the viewport: the box is capped
+   *  at the textarea's `maxlength`, and a state field has no viewport to
+   *  ask about. Pure over the state, so node drives it with the real parser
+   *  and no DOM (tests/test_issue_comment_editor.py). */
+  function buildMarkerDecorations(state) {
     if (!hiddenMark) hiddenMark = CM.Decoration.replace({});
     var hidden = hiddenMark;
-    var tree = CM.syntaxTree(v.state);
     var ranges = [];
-    v.visibleRanges.forEach(function (visible) {
-      tree.iterate({
-        from: visible.from,
-        to: visible.to,
-        enter: function (node) {
-          if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
-          var owner = node.node.parent;
-          if (owner && marksOwnLine(owner.name)) return;
-          if (owner && rendererLeavesLiteral(owner.name)) return;
-          var from = owner ? owner.from : node.from;
-          var to = owner ? owner.to : node.to;
-          if (selectionTouches(v.state, from, to)) return;
-          ranges.push(hidden.range(node.from, node.to));
-        },
-      });
+    function hide(from, to) {
+      if (to > from) ranges.push(hidden.range(from, to));
+    }
+    CM.syntaxTree(state).iterate({
+      enter: function (node) {
+        if (node.name === "FencedCode") {
+          // Its own rule, then on into its children: a quote marker can
+          // sit inside a fence's node (see ownerOf).
+          hideFence(state, node.node, hide);
+          return;
+        }
+        if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
+        var owner = ownerOf(node.node);
+        if (owner && owner.name === "FencedCode") return; // hideFence's
+        if (owner && rendererLeavesLiteral(owner.name)) return;
+        var from = owner ? owner.from : node.from;
+        var to = owner ? owner.to : node.to;
+        if (selectionTouches(state, from, to)) return;
+        hide(node.from, node.to);
+      },
     });
     // Sorted on the way in: `iterate` walks the TREE, not the document, so
     // a nested mark can arrive before an earlier sibling's.
     return CM.Decoration.set(ranges, true);
   }
 
-  function markerPlugin() {
-    return CM.ViewPlugin.define(
-      function (v) {
-        return {
-          decorations: buildMarkerDecorations(v),
-          update: function (update) {
-            // Selection as well as the document: moving the caret out of a
-            // span is exactly what hides its markers again.
-            if (update.docChanged || update.selectionSet || update.viewportChanged) {
-              this.decorations = buildMarkerDecorations(update.view);
-            }
-          },
-        };
+  function markerField() {
+    return CM.StateField.define({
+      create: buildMarkerDecorations,
+      update: function (decorations, tr) {
+        // Selection as well as the document: moving the caret out of a
+        // span is exactly what hides its markers again. And the tree: the
+        // parser can finish a long document in a later transaction that
+        // changes neither.
+        if (tr.docChanged || tr.selection || CM.syntaxTree(tr.state) !== CM.syntaxTree(tr.startState)) {
+          return buildMarkerDecorations(tr.state);
+        }
+        return decorations;
       },
-      {
-        decorations: function (plugin) {
-          return plugin.decorations;
-        },
-      }
-    );
+      provide: function (field) {
+        return CM.EditorView.decorations.from(field);
+      },
+    });
+  }
+
+  /** The markdown language the box parses with. One place, because the
+   *  tests build a state with exactly this and nothing else. */
+  function markdownLanguage() {
+    // GFM, not plain CommonMark. `markdown()` defaults to the CommonMark
+    // base, under which `~~struck~~` parses as ordinary text — so the box
+    // showed tildes for a construct the thread renders as strikethrough,
+    // and the StrikethroughMark entry above was dead. The extensions are
+    // in the package either way; only the base has to say so.
+    return CM.markdown({ base: CM.markdownLanguage });
+  }
+
+  /** What the box shows for `doc` with the caret at `anchor`: the text
+   *  with every hidden range cut out. For tests/test_issue_comment_editor.py,
+   *  which hands in the loaded bundle because node has no page to load it
+   *  into. */
+  function previewText(mod, doc, anchor) {
+    CM = CM || mod;
+    var state = CM.EditorState.create({
+      doc: doc,
+      selection: CM.EditorSelection.cursor(anchor),
+      extensions: [markdownLanguage()],
+    });
+    var out = "";
+    var at = 0;
+    buildMarkerDecorations(state).between(0, doc.length, function (from, to) {
+      out += doc.slice(at, from);
+      at = to;
+    });
+    return out + doc.slice(at);
   }
 
   /** What the constructs look like once their markers are gone.
@@ -539,14 +641,9 @@
     return [
       CM.history(),
       CM.keymap.of(keys.concat(CM.historyKeymap, CM.defaultKeymap)),
-      // GFM, not plain CommonMark. `markdown()` defaults to the CommonMark
-      // base, under which `~~struck~~` parses as ordinary text — so the box
-      // showed tildes for a construct the thread renders as strikethrough,
-      // and the StrikethroughMark entry above was dead. The extensions are
-      // in the package either way; only the base has to say so.
-      CM.markdown({ base: CM.markdownLanguage }),
+      markdownLanguage(),
       CM.syntaxHighlighting(highlightStyle()),
-      markerPlugin(),
+      markerField(),
       CM.EditorView.lineWrapping,
       CM.placeholder(placeholderText || ""),
       CM.EditorView.contentAttributes.of({ "aria-label": label || "Comment" }),
@@ -719,5 +816,8 @@
     /** The editing rules, for tests/test_issue_comment_editor.py. They are
      *  pure over a string, so node can drive them with no DOM at all. */
     _edits: { ACTIONS: ACTIONS, editFor: editFor },
+    /** The preview rule, for the same tests: what the box shows for a
+     *  document and a caret, driven through the real parser. */
+    _preview: previewText,
   };
 })(typeof window !== "undefined" ? window : globalThis);

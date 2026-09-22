@@ -11,6 +11,10 @@ jsdom, and CodeMirror needs a real browser, so anything that can only be
 exercised through a live `EditorView` is untestable here. Keeping the rules
 out of the view is what leaves almost nothing in that category.
 
+The PREVIEW rule, which markers hide for a given caret, is the same idea one
+level up: it is built from an `EditorState`, never a view, so the committed
+bundle's real parser drives it under node too.
+
 The BUNDLE is a committed build artifact, and the risk with one of those is
 that the recipe rots — nobody can rebuild it, so nobody upgrades it. The
 checksum test always runs; the test that actually re-runs the recipe and
@@ -453,6 +457,95 @@ def test_a_stale_mirror_no_longer_costs_the_comment():
 
     assert run("true") == "what they typed", "a live editor must win over the mirror"
     assert run("false") == "a stale mirror", "with no editor the textarea IS the model"
+
+
+# ── The preview: which markers hide, driven through the real parser ─────
+#
+# The committed bundle loads under node with no DOM, and parsing plus
+# decorating a state needs none, so these run the SHIPPED parser and the
+# SHIPPED rule rather than a description of either. The bundle goes first:
+# the page's own globals are all it needs, and `_preview` is handed the
+# module because node has no <script> tag to load it through.
+
+
+def _shown_many(cases: list[tuple[str, int]]) -> list[str]:
+    """What the box shows for each (document, caret) pair: the text with
+    every hidden range cut out. One node process for the lot, because the
+    bundle is half a megabyte to parse."""
+    script = (
+        BUNDLE.read_text(encoding="utf-8")
+        + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + "\nconst cases = "
+        + json.dumps(cases)
+        + ";\nprocess.stdout.write(JSON.stringify(cases.map(function (c) {"
+        + " return globalThis.AgnesIssueEditor._preview(globalThis.AgnesCodeMirror, c[0], c[1]); })));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def _shown(doc: str, caret: int) -> str:
+    return _shown_many([(doc, caret)])[0]
+
+
+def test_inline_marks_hide_when_the_caret_leaves_them():
+    """The baseline every other construct is held to."""
+    doc = "**bold** text\nnext"
+    assert _shown(doc, len(doc)) == "bold text\nnext"
+    assert _shown(doc, 3) == doc, "a caret inside the span shows its markers"
+
+
+def test_a_code_block_hides_its_fences_when_the_caret_is_elsewhere():
+    """The reported bug. Bold hid its asterisks the moment the caret left
+    the line, and a code block kept both fence lines on screen wherever the
+    caret was. A fence is alone on its line, so the LINE goes, or the code
+    would sit between two blank lines."""
+    doc = "text\n```\ncode\n```\nafter"
+    assert _shown(doc, len(doc)) == "text\ncode\nafter"
+    assert _shown(doc, 0) == "text\ncode\nafter"
+
+
+def test_a_code_block_shows_its_fences_while_the_caret_is_inside():
+    """Same reveal rule as inline marks: the caret touching the CONSTRUCT,
+    fences included, brings both fences back."""
+    doc = "text\n```\ncode\n```\nafter"
+    inside = doc.index("code") + 2
+    end_of_closing = doc.index("\nafter")
+    assert _shown_many([(doc, inside), (doc, end_of_closing), (doc, doc.index("```"))]) == [doc, doc, doc]
+
+
+def test_fence_hiding_follows_the_parser_on_every_spelling():
+    """What a fence is comes from the syntax tree, which follows the same
+    CommonMark rules js/issue_markdown.js does: tildes, an info string, a
+    longer outer fence around a shorter one, and an unterminated fence
+    running to the end of the document."""
+    docs = ["```js\nx\n```\nz", "~~~\nx\n~~~\nz", "````\n```\n````\nz", "```\n```\nz"]
+    cases = [(d, len(d)) for d in docs] + [("a\n```\nnever closed", 0)]
+    assert _shown_many(cases) == ["x\nz", "x\nz", "```\nz", "\nz", "a\nnever closed"]
+
+
+def test_a_fence_sharing_its_line_loses_only_its_backticks():
+    """`- ` or `> ` before a fence is the list item or quote the block opens
+    in, so that line stays and only the fence goes. And every `>` of a
+    quoted code block hides, not just the first one: the later ones sit
+    inside the fence's node, and read as the fence's markers they stayed."""
+    listed = "- ```\n  y\n  ```\n\nz"
+    quoted = "> ```\n> code\n> ```\n\nz"
+    shown = _shown_many([(listed, len(listed)), (quoted, len(quoted))])
+    assert shown[0] == "- \n  y\n\nz"
+    assert ">" not in shown[1] and "`" not in shown[1], shown[1]
+    assert "code" in shown[1]
+
+
+def test_hiding_a_fence_never_touches_the_document():
+    """The fences are hidden by DECORATION. The document, which is what
+    `getValue` returns, what the counter counts and what gets posted, still
+    holds them."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    start = src.index("function hideFence(")
+    body = src[start : src.index("\n  function ", start + 10)]
+    assert "dispatch" not in body and "changes" not in body
+    assert "CM.Decoration.replace({})" in src
 
 
 # ── The vendored bundle and its recipe ────────────────────────────────────
