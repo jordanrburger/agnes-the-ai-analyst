@@ -313,6 +313,79 @@ do use a file whose status you are unsure of, say what it is and that you
 could not confirm it.
 """
 
+#: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
+#:
+#: The mirror image of every rail around it: they all tell a persona'd agent
+#: how to find the folder, read the file and cite the source, and nothing told
+#: it when NOT to. Observed on a live instance (2026-09-22): asked for "a
+#: picture of the consumption models of a proposal-generation AI solution" —
+#: a question naming nothing of the organization — the agent opened with a
+#: glossary search and a knowledge search (the second alone took 7.6 s and
+#: came back with chunks of an unrelated board deck), led the answer with a
+#: paragraph about what the semantic layer does not define, and drew two
+#: mermaid flowcharts. The same question put to a plain assistant with no
+#: tools came back faster, as a designed illustration, with no preface — and
+#: the people comparing the two called the grounded one "less great".
+#:
+#: The rail names the case, bounds the discovery it still allows (one glossary
+#: lookup — cheap, and binding when a governed term exists), fixes where the
+#: "we may have our own definition" sentence goes (last, never first), names
+#: the picture channel — inline ``<svg>``, the one visual the chat renders
+#: that is neither a chart nor a diagram — and keeps the ``sources`` block
+#: honest with a one-line ``assumption:`` saying nothing of the organization's
+#: data was consulted. Ungated for the same reason as the file rails: there is
+#: no instance where a general question is better served by a search that
+#: returns chunks about something else.
+#:
+#: The template carries the same two sections ("General questions" and
+#: "Pictures and illustrations" in ``config/claude_md_template.txt`` and the
+#: bundled ``app/initial_workspace_default/CLAUDE.md``); this is the condensed
+#: copy a persona-backed agent gets, since a persona replaces that file
+#: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
+GENERAL_QUESTION_RAILS = """
+
+---
+
+## General questions — answer first, then offer to check
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+Some questions are about the world in general, not about this organization:
+how something is usually structured, which options or models exist, what a
+concept would look like as a picture. You can tell one by what it names — no
+table, metric, document, client, project, person, figure or system of this
+organization, and no "our" or "we" pointing at one.
+
+Answer such a question directly from what you know. Do not open with a
+discovery pass: no document search, no knowledge search, no catalog call —
+each costs the reader seconds and, on a question that names nothing here,
+returns chunks about something else. One glossary lookup of the central term
+is the exception: a governed definition is cheap to check and binding when
+it exists; when it returns nothing, move on without mentioning it. If the
+organization could well have its own definition or offering here, say so in
+ONE sentence at the END of the answer and offer to look — never as the
+opening line.
+
+When such a question asks for "a picture", "a visual", "an illustration" or
+"an infographic", draw it yourself as an inline `<svg>` in the reply:
+`viewBox="0 0 960 540"` on the root element, labels as `<text>`, shapes and
+arrows as plain elements, no external fonts, images, scripts or `data:` URIs,
+under roughly 20 KB. A mermaid block is for how things connect and a chart is
+for numbers; neither is an illustration.
+
+The `sources` block of such an answer is one line:
+
+    ```sources
+    assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
+    ```
+
+The moment a question names something of this organization — a client, a
+document, "our pricing", a figure someone saw — it is not a general question,
+and the sections around this one apply in full.
+"""
+
+
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
 #:
 #: Same failure shape as :data:`FACTS_ACCESS_RAILS`, one section over:
@@ -703,7 +776,9 @@ def build_profile(
     that constant), then, when the `facts` feature switch is on,
     :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
     persona needs its own copy of the fact-tool guidance too), then
-    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`FILE_DELIVERY_RAILS` (the
+    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
+    NOT to search, and the picture channel — see that constant), then
+    :data:`FILE_DELIVERY_RAILS` (the
     ``outputs/`` handover convention, ungated — see that constant), then
     :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
     origin/why contract, ungated — see that constant), and finally
@@ -737,6 +812,7 @@ def build_profile(
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
+    claude_md += GENERAL_QUESTION_RAILS
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
