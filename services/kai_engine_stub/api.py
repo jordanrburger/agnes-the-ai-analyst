@@ -638,13 +638,49 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
         {"type": "finish"},
     ],
+    # The agent builder's PRIMARY channel: the model calls
+    # `agent_builder_propose` (the real engine prefixes the name, e.g.
+    # `MCP_HOST_AGENT_BUILDER_PROPOSE`; the page matches the tail) and the
+    # page fills its panel from the call's argument while the turn is still
+    # running. Two calls, the second correcting the first — the shape the live
+    # run produced — so the in-order queue has something to keep in order.
+    "propose": [
+        _text("Setting the name and role first, then the instructions.\n\n"),
+        _tool_call(
+            "call_p1",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {
+                "agent_id": "(from context)",
+                "patch": {"name": "Finance helper", "role": "Answers revenue questions", "tone": "formal"},
+            },
+        ),
+        _tool_output(
+            "call_p1", {"accepted": {"name": "Finance helper", "role": "Answers revenue questions", "tone": "formal"}}
+        ),
+        _tool_call(
+            "call_p2",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {
+                "agent_id": "(from context)",
+                "patch": {
+                    "role": "Answers revenue and margin questions for finance",
+                    "instructions": "You are the finance helper. Answer revenue and margin questions from the finance data package; refuse anything about individual salaries.",
+                    "greeting": "Ask me about revenue or margins.",
+                },
+            },
+        ),
+        _tool_output("call_p2", {"accepted": {"role": "Answers revenue and margin questions for finance"}}),
+        _text("Done — name, role, instructions and greeting are in the panel. Save when you are happy with them.\n\n"),
+        _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `preview`, `deliverable`, `longanswer` or `manysteps`."
+            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer` or `manysteps`."
         ),
         {"type": "finish"},
     ],

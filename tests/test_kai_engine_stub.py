@@ -517,3 +517,14 @@ def test_builder_scenario_ends_with_the_patch_trailer(stub_env):
         "patch BEFORE next_actions, as the profile contract asks"
     )
     assert json.loads(content.split("```builder_patch\n", 1)[1].split("```", 1)[0])["name"] == "Finance helper"
+
+
+def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env):
+    """The builder's primary channel: the page reads its patch off the
+    `tool_call` frame's args, so the frame must carry them, in order."""
+    frames = asyncio.run(_turn(stub_env, "propose"))
+    calls = [f for f in frames if f["type"] == "tool_call"]
+    assert [c["tool"] for c in calls] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"] * 2
+    assert calls[0]["args"]["patch"]["name"] == "Finance helper"
+    assert "instructions" in calls[1]["args"]["patch"]
+    assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
