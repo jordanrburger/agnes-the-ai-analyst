@@ -715,6 +715,50 @@ def _screenshot_still_coming(row: dict[str, Any]) -> bool:
     return (datetime.now(UTC) - created).total_seconds() < _SCREENSHOT_GIVE_UP_SECONDS
 
 
+def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
+    """Whether this comment is waiting for files that may yet arrive.
+
+    :func:`_screenshot_still_coming` solved this once for the filing
+    screenshot; this is the same three conditions asked of a comment, and it
+    is deliberately the SAME deadline constant rather than a second number
+    that would drift from it:
+
+    * the client SAID files are coming (``attachments_expected``),
+    * fewer than that many have landed,
+    * and the deadline has not passed.
+
+    **Bounded, because the alternative failure is worse** — a tab closed
+    mid-upload would otherwise hold the reporter's words back for ever, and
+    words without a picture still reach support. Past the deadline it sends
+    with whatever landed.
+
+    The count is a query rather than a column on the comment, so nothing has
+    to keep a counter honest across a failed upload, a retry, and a row the
+    client never got an answer about.
+
+    Nothing writes ``attachments_expected`` above ``0`` except the web reply
+    box, so on every other caller this is one dictionary lookup and a return.
+    """
+    expected = int(comment.get("attachments_expected") or 0)
+    if expected <= 0:
+        return False
+    created = comment.get("created_at")
+    if not isinstance(created, datetime):
+        # Unreadable timestamp: do not hold the comment hostage to it. Same
+        # answer `_screenshot_still_coming` gives, for the same reason.
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    if (datetime.now(UTC) - created).total_seconds() >= _SCREENSHOT_GIVE_UP_SECONDS:
+        return False
+    try:
+        landed = int(repo.count_uploads(str(comment["id"])))
+    except Exception:
+        logger.exception("could not count uploads for comment %s; sending rather than deferring", comment.get("id"))
+        return False
+    return landed < expected
+
+
 def _deliver_comment(comment: dict[str, Any]) -> bool:
     """Send one reporter comment if it still needs sending.
 
@@ -745,6 +789,20 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
     repo = _repo()
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
+        return False
+
+    if _uploads_still_coming(comment, repo):
+        # Same shape, same reason and the same deadline as
+        # `_screenshot_still_coming` on the report path: the files ride
+        # requests the client cannot start until it holds this comment's 201,
+        # and `external_comment_id` takes the row out of the queue for good.
+        # Sending now means the comment reaches the ticket naming pictures
+        # that are not there and never can be.
+        logger.info(
+            "comment %s: waiting for the %d file(s) its client announced; not sending yet",
+            comment["id"],
+            int(comment.get("attachments_expected") or 0),
+        )
         return False
 
     # **Never overtake an older unsent comment on the same issue.**

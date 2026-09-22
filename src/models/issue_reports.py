@@ -89,9 +89,7 @@ OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
 #: one by the time Postgres reads it, which is the point: one source, four
 #: identical texts (this file's index, two queries, and migration 0135's own
 #: frozen copy).
-OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(
-    ", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS)
-)
+OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS))
 
 #: What an external tracker's attachment id may look like.
 #:
@@ -287,6 +285,16 @@ class IssueComment(Base):
     #: attribution. A synced comment has no ``author_email`` and no
     #: ``author_id``, so without this the page shows no author at all.
     author_display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: How many files the client said it is about to upload (migration 0137).
+    #:
+    #: The exact counterpart of ``IssueReport.screenshot_expected``, for the
+    #: same gap: the uploads ride requests the client cannot start until it
+    #: holds this comment's 201, so a send in between reaches the tracker
+    #: naming pictures that are not there — and ``external_comment_id`` takes
+    #: the row out of the send queue for good. Only the client knows, so only
+    #: the client can say; ``0`` is what every non-web caller sends and means
+    #: "send it now".
+    attachments_expected: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
@@ -400,4 +408,70 @@ class IssueCommentAttachment(Base):
             postgresql_where=text("stored_path IS NULL AND fetch_error IS NULL"),
         ),
         Index("idx_issue_comment_attachments_lookup", "issue_id", "external_attachment_id"),
+    )
+
+
+class IssueCommentUpload(Base):
+    """A file the REPORTER (or an admin) attached to a comment they wrote.
+
+    The mirror image of :class:`IssueCommentAttachment`, and deliberately a
+    separate table: the two lifecycles are inverted. Inbound, the tracker
+    names a file first and the bytes are fetched afterwards, so
+    ``external_attachment_id`` is known from the start and ``stored_path IS
+    NULL`` is the fetch queue. Here the bytes originate on this instance and
+    land BEFORE the row exists, so ``stored_path`` is NOT NULL and the
+    absence of ``external_attachment_id`` is the **send** queue. Folding both
+    into one table would give its indexes two meanings each.
+
+    The bytes are kept for the life of the report, which is the one place
+    this does not mirror inbound: Agnes is the only place they ever were, so
+    deleting after delivery would leave a broken image on the reporter's own
+    thread.
+    """
+
+    __tablename__ = "issue_comment_uploads"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    comment_id: Mapped[str] = mapped_column(String, ForeignKey("issue_comments.id", ondelete="CASCADE"), nullable=False)
+    #: Denormalized from the comment so the serve route authorizes against the
+    #: report it has already read, exactly as ``IssueCommentAttachment`` does.
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    #: All three are the browser's word about a file a person picked, so all
+    #: three are untrusted. ``filename`` is a column and never part of a path;
+    #: it leaves only through ``_content_disposition``.
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Decides two allowlist questions and nothing else: served inline or as a
+    #: download, and (in step 3) a media node or a link on the ticket.
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: NOT NULL, unlike inbound's: the row is written after the bytes land.
+    stored_path: Mapped[str] = mapped_column(Text, nullable=False)
+    #: NULL until the tracker holds it. **The absence IS the send queue.**
+    #: Nothing writes it yet — the sender is step 3 — and it exists now so
+    #: that step is a code change rather than a migration against a table
+    #: already carrying customer files.
+    external_attachment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Non-retryable only, the rule the outbound columns on ``IssueReport``
+    #: already state: set on a blip and this file is stranded for ever.
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        Index(
+            "idx_issue_comment_uploads_pending",
+            "next_attempt_at",
+            "created_at",
+            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+        ),
+        Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
+        Index("idx_issue_comment_uploads_comment", "comment_id"),
+        # No uniqueness beyond the primary key: two files with one name on one
+        # comment is a thing a person legitimately does, and the id is minted
+        # here rather than supplied by anyone.
     )

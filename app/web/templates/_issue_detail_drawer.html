@@ -122,6 +122,25 @@
                               attrs='maxlength="8000" rows="3"') }}
           {{ ds.button('Post comment', variant='secondary', id='iss-comment-submit') }}
           {% endif %}
+          {#
+            The picker is MARKUP, not something js/issue_pages.js creates, so
+            it is on the page before any script runs and stays there if the
+            CodeMirror bundle 404s — the same promise the plain textarea above
+            makes. Drop and paste are wired onto `.iss-reply` in capture phase,
+            which is what makes one handler serve both the editor and the
+            degraded textarea; measured in Chromium, see
+            tests/test_issue_comment_uploads_js.py.
+
+            The <input> is visually hidden rather than `hidden`: a hidden input
+            cannot be opened by a label in every browser, and the label is what
+            gives this a control that looks like the rest of the drawer.
+          #}
+          <div class="iss-attach">
+            <input type="file" id="iss-attach-input" class="iss-attach-input" multiple />
+            <label class="iss-attach-btn" for="iss-attach-input">Attach files</label>
+            <span class="iss-attach-hint">or drop them here, or paste a screenshot</span>
+          </div>
+          <div class="iss-chips" id="iss-attach-chips"></div>
         </div>
       </div>
     </div>

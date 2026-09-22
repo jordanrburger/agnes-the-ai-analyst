@@ -2641,6 +2641,8 @@ class TestIssueReportsSmoke:
         "PUT /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/attachments/{attachment_id}",
+        "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
+        "GET /api/issues/{issue_id}/uploads/{upload_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2727,6 +2729,51 @@ class TestIssueReportsSmoke:
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
         assert got.status_code == 404, got.text
+
+    def test_comment_upload_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        """A reporter attaches a file to their own comment and reads it back.
+
+        The whole of step 2 in one pass on Postgres, and the typed 501 on
+        DuckDB. Depth — the content-type refusal, the caps, another
+        reporter's comment, the inline/download split — is in
+        tests/db_pg/test_issue_comment_uploads_pg.py.
+        """
+        s = seeded_app_both
+        octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].post(
+                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
+                )
+            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
+            return
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        row = self._file(s).json()
+        comment = s["client"].post(
+            f"/api/issues/{row['id']}/comments",
+            json={"body": "here it is", "attachment_count": 1},
+            headers=_analyst_headers(s),
+        )
+        assert comment.status_code == 201, comment.text
+        assert comment.json()["uploads"] == []
+
+        up = s["client"].post(
+            f"/api/issues/{row['id']}/comments/{comment.json()['id']}/uploads"
+            "?filename=console.png&media_type=image/png",
+            content=_ISSUE_PNG,
+            headers=octet,
+        )
+        assert up.status_code == 201, up.text
+        got = s["client"].get(f"/api/issues/{row['id']}/uploads/{up.json()['id']}", headers=_analyst_headers(s))
+        assert got.status_code == 200, got.text
+        assert got.content == _ISSUE_PNG
+        assert got.headers["x-content-type-options"] == "nosniff"
+
+        # And the thread carries it, which is what the strip is built from.
+        thread = s["client"].get(f"/api/issues/{row['id']}", headers=_analyst_headers(s))
+        assert thread.status_code == 200, thread.text
+        assert [u["filename"] for u in thread.json()["comments"][0]["uploads"]] == ["console.png"]
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both

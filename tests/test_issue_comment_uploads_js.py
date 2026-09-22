@@ -1,0 +1,265 @@
+"""The browser half of attaching a file to a comment (`js/issue_pages.js`).
+
+Three things are worth testing here and they are tested three different ways.
+
+**The strip is BEHAVIOURAL**, driven the way `tests/test_issue_markdown_
+rendering.py` drives the comment renderer: the shipped source is loaded into
+node against a small stand-in for the handful of DOM calls it makes, the strip
+is built, and the node tree is serialized to JSON. A grep can tell you the
+word `createElement` appears; it cannot tell you a filename never reaches an
+`href` as markup.
+
+**The caps are PARITY.** Three numbers and one allowlist exist on both sides
+of the wire — the browser has to refuse a file before spending a 3 MB request
+on it, and the server has to refuse it whatever the browser did. Each is
+asserted against its Python original rather than against a literal, because a
+literal here would agree with itself for ever.
+
+**The paste rule is SOURCE-SHAPE**, and that is a deliberate concession. The
+question "does a capture-phase listener on `.iss-reply` see a paste into
+CodeMirror's contenteditable?" cannot be answered without a real browser and a
+real clipboard, and this repo carries no jsdom. It was answered in Chromium
+against the real page before any of this was written — the editor mounts
+inside `.iss-reply`, not in a shadow root; a file paste arrives on `.cm-line`
+with `clipboardData.files.length === 1`; a text paste arrives with `0` and
+still reaches the editor; and with the bundle blocked the same one listener
+sees both shapes on the plain textarea. What is left for a test is the rule
+that measurement makes load-bearing: `preventDefault` fires only when a file
+is actually there, and `getData` is never called.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from tests.test_issue_markdown_rendering import (
+    DOM_SHIM,
+    _code_only,
+    _declaration_source,
+    _function_source,
+    _node_run,
+    elements,
+    text_of,
+    walk,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
+DRAWER = ROOT / "app" / "web" / "templates" / "_issue_detail_drawer.html"
+
+
+def _render_uploads(comment: dict) -> dict | None:
+    """The strip the SHIPPED `renderUploads` builds for one comment."""
+    script = (
+        DOM_SHIM
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+        + "".join(_function_source(name) for name in ("el", "uploadUrl", "renderUploads"))
+        + "\nvar out = renderUploads("
+        + json.dumps(comment)
+        + ");\nprocess.stdout.write(JSON.stringify(out === null ? null : tree(out)));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def _upload(**over) -> dict:
+    return {"id": "9f2c", "filename": "console.png", "media_type": "image/png", "size_bytes": 12, **over}
+
+
+def _comment(*uploads) -> dict:
+    return {"issue_id": "iss_1", "uploads": list(uploads)}
+
+
+# ── The strip ─────────────────────────────────────────────────────────────
+
+
+def test_a_comment_with_no_files_gets_no_strip():
+    """Not an empty div: an element with nothing in it still takes the
+    margin, and most comments in a thread carry no files at all."""
+    assert _render_uploads(_comment()) is None
+    assert _render_uploads({"issue_id": "iss_1"}) is None
+
+
+def test_an_allowlisted_image_renders_as_a_picture():
+    strip = _render_uploads(_comment(_upload()))
+    (img,) = elements(strip, "img")
+    assert img["attrs"]["src"] == "/api/issues/iss_1/uploads/9f2c"
+    assert img["attrs"]["alt"] == "console.png", "a picture that fails to load must still say what it was"
+    assert not elements(strip, "a")
+
+
+def test_everything_else_renders_as_a_link_that_names_the_file():
+    """Measured on the tracker side and true here for the same reason: a
+    non-image drawn as a picture is a tile with no filename and no way to
+    fetch what it stands for, which occupies the space where the answer
+    should be."""
+    strip = _render_uploads(_comment(_upload(filename="server.log", media_type="text/plain")))
+    (link,) = elements(strip, "a")
+    assert link["attrs"]["href"] == "/api/issues/iss_1/uploads/9f2c"
+    assert link["attrs"]["download"] == "server.log"
+    assert text_of(link) == "server.log"
+    assert not elements(strip, "img")
+
+
+def test_an_svg_is_a_link_and_never_a_picture():
+    """`image/svg+xml` is deliberately absent from the allowlist on BOTH
+    sides: an SVG is a document that can carry script. The serve route
+    already refuses to type it inline; drawing it as an `<img>` here would
+    ask the browser to render it anyway."""
+    strip = _render_uploads(_comment(_upload(filename="logo.svg", media_type="image/svg+xml")))
+    assert not elements(strip, "img")
+    assert elements(strip, "a")
+
+
+def test_a_media_type_in_a_different_case_is_still_an_image():
+    strip = _render_uploads(_comment(_upload(media_type="IMAGE/PNG")))
+    assert elements(strip, "img")
+
+
+def test_a_missing_media_type_is_a_link_rather_than_a_broken_picture():
+    strip = _render_uploads(_comment(_upload(media_type=None)))
+    assert not elements(strip, "img")
+    assert elements(strip, "a")
+
+
+def test_a_file_with_no_name_still_renders_something_clickable():
+    strip = _render_uploads(_comment(_upload(filename="", media_type="application/zip")))
+    (link,) = elements(strip, "a")
+    assert text_of(link) == "attachment"
+
+
+def test_a_filename_is_TEXT_and_never_markup():
+    """The name came off a person's own filesystem. `createElement` +
+    `textContent` is what makes that a fact rather than a hope — the shim
+    this runs against does not even implement `innerHTML`."""
+    hostile = "<img src=x onerror=alert(1)>\"'.png"
+    strip = _render_uploads(_comment(_upload(filename=hostile, media_type="application/zip")))
+    (link,) = elements(strip, "a")
+    assert text_of(link) == hostile
+    assert not elements(strip, "img"), "the name must not become an element"
+
+
+def test_several_files_all_render_in_order():
+    strip = _render_uploads(
+        _comment(
+            _upload(id="a", filename="one.png"),
+            _upload(id="b", filename="two.log", media_type="text/plain"),
+            _upload(id="c", filename="three.png"),
+        )
+    )
+    assert [n["tag"] for n in walk(strip) if n["tag"] in ("img", "a")] == ["img", "a", "img"]
+
+
+def test_the_ids_are_url_encoded():
+    """Neither value is caller-chosen today — the id is minted server-side and
+    the issue id is `iss_<hex>` — and encoding them anyway costs nothing and
+    does not depend on that staying true."""
+    strip = _render_uploads({"issue_id": "iss/1", "uploads": [_upload(id="a b")]})
+    (img,) = elements(strip, "img")
+    assert img["attrs"]["src"] == "/api/issues/iss%2F1/uploads/a%20b"
+
+
+# ── The caps, against their Python originals ──────────────────────────────
+
+
+def _js_number(name: str) -> int:
+    match = re.search(rf"\n  var {name} = (\d+);", PAGES_JS.read_text(encoding="utf-8"))
+    assert match, f"{name} is not declared the way this guard reads it"
+    return int(match.group(1))
+
+
+def test_the_browser_and_the_server_agree_on_the_per_file_cap():
+    """A cap that drifted LOW refuses files the server accepts; one that
+    drifted HIGH spends a 3 MB upload to be told no."""
+    from app.api.issues import _MAX_UPLOAD_BYTES
+
+    assert _js_number("MAX_UPLOAD_BYTES") == _MAX_UPLOAD_BYTES
+
+
+def test_the_browser_and_the_server_agree_on_the_per_comment_cap():
+    from app.api.issues import _MAX_UPLOADS_PER_COMMENT
+
+    assert _js_number("MAX_UPLOADS") == _MAX_UPLOADS_PER_COMMENT
+
+
+def test_the_browser_sends_the_content_type_the_route_requires():
+    """The one that is not a convenience: the route refuses anything else,
+    and it is refusing it because that is what makes a CSRF token
+    unnecessary."""
+    from app.api.issues import _UPLOAD_CONTENT_TYPE
+
+    src = PAGES_JS.read_text(encoding="utf-8")
+    assert f'var UPLOAD_CONTENT_TYPE = "{_UPLOAD_CONTENT_TYPE}";' in src
+
+
+def test_the_inline_allowlist_is_the_servers():
+    """The strip's image-versus-link split and the serve route's
+    inline-versus-download split are the same decision, so a type on one list
+    and not the other renders a picture the server hands back as a
+    download."""
+    from app.api.issues import _INLINE_MEDIA_TYPES
+
+    block = _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+    assert set(re.findall(r'"([^"]+)":\s*1', block)) == set(_INLINE_MEDIA_TYPES)
+
+
+# ── The paste rule ────────────────────────────────────────────────────────
+
+
+def _paste_handler() -> str:
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    start = src.index('replyBox.addEventListener(\n      "paste"')
+    return src[start : src.index('replyBox.addEventListener("dragover"', start)]
+
+
+def test_the_paste_listener_is_registered_in_capture_phase_on_the_container():
+    """Measured in Chromium: `issue_editor.js` mounts CodeMirror NEXT TO the
+    textarea and hides it, so a listener on either one is correct in only one
+    of the two states — while a capture-phase listener on `.iss-reply`, which
+    wraps both, fires in both. That is what lets this feature leave
+    `issue_editor.js` untouched."""
+    handler = _paste_handler()
+    assert handler.rstrip().endswith("true\n    );"), "the listener must be registered in CAPTURE phase"
+    assert 'var replyBox = document.querySelector(".iss-reply");' in _code_only(PAGES_JS.read_text(encoding="utf-8"))
+
+
+def test_preventDefault_fires_only_when_a_file_is_actually_there():
+    """Getting this backwards breaks ordinary text pasting, which is the
+    commonest thing anybody does in that box — and the box is a markdown
+    editor whose whole point is that people type into it."""
+    handler = _paste_handler()
+    guard = handler.index("if (!data || !data.files || !data.files.length) return;")
+    assert guard < handler.index("e.preventDefault();"), "the early return must come BEFORE preventDefault"
+
+
+def test_the_paste_handler_never_reads_the_clipboard_as_html():
+    """The rule `issue_editor.js`'s header argues for, written as a rule: a
+    screenshot on the clipboard is a File blob, not markup, so reading
+    `files` costs nothing that an HTML document model would. `getData` is
+    what would reintroduce one."""
+    assert "getData" not in _paste_handler()
+
+
+def test_no_innerHTML_anywhere_in_the_page_script():
+    """Restated here rather than left to the markdown suite, because this
+    change adds three new node builders to the file (the strip, the chips and
+    the repaint) and each of them handles a name a person chose."""
+    assert "innerHTML" not in _code_only(PAGES_JS.read_text(encoding="utf-8"))
+
+
+# ── The markup the picker needs before any script runs ────────────────────
+
+
+def test_the_picker_is_in_the_TEMPLATE_not_built_by_javascript():
+    """Same promise the plain textarea makes: the reply box works before the
+    490 KB editor bundle resolves, and forever if it 404s. A picker built by
+    script would be a decoration that can take the feature with it."""
+    html = DRAWER.read_text(encoding="utf-8")
+    assert 'id="iss-attach-input"' in html
+    assert "multiple" in html
+    assert 'id="iss-attach-chips"' in html
+    # Inside `.iss-reply`, because that is the element the drop and paste
+    # listeners are bound to.
+    reply = html[html.index('<div class="iss-reply">') :]
+    assert reply.index('id="iss-attach-input"') < reply.index("</div>\n      </div>")
