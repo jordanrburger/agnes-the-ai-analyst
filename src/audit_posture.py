@@ -1858,6 +1858,13 @@ JOB_POSTURE: dict[str, str] = {
     # one, so there is nothing more specific to name (same reasoning as
     # `corporate-memory` and `session-facets` above).
     "next-action-mining": "job.run",
+    # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
+    # -- same posture as session-facets directly above: neither
+    # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
+    # its own `log_safe` row, so the generic `job.run` row `dispatch_job`
+    # already writes is the only one.
+    "session-topics-assign": "job.run",
+    "session-topics-fit": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
