@@ -1582,6 +1582,10 @@
         return body;
       });
     }).then(function (body) {
+      /* The owner moved to another agent while this reply was being parsed:
+         it belongs to a builder that is gone — neither its prose (into the
+         new transcript) nor its patch (into the old agent's object). */
+      if (current() !== a) return null;
       convEngine = body.engine || null;
       var shown = BuilderShell.clipMsg(body.reply || '');
       conv.push({ role: 'assistant', text: shown });
@@ -1597,6 +1601,7 @@
       /* The reply reached the page and only its parsing failed: show it as
          text rather than lose it, and say the panel did not move. */
       console.error('agents: engine-reply failed', err);
+      if (current() !== a) return null;
       var shown = BuilderShell.clipMsg(raw);
       conv.push({ role: 'assistant', text: shown, note: 'The configuration could not be read from this reply.' });
       convBusy = false;
