@@ -14431,6 +14431,9 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         # a read-out for everyone else, exactly as the Library table's is.
         granted = granted_by_id.get(row["id"], set())
         decorated["share_visibility"] = visibility_from_group_ids(granted)
+        # How many named groups hold a grant — the Reach cell's tooltip says
+        # "shared with 2 groups" where the badge itself says "Specific groups".
+        decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
         decorated["can_share"] = decorated["is_mine"] or is_admin
         publications.append(decorated)
 
