@@ -228,6 +228,10 @@ __all__ = [
     "publications_repo",
     "publication_comments_repo",
     "design_systems_repo",
+    # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_data_repo",
+    "artifact_reads_repo",
+    "artifact_webhooks_repo",
 ]
 
 
@@ -830,6 +834,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
+    # Artifacts wave 2 — live-data snapshots, readership and change webhooks
+    # (migration 0123_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # brand-new app-state tables, no DuckDB backend.
+    "artifact_data": {
+        PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
+    },
+    "artifact_reads": {
+        PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_webhooks": {
+        PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
+    },
 }
 
 
@@ -1403,3 +1419,22 @@ def publication_comments_repo() -> Any:
 def design_systems_repo() -> Any:
     """Design systems + versions (PG-only)."""
     return _build("design_systems")
+
+
+# Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
+# data/reads/webhooks surface lets that propagate to the app-wide typed 501
+# handler.
+def artifact_data_repo() -> Any:
+    """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
+    return _build("artifact_data")
+
+
+def artifact_reads_repo() -> Any:
+    """Opt-in artifact readership rows (PG-only)."""
+    return _build("artifact_reads")
+
+
+def artifact_webhooks_repo() -> Any:
+    """Per-artifact change webhooks (PG-only)."""
+    return _build("artifact_webhooks")

@@ -1,0 +1,158 @@
+"""Artifact readership — POSTGRES-ONLY repository (A3 ratchet).
+
+PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
+no DuckDB sibling; registered ``PG``-only in
+:data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
+raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
+the API). Schema: migration ``0123_artifacts_live_data``, model
+``src.models.publications.ArtifactRead``. Spec:
+``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
+
+Readership is opt-in per artifact and disclosed on the page. Two properties
+shape this module:
+
+- **One row per reader per artifact per window** (15 minutes by default).
+  The window slides, so no unique constraint can express it; :meth:`record`
+  does it with an ``INSERT … SELECT … WHERE NOT EXISTS`` — one statement, so
+  two concurrent serves of the same document cannot both pass a separate
+  check and then both insert.
+- **An anonymous reader is a count, never a person.** A public-link visitor
+  with no Agnes identity is stored with both id columns NULL and
+  ``anonymous = true``; every such read inside a window collapses into one
+  row, so the table never becomes a visitor log by another name.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from src.artifacts.ids import prefixed
+
+
+class ArtifactReadsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def record(
+        self,
+        *,
+        publication_id: str,
+        version_number: int,
+        user_id: str | None = None,
+        guest_id: str | None = None,
+        anonymous: bool = False,
+        source: str = "page",
+        window_s: int = 900,
+    ) -> bool:
+        """Record one read; ``False`` when this reader is already counted.
+
+        A duplicate is an ordinary answer, not an error: this runs on the
+        document-serving path, where "already counted in this window" must
+        cost one statement and change nothing, never raise something the
+        serve path has to catch.
+
+        Reader identity for the window check is ``(user_id, guest_id,
+        anonymous)`` matched with ``IS NOT DISTINCT FROM`` so a NULL matches
+        a NULL — which is exactly what collapses every anonymous read in the
+        window onto the one anonymous row.
+        """
+        read_id = prefixed("ard")
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifact_reads
+                      (id, publication_id, version_number, user_id, guest_id, anonymous, source, read_at)
+                    SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
+                           CAST(:uid AS TEXT), CAST(:gid AS TEXT), CAST(:anon AS BOOLEAN),
+                           CAST(:src AS TEXT), current_timestamp
+                     WHERE NOT EXISTS (
+                        SELECT 1 FROM artifact_reads
+                         WHERE publication_id = CAST(:pid AS TEXT)
+                           AND user_id IS NOT DISTINCT FROM CAST(:uid AS TEXT)
+                           AND guest_id IS NOT DISTINCT FROM CAST(:gid AS TEXT)
+                           AND anonymous = CAST(:anon AS BOOLEAN)
+                           AND read_at > current_timestamp - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
+                     )
+                    """
+                ),
+                {
+                    "id": read_id,
+                    "pid": publication_id,
+                    "ver": version_number,
+                    "uid": user_id,
+                    "gid": guest_id,
+                    "anon": anonymous,
+                    "src": source,
+                    "win": window_s,
+                },
+            ).rowcount
+        return bool(inserted)
+
+    def list(self, publication_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """Recent reads, newest first — what the Readers panel lists."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_reads WHERE publication_id = :pid "
+                        "ORDER BY read_at DESC, id DESC LIMIT :lim"
+                    ),
+                    {"pid": publication_id, "lim": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def summary(self, publication_id: str) -> dict[str, Any]:
+        """``{readers, anonymous, last_read_at, by_version}`` for one artifact.
+
+        ``readers`` counts DISTINCT identified readers (a user or a guest),
+        not rows: "12 people read this" is the question the panel answers,
+        and a reader who came back next week must not count twice.
+        ``anonymous`` is a separate row count, because those reads have no
+        identity to deduplicate across windows and mixing them into
+        ``readers`` would quietly inflate it.
+        """
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT
+                          COUNT(DISTINCT COALESCE(user_id, guest_id)) FILTER (WHERE NOT anonymous) AS readers,
+                          COUNT(*) FILTER (WHERE anonymous) AS anonymous,
+                          MAX(read_at) AS last_read_at
+                        FROM artifact_reads WHERE publication_id = :pid
+                        """
+                    ),
+                    {"pid": publication_id},
+                )
+                .mappings()
+                .one()
+            )
+            per_version = (
+                conn.execute(
+                    sa.text(
+                        "SELECT version_number, COUNT(*) AS reads FROM artifact_reads "
+                        "WHERE publication_id = :pid GROUP BY version_number ORDER BY version_number"
+                    ),
+                    {"pid": publication_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            "readers": int(row["readers"] or 0),
+            "anonymous": int(row["anonymous"] or 0),
+            "last_read_at": row["last_read_at"],
+            "by_version": {int(r["version_number"]): int(r["reads"]) for r in per_version},
+        }

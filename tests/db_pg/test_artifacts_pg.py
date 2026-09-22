@@ -443,3 +443,144 @@ def test_usage_reports_per_owner_and_instance_totals(repo):
     assert by_owner["u1"]["publications"] == 1 and by_owner["u1"]["versions"] == 1
     assert by_owner["u1"]["bytes"] == 105
     assert usage["instance"] == {"publications": 2, "versions": 2, "bytes": 210}
+
+
+# -- wave 2: live-data settings, share generation, version queries --------
+
+
+def test_new_artifact_starts_with_live_data_off(repo):
+    """Every wave-2 column has a default that leaves an existing artifact
+    exactly as it was published."""
+    pub = _mk(repo)
+    assert pub["data_mode"] == "none"
+    assert pub["data_identity_user_id"] is None
+    assert pub["refresh_min_interval_s"] == 3600
+    assert pub["remote_allowed"] is False
+    assert pub["readership_enabled"] is False
+    assert pub["public_snapshot_allowed"] is False
+    assert pub["share_generation"] == 0
+
+
+def test_set_data_settings_writes_and_returns_the_fresh_row(repo):
+    pub = _mk(repo)
+    updated = repo.set_data_settings(
+        pub["id"],
+        data_mode="shared",
+        data_identity_user_id="u2",
+        refresh_min_interval_s=60,
+        remote_allowed=True,
+        readership_enabled=True,
+        public_snapshot_allowed=True,
+    )
+    assert updated["data_mode"] == "shared"
+    assert updated["data_identity_user_id"] == "u2"
+    assert updated["refresh_min_interval_s"] == 60
+    assert updated["remote_allowed"] is True
+    assert updated["readership_enabled"] is True
+    assert updated["public_snapshot_allowed"] is True
+
+
+def test_set_data_settings_bumps_the_share_generation(repo):
+    """A settings change must cut off the data tokens minted against the old
+    settings immediately, not when they expire."""
+    pub = _mk(repo)
+    first = repo.set_data_settings(pub["id"], data_mode="viewer")
+    assert first["share_generation"] == 1
+
+    second = repo.set_data_settings(pub["id"], refresh_min_interval_s=120)
+    assert second["share_generation"] == 2
+
+
+def test_set_data_settings_refuses_an_unknown_field(repo):
+    pub = _mk(repo)
+    with pytest.raises(ValueError):
+        repo.set_data_settings(pub["id"], nonsense=True)
+
+
+def test_set_data_settings_cannot_reach_ordinary_settings(repo):
+    """The two whitelists are separate on purpose: the data route has a
+    different authority check, so it must not be a door onto `title` or
+    `visibility`."""
+    pub = _mk(repo)
+    with pytest.raises(ValueError):
+        repo.set_data_settings(pub["id"], visibility="public")
+    assert repo.get(pub["id"])["visibility"] == "instance"
+
+
+def test_update_settings_cannot_reach_data_settings(repo):
+    pub = _mk(repo)
+    with pytest.raises(ValueError):
+        repo.update_settings(pub["id"], data_mode="shared")
+
+
+def test_set_data_settings_with_no_fields_is_a_no_op(repo):
+    pub = _mk(repo)
+    unchanged = repo.set_data_settings(pub["id"])
+    assert unchanged["share_generation"] == 0
+
+
+def test_bump_share_generation_returns_the_new_value(repo):
+    pub = _mk(repo)
+    with repo.engine.begin() as conn:
+        assert repo.bump_share_generation(conn, pub["id"]) == 1
+        assert repo.bump_share_generation(conn, pub["id"]) == 2
+    assert repo.get(pub["id"])["share_generation"] == 2
+
+
+def test_rotating_the_share_id_burns_the_data_tokens_too(repo):
+    """Rotation exists to cut off everyone holding the old URL; a data token
+    minted under it must not outlive the rotation."""
+    pub = _mk(repo)
+    repo.rotate_share_id(pub["id"])
+    assert repo.get(pub["id"])["share_generation"] == 1
+
+
+def test_version_queries_default_to_absent(repo):
+    pub = _mk(repo)
+    n = _reserve(repo, pub["id"], state="live")
+    version = repo.get_version(pub["id"], n)
+    assert version["queries_key"] is None
+    assert version["queries_hash"] is None
+
+
+def test_set_version_queries_attaches_the_manifest_to_one_version(repo):
+    pub = _mk(repo)
+    first = _reserve(repo, pub["id"], state="live")
+    second = _reserve(repo, pub["id"], state="live")
+
+    with repo.engine.begin() as conn:
+        repo.set_version_queries(
+            conn,
+            pub["id"],
+            first,
+            queries_key=f"publications/{pub['id']}/v{first}/queries.json",
+            queries_hash="qh-1",
+        )
+
+    assert repo.get_version(pub["id"], first)["queries_hash"] == "qh-1"
+    assert repo.get_version(pub["id"], second)["queries_hash"] is None
+
+
+def test_the_queries_blob_is_in_the_gc_keep_set_and_the_deletion_keys(repo):
+    """Anything the reconcile pass does not see is an orphan it deletes, so
+    queries.json has to be referenced both ways."""
+    pub = _mk(repo)
+    n = _reserve(repo, pub["id"], state="live")
+    key = f"publications/{pub['id']}/v{n}/queries.json"
+    with repo.engine.begin() as conn:
+        repo.set_version_queries(conn, pub["id"], n, queries_key=key, queries_hash="qh-1")
+
+    assert key in repo.all_referenced_keys()
+    assert key in repo.delete(pub["id"])
+
+
+def test_invitations_may_propose_by_default(repo):
+    pub = _mk(repo)
+    invitation = repo.create_invitation(
+        pub["id"],
+        name="Reviewer",
+        secret_hash="h",
+        created_by="u1",
+        expires_at=datetime.now(UTC) + timedelta(days=7),
+    )
+    assert invitation["may_propose"] is True

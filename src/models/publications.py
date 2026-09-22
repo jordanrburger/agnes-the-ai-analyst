@@ -48,6 +48,19 @@ VERSION_STATES: tuple[str, ...] = ("reserved", "live", "proposed")
 GRANT_LEVELS: tuple[str, ...] = ("contribute", "manage")
 SOURCE_TYPES: tuple[str, ...] = ("html", "markdown")
 
+#: Wave 2 (live data). ``none`` is the default and the only mode that
+#: needs no backing identity: ``shared`` runs every query once under the
+#: artifact's service account and stores the result, ``viewer`` runs them
+#: per signed-in reader and stores nothing.
+DATA_MODES: tuple[str, ...] = ("none", "shared", "viewer")
+
+#: Where a recorded read came from (wave 2 readership).
+READ_SOURCES: tuple[str, ...] = ("page", "raw", "review")
+
+#: The one webhook event wave 2 ships; the payload names the changed
+#: kinds and the receiver reads details back through the API.
+WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment", "proposal")
+
 
 class Publication(Base):
     __tablename__ = "publications"
@@ -71,6 +84,25 @@ class Publication(Base):
     comments_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'anyone'"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- wave 2: live data, readership (migration 0123_artifacts_live_data) --
+    # ``data_mode`` is the switch the whole live-data feature hangs off; it
+    # defaults to 'none' so every pre-existing artifact stays exactly as
+    # published. ``data_identity_user_id`` is the service account 'shared'
+    # mode runs under and is deliberately NOT a foreign key to ``users``:
+    # deactivating the backing account must leave the artifact readable with
+    # its last snapshot rather than cascade-delete or block the delete.
+    data_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'none'"))
+    data_identity_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    refresh_min_interval_s: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("3600"))
+    remote_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    readership_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # Monotonic counter bumped by every act that should invalidate the data
+    # tokens already in browsers — link rotation, trashing, a sharing change.
+    # A token carries the generation it was minted under and a data route
+    # refuses a stale one, which is what makes revocation immediate instead
+    # of "within 15 minutes".
+    share_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -105,6 +137,13 @@ class PublicationVersion(Base):
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- wave 2 -- the ``queries.json`` that travels with this version's
+    # content. Queries are immutable with the version they were published
+    # with; ``queries_hash`` is what a data token is bound to, so promoting
+    # a version with different queries invalidates the tokens minted for the
+    # old one without any extra bookkeeping.
+    queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -186,6 +225,10 @@ class PublicationInvitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- wave 2 -- may this guest submit a proposed version? Defaults to
+    # true: a guest who may read and comment already participates, and a
+    # proposal is inert until a manager promotes it.
+    may_propose: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -230,3 +273,99 @@ class PublicationBlobDeletion(Base):
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_pub_blob_deletions_pending", "done_at"),)
+
+
+class ArtifactDataSnapshot(Base):
+    """One stored result per (artifact, query name) — wave 2 ``shared`` mode.
+
+    Keyed by the query NAME rather than an id because the object under
+    ``artifacts/{id}/data/{name}.json`` is overwritten in place on every
+    refresh: there is exactly one current snapshot per query and the table is
+    its index, not its history. ``generation`` is the fencing token a refresh
+    writes under, so a slow worker whose run was superseded can detect that
+    and drop its result instead of overwriting a newer one.
+
+    ``last_error`` lives beside the snapshot on purpose: a failed refresh
+    keeps the previous rows readable and records why the refresh failed, so
+    the reader chrome can say "data as of X, last refresh failed" instead of
+    either lying or going blank.
+    """
+
+    __tablename__ = "artifact_data_snapshots"
+
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), primary_key=True
+    )
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    queries_hash: Mapped[str] = mapped_column(String, nullable=False)
+    object_key: Mapped[str] = mapped_column(Text, nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    columns: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    refreshed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    refreshed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+
+class ArtifactRead(Base):
+    """One recorded read, at most one per reader per artifact per 15 minutes.
+
+    The window is enforced by the repository's ``record`` (a guarded INSERT),
+    not by a unique constraint: the window slides, so no fixed key could
+    express it, and "already counted" has to be an ordinary False return
+    rather than an integrity error the caller must catch on a serving path.
+
+    A public-link reader with no Agnes identity is stored as ``anonymous``
+    with both id columns NULL — a count, never a person.
+    """
+
+    __tablename__ = "artifact_reads"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'page'"))
+    read_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_artifact_reads_pub_read_at", "publication_id", text("read_at DESC")),)
+
+
+class ArtifactWebhook(Base):
+    """A per-artifact change webhook (max 5, enforced by the service).
+
+    Only the secret's HASH is stored: the signing secret is shown once at
+    creation and never readable again, exactly like a guest invitation's.
+    ``failures`` is a plain counter the delivery worker bumps; deactivating a
+    persistently failing endpoint is a decision for the owner, so nothing
+    here flips ``active`` on its own.
+    """
+
+    __tablename__ = "artifact_webhooks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
+    )
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    events: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+    __table_args__ = (Index("ix_artifact_webhooks_pub", "publication_id"),)

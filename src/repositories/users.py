@@ -542,3 +542,23 @@ class UserRepository:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
+
+    # Artifact audience on a service account (wave 2) — PG-only for the same
+    # reason as the three methods above: the column lives only in the
+    # Postgres schema (migration 0123_artifacts_live_data), and a service
+    # account cannot exist on this backend in the first place.
+
+    def set_artifact_audience(self, user_id: str, group_ids: Optional[List[str]]) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("artifact_audience")
+
+    def artifact_audience(self, user_id: str) -> Optional[List[str]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("artifact_audience")
+
+    def list_artifact_backing_accounts(self) -> List[Dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("artifact_audience")

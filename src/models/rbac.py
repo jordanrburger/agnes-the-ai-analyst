@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -80,6 +81,13 @@ class User(Base):
     # create_service_account/list_service_accounts are documented
     # RequiresPostgresBackend raises there.
     kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'human'"))
+    # Artifacts wave 2: which groups a SERVICE account may serve live data to
+    # (migration 0123_artifacts_live_data, PG-only). NULL — the default and
+    # every human row — means "not usable to back an artifact at all", which
+    # is the safe reading: an account acquires this authority only when an
+    # admin names the groups explicitly. An empty list is a real, narrower
+    # value meaning "serves no group", not the same thing as NULL.
+    artifact_audience_group_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
 
 class UserGroup(Base):

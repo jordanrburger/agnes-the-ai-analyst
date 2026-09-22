@@ -87,6 +87,9 @@ from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuth
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
 from src.models.publications import (
+    ArtifactDataSnapshot,
+    ArtifactRead,
+    ArtifactWebhook,
     Publication,
     PublicationBlobDeletion,
     PublicationCommentReply,
@@ -218,6 +221,9 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ArtifactDataSnapshot",
+    "ArtifactRead",
+    "ArtifactWebhook",
     "Publication",
     "PublicationBlobDeletion",
     "PublicationCommentReply",

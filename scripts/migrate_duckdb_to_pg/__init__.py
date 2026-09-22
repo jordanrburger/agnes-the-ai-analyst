@@ -174,6 +174,12 @@ _PK_COLUMNS: Dict[str, List[str]] = {
     "publication_grants": ["publication_id", "group_id"],
     "publication_counters": ["scope", "key", "bucket"],
     "design_system_versions": ["design_system_id", "number"],
+    # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
+    # snapshot is keyed by (artifact, query name) because the object it
+    # indexes is overwritten in place: there is exactly one current result
+    # per query, never a history. `artifact_reads` and `artifact_webhooks`
+    # keep a plain "id" PK and need no entry.
+    "artifact_data_snapshots": ["publication_id", "query_name"],
 }
 
 

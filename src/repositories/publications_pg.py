@@ -32,7 +32,24 @@ from sqlalchemy.engine import Connection, Engine
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, accept_versions_mode, "
-    "comments_mode, reader_menu, design_system_ref, created_at, updated_at"
+    "comments_mode, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
+    "remote_allowed, readership_enabled, share_generation, public_snapshot_allowed, created_at, updated_at"
+)
+
+#: Wave 2 live-data/readership settings. Kept SEPARATE from
+#: ``_SETTINGS_WHITELIST`` rather than folded into it: these are written by a
+#: different route with a different authority check (and switching to
+#: ``shared`` has an audience precondition), so letting the generic settings
+#: patch reach them would route around that check.
+_DATA_SETTINGS_WHITELIST = frozenset(
+    {
+        "data_mode",
+        "data_identity_user_id",
+        "refresh_min_interval_s",
+        "remote_allowed",
+        "readership_enabled",
+        "public_snapshot_allowed",
+    }
 )
 
 #: Everything a settings write is allowed to touch. ``next_version`` is
@@ -223,11 +240,82 @@ class PublicationsPgRepository:
         """Burn the public URL and mint a new one. Returns the new share id."""
         share_id = secrets.token_urlsafe(18)
         with self._engine.begin() as conn:
+            # The generation moves in the SAME statement: rotation exists to
+            # cut off everyone holding the old URL, and a data token minted
+            # under it would otherwise keep answering for up to 15 minutes.
             conn.execute(
-                sa.text("UPDATE publications SET share_id = :s, updated_at = current_timestamp WHERE id = :id"),
+                sa.text(
+                    "UPDATE publications SET share_id = :s, share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = :id"
+                ),
                 {"s": share_id, "id": publication_id},
             )
         return share_id
+
+    def set_data_settings(self, publication_id: str, **fields: Any) -> dict[str, Any]:
+        """Apply a whitelisted live-data/readership settings patch.
+
+        An unknown key is a ``ValueError``, not a silent drop — same contract
+        as :meth:`update_settings`, and for the same reason: the caller is a
+        route handler translating user input, and a settings write that
+        quietly does nothing is worse than a 400.
+
+        Every one of these fields changes what the artifact will serve, so
+        the write also bumps ``share_generation``: data tokens already in
+        readers' browsers were minted against the old settings and must stop
+        working the moment the settings move, not 15 minutes later.
+        """
+        unknown = set(fields) - _DATA_SETTINGS_WHITELIST
+        if unknown:
+            raise ValueError(f"not a data settings field: {sorted(unknown)}")
+        if not fields:
+            return self.get(publication_id)  # type: ignore[return-value]
+        assignments = ", ".join(f"{name} = :{name}" for name in fields)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    f"UPDATE publications SET {assignments}, share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = :__id"
+                ),
+                {**fields, "__id": publication_id},
+            )
+        return self.get(publication_id)  # type: ignore[return-value]
+
+    def bump_share_generation(self, conn: Connection, publication_id: str) -> int:
+        """Invalidate every data token already minted; returns the new value.
+
+        Called by link rotation, trashing and any sharing change — in the
+        caller's transaction, so the generation moves atomically with the act
+        that justified it and no window exists where the old token is still
+        honoured against the new state.
+        """
+        return int(
+            conn.execute(
+                sa.text(
+                    "UPDATE publications SET share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = :id RETURNING share_generation"
+                ),
+                {"id": publication_id},
+            ).scalar_one()
+        )
+
+    def set_version_queries(
+        self, conn: Connection, publication_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
+    ) -> None:
+        """Attach the published ``queries.json`` to one version.
+
+        In the caller's transaction because it is part of finalizing a
+        version: the content blob, its queries and the row flipping to
+        ``live`` have to commit together, or a reader could reach a version
+        whose queries are not yet recorded.
+        """
+        conn.execute(
+            sa.text(
+                "UPDATE publication_versions SET queries_key = :key, queries_hash = :hash "
+                "WHERE publication_id = :pid AND number = :n"
+            ),
+            {"key": queries_key, "hash": queries_hash, "pid": publication_id, "n": number},
+        )
 
     def delete(self, publication_id: str) -> list[str]:
         """Delete a publication and return every object key it referenced.
@@ -460,8 +548,17 @@ class PublicationsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
+                    # The keep set has to be GLOBAL, not per-table: anything
+                    # the reconcile pass does not see here it treats as an
+                    # orphan and deletes. So the wave-2 blobs — each version's
+                    # queries.json and each stored live-data snapshot — are
+                    # unioned in even though another repository owns the last
+                    # table, because leaving them out would have the GC delete
+                    # live data.
                     "SELECT html_key AS k FROM publication_versions "
-                    "UNION SELECT source_key AS k FROM publication_versions WHERE source_key IS NOT NULL"
+                    "UNION SELECT source_key AS k FROM publication_versions WHERE source_key IS NOT NULL "
+                    "UNION SELECT queries_key AS k FROM publication_versions WHERE queries_key IS NOT NULL "
+                    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()
             return {k for k in rows if k}
@@ -765,13 +862,12 @@ class PublicationsPgRepository:
 
     def _version_keys(self, conn: Connection, publication_id: str) -> list[str]:
         rows = conn.execute(
-            sa.text("SELECT html_key, source_key FROM publication_versions WHERE publication_id = :id"),
+            sa.text("SELECT html_key, source_key, queries_key FROM publication_versions WHERE publication_id = :id"),
             {"id": publication_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key in rows:
-            if html_key:
-                keys.append(html_key)
-            if source_key:
-                keys.append(source_key)
+        for html_key, source_key, queries_key in rows:
+            for key in (html_key, source_key, queries_key):
+                if key:
+                    keys.append(key)
         return keys

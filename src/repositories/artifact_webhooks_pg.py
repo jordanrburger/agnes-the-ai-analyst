@@ -1,0 +1,121 @@
+"""Artifact change webhooks — POSTGRES-ONLY repository (A3 ratchet).
+
+PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
+no DuckDB sibling; registered ``PG``-only in
+:data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
+raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
+the API). Schema: migration ``0123_artifacts_live_data``, model
+``src.models.publications.ArtifactWebhook``. Spec:
+``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
+
+Only the signing secret's HASH is stored — the secret itself is shown once
+at creation and is never readable again, exactly like a guest invitation's.
+Nothing in this module returns or reconstructs it.
+
+:meth:`record_failure` bumps a counter and deliberately does NOT flip
+``active``: an endpoint that has been down for an hour and one that is gone
+forever look identical from here, and silently disabling a subscriber the
+owner still wants is worse than delivering to a dead URL. Deactivation is
+the owner's call, made with the counter in front of them.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from src.artifacts.ids import prefixed
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    if mapping is None:
+        return None
+    row = dict(mapping)
+    events = row.get("events")
+    if isinstance(events, str):
+        row["events"] = json.loads(events)
+    return row
+
+
+class ArtifactWebhooksPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def create(
+        self,
+        publication_id: str,
+        *,
+        url: str,
+        secret_hash: str,
+        events: list[str],
+        created_by: str,
+    ) -> dict[str, Any]:
+        """Register one webhook. The per-artifact cap (5) is the service's
+        business rule, not a constraint here — it needs a friendly ``409``
+        with the current list, which a DB error cannot produce."""
+        webhook_id = prefixed("awh")
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO artifact_webhooks
+                          (id, publication_id, url, secret_hash, events, created_by)
+                        VALUES (:id, :pid, :url, :hash, CAST(:events AS JSONB), :by)
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": webhook_id,
+                        "pid": publication_id,
+                        "url": url,
+                        "hash": secret_hash,
+                        "events": json.dumps(list(events)),
+                        "by": created_by,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return _row(row)  # type: ignore[return-value]
+
+    def list(self, publication_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM artifact_webhooks WHERE publication_id = :pid ORDER BY created_at, id"),
+                    {"pid": publication_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [r for r in (_row(m) for m in rows) if r is not None]
+
+    def delete(self, publication_id: str, webhook_id: str) -> bool:
+        """Scoped to its artifact on purpose: a webhook id is only ever
+        meaningful for the artifact it was registered on, so a manager of one
+        artifact cannot delete another's by guessing an id."""
+        with self._engine.begin() as conn:
+            deleted = conn.execute(
+                sa.text("DELETE FROM artifact_webhooks WHERE publication_id = :pid AND id = :id"),
+                {"pid": publication_id, "id": webhook_id},
+            ).rowcount
+        return bool(deleted)
+
+    def record_failure(self, webhook_id: str) -> int:
+        """Bump and return the failure counter. Unknown id returns ``0``:
+        the delivery worker races with a manager deleting the row, and a
+        bookkeeping write losing that race is not an error."""
+        with self._engine.begin() as conn:
+            value = conn.execute(
+                sa.text("UPDATE artifact_webhooks SET failures = failures + 1 WHERE id = :id RETURNING failures"),
+                {"id": webhook_id},
+            ).scalar()
+        return int(value or 0)
