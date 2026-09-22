@@ -255,7 +255,7 @@ def test_a_shared_refresh_runs_as_the_service_account_and_stores_objects(svc, re
         key = row["object_key"]
         # Immutable and run-qualified, so an overlapping run can never
         # overwrite the object a winner published.
-        assert re.fullmatch(rf"artifacts/{pub['id']}/data/g1\.[0-9a-f]+/{name}\.json", key)
+        assert re.fullmatch(rf"artifacts/{pub['id']}/data/g1\.[0-9a-f]+\.[0-9a-f]+/{name}\.json", key)
         payload = json.loads(store.objects[key])
         assert payload["rows"] == [[1]]
         assert row["row_count"] == 1
@@ -680,3 +680,58 @@ def test_retrying_a_failed_query_is_still_bounded_by_the_daily_cap(svc, repos, l
     with pytest.raises(PublicationError) as err:
         live.refresh_shared(pub, actor_user_id="u1")
     assert err.value.code == "refresh_quota_exhausted"
+
+
+# -- third review round --------------------------------------------------
+
+
+def test_two_runs_claiming_the_same_generation_commit_exactly_once(svc, repos, live):
+    """Two overlapping shared refreshes both claim generation 1 and both reach
+    the commit. Without a real fence, both read "max generation 0" under READ
+    COMMITTED and the later upsert silently replaces the earlier one at the
+    same generation. The commit's per-artifact lock makes the second run see
+    the first one's rows and abandon."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="shared")
+    original = repos["data"].latest_generation
+    # Hold each run at its fence read until the other has reached it too. With
+    # the lock in place the second run cannot reach the read while the first
+    # holds it, so the wait times out and the first run proceeds alone.
+    barrier = threading.Barrier(2)
+
+    def fenced(publication_id, *, conn=None):
+        value = original(publication_id, conn=conn)
+        if conn is not None:
+            try:
+                barrier.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+        return value
+
+    repos["data"].latest_generation = fenced  # type: ignore[assignment]
+    outcomes: list[dict] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            outcomes.append(live.refresh_shared(pub, actor_user_id="u1"))
+        except Exception as exc:  # noqa: BLE001 -- surfaced by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+    finally:
+        del repos["data"].latest_generation
+    assert not errors
+    assert sorted(bool(o["refreshed"]) for o in outcomes) == [False, True]
+    loser = next(o for o in outcomes if not o["refreshed"])
+    assert loser.get("superseded") is True
+    rows = repos["data"].list(pub["id"])
+    assert {r["generation"] for r in rows} == {1}
+    # Every published row belongs to ONE run: the winner's objects.
+    assert len({r["object_key"].split("/")[3] for r in rows}) == 1

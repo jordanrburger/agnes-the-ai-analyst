@@ -48,20 +48,37 @@ logger = logging.getLogger(__name__)
 #: shared bucket is not something this sweep should assume away).
 _SWEPT_PREFIXES = ("publications/", "design-systems/", "artifacts/")
 
-#: A wave-2 live-data snapshot object: ``artifacts/{id}/data/g{gen}.{run}/...``
-#: (see ``LiveDataService._object_key``).
-_DATA_KEY = re.compile(r"^artifacts/([^/]+)/data/g(\d+)\.[0-9a-f]+/")
+#: A wave-2 live-data snapshot object:
+#: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
+#: run's start time in hex epoch seconds (see ``LiveDataService._object_key``).
+#: The ``start`` segment is optional so a key without one is still recognised.
+_DATA_KEY = re.compile(r"^artifacts/([^/]+)/data/g(\d+)\.(?:([0-9a-f]+)\.)?[0-9a-f]+/")
 
 
-def data_key_sweepable(key: str, generations: dict[str, int]) -> bool:
+def data_key_sweepable(
+    key: str,
+    generations: dict[str, int],
+    *,
+    grace_seconds: int = 0,
+    now: float | None = None,
+) -> bool:
     """May the reconcile pass delete this UNREFERENCED ``artifacts/`` key?
 
     Unreferenced is not enough for a live-data object: a refresh writes its
     objects first and points the rows at them in a later fenced transaction,
     so a key from a run still in flight is unreferenced too. That run always
-    holds a generation ABOVE the artifact's latest committed one, so only a
-    key at or below it is swept -- a lost race (same generation, other run),
-    an older generation, or a failed run that can never commit now.
+    holds a generation ABOVE the artifact's latest committed one, so a key at
+    or below it is swept -- a lost race (same generation, other run), an
+    older generation, or a failed run that can never commit now.
+
+    A key ABOVE the committed generation is either a run still in flight or
+    a run whose commit failed; the committed generation never advances past
+    the latter, so the generation alone would protect it forever and every
+    failed retry would leak another full result set. The run's start time is
+    in its key, so such a key is protected only for ``grace_seconds`` after
+    the run started; past that it is swept whatever its generation. A key
+    with no start time (no current writer produces one) stays protected.
+
     ``generations`` maps every existing artifact id to its latest committed
     generation; a key of an artifact that no longer exists, or in a layout
     no current writer produces, is always sweepable.
@@ -69,10 +86,15 @@ def data_key_sweepable(key: str, generations: dict[str, int]) -> bool:
     match = _DATA_KEY.match(key)
     if match is None:
         return True
-    pid, generation = match.group(1), int(match.group(2))
+    pid, generation, start = match.group(1), int(match.group(2)), match.group(3)
     if pid not in generations:
         return True
-    return generation <= generations[pid]
+    if generation <= generations[pid]:
+        return True
+    if start is None:
+        return False
+    current = datetime.now(UTC).timestamp() if now is None else now
+    return current - int(start, 16) >= grace_seconds
 
 
 #: Single global lease name — reconcile is an instance-wide sweep, not
@@ -203,7 +225,14 @@ def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
         return None
 
 
-def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any = None) -> dict:
+def reconcile(
+    *,
+    repo: Any,
+    store: ObjectStore,
+    grace_seconds: int,
+    design_systems_repo: Any = None,
+    data_grace_seconds: int | None = None,
+) -> dict:
     """Diff the bucket against the metadata database (spec §6, §18).
 
     Every key under ``publications/`` or ``design-systems/`` that nothing
@@ -219,6 +248,11 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_syste
     bucket does not have is returned under ``"missing"`` and logged as
     ``publication.blob_missing`` — that is a real integrity problem, not
     something a GC pass fixes.
+
+    A live-data object above its artifact's committed generation is kept
+    for ``data_grace_seconds`` (default ``grace_seconds``) after its run
+    started, then swept: see :func:`data_key_sweepable`. The caller sizes it
+    to outlast the longest refresh a manifest can legally run.
 
     Single-run guarded by the ``publications-reconcile`` coordination
     lease: a second call while one is in flight returns immediately with
@@ -251,7 +285,11 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_syste
 
             design_systems_repo = _factory()
         return _reconcile_locked(
-            repo=repo, store=store, grace_seconds=grace_seconds, design_systems_repo=design_systems_repo
+            repo=repo,
+            store=store,
+            grace_seconds=grace_seconds,
+            design_systems_repo=design_systems_repo,
+            data_grace_seconds=grace_seconds if data_grace_seconds is None else data_grace_seconds,
         )
     finally:
         if held_by_us is not None:
@@ -261,7 +299,9 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_syste
                 pass
 
 
-def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any) -> dict:
+def _reconcile_locked(
+    *, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any, data_grace_seconds: int
+) -> dict:
     # Read BEFORE the referenced set: a refresh that commits in between then
     # only makes a key look older than it is relative to a stale map, never
     # sweepable while it is still the one a row points at.
@@ -276,7 +316,9 @@ def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int, desi
             seen.add(key)
             if key in referenced or key in pending:
                 continue
-            if prefix == "artifacts/" and not data_key_sweepable(key, generations):
+            if prefix == "artifacts/" and not data_key_sweepable(
+                key, generations, grace_seconds=data_grace_seconds
+            ):
                 continue
             age = _object_age_seconds(store, key)
             if age is None or age >= grace_seconds:

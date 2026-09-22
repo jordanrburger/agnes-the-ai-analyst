@@ -388,6 +388,12 @@ triggered it) carrying:
  "kinds": ["version"], "ts": "2026-09-22T12:00:00+00:00", "event_id": "evt_..."}
 ```
 
+That is the whole body: `event` names the type, `kinds` says what
+changed, `ts` is when, and `event_id` is unique per delivery and stable
+across retries (de-duplicate on it). No content, no comment text, no reader
+identity — the receiver reads details back through the API with its own
+credentials.
+
 Delivery POSTs that body with an `x-agnes-signature: sha256=<hmac>` header,
 where the HMAC-SHA256 key is `secret_hash` itself (the hex digest of
 `sha256(secret)`) — never the plaintext. A receiver verifies a delivery by

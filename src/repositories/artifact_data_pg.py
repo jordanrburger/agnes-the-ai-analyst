@@ -171,6 +171,22 @@ class ArtifactDataPgRepository:
         )
         return _row(row)  # type: ignore[return-value]
 
+    def lock_commit(self, conn: Connection, publication_id: str) -> None:
+        """Serialize snapshot commits for one artifact until ``conn`` commits.
+
+        The generation fence (read :meth:`latest_generation`, write only when
+        ours is higher) is a check-then-act; under READ COMMITTED two runs
+        that claimed the same generation can both read the old maximum before
+        either writes, and the later upsert then replaces the earlier result
+        at the same generation. A transaction-scoped advisory lock per
+        artifact makes the read and the write one step: the second run
+        blocks here, then reads the first run's committed rows and abandons.
+        """
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-data:' || CAST(:pid AS TEXT)))"),
+            {"pid": publication_id},
+        )
+
     def latest_generation(self, publication_id: str, *, conn: Connection | None = None) -> int:
         """The highest generation any of this artifact's snapshots carries.
 

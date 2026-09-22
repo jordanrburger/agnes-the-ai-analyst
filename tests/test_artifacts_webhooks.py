@@ -198,6 +198,9 @@ def test_notify_changed_enqueues_one_delivery_per_matching_active_webhook(monkey
     assert body["kinds"] == ["version"]
     assert body["url"] == "https://hub.agnes.example.com/p/s1"
     assert "event_id" in body and "ts" in body
+    # The documented contract (docs/artifacts.md -> Webhooks), exactly: delivery
+    # metadata only, never content or reader identity.
+    assert set(body) == {"event", "artifact_id", "url", "kinds", "ts", "event_id"}
 
 
 def test_notify_changed_skips_inactive_webhooks(monkeypatch):
