@@ -480,9 +480,12 @@ question gate, `ExitPlanMode` → always a human, and every other builtin the
 sandbox CLI actually offers → ungated, exactly as before. That last set is
 read off a live session's tool inventory, not off the CLI's tool schemas
 (which list far more than a session exposes), so it is a record of what runs
-unasked today rather than a guess about what might. A name the table does
-not carry — a builtin a newer CLI added, or one a feature switch turns on —
-raises a card saying so, and is named in the sandbox log at connect. That default is fail
+unasked today rather than a guess about what might. Pure READS are the one
+thing pre-classified in advance (`Glob`, `Grep`, `BashOutput`, the MCP
+resource readers, …): there is nothing for a human to decide about a read,
+so a card would buy nothing and cost a click on every call. A name the table
+does not carry — a builtin a newer CLI added, or one a feature switch turns
+on — raises a card saying so, and is named in the sandbox log at connect. That default is fail
 closed on purpose: the matcher used to be the two patterns someone
 remembered to add, and the tool nobody remembered was `ExitPlanMode`, whose
 entire job is to put a decision in front of a person. The cost of the

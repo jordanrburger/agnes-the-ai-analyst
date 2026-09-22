@@ -359,18 +359,13 @@ class ToolGate(StrEnum):
 #: "project", "local"]`, the shipped workspace mounted at the cwd), read
 #: live out of `agnes-chat-sandbox:latest`. NOT from the CLI's tool
 #: SCHEMAS, which list many more: a schema the session does not offer is a
-#: tool the agent cannot call, and listing it here would pre-approve
-#: something nobody has ever looked at.
+#: tool the agent cannot call, and pre-approving it on the strength of a
+#: guess is how a tool nobody has looked at ends up running unasked.
 #:
-#: That is the whole rule for editing this set: a name belongs here only
-#: once it is a tool the agent can actually reach AND someone has decided
-#: it needs no human. A tool that shows up later — a newer CLI, a feature
-#: switched on — asks on its first call and is named in the sandbox log at
-#: connect, which is the prompt to come back and classify it. Nothing here
-#: is a claim that the tool is harmless (`Write` and `Edit` are here): only
-#: that Agnes has never asked a human about it, and this change does not
-#: start.
-_UNGATED_BUILTIN_TOOLS = frozenset(
+#: Nothing here is a claim that the tool is harmless — `Write` and `Edit`
+#: are here — only that Agnes has never asked a human about it, and this
+#: change does not start.
+_UNGATED_REACHABLE_TOOLS = frozenset(
     {
         # Files.
         "Edit",
@@ -404,6 +399,57 @@ _UNGATED_BUILTIN_TOOLS = frozenset(
         "Workflow",
     }
 )
+
+#: Builtins this sandbox does NOT currently expose, pre-classified anyway
+#: because they only ever READ.
+#:
+#: The fail-closed default earns its keep on a tool that can change
+#: something: the card is the human deciding whether that change happens.
+#: On a pure read there is nothing to decide, so the card buys nothing and
+#: costs a click on every `Glob` — and these are exactly the tools an agent
+#: calls in a tight loop. So when a newer CLI or a feature switch makes one
+#: reachable, it runs, the same way `Read` and `Grep`'s sibling `agnes`
+#: MCP tools already do (`_READ_ONLY_AGNES_MCP_TOOLS`).
+#:
+#: The bar for adding a name here is that it cannot change state ANYWHERE
+#: — not the workspace, not the server, not the user's account, not
+#: something outside Agnes. Anything whose effect is arguable stays out and
+#: asks: `SlashCommand` and `REPL` run arbitrary code, `TaskCreate`/
+#: `TaskUpdate` and `Artifact*` write, `RemoteTrigger` and
+#: `ShareOnboardingGuide` reach outward, and `Mcp`/`Projects` are simply
+#: not understood well enough to vouch for. `TodoWrite` is the deliberate
+#: borderline: its only effect is the model's own plan list, which nothing
+#: but the UI reads, so it is harmless — but it is a write, and the bar
+#: here is "reads only", not "probably fine". It asks if it ever shows up,
+#: and adding it is then a one-line decision someone takes on purpose.
+_UNGATED_READ_ONLY_TOOLS = frozenset(
+    {
+        # Filesystem reads and search.
+        "Glob",
+        "Grep",
+        "LS",
+        "NotebookRead",
+        # Reads the output of a shell the file hook already ruled on.
+        "BashOutput",
+        # MCP *resources* (a server's TOOL call is `mcp__…` and routes to
+        # the MCP gate, which keeps its own read-only allowlist).
+        "ListMcpResources",
+        "ListMcpResourcesTool",
+        "ReadMcpResource",
+        "ReadMcpResourceDir",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+        # Reading back a task this agent already started.
+        "TaskGet",
+        "TaskList",
+        "TaskOutput",
+        # Reads tool schemas so the model can call something.
+        "ToolSearch",
+    }
+)
+
+#: What `_BUILTIN_GATES` treats as UNGATED: today's behaviour, plus reads.
+_UNGATED_BUILTIN_TOOLS = _UNGATED_REACHABLE_TOOLS | _UNGATED_READ_ONLY_TOOLS
 
 #: The table. One row per tool, one owner per row.
 _BUILTIN_GATES: dict[str, ToolGate] = {

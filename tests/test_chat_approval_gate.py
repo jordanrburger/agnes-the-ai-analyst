@@ -1681,21 +1681,41 @@ def test_the_table_classifies_every_tool_the_sandbox_actually_offers():
     assert {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"} <= set(_SANDBOX_TOOL_INVENTORY)
 
 
-def test_nothing_is_pre_approved_that_the_agent_cannot_even_reach():
-    """UNGATED is exactly "what runs unasked today", not a wishlist.
+def test_the_reachable_set_is_exactly_todays_behaviour():
+    """UNGATED's first half is a record, not a wishlist.
 
-    Equality, not containment, and deliberately so. Padding the set from
-    the CLI's tool SCHEMAS (which list far more than a session offers) was
-    the first cut of this table, and it pre-approves tools nobody has
-    looked at: the moment a feature switch or a newer CLI makes one
-    reachable, it would run unasked on the strength of a guess made months
-    earlier. Anything not reachable today must ask on its first call
-    instead, which is the prompt to classify it deliberately.
+    Equality, not containment, and deliberately so. The first cut of this
+    table was padded from the CLI's tool SCHEMAS (which list far more than
+    a session offers), which pre-approves tools nobody has looked at: the
+    moment a feature switch or a newer CLI made one reachable it would run
+    unasked on the strength of a guess. So this half is pinned to exactly
+    what the shipped image exposes — no more, no less — and is the thing
+    that guarantees no tool working today starts asking.
     """
     specifically_gated = {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
-    assert set(runner._UNGATED_BUILTIN_TOOLS) == set(_SANDBOX_TOOL_INVENTORY) - specifically_gated
-    # The table as a whole is then exactly the inventory — no more, no less.
-    assert set(runner._BUILTIN_GATES) == set(_SANDBOX_TOOL_INVENTORY)
+    assert set(runner._UNGATED_REACHABLE_TOOLS) == set(_SANDBOX_TOOL_INVENTORY) - specifically_gated
+
+
+def test_the_read_only_set_is_only_for_tools_this_sandbox_cannot_reach():
+    """UNGATED's second half is the deliberate exception: a pure read has
+    nothing for a human to decide, so it is pre-classified rather than left
+    to ask once a newer CLI exposes it.
+
+    Kept a SEPARATE set from the reachable half, and asserted disjoint from
+    it, so the two rationales cannot blur: one is "this is what runs today",
+    the other is "this is a read we have vouched for in advance". A name
+    that becomes reachable belongs in the first set, where the equality
+    check above governs it.
+    """
+    assert set(runner._UNGATED_READ_ONLY_TOOLS).isdisjoint(_SANDBOX_TOOL_INVENTORY)
+    assert set(runner._UNGATED_BUILTIN_TOOLS) == set(runner._UNGATED_REACHABLE_TOOLS) | set(
+        runner._UNGATED_READ_ONLY_TOOLS
+    )
+    # Reads run; anything that writes, executes or reaches outward asks.
+    for read_only in ("Glob", "Grep", "NotebookRead", "BashOutput", "TaskList", "ToolSearch"):
+        assert runner.classify_tool(read_only) is runner.ToolGate.UNGATED, read_only
+    for not_a_read in ("SlashCommand", "REPL", "TaskCreate", "TaskUpdate", "Artifact", "RemoteTrigger", "TodoWrite"):
+        assert runner.classify_tool(not_a_read) is runner.ToolGate.UNKNOWN, not_a_read
 
 
 def test_a_plan_gets_a_minimum_window_even_when_commands_get_less(tmp_path):
