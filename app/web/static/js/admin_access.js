@@ -540,15 +540,18 @@
   const tierSentence = (typeKey, tier) => {
     const m = READS[typeKey] || {};
     const reads = m.any || m[tier];
-    const head = tier === "required" ? "Required" : "Available";
+    // Same vocabulary as the column key's tier facet (WORDS.tier_automatic /
+    // WORDS.tier_optional) — this used to say "Required"/"Available" here
+    // while the column key said "Automatic"/"Optional" for the same tier.
+    const head = tier === "required" ? (WORDS.tier_automatic || "Automatic") : (WORDS.tier_optional || "Optional");
     if (!reads) {
       return tier === "required"
-        ? "Required — everyone in the group gets it, and cannot opt out"
-        : "Available — each person chooses whether to take it";
+        ? `${head} — everyone in the group gets it, and cannot opt out`
+        : `${head} — each person chooses whether to take it`;
     }
     return tier === "required"
-      ? `Required — their Library will read “${reads}”, and they cannot opt out`
-      : `Available — their Library will read “${reads}”, and it is their choice`;
+      ? `${head} — their Library will read “${reads}”, and they cannot opt out`
+      : `${head} — their Library will read “${reads}”, and it is their choice`;
   };
 
   //: The thing a Revoke confirm is about to take away, named. Falls back to
@@ -3316,6 +3319,7 @@
     }
     const rows = [];
     let filesTruncated = false;
+    let filesTotal = null;
     for (const t of (overview.resources || [])) {
       if (!BUNDLE_LEAD.has(t.type_key)) continue;
       if (facetOn("kind") && !facetHas("kind", t.type_key)) continue;
@@ -3325,7 +3329,12 @@
         // preview PLUS every file that already carries a grant, never the
         // whole collection — said once below rather than the reader
         // wondering why a file they remember uploading is not in the list.
-        if (t.type_key === "corpus_file" && b.items_truncated) filesTruncated = true;
+        // `items_total` (sent alongside) is the actual count, so the note
+        // can say "12 of 340 files shown" instead of just "not all files".
+        if (t.type_key === "corpus_file" && b.items_truncated) {
+          filesTruncated = true;
+          if (typeof b.items_total === "number") filesTotal = b.items_total;
+        }
         for (const i of (b.items || [])) {
           const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""} ${i.owner_email || ""} ${b.name || ""} ${t.type_display || ""}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
@@ -3336,7 +3345,9 @@
       }
     }
     const truncatedNote = filesTruncated
-      ? `<div class="ax-empty">Files: showing granted files plus a preview of the rest — not
+      ? `<div class="ax-empty">Files: showing granted files plus a preview of the rest${
+           filesTotal != null ? ` (${filesTotal} total)` : ""
+         } — not
            every file on the instance. Use a group's <b>+ Add</b> and search by name to find one
            that is not listed here.</div>`
       : "";
@@ -4972,11 +4983,13 @@
     // not the whole list" — said once, here, rather than the reader
     // discovering it by counting rows against a total they cannot see. Only
     // files ever truncate; every other kind's projection is listed in full.
-    const filesTruncated = ((overview.resources || []).find((t) => t.type_key === "corpus_file")?.blocks || [])
-      .some((b) => b.items_truncated);
+    const fileBlocksForTotal = ((overview.resources || []).find((t) => t.type_key === "corpus_file")?.blocks || []);
+    const filesTruncated = fileBlocksForTotal.some((b) => b.items_truncated);
     if (filesTruncated) {
+      const truncatedBlock = fileBlocksForTotal.find((b) => b.items_truncated && typeof b.items_total === "number");
+      const totalNote = truncatedBlock ? ` (${truncatedBlock.items_total} total)` : "";
       els.sub.textContent += (els.sub.textContent ? " " : "")
-        + "Files: only a preview is listed — type 2+ characters to search every file by name.";
+        + `Files: only a preview is listed${totalNote} — type 2+ characters to search every file by name.`;
     }
     pickerRemoteFiles = { q: "", items: [], token: pickerRemoteFiles.token };
     paintPicker();

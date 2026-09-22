@@ -338,6 +338,18 @@ class TestTheTierSentenceIsPerKind:
         assert "cannot opt out" in req
         assert "choice" in avail
 
+    def test_the_head_word_matches_the_column_keys_vocabulary(self):
+        """TCRD-347 item 6: the toast used to open with "Required —"/
+        "Available —" while the tier facet's column key spelled the same
+        tiers "Automatic"/"Optional" — one vocabulary now, sourced from the
+        same WORDS the boot blob sends."""
+        req = _run("OUT = api.tierSentence('data_package', 'required');")
+        avail = _run("OUT = api.tierSentence('data_package', 'available');")
+        assert req.startswith(vocabulary.TIER_AUTOMATIC + " —")
+        assert avail.startswith(vocabulary.TIER_OPTIONAL + " —")
+        assert "Required —" not in req
+        assert "Available —" not in avail
+
 
 class TestARowNamesWhoseThingItIs:
     """U7. A chat file-drop becomes a one-file collection named after the
@@ -685,3 +697,31 @@ class TestTheColumnHeaderHasRowsToHead:
         """The `Admin` case: every row is unactionable here, and each is still
         a row with a kind, a tier and a Manage cell."""
         assert _run('OUT = api.holdingHeadsRows("", "<div class=\\"ax-r\\"></div>");') is True
+
+
+class TestTheCorpusFilePreviewNoteNamesTheTotal:
+    """TCRD-347 item 5. `app/resource_types.py::_corpus_file_blocks` sends
+    `items_total` alongside `items_truncated` on a `corpus_file` block, but
+    the preview note only ever read `items_truncated` — so an admin staring
+    at a truncated file list saw "not every file" with no idea how many
+    files that meant.
+
+    Both call sites that build the note (the bundle-table overview and the
+    "Add" picker's subtitle) live below this file's declarations-only node
+    slice (`_SLICE_END`), so this is a source-level regression pin rather
+    than an executed one — it fails loudly if either call site stops reading
+    `items_total` next to `items_truncated`."""
+
+    def test_bundle_table_note_reads_items_total(self):
+        js = access_js()
+        # The block that computes `truncatedNote` must read `items_total`
+        # from the same truncated block it flags `filesTruncated` from.
+        idx = js.index("filesTruncated = true")
+        window = js[idx : idx + 400]
+        assert "items_total" in window
+
+    def test_picker_subtitle_reads_items_total(self):
+        js = access_js()
+        idx = js.index("only a preview is listed")
+        window = js[idx - 400 : idx]
+        assert "items_total" in window
