@@ -372,6 +372,33 @@
    *  `use **\/*.csv as the glob` came out `use *<em>\/</em>.csv`, text the
    *  writer never typed and the reply box's own preview never showed. 45 of
    *  114 spec and glob cases disagreed with CommonMark before this. */
+  /** The whole character ending at `i`, and the whole character starting at
+   *  `i`. Empty at the ends of the text, which count as whitespace exactly
+   *  as a line boundary does.
+   *
+   *  `charAt` is not enough and that was a real bug. A JavaScript string is
+   *  UTF-16, so anything outside the Basic Multilingual Plane is two code
+   *  units, and `charAt` beside one hands the flanking test a lone
+   *  surrogate. No Unicode property matches half a character, so every emoji
+   *  read as "not punctuation" and `a😀_x_😀b` kept its underscores where
+   *  CommonMark italicises — 7 of 20 astral cases. The categories were right
+   *  by then; the READ was wrong. */
+  function charEndingAt(text, i) {
+    if (i <= 0) return "";
+    var code = text.charCodeAt(i - 1);
+    var isLowSurrogate = code >= 0xdc00 && code <= 0xdfff;
+    return isLowSurrogate && i >= 2 ? text.slice(i - 2, i) : text.charAt(i - 1);
+  }
+
+  function charStartingAt(text, i) {
+    if (i >= text.length) return "";
+    var code = text.charCodeAt(i);
+    var isHighSurrogate = code >= 0xd800 && code <= 0xdbff;
+    return isHighSurrogate ? text.slice(i, i + 2) : text.charAt(i);
+  }
+
+  /** `before` and `after` are each ONE character, whole — never half of a
+   *  surrogate pair. See charEndingAt. */
   function flanking(ch, before, after) {
     var afterWs = after === "" || /\s/.test(after);
     var beforeWs = before === "" || /\s/.test(before);
@@ -658,7 +685,7 @@
         // it turns into emphasis is decided after the whole line is scanned,
         // by processEmphasis. Nothing scans forward from here.
         var runLen = runLength(text, i, ch);
-        var flank = flanking(ch, text.charAt(i - 1), text.charAt(i + runLen));
+        var flank = flanking(ch, charEndingAt(text, i), charStartingAt(text, i + runLen));
         flush();
         delims.push({
           node: push({ type: "text", value: text.slice(i, i + runLen) }),

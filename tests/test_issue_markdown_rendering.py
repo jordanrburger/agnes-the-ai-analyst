@@ -1195,6 +1195,13 @@ _EMPHASIS_CASES = [
     *[f"zz a{c}*x*{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
     "the invoice shows €_500_€ net",
     "it runs at 40°_C_° under load",
+    # Astral (non-BMP) characters are TWO UTF-16 code units, so a `charAt`
+    # beside one hands the flanking test half a character and no Unicode
+    # property matches half a character. The categories were already right
+    # when these failed: the read was not.
+    *[f"zz a{c}_x_{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    *[f"zz a{c}*x*{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    "deploy went fine 🚀_finally_🚀",
 ]
 
 
