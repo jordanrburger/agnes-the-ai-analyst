@@ -4948,3 +4948,16 @@ console.log(JSON.stringify(_spLastRunTile({json.dumps(last_crawl)})));
 
     def test_an_unparseable_timestamp_says_unknown_rather_than_guessing(self):
         assert self._tile({"status": "done", "finished_at": "not-a-date"})["text"] == "unknown"
+
+
+class TestTheLedeNamesEveryConnectorType:
+    """TCRD-347 item 17: the page's lede only named two of the seven
+    connector types the picker actually offers (keboola, bigquery,
+    snowflake, databricks, jira, local/csv, sharepoint — see CONNECTOR in
+    admin/data_sources_page.js)."""
+
+    def test_every_connector_type_is_named(self, seeded_app):
+        body = fetch_admin_data_sources_page(seeded_app)
+        for name in ("Keboola", "BigQuery", "Snowflake", "Databricks", "Jira", "SharePoint"):
+            assert name in body, f"lede missing {name}"
+        assert "CSV" in body or "csv" in body
