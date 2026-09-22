@@ -992,7 +992,7 @@ variable "boot_image" {
   default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{4,61}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
     error_message = "boot_image must be \"<project>/<image or family>\", for example \"ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20260918\"."
   }
 }

@@ -32,11 +32,34 @@ run "an_exact_image_is_used_as_given" {
   }
 }
 
+run "a_thirty_character_project_is_accepted" {
+  command = plan
+
+  variables {
+    boot_image = "example-project-99999999999999/ubuntu-2404-noble-amd64-v20260918"
+  }
+
+  assert {
+    condition     = google_compute_instance.vm["agnes-prod"].boot_disk[0].initialize_params[0].image == "example-project-99999999999999/ubuntu-2404-noble-amd64-v20260918"
+    error_message = "a 30-character project must be accepted — GCP allows up to 30"
+  }
+}
+
 run "a_reference_without_a_project_is_refused" {
   command = plan
 
   variables {
     boot_image = "ubuntu-2404-noble-amd64-v20260918"
+  }
+
+  expect_failures = [var.boot_image]
+}
+
+run "a_project_longer_than_gcp_allows_is_refused" {
+  command = plan
+
+  variables {
+    boot_image = "example-project-999999999999999/ubuntu-2404-noble-amd64-v20260918"
   }
 
   expect_failures = [var.boot_image]
