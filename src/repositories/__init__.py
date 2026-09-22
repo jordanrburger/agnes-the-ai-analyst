@@ -230,9 +230,9 @@ __all__ = [
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
-    # Human annotations on a session (0136_session_annotations) — Postgres-only
+    # Human annotations on a session (0137_session_annotations) — Postgres-only
     "session_annotations_repo",
-    # Named filter sets on the sessions browser (0137_session_saved_views) — Postgres-only
+    # Named filter sets on the sessions browser (0138_session_saved_views) — Postgres-only
     "session_saved_views_repo",
 ]
 
@@ -844,12 +844,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
-    # Human annotations on a session (0136_session_annotations) —
+    # Human annotations on a session (0137_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
     "session_annotations": {
         PG: ("src.repositories.session_annotations_pg", "SessionAnnotationsPgRepository"),
     },
-    # Named filter sets on the sessions browser (0137_session_saved_views) —
+    # Named filter sets on the sessions browser (0138_session_saved_views) —
     # POSTGRES-ONLY under the A3 ratchet.
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
@@ -1435,13 +1435,13 @@ def session_facets_repo() -> Any:
     return _build("session_facets")
 
 
-# Human annotations on a session (0136_session_annotations) — POSTGRES-ONLY.
+# Human annotations on a session (0137_session_annotations) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_annotations_repo() -> Any:
     return _build("session_annotations")
 
 
-# Named filter sets on the sessions browser (0137_session_saved_views) —
+# Named filter sets on the sessions browser (0138_session_saved_views) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")

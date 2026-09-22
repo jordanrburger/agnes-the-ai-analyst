@@ -1573,14 +1573,31 @@ def _safe_session_path(username: str, session_file: str) -> Path:
 
 def _flatten_text_content(content: Any) -> str:
     """Tool result `content` is often `list[{type:'text', text:'…'}]`. Flatten
-    to a string preserving newlines for readable rendering."""
+    to a string preserving newlines for readable rendering.
+
+    Returns a string for EVERY input and never raises. Session jsonl reaches
+    this function straight out of ``json.loads`` with no schema validation —
+    an uploaded transcript may hold ``{"type": "text", "text": 42}`` — and a
+    raise here does not merely lose a block: it 500s the whole transcript, so
+    one malformed block anywhere in a session makes that session unviewable.
+    A block whose text is not a string is dropped; the rest of the tool
+    result still renders.
+
+    TODO: replace with ``services.session_pipeline.lib.flatten_text_content``
+    (identical contract, one line apart) once #2720 lands that helper on
+    main. ``_render_transcript``'s own block walk stays either way — the
+    viewer deliberately renders tool_use/tool_result events too, and only
+    uses this helper for their text payload.
+    """
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         parts = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text") or "")
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
             elif isinstance(block, str):
                 parts.append(block)
         return "\n".join(parts)
@@ -1645,11 +1662,18 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                 continue
             btype = block.get("type")
             if btype == "text":
+                # Same unvalidated input as _flatten_text_content above. This
+                # branch never raised, it just passed a non-string straight
+                # into an event field the API documents as text (the UI then
+                # renders it by coercion). Drop the block instead.
+                text = block.get("text")
+                if not isinstance(text, str):
+                    continue
                 events.append(
                     {
                         "kind": "text",
                         "role": role,
-                        "text": block.get("text") or "",
+                        "text": text,
                         "ts": ts,
                         "uuid": uuid,
                     }

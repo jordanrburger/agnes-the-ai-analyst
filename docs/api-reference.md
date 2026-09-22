@@ -1344,7 +1344,7 @@ the page a person writes rather than a machine: tags, a note, a review state
 and a good/bad call, with who/when. The PUT is **partial** — only the fields
 in the body are written, and `null` clears a field where leaving it out
 leaves it alone — so rating a session never drops somebody else's tags.
-Postgres-only (`session_annotations`, 0136); a DuckDB instance answers the
+Postgres-only (`session_annotations`, 0137); a DuckDB instance answers the
 typed `501`.
 
 `GET`/`POST /views` and `DELETE /views/{view_id}` keep one admin's named
@@ -1354,7 +1354,7 @@ offset), and applying one lands on exactly what was saved — a key the view
 omits goes back to its default, not to whatever the operator had open. Its
 own table rather than a scope inside the audit page's saved views, whose one
 `UNIQUE (user_id, name)` cannot tell the two pages apart. Postgres-only
-(`session_saved_views`, 0137); a DuckDB instance answers the typed `501`.
+(`session_saved_views`, 0138); a DuckDB instance answers the typed `501`.
 
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis

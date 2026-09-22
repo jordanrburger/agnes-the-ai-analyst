@@ -414,7 +414,7 @@ and shows the same rows to everybody.
 The picker only claims a view while the filters still are that view: editing
 any filter by hand, sorting, or resetting drops it back to `None`.
 
-Postgres-only (`session_saved_views`, migration `0137`, A3 ratchet); a
+Postgres-only (`session_saved_views`, migration `0138`, A3 ratchet); a
 DuckDB-backed instance answers the typed `501` and the page hides the
 control, the same way it hides the annotation filters.
 

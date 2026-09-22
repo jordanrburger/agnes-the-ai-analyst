@@ -14,8 +14,8 @@ ratchet forbids.
 PG-ONLY (A3 PG-first ratchet): no ``src/db.py`` ladder step, no DuckDB
 sibling. ``SCHEMA_VERSION`` does not move.
 
-Revision ID: 0137_session_saved_views
-Revises: 0136_session_annotations
+Revision ID: 0138_session_saved_views
+Revises: 0137_session_annotations
 Create Date: 2026-09-22
 """
 
@@ -26,8 +26,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0137_session_saved_views"
-down_revision: str | None = "0136_session_annotations"
+revision: str = "0138_session_saved_views"
+down_revision: str | None = "0137_session_annotations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
