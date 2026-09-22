@@ -38,6 +38,7 @@ import hashlib
 import json
 import logging
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -316,7 +317,10 @@ class LiveDataService:
         # Only a prior snapshot of the SAME query set may be carried over a
         # failure: rows from an earlier head ran different SQL.
         previous = self._current_rows(publication, manifest)
-        run = secrets.token_hex(4)
+        # The run's start time rides in its keys so the reconcile pass can
+        # tell a run still uploading from one whose commit failed long ago
+        # (:func:`src.artifacts.gc.data_key_sweepable`).
+        run = f"{int(time.time()):x}.{secrets.token_hex(4)}"
 
         writes: list[dict[str, Any]] = []
         results: dict[str, Any] = {}
@@ -370,6 +374,10 @@ class LiveDataService:
         # ever reference; the reconcile pass sweeps them
         # (:func:`src.artifacts.gc.data_key_sweepable`).
         with self.data_repo.engine.begin() as conn:
+            # The lock makes the fence below a real one: without it two runs
+            # that claimed the same generation both read the old maximum
+            # and the later upsert replaces the earlier at that generation.
+            self.data_repo.lock_commit(conn, pid)
             current = self.repo.get_in(conn, pid)
             superseded = (
                 current is None
@@ -577,7 +585,8 @@ class LiveDataService:
         return max(floor, int(publication.get("refresh_min_interval_s") or default))
 
     def _object_key(self, publication_id: str, name: str, *, generation: int, run: str) -> str:
-        """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``.
+        """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``,
+        where ``run`` is ``{start_hex}.{nonce}``.
 
         Two overlapping refreshes can claim the same generation, so the
         generation alone would not keep one from overwriting the other's
