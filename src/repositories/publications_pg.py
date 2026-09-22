@@ -177,6 +177,21 @@ class PublicationsPgRepository:
     def get(self, publication_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", publication_id)
 
+    def get_in(self, conn: Connection, publication_id: str) -> dict[str, Any] | None:
+        """:meth:`get`, in the caller's transaction.
+
+        The live-data refresh needs it: its fencing check ("is this still the
+        head version, and is my generation still the newest?") has to read the
+        publication inside the same transaction that writes the snapshots, or
+        the answer is already stale by the time it is acted on.
+        """
+        row = (
+            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE id = :v"), {"v": publication_id})
+            .mappings()
+            .first()
+        )
+        return _row(row)
+
     def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
         return self._one("share_id = :v", share_id)
 

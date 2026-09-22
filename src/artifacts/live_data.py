@@ -1,0 +1,614 @@
+"""Live data for an artifact: run its queries, cache or store the results.
+
+Spec: ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §2.
+This is the service the reader host's ``/data`` routes and the worker
+refresh job both call; it owns three decisions and nothing else owns them:
+
+**Whose authority runs the SQL.** ``shared`` runs every query under the
+artifact's ``data_identity_user_id`` — an admin-managed service account —
+and the result is ONE snapshot every reader sees. ``viewer`` runs them as
+the person looking, so the table access policies bind to that person, and
+the result is cached for that person alone and never stored. The two modes
+are different products (a dashboard vs. a per-rep report) and the difference
+is entirely which user dict reaches
+:meth:`src.artifacts.query_runner.CatalogRunner.run`, which is why that dict
+is resolved here, once, per mode.
+
+**When a refresh may happen at all.** The author sets
+``refresh_min_interval_s``; an earlier request is not an error but an answer
+— the last result plus ``next_allowed_at`` — because the caller is a
+document rendering a panel, and "429" would just make it show nothing.
+
+**What a failure does.** It keeps the previous snapshot and records
+``last_error``. A refresh that blanked the dashboard because the warehouse
+was briefly down would be worse than stale data honestly labelled, and the
+trusted reader chrome (never the author's own script) is what shows the
+label. An empty result is a SUCCESS: zero rows is an answer.
+
+Ordering, as everywhere in this subsystem: objects first, rows second, and
+the rows go in ONE transaction guarded by a fencing check
+(``generation > latest`` and the head version has not moved), so a slow
+refresh whose run was superseded writes nothing rather than resurrecting a
+stale result over a newer one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.artifacts.errors import PublicationError
+from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+
+log = logging.getLogger(__name__)
+
+#: Worker job kind Task 4 implements; named here because
+#: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
+REFRESH_JOB_KIND = "artifacts-refresh"
+
+
+def _aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+class LiveDataService:
+    """Live data for one instance's artifacts.
+
+    Every collaborator is injected: the two repositories, the object store,
+    the query runner, the coordination cache and the limits dict. Tests
+    drive a fake runner and an in-memory cache — a real run needs an
+    analytics DuckDB, a table registry and a bucket, none of which say
+    anything about the cadence, fencing and failure rules this class exists
+    to get right.
+    """
+
+    def __init__(
+        self,
+        *,
+        repo: Any,
+        data_repo: Any,
+        store: Any,
+        runner: Any,
+        cache: Any,
+        limits: dict,
+        users_repo: Any = None,
+        jobs_repo: Any = None,
+        catalog_repo: Any = None,
+    ) -> None:
+        self.repo = repo
+        self.data_repo = data_repo
+        self.store = store
+        self.runner = runner
+        self.cache = cache
+        self.limits = limits
+        self._users = users_repo
+        self._jobs = jobs_repo
+        self._catalog = catalog_repo
+
+    # -- collaborators resolved lazily so the service is constructible in a
+    # test with no repository factory wired up -------------------------------
+
+    @property
+    def users(self) -> Any:
+        if self._users is None:
+            from src.repositories import users_repo
+
+            self._users = users_repo()
+        return self._users
+
+    @property
+    def jobs(self) -> Any:
+        if self._jobs is None:
+            from src.repositories import jobs_repo
+
+            self._jobs = jobs_repo()
+        return self._jobs
+
+    @property
+    def catalog(self) -> Any:
+        if self._catalog is None:
+            from src.repositories import table_registry_repo
+
+            self._catalog = table_registry_repo()
+        return self._catalog
+
+    # ------------------------------------------------------------------
+    # reading
+    # ------------------------------------------------------------------
+
+    def manifest(self, publication: dict) -> Manifest:
+        """The head version's validated query manifest.
+
+        Re-validated here, not trusted from publish time: a table can turn
+        ``remote`` and ``remote_allowed`` can be switched off while the
+        bundle — immutable by design — keeps saying what it said.
+        """
+        raw = self._stored_manifest(publication)
+        if raw is None:
+            from src.artifacts.queries import EMPTY
+
+            return EMPTY
+        return validate_manifest(raw, remote_allowed=bool(publication.get("remote_allowed")), catalog=self.catalog)
+
+    def manifest_for(self, publication: dict, *, viewer: dict | None = None) -> dict:
+        """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
+        mode = publication.get("data_mode") or "none"
+        manifest = self.manifest(publication) if mode != "none" else parse_manifest(None)
+        rows = {r["query_name"]: r for r in self.data_repo.list(publication["id"])} if mode == "shared" else {}
+        cached = self._viewer_cached(publication, viewer) if mode == "viewer" and viewer else None
+        now = datetime.now(UTC)
+        queries = []
+        for query in manifest.queries:
+            entry: dict[str, Any] = {
+                "name": query.name,
+                "description": query.description,
+                "max_rows": query.max_rows,
+                "refreshed_at": None,
+                "stale_seconds": None,
+                "row_count": None,
+                "truncated": False,
+                "last_error": None,
+            }
+            if mode == "shared" and query.name in rows:
+                row = rows[query.name]
+                refreshed = _aware(row.get("refreshed_at"))
+                entry.update(
+                    refreshed_at=_iso(refreshed),
+                    stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
+                    row_count=row.get("row_count"),
+                    truncated=bool(row.get("truncated")),
+                    last_error=row.get("last_error"),
+                )
+            elif cached is not None:
+                result = (cached.get("results") or {}).get(query.name) or {}
+                refreshed = _aware_iso(cached.get("refreshed_at"))
+                entry.update(
+                    refreshed_at=cached.get("refreshed_at"),
+                    stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
+                    row_count=result.get("row_count"),
+                    truncated=bool(result.get("truncated")),
+                    last_error=result.get("error"),
+                )
+            queries.append(entry)
+        next_at = self.next_allowed_at(publication, viewer)
+        return {
+            "mode": mode,
+            "queries": queries,
+            "generation": self.data_repo.latest_generation(publication["id"]) if mode == "shared" else 0,
+            "refresh_min_interval_s": self._interval(publication),
+            "can_refresh": self.can_refresh(publication, viewer),
+            "next_allowed_at": _iso(next_at),
+        }
+
+    def snapshot(self, publication: dict, name: str, *, viewer: dict | None = None) -> dict | None:
+        """One query's current result, or ``None`` when there is not one yet.
+
+        ``shared`` reads the stored object; ``viewer`` reads that viewer's
+        own cache entry and nothing else — there is no shared fallback in
+        ``viewer`` mode by design (§2.1), because the whole point of the mode
+        is that one reader's rows are not another's.
+        """
+        mode = publication.get("data_mode") or "none"
+        now = datetime.now(UTC)
+        if mode == "viewer":
+            cached = self._viewer_cached(publication, viewer) if viewer else None
+            if cached is None:
+                return None
+            result = (cached.get("results") or {}).get(name)
+            if result is None:
+                return None
+            refreshed = _aware_iso(cached.get("refreshed_at"))
+            return {
+                "columns": result.get("columns") or [],
+                "rows": result.get("rows") or [],
+                "row_count": result.get("row_count") or 0,
+                "truncated": bool(result.get("truncated")),
+                "refreshed_at": cached.get("refreshed_at"),
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": 0,
+                "last_error": result.get("error"),
+            }
+        row = self.data_repo.get(publication["id"], name)
+        if row is None:
+            return None
+        refreshed = _aware(row.get("refreshed_at"))
+        payload = self._read_object(row.get("object_key"))
+        return {
+            "columns": row.get("columns") or (payload or {}).get("columns") or [],
+            "rows": (payload or {}).get("rows") or [],
+            "row_count": row.get("row_count") or 0,
+            "truncated": bool(row.get("truncated")),
+            "refreshed_at": _iso(refreshed),
+            "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+            "generation": row.get("generation") or 0,
+            "last_error": row.get("last_error"),
+        }
+
+    # ------------------------------------------------------------------
+    # cadence
+    # ------------------------------------------------------------------
+
+    def next_allowed_at(self, publication: dict, viewer: dict | None = None) -> datetime | None:
+        """When the next refresh may run, or ``None`` when one may run now."""
+        mode = publication.get("data_mode") or "none"
+        interval = self._interval(publication)
+        last: datetime | None = None
+        if mode == "shared":
+            stamps = [
+                stamp
+                for stamp in (_aware(r.get("refreshed_at")) for r in self.data_repo.list(publication["id"]))
+                if stamp is not None
+            ]
+            last = max(stamps) if stamps else None
+        elif mode == "viewer" and viewer:
+            cached = self._viewer_cached(publication, viewer)
+            last = _aware_iso((cached or {}).get("refreshed_at"))
+        if last is None:
+            return None
+        nxt = last + timedelta(seconds=interval)
+        return nxt if nxt > datetime.now(UTC) else None
+
+    def can_refresh(self, publication: dict, viewer: dict | None = None) -> bool:
+        if (publication.get("data_mode") or "none") == "none":
+            return False
+        return self.next_allowed_at(publication, viewer) is None
+
+    # ------------------------------------------------------------------
+    # refreshing
+    # ------------------------------------------------------------------
+
+    def refresh_shared(self, publication: dict, *, actor_user_id: str | None) -> dict:
+        """Run every query under the artifact's data identity and store it."""
+        self._require_mode(publication, "shared")
+        pid = publication["id"]
+        pending = self.next_allowed_at(publication)
+        if pending is not None:
+            return self._unchanged(publication, pending)
+
+        identity = self._identity(publication)
+        manifest = self.manifest(publication)
+        self._charge_daily(pid, actor_user_id)
+        head = publication.get("head_version")
+        generation = self.data_repo.latest_generation(pid) + 1
+        previous = {r["query_name"]: r for r in self.data_repo.list(pid)}
+
+        writes: list[dict[str, Any]] = []
+        results: dict[str, Any] = {}
+        for query in manifest.queries:
+            key = self._object_key(pid, query.name)
+            prior = previous.get(query.name)
+            try:
+                result = self._run(query, identity)
+                payload = self._payload(query.name, result, generation)
+                self._assert_result_size(payload)
+            except Exception as exc:  # one failing query never fails the rest
+                message = self._error_text(exc)
+                log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
+                results[query.name] = {"error": message, "row_count": (prior or {}).get("row_count") or 0}
+                writes.append(
+                    {
+                        "query_name": query.name,
+                        "object_key": (prior or {}).get("object_key") or key,
+                        "row_count": (prior or {}).get("row_count") or 0,
+                        "bytes": (prior or {}).get("bytes") or 0,
+                        "columns": (prior or {}).get("columns"),
+                        "truncated": bool((prior or {}).get("truncated")),
+                        "last_error": message,
+                    }
+                )
+                continue
+            self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+            results[query.name] = {
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "error": None,
+            }
+            writes.append(
+                {
+                    "query_name": query.name,
+                    "object_key": key,
+                    "row_count": len(result.rows),
+                    "bytes": len(payload),
+                    "columns": list(result.columns),
+                    "truncated": bool(result.truncated),
+                    "last_error": None,
+                }
+            )
+
+        with self.data_repo.engine.begin() as conn:
+            current = self.repo.get_in(conn, pid)
+            superseded = (
+                current is None
+                or current.get("head_version") != head
+                or self.data_repo.latest_generation(pid, conn=conn) >= generation
+            )
+            if superseded:
+                # A newer run already landed (or the head moved under us).
+                # Its data is by definition at least as fresh as ours, so the
+                # right move is to write nothing at all.
+                log.info("artifacts: refresh of %s at generation %s was superseded; discarding", pid, generation)
+            else:
+                for write in writes:
+                    self.data_repo.upsert(
+                        conn,
+                        publication_id=pid,
+                        generation=generation,
+                        version_number=head,
+                        queries_hash=manifest.hash,
+                        refreshed_by=publication.get("data_identity_user_id"),
+                        **write,
+                    )
+        if superseded:
+            return self._unchanged(publication, self.next_allowed_at(publication), superseded=True)
+        return {
+            "generation": generation,
+            "results": results,
+            "next_allowed_at": _iso(self.next_allowed_at(publication)),
+            "refreshed": True,
+        }
+
+    def refresh_viewer(self, publication: dict, *, viewer: dict) -> dict:
+        """Run every query AS ``viewer`` and cache it for that viewer alone."""
+        self._require_mode(publication, "viewer")
+        pid = publication["id"]
+        pending = self.next_allowed_at(publication, viewer)
+        if pending is not None:
+            cached = self._viewer_cached(publication, viewer) or {}
+            return {
+                "generation": 0,
+                "results": cached.get("results") or {},
+                "refreshed_at": cached.get("refreshed_at"),
+                "next_allowed_at": _iso(pending),
+                "refreshed": False,
+            }
+        manifest = self.manifest(publication)
+        self._charge_daily(pid, self._viewer_id(viewer))
+        results: dict[str, Any] = {}
+        for query in manifest.queries:
+            try:
+                result = self._run(query, viewer)
+            except Exception as exc:
+                message = self._error_text(exc)
+                log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
+                results[query.name] = {"columns": [], "rows": [], "row_count": 0, "truncated": False, "error": message}
+                continue
+            results[query.name] = {
+                "columns": list(result.columns),
+                "rows": [list(r) for r in result.rows],
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "error": None,
+            }
+        payload = {"refreshed_at": datetime.now(UTC).isoformat(), "results": results}
+        # Cached, never stored: a viewer-mode result belongs to one reader,
+        # and an object in the bucket is one bug away from belonging to all
+        # of them.
+        self.cache.kv_set(
+            self._viewer_cache_key(publication, viewer),
+            json.dumps(payload),
+            ttl_s=self._interval(publication),
+        )
+        return {
+            "generation": 0,
+            "results": results,
+            "refreshed_at": payload["refreshed_at"],
+            "next_allowed_at": _iso(self.next_allowed_at(publication, viewer)),
+            "refreshed": True,
+        }
+
+    def enqueue_refresh(self, publication_id: str, actor_user_id: str | None) -> str:
+        """Queue ONE shared refresh for this artifact; return the job id.
+
+        Deduplicated on the artifact, not on the caller: ten readers hitting
+        Refresh want one query run, and the job's idempotency key collapses
+        them onto the row already queued or running. Task 4 implements the
+        worker side; the payload is the contract between them.
+        """
+        row = self.jobs.enqueue(
+            REFRESH_JOB_KIND,
+            {
+                "publication_id": publication_id,
+                "requested_by": actor_user_id,
+                "generation": self.data_repo.latest_generation(publication_id) + 1,
+            },
+            idempotency_key=f"{REFRESH_JOB_KIND}:{publication_id}",
+        )
+        return str(row["id"])
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+
+    def _run(self, query: Any, user: dict) -> Any:
+        return self.runner.run(
+            query.sql,
+            user=user,
+            max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
+            timeout_s=int(self.limits.get("query_timeout_s", 60)),
+        )
+
+    def _payload(self, name: str, result: Any, generation: int) -> bytes:
+        return json.dumps(
+            {
+                "name": name,
+                "generation": generation,
+                "columns": list(result.columns),
+                "rows": [list(row) for row in result.rows],
+                "truncated": bool(result.truncated),
+                "refreshed_at": datetime.now(UTC).isoformat(),
+            }
+        ).encode("utf-8")
+
+    def _assert_result_size(self, payload: bytes) -> None:
+        cap = int(self.limits.get("max_result_bytes", 0) or 0)
+        if cap and len(payload) > cap:
+            raise PublicationError(
+                "result_too_large",
+                413,
+                f"the result is {len(payload)} bytes, over the {cap} byte limit",
+                hint="narrow the query (fewer columns, a filter) or lower its max_rows",
+            )
+
+    def _unchanged(self, publication: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
+        rows = self.data_repo.list(publication["id"])
+        return {
+            "generation": self.data_repo.latest_generation(publication["id"]),
+            "results": {
+                r["query_name"]: {
+                    "row_count": r.get("row_count") or 0,
+                    "truncated": bool(r.get("truncated")),
+                    "error": r.get("last_error"),
+                }
+                for r in rows
+            },
+            "next_allowed_at": _iso(pending),
+            "refreshed": False,
+            **({"superseded": True} if superseded else {}),
+        }
+
+    def _require_mode(self, publication: dict, expected: str) -> None:
+        mode = publication.get("data_mode") or "none"
+        if mode != expected:
+            raise PublicationError(
+                "data_mode_mismatch",
+                409,
+                f"this artifact's data mode is {mode!r}, not {expected!r}",
+                hint="change the artifact's data settings, or call the route for its actual mode",
+            )
+
+    def _identity(self, publication: dict) -> dict:
+        """The service account a ``shared`` refresh runs as.
+
+        Refused — never silently downgraded to the caller — when the account
+        is gone or deactivated: running somebody else's dashboard under the
+        person who happened to press Refresh is exactly the confused-deputy
+        the mode exists to avoid.
+        """
+        user_id = publication.get("data_identity_user_id")
+        user = self.users.get_by_id(user_id) if user_id else None
+        if not user or not user.get("active", True):
+            raise PublicationError(
+                "data_identity_unavailable",
+                409,
+                "the account this artifact's data runs under is not available",
+                hint="pick an active backing account in the artifact's data settings",
+            )
+        return dict(user)
+
+    def _charge_daily(self, publication_id: str, actor_user_id: str | None) -> None:
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
+        if not cap:
+            return
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "refreshes", f"{publication_id}:{actor_user_id or 'anon'}", day)
+            if used > cap:
+                # Raising rolls the bump back, so the counter rests AT the cap
+                # — same discipline as the version counter in the service.
+                raise PublicationError(
+                    "refresh_quota_exhausted",
+                    429,
+                    f"this artifact reached its daily refresh limit ({cap})",
+                    hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
+                )
+
+    def _interval(self, publication: dict) -> int:
+        floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
+        default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
+        return max(floor, int(publication.get("refresh_min_interval_s") or default))
+
+    def _object_key(self, publication_id: str, name: str) -> str:
+        return f"artifacts/{publication_id}/data/{name}.json"
+
+    def _read_object(self, key: str | None) -> dict | None:
+        if not key:
+            return None
+        try:
+            raw = self.store.get_bytes(key)
+        except Exception:
+            log.warning("artifacts: snapshot object %s could not be read", key)
+            return None
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            log.warning("artifacts: snapshot object %s is not valid JSON", key)
+            return None
+
+    def _stored_manifest(self, publication: dict) -> Any:
+        version = self._head_version(publication)
+        key = (version or {}).get("queries_key")
+        if not key:
+            return None
+        raw = self.store.get_bytes(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise PublicationError(
+                "invalid_queries",
+                422,
+                "this version's queries.json could not be read",
+                hint="publish a new version with a valid queries.json",
+            ) from exc
+
+    def _head_version(self, publication: dict) -> dict | None:
+        number = publication.get("head_version")
+        if number is None:
+            return None
+        return self.repo.get_version(publication["id"], number)
+
+    def _viewer_id(self, viewer: dict | None) -> str | None:
+        if not isinstance(viewer, dict):
+            return None
+        return viewer.get("id") or viewer.get("email")
+
+    def _viewer_cache_key(self, publication: dict, viewer: dict) -> str:
+        manifest = self.manifest(publication)
+        return f"artdata:{publication['id']}:{self._viewer_id(viewer)}:{manifest.hash}"
+
+    def _viewer_cached(self, publication: dict, viewer: dict | None) -> dict | None:
+        if not viewer:
+            return None
+        raw = self.cache.kv_get(self._viewer_cache_key(publication, viewer))
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _error_text(exc: BaseException) -> str:
+        """One line a reader may see — never a stack, never a SQL echo.
+
+        A query error can quote literal values from an access policy's body
+        (the same reason ``app/api/query.py`` does not surface policy
+        internals), and this string is rendered in a document's chrome, so it
+        is truncated and kept to the exception's own message.
+        """
+        if isinstance(exc, PublicationError):
+            return exc.message[:500]
+        detail = getattr(exc, "detail", None)
+        return str(detail if detail is not None else exc)[:500]
+
+
+def _aware_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

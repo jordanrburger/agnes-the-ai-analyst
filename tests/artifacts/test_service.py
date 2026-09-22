@@ -9,12 +9,14 @@ only a fake can be made to fail on demand.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import sqlalchemy as sa
 
 from src.artifacts.errors import PublicationError
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
 
@@ -977,3 +979,157 @@ def test_delete_live_version_requires_manage(svc):
     assert svc.repo.get_version(pub["id"], 1)["state"] == "live"
     svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
     assert svc.repo.get_version(pub["id"], 1) is None
+
+
+# -- wave 2: the queries a version carries, and who may back them --------
+
+
+_CATALOG = [{"id": "orders", "query_mode": "local"}, {"id": "web_sessions", "query_mode": "remote"}]
+_QUERIES = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders", "description": "money"}]
+
+
+class _FakeCatalog:
+    def list_all(self):
+        return _CATALOG
+
+
+class _FakeUsers:
+    """Service accounts and the groups an admin lets each of them serve."""
+
+    def __init__(self, audiences: dict[str, list[str] | None]) -> None:
+        self.audiences = audiences
+
+    def artifact_audience(self, user_id: str):
+        return self.audiences.get(user_id)
+
+
+class _FakeGrants:
+    def __init__(self, rows: list[dict]) -> None:
+        self.rows = rows
+
+    def list_all(self, resource_type=None, group_id=None):
+        return [r for r in self.rows if resource_type in (None, r.get("resource_type"))]
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _FakeCatalog(), raising=False)
+
+
+def test_a_versions_queries_ride_the_same_two_phases_as_its_content(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert json.loads(store.objects[version["queries_key"]])["queries"][0]["name"] == "revenue"
+    assert len(version["queries_hash"]) == 64
+
+    svc.update_settings(actor=U1, publication_id=pub["id"], accept_versions_mode="anyone")
+    v2 = svc.submit_version(
+        actor=U1,
+        publication_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}],
+    )
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "other"
+    assert v2["queries_hash"] != version["queries_hash"]
+
+
+def test_a_version_without_queries_carries_no_queries_object(svc, store, catalog):
+    pub = _create(svc)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["queries_key"] is None and version["queries_hash"] is None
+    assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def test_invalid_queries_leave_no_artifact_behind(svc, catalog):
+    with pytest.raises(PublicationError) as exc:
+        _create(svc, queries=[{"name": "Bad Name", "sql": "SELECT 1"}])
+    assert exc.value.code == "invalid_queries"
+    assert svc.repo.list_all() == []
+
+
+def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
+    remote = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
+    with pytest.raises(PublicationError) as exc:
+        _create(svc, queries=remote)
+    assert exc.value.code == "invalid_queries"
+
+    pub = _create(svc)
+    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
+    svc.update_settings(actor=U1, publication_id=pub["id"], accept_versions_mode="anyone")
+    version = svc.submit_version(
+        actor=U1,
+        publication_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        queries=remote,
+    )
+    assert version["queries_key"]
+
+
+def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, catalog, monkeypatch):
+    pub = _create(svc, queries=_QUERIES)
+    monkeypatch.setattr(
+        "src.repositories.resource_grants_repo",
+        lambda: _FakeGrants([{"resource_type": "publication", "resource_id": pub["id"], "group_id": "Finance"}]),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"svc_sales": ["Sales"], "svc_all": ["Sales", "Finance"], "plain": None}),
+        raising=False,
+    )
+
+    for identity in ("svc_sales", "plain"):
+        with pytest.raises(PublicationError) as exc:
+            svc.set_data_settings(
+                actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id=identity
+            )
+        assert exc.value.code == "audience_exceeded"
+        assert exc.value.status == 409
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
+
+    settings = svc.set_data_settings(
+        actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all"
+    )
+    assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_all"
+
+
+def test_shared_data_without_a_backing_account_is_refused(svc, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    with pytest.raises(PublicationError) as exc:
+        svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="shared")
+    assert exc.value.code == "invalid_content"
+
+
+def test_the_viewer_mode_and_the_cadence_floor(svc, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    settings = svc.set_data_settings(
+        actor=U1, publication_id=pub["id"], data_mode="viewer", refresh_min_interval_s=120, remote_allowed=True
+    )
+    assert settings["data_mode"] == "viewer"
+    assert settings["refresh_min_interval_s"] == 120
+    assert settings["remote_allowed"] is True
+
+    with pytest.raises(PublicationError) as exc:
+        svc.set_data_settings(actor=U1, publication_id=pub["id"], refresh_min_interval_s=5)
+    assert exc.value.code == "invalid_content"
+    assert svc.data_settings(pub["id"])["refresh_min_interval_s"] == 120
+
+
+def test_data_settings_default_to_off(svc):
+    pub = _create(svc)
+    assert svc.data_settings(pub["id"]) == {
+        "data_mode": "none",
+        "data_identity_user_id": None,
+        "refresh_min_interval_s": 3600,
+        "remote_allowed": False,
+        "public_snapshot_allowed": False,
+        "share_generation": 0,
+    }

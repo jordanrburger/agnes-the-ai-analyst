@@ -44,13 +44,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.models.publications import (
-    ACCEPT_VERSIONS_MODES,
-    COMMENTS_MODES,
-    HEAD_MODES,
-    PUBLICATION_AUDIENCES,
-    PUBLICATION_VISIBILITIES,
-)
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -72,6 +65,7 @@ from src.artifacts.errors import (
     TooLarge,
 )
 from src.artifacts.export_markdown import head_source
+from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.secrets import hash_secret, new_guest_secret, verify_secret
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
@@ -80,6 +74,13 @@ from src.artifacts.selectors import (
     anchor_present,
     text_of_html,
     validate_body,
+)
+from src.models.publications import (
+    ACCEPT_VERSIONS_MODES,
+    COMMENTS_MODES,
+    HEAD_MODES,
+    PUBLICATION_AUDIENCES,
+    PUBLICATION_VISIBILITIES,
 )
 
 log = logging.getLogger(__name__)
@@ -221,9 +222,16 @@ class PublicationsService:
         base_version: int | None,
         design_system_ref: str | None,
         state: str,
+        queries: Manifest | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
-        :meth:`submit_version`. See the module docstring for the ordering."""
+        :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``queries`` (already validated) rides the SAME two phases as the
+        content: its object goes up with ``index.html`` and its key/hash land
+        on the row in transaction B. That is what makes a version's data
+        contract immutable with its content — a reader can never reach a
+        version whose queries are half-recorded."""
         document, source_bytes, source_name = built
         html_bytes = document.html.encode("utf-8")
         if len(html_bytes) > self.limits["max_html_bytes"]:
@@ -246,6 +254,7 @@ class PublicationsService:
             number = self.repo.allocate_version_number(conn, publication_id)
             html_key = f"publications/{publication_id}/v{number}/index.html"
             source_key = f"publications/{publication_id}/v{number}/{source_name}" if source_name else None
+            queries_key = f"publications/{publication_id}/v{number}/queries.json" if queries else None
             self.repo.reserve_version(
                 conn,
                 publication_id,
@@ -265,8 +274,11 @@ class PublicationsService:
             self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
             if source_key and source_bytes is not None:
                 self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+            if queries_key and queries is not None:
+                queries_bytes = queries.to_json()
+                self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
         except Exception as exc:
-            self._abort_reserved(publication_id, number, html_key, source_key)
+            self._abort_reserved(publication_id, number, html_key, source_key, queries_key)
             raise StorageFailed(
                 "could not store the document; nothing was published",
                 hint="the object store rejected the upload — retry, and check publications.object_store",
@@ -282,6 +294,14 @@ class PublicationsService:
                 source_bytes=len(source_bytes or b""),
                 html_sha256=hashlib.sha256(html_bytes).hexdigest(),
             )
+            if queries is not None:
+                self.repo.set_version_queries(
+                    conn,
+                    publication_id,
+                    number,
+                    queries_key=queries_key,
+                    queries_hash=queries.hash,
+                )
             if state == "live":
                 self.repo.recompute_head(conn, publication_id)
                 # The publication's ref is the provenance of its HEAD, so a
@@ -290,11 +310,13 @@ class PublicationsService:
                 self.repo.update_settings_in(conn, publication_id, design_system_ref=design_system_ref)
         return self.repo.get_version(publication_id, number)  # type: ignore[return-value]
 
-    def _abort_reserved(self, publication_id: str, number: int, html_key: str, source_key: str | None) -> None:
+    def _abort_reserved(
+        self, publication_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None = None
+    ) -> None:
         """Best-effort undo of transaction A. Every failure here is LOGGED
         and swallowed: the caller is already raising, and the worker's
         reserved-expiry and reconcile jobs are the durable backstop."""
-        for key in (html_key, source_key):
+        for key in (html_key, source_key, queries_key):
             if not key:
                 continue
             try:
@@ -343,6 +365,7 @@ class PublicationsService:
         reader_menu: bool,
         password: str | None,
         design_system_ref: str | None,
+        queries: list[dict] | None = None,
     ) -> dict:
         """Create a publication and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -352,6 +375,9 @@ class PublicationsService:
         self._require_design_system(design_system_ref)
         self._check_title(title)
         built = self._build(content, title)
+        # Validated BEFORE the publication row exists: a bundle whose queries
+        # do not validate must not leave a titled, empty artifact behind.
+        manifest = self._validate_queries(queries, remote_allowed=False)
 
         publication = self.repo.create(
             owner_user_id=self._user_id(actor),
@@ -379,6 +405,7 @@ class PublicationsService:
             base_version=None,
             design_system_ref=design_system_ref,
             state="live",
+            queries=manifest,
         )
         return self._decorated(self._require(publication["id"]))
 
@@ -392,6 +419,7 @@ class PublicationsService:
         base_version: int | None,
         title: str | None,
         design_system_ref: str | None,
+        queries: list[dict] | None = None,
     ) -> dict:
         """Add a version — ``live`` for a manager, ``proposed`` for everyone
         else the publication's ``accept_versions_mode`` lets in."""
@@ -411,6 +439,7 @@ class PublicationsService:
         self._check_note(note)
         base = self._check_base_version(publication_id, base_version)
         built = self._build(content, title)
+        manifest = self._validate_queries(queries, remote_allowed=bool(publication.get("remote_allowed")))
         return self._write_version(
             publication_id=publication_id,
             actor=actor,
@@ -419,6 +448,7 @@ class PublicationsService:
             base_version=base,
             design_system_ref=design_system_ref,
             state=state,
+            queries=manifest,
         )
 
     def promote(self, *, actor: Any, publication_id: str, number: int, expected_head: int | None = None) -> dict:
@@ -542,6 +572,140 @@ class PublicationsService:
             elif name == "comments_mode":
                 patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
         return self._decorated(self.repo.update_settings(publication_id, **patch))
+
+    # ------------------------------------------------------------------
+    # live data (wave 2, spec §2.1)
+    # ------------------------------------------------------------------
+
+    def data_settings(self, publication_id: str) -> dict:
+        """What the artifact currently does with live data."""
+        publication = self._require(publication_id)
+        return {
+            "data_mode": publication.get("data_mode") or "none",
+            "data_identity_user_id": publication.get("data_identity_user_id"),
+            "refresh_min_interval_s": int(publication.get("refresh_min_interval_s") or 3600),
+            "remote_allowed": bool(publication.get("remote_allowed")),
+            "public_snapshot_allowed": bool(publication.get("public_snapshot_allowed")),
+            "share_generation": int(publication.get("share_generation") or 0),
+        }
+
+    def set_data_settings(
+        self,
+        *,
+        actor: Any,
+        publication_id: str,
+        data_mode: str | None = None,
+        data_identity_user_id: str | None = None,
+        refresh_min_interval_s: int | None = None,
+        remote_allowed: bool | None = None,
+        public_snapshot_allowed: bool | None = None,
+    ) -> dict:
+        """Change what this artifact may query, and as whom.
+
+        ``shared`` is the setting with teeth: it names a service account
+        whose authority every reader's refresh then borrows, so it is
+        accepted only when that account's ``artifact_audience`` covers every
+        group the artifact is currently shared with. Otherwise a manager
+        could widen the audience of an account's data simply by sharing a
+        document — ``409 audience_exceeded``, the same refusal the sharing
+        API gives from the other direction (Task 4).
+
+        The repository write bumps ``share_generation``, so every data token
+        already in a reader's browser stops working the moment the settings
+        move rather than 15 minutes later.
+        """
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        patch: dict[str, Any] = {}
+        if data_mode is not None:
+            patch["data_mode"] = _one_of("data_mode", data_mode, ("none", "shared", "viewer"))
+        if data_identity_user_id is not None or "data_mode" in patch:
+            patch["data_identity_user_id"] = data_identity_user_id
+        if refresh_min_interval_s is not None:
+            patch["refresh_min_interval_s"] = self._check_interval(refresh_min_interval_s)
+        if remote_allowed is not None:
+            patch["remote_allowed"] = bool(remote_allowed)
+        if public_snapshot_allowed is not None:
+            patch["public_snapshot_allowed"] = bool(public_snapshot_allowed)
+        if not patch:
+            return self.data_settings(publication_id)
+
+        effective_mode = patch.get("data_mode", publication.get("data_mode") or "none")
+        identity = patch.get("data_identity_user_id", publication.get("data_identity_user_id"))
+        if effective_mode == "shared":
+            if not identity:
+                raise InvalidContent(
+                    "shared data needs a backing account",
+                    hint="pick a service account with an artifact audience, or use the viewer mode",
+                )
+            self._require_audience_covers(publication_id, identity)
+        self.repo.set_data_settings(publication_id, **patch)
+        return self.data_settings(publication_id)
+
+    def _check_interval(self, value: Any) -> int:
+        floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError):
+            raise InvalidContent("refresh_min_interval_s must be a whole number of seconds") from None
+        if seconds < floor:
+            raise InvalidContent(
+                f"refresh_min_interval_s must be at least {floor} seconds",
+                hint="a faster cadence would let every open tab re-query on its own schedule",
+            )
+        return seconds
+
+    def _require_audience_covers(self, publication_id: str, identity_user_id: str) -> None:
+        from src.repositories import users_repo
+
+        audience = users_repo().artifact_audience(identity_user_id)
+        if audience is None:
+            raise PublicationError(
+                "audience_exceeded",
+                409,
+                "this account may not back an artifact",
+                hint="an admin sets a service account's artifact audience in /admin/service-accounts",
+            )
+        beyond = sorted(set(self.share_group_ids(publication_id)) - set(audience))
+        if beyond:
+            raise PublicationError(
+                "audience_exceeded",
+                409,
+                "this artifact is shared with groups the backing account may not serve",
+                hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+            )
+
+    def share_group_ids(self, publication_id: str) -> list[str]:
+        """Every group this artifact is currently shared with.
+
+        Both layers, because both grant a reader: the plain-read
+        ``resource_grants`` row the Share dialog writes and the above-read
+        ``publication_grants`` refinement. Checking only one would let the
+        other hand the account's data to a group outside its audience.
+        """
+        from src.repositories import resource_grants_repo
+
+        groups = {
+            row["group_id"]
+            for row in resource_grants_repo().list_all(resource_type="publication")
+            if row.get("resource_id") == publication_id and row.get("group_id")
+        }
+        groups.update(row["group_id"] for row in self.repo.grants_for(publication_id) if row.get("group_id"))
+        return sorted(groups)
+
+    def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
+        """Validate a bundle's ``queries.json``, or ``None`` when it has none.
+
+        ``None`` and ``[]`` are different: no manifest at all leaves the
+        version's ``queries_key`` NULL, while an explicit empty list stores an
+        empty manifest — "this version deliberately has no queries", which is
+        how an author removes them.
+        """
+        if queries is None:
+            return None
+        from src.repositories import table_registry_repo
+
+        return validate_manifest(queries, remote_allowed=remote_allowed, catalog=table_registry_repo())
 
     def set_visibility(self, *, actor: Any, publication_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""

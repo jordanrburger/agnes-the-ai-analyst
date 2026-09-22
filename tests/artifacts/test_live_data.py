@@ -1,0 +1,520 @@
+"""``LiveDataService`` — whose authority runs the SQL, and what is kept.
+
+Postgres-backed (every ``publications*`` table is PG-only under the A3
+ratchet) with three doubles: a :class:`tests.artifacts.fakes.FakeObjectStore`
+for the snapshot objects, a fake query runner and an in-memory cache. A real
+runner wants an analytics DuckDB, a registry and a bucket, none of which say
+anything about the four rules this class exists to get right: the identity a
+query runs under, the author's cadence, the fencing on a superseded refresh,
+and a failure keeping the last good data.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+
+from src.artifacts.errors import PublicationError
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+HOST = "hub.agnes.example.com"
+
+CATALOG = [
+    {"id": "orders", "query_mode": "local"},
+    {"id": "web_sessions", "query_mode": "remote"},
+]
+
+QUERIES = [
+    {"name": "revenue", "sql": "SELECT 1 AS n FROM orders", "description": "money"},
+    {"name": "regions", "sql": "SELECT 2 AS n FROM orders", "description": None},
+]
+
+
+# -- doubles -------------------------------------------------------------
+
+
+@dataclass
+class FakeResult:
+    columns: list = field(default_factory=lambda: ["n"])
+    rows: list = field(default_factory=lambda: [[1]])
+    truncated: bool = False
+    bytes_scanned: int | None = None
+
+
+class FakeRunner:
+    """Records every call, so a test can assert WHICH user dict ran it."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        #: name -> result or exception, keyed by the query's SQL.
+        self.results: dict[str, Any] = {}
+        self.default = FakeResult()
+
+    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+        self.calls.append({"sql": sql, "user": user, "max_rows": max_rows, "timeout_s": timeout_s})
+        outcome = self.results.get(sql, self.default)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class FakeCache:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:
+        self.values[key] = value
+        self.ttls[key] = ttl_s
+
+    def kv_get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+
+class FakeCatalog:
+    def list_all(self):
+        return CATALOG
+
+
+class FakeUsers:
+    def __init__(self) -> None:
+        self.rows = {
+            "svc": {"id": "svc", "email": "svc@example.com", "active": True, "groups": ["Sales"]},
+            "u2": {"id": "u2", "email": "b@example.com", "active": True, "groups": ["Reps"]},
+            "gone": {"id": "gone", "email": "x@example.com", "active": False},
+        }
+
+    def get_by_id(self, user_id: str):
+        return self.rows.get(user_id)
+
+
+# -- fixtures ------------------------------------------------------------
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+def _seed(pg_engine) -> None:
+    with pg_engine.begin() as conn:
+        for uid, email in (("u1", "a@example.com"), ("u2", "b@example.com"), ("svc", "svc@example.com")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :email, now()) ON CONFLICT DO NOTHING"),
+                {"id": uid, "email": email},
+            )
+
+
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
+@pytest.fixture
+def runner() -> FakeRunner:
+    return FakeRunner()
+
+
+@pytest.fixture
+def cache() -> FakeCache:
+    return FakeCache()
+
+
+@pytest.fixture
+def limits() -> dict:
+    from app.instance_config import publications_limits
+
+    return publications_limits()
+
+
+@pytest.fixture
+def repos(pg_engine, monkeypatch):
+    _upgrade(pg_engine)
+    _seed(pg_engine)
+    from src.repositories.artifact_data_pg import ArtifactDataPgRepository
+    from src.repositories.publications_pg import PublicationsPgRepository
+
+    # The service resolves the catalog through the factory at call time.
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    return {
+        "pub": PublicationsPgRepository(pg_engine),
+        "data": ArtifactDataPgRepository(pg_engine),
+    }
+
+
+@pytest.fixture
+def svc(repos, store, limits):
+    from src.artifacts.service import PublicationsService
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
+
+    engine = repos["data"].engine
+    return PublicationsService(
+        repo=repos["pub"],
+        comments_repo=PublicationCommentsPgRepository(engine),
+        store=store,
+        limits=limits,
+        config={
+            "enabled": True,
+            "host": HOST,
+            "external_access": "allow",
+            "default_visibility": "instance",
+            "reader_menu_default": True,
+            "upload_grace_seconds": 900,
+            "invitation_ttl_days": 90,
+        },
+        design_systems_repo=DesignSystemsPgRepository(engine),
+    )
+
+
+@pytest.fixture
+def live(repos, store, runner, cache, limits):
+    from src.artifacts.live_data import LiveDataService
+
+    return LiveDataService(
+        repo=repos["pub"],
+        data_repo=repos["data"],
+        store=store,
+        runner=runner,
+        cache=cache,
+        limits=limits,
+        users_repo=FakeUsers(),
+        catalog_repo=FakeCatalog(),
+    )
+
+
+def _artifact(svc, repos, *, mode: str, queries=QUERIES, **settings) -> dict:
+    pub = svc.create(
+        actor={"id": "u1"},
+        title="t",
+        content={"html": "<p>a</p>"},
+        visibility="instance",
+        instance_audience="everyone",
+        accept_versions_mode="off",
+        comments_mode="off",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+        queries=queries,
+    )
+    fields = {"data_mode": mode, "refresh_min_interval_s": 3600}
+    if mode == "shared":
+        fields["data_identity_user_id"] = "svc"
+    fields.update(settings)
+    repos["pub"].set_data_settings(pub["id"], **fields)
+    return repos["pub"].get(pub["id"])
+
+
+VIEWER = {"id": "u2", "email": "b@example.com", "groups": ["Reps"]}
+
+
+# -- the bundle carries the queries --------------------------------------
+
+
+def test_the_version_bundle_stores_queries_json_with_its_hash(svc, repos, store):
+    pub = _artifact(svc, repos, mode="none")
+    version = repos["pub"].get_version(pub["id"], 1)
+    assert version["queries_key"].endswith("/v1/queries.json")
+    stored = json.loads(store.objects[version["queries_key"]])
+    assert [q["name"] for q in stored["queries"]] == ["revenue", "regions"]
+    assert len(version["queries_hash"]) == 64
+
+
+def test_an_artifact_without_queries_keeps_a_null_key(svc, repos):
+    pub = _artifact(svc, repos, mode="none", queries=None)
+    version = repos["pub"].get_version(pub["id"], 1)
+    assert version["queries_key"] is None and version["queries_hash"] is None
+
+
+# -- shared refresh ------------------------------------------------------
+
+
+def test_a_shared_refresh_runs_as_the_service_account_and_stores_objects(svc, repos, live, store, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["refreshed"] is True
+    assert out["generation"] == 1
+    assert sorted(out["results"]) == ["regions", "revenue"]
+    # Ran as the backing account, never as the person who pressed Refresh.
+    assert {c["user"]["id"] for c in runner.calls} == {"svc"}
+    for name in ("revenue", "regions"):
+        key = f"artifacts/{pub['id']}/data/{name}.json"
+        payload = json.loads(store.objects[key])
+        assert payload["rows"] == [[1]]
+        row = repos["data"].get(pub["id"], name)
+        assert row["object_key"] == key
+        assert row["row_count"] == 1
+        assert row["generation"] == 1
+        assert row["refreshed_by"] == "svc"
+        assert row["last_error"] is None
+
+
+def test_a_second_refresh_claims_the_next_generation(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    assert live.refresh_shared(pub, actor_user_id="u1")["generation"] == 1
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    assert live.refresh_shared(pub, actor_user_id="u1")["generation"] == 2
+    assert repos["data"].latest_generation(pub["id"]) == 2
+
+
+def test_a_refused_identity_is_never_downgraded_to_the_caller(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared", data_identity_user_id="gone")
+    with pytest.raises(PublicationError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "data_identity_unavailable"
+    assert runner.calls == []
+
+
+def test_refreshing_the_wrong_mode_is_refused(svc, repos, live):
+    pub = _artifact(svc, repos, mode="viewer")
+    with pytest.raises(PublicationError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "data_mode_mismatch"
+
+
+# -- cadence -------------------------------------------------------------
+
+
+def _age_snapshots(repos, publication_id: str, *, seconds: int) -> None:
+    """Move every snapshot's ``refreshed_at`` into the past."""
+    with repos["data"].engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_data_snapshots SET refreshed_at = refreshed_at - CAST(:s AS INTERVAL) "
+                "WHERE publication_id = :pid"
+            ),
+            {"s": f"{seconds} seconds", "pid": publication_id},
+        )
+
+
+def test_inside_the_cadence_a_refresh_returns_the_last_result_and_the_next_time(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    ran = len(runner.calls)
+
+    again = live.refresh_shared(pub, actor_user_id="u1")
+    assert again["refreshed"] is False
+    assert again["generation"] == 1
+    assert sorted(again["results"]) == ["regions", "revenue"]
+    assert again["next_allowed_at"] is not None
+    # A cadence refusal is an ANSWER, not an error, and it runs no SQL.
+    assert len(runner.calls) == ran
+    assert live.can_refresh(pub) is False
+
+
+def test_the_cadence_expires_and_can_refresh_says_so(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=120)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.can_refresh(pub) is False
+    _age_snapshots(repos, pub["id"], seconds=121)
+    assert live.can_refresh(pub) is True
+    assert live.next_allowed_at(pub) is None
+
+
+def test_the_cadence_floor_wins_over_a_too_eager_author(svc, repos, live, limits):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=1)
+    live.refresh_shared(pub, actor_user_id="u1")
+    pending = live.next_allowed_at(pub)
+    assert pending is not None
+    assert pending > datetime.now(UTC) + timedelta(seconds=limits["min_refresh_interval_s"] - 10)
+
+
+# -- fencing -------------------------------------------------------------
+
+
+def test_a_superseded_refresh_writes_nothing(svc, repos, live, monkeypatch):
+    """A slow run whose head moved under it must not resurrect old data."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    stale = dict(pub)
+    stale["head_version"] = (pub["head_version"] or 1) + 5  # the head moved on
+    out = live.refresh_shared(stale, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+
+
+def test_a_run_whose_generation_was_already_claimed_writes_nothing(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    original = repos["data"].latest_generation
+
+    def racing(publication_id, *, conn=None):
+        # Another worker landed generation 2 while ours was running.
+        return original(publication_id, conn=conn) + (1 if conn is not None else 0)
+
+    repos["data"].latest_generation = racing  # type: ignore[assignment]
+    try:
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    finally:
+        del repos["data"].latest_generation
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].get(pub["id"], "revenue")["generation"] == 1
+
+
+# -- failures and empties ------------------------------------------------
+
+
+def test_a_failing_query_keeps_the_last_snapshot_and_records_the_error(svc, repos, live, runner, store):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    good = json.loads(store.objects[f"artifacts/{pub['id']}/data/revenue.json"])
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] == "warehouse is down"
+    assert out["results"]["regions"]["error"] is None
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] == "warehouse is down"
+    assert row["row_count"] == 1  # the last good count, not zeroed
+    # The object is untouched: the document keeps showing its last good data.
+    assert json.loads(store.objects[f"artifacts/{pub['id']}/data/revenue.json"]) == good
+    assert live.snapshot(pub, "revenue")["rows"] == [[1]]
+
+
+def test_an_empty_result_is_a_success_not_an_error(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(columns=["n"], rows=[])
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is True
+    assert out["results"]["revenue"] == {"row_count": 0, "truncated": False, "error": None}
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["columns"] == ["n"] and snapshot["last_error"] is None
+
+
+def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runner, limits):
+    limits["max_result_bytes"] = 200
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert "limit" in out["results"]["revenue"]["error"]
+    assert repos["data"].get(pub["id"], "revenue")["last_error"]
+
+
+# -- viewer mode ---------------------------------------------------------
+
+
+def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, live, runner, store, cache, limits):
+    pub = _artifact(svc, repos, mode="viewer")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["refreshed"] is True
+    assert out["results"]["revenue"]["rows"] == [[1]]
+    # The policy-bound identity is the VIEWER's own dict, passed through whole.
+    assert [c["user"] for c in runner.calls] == [VIEWER, VIEWER]
+    # Nothing shared: no object, no snapshot row.
+    assert not [k for k in store.objects if "/data/" in k]
+    assert repos["data"].list(pub["id"]) == []
+    # Cached for that viewer alone, for exactly the artifact's cadence.
+    key = next(iter(cache.values))
+    assert key.startswith(f"artdata:{pub['id']}:u2:")
+    assert cache.ttls[key] == 3600
+
+
+def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    other = {"id": "u1", "email": "a@example.com"}
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+    assert live.snapshot(pub, "revenue", viewer=other) is None
+    assert live.can_refresh(pub, other) is True
+    assert live.can_refresh(pub, VIEWER) is False
+    assert len(cache.values) == 1
+
+
+def test_a_viewer_inside_the_cadence_gets_the_cached_result_back(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    ran = len(runner.calls)
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["refreshed"] is False
+    assert again["results"]["revenue"]["rows"] == [[1]]
+    assert again["next_allowed_at"] is not None
+    assert len(runner.calls) == ran
+
+
+def test_a_failing_viewer_query_reports_per_query_and_keeps_the_rest(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["results"]["revenue"]["error"] == "policy blew up"
+    assert out["results"]["revenue"]["rows"] == []
+    assert out["results"]["regions"]["rows"] == [[1]]
+
+
+# -- the manifest a document reads --------------------------------------
+
+
+def test_the_manifest_reports_mode_freshness_and_whether_a_refresh_may_run(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared")
+    before = live.manifest_for(pub)
+    assert before["mode"] == "shared"
+    assert [q["name"] for q in before["queries"]] == ["revenue", "regions"]
+    assert before["can_refresh"] is True and before["next_allowed_at"] is None
+    assert before["generation"] == 0
+    assert all(q["refreshed_at"] is None for q in before["queries"])
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    after = live.manifest_for(pub)
+    assert after["generation"] == 1 and after["can_refresh"] is False
+    assert after["next_allowed_at"] is not None
+    entry = next(q for q in after["queries"] if q["name"] == "revenue")
+    assert entry["row_count"] == 1 and entry["stale_seconds"] >= 0 and entry["last_error"] is None
+    assert entry["description"] == "money"
+
+
+def test_a_mode_of_none_exposes_no_queries_at_all(svc, repos, live):
+    pub = _artifact(svc, repos, mode="none")
+    manifest = live.manifest_for(pub)
+    assert manifest["mode"] == "none" and manifest["queries"] == []
+    assert manifest["can_refresh"] is False
+
+
+def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, live, monkeypatch):
+    """The bundle is immutable; ``remote_allowed`` and the catalog are not."""
+    pub = _artifact(svc, repos, mode="shared", remote_allowed=True)
+    live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(
+        {"schema": 1, "queries": [{"name": "remote_one", "sql": "SELECT * FROM web_sessions", "max_rows": 10}]}
+    ).encode()
+    assert live.manifest(pub).names == ["remote_one"]
+
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=False)
+    tightened = repos["pub"].get(pub["id"])
+    with pytest.raises(PublicationError) as exc:
+        live.manifest(tightened)
+    assert exc.value.code == "invalid_queries"
+
+
+def test_the_runner_is_capped_by_the_instance_limits(svc, repos, live, runner, limits):
+    limits["max_rows_per_query"] = 25
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert {c["max_rows"] for c in runner.calls} == {25}
+    assert {c["timeout_s"] for c in runner.calls} == {limits["query_timeout_s"]}
+
+
+def test_the_daily_refresh_counter_is_charged_and_capped(svc, repos, live, limits):
+    limits["max_refreshes_per_day"] = 1
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    with pytest.raises(PublicationError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "refresh_quota_exhausted"

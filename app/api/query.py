@@ -1857,25 +1857,87 @@ def _assert_no_empty_policy_mapping(policied_table_ids) -> None:
         assert_no_empty_policy_mapping(table_id=table_id, row=repo.get(table_id))
 
 
-@router.post("", response_model=QueryResponse)
-def execute_query(
-    request: QueryRequest,
-    http_request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Execute SQL against the server analytics DuckDB.
+@dataclasses.dataclass(slots=True)
+class QueryResult:
+    """One executed catalog statement, engine-agnostic.
 
-    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-    synchronously, which blocks for the full BQ jobs.query wait when a
-    referenced view resolves through the BQ extension. Under ``async def``
-    that block holds the single uvicorn event loop, freezing every other
-    request (UI, /api/health, auth) until the query returns. Plain ``def``
-    runs each invocation on its own thread, so heavy queries no longer
-    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-    Tier 1 event-loop unblocking rollout.
+    What :func:`run_catalog_query` returns and the route turns back into a
+    :class:`QueryResponse`. It carries the two disclosure fields
+    (``row_scope``, ``semantic_validation``) too, so the route stays a pure
+    projection and nothing about the answer is decided twice.
     """
+
+    columns: list
+    rows: list
+    truncated: bool
+    bytes_scanned: int | None
+    duration_ms: int
+    row_scope: dict | None = None
+    semantic_validation: dict | None = None
+
+    @classmethod
+    def of(cls, response: "QueryResponse", t0: float) -> "QueryResult":
+        return cls(
+            columns=list(response.columns),
+            rows=list(response.rows),
+            truncated=bool(response.truncated),
+            bytes_scanned=response.bytes_scanned,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            row_scope=response.row_scope,
+            semantic_validation=response.semantic_validation,
+        )
+
+
+def _arm_query_deadline(analytics, timeout_s: int | None):
+    """Interrupt ``analytics`` after ``timeout_s`` seconds, or return ``None``.
+
+    DuckDB has no per-statement timeout setting, but a connection can be
+    interrupted, which is what makes a deadline real rather than advisory:
+    the running statement aborts and the caller gets an error instead of a
+    server thread held for as long as the query cares to run. Covers the
+    analytics path only — the internal-tables short-circuit returns before
+    this connection exists, and those statements read one small local file.
+    """
+    if not timeout_s or timeout_s <= 0:
+        return None
+    timer = threading.Timer(float(timeout_s), analytics.interrupt)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def run_catalog_query(
+    sql: str,
+    *,
+    user: dict,
+    max_rows: int = 1000,
+    timeout_s: int | None = None,
+    http_request: Request | None = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> QueryResult:
+    """Run ONE catalog statement under ``user``'s authority.
+
+    This is the whole of what ``POST /api/query`` does, minus the HTTP shell:
+    the SELECT-only guard, the internal-tables short-circuit, catalog RBAC,
+    access-policy substitution, the BigQuery and Databricks guardrails and
+    caps, execution, the semantic advisory and the audit write. The route
+    below is a projection of the result; ``src.artifacts.query_runner.
+    CatalogRunner`` is the second caller, which is the point — artifact live
+    data must not be able to reach data an analyst typing the same SQL could
+    not, and the only way to guarantee that is for both to run this code.
+
+    ``http_request`` is optional because the chat-session BigQuery budget it
+    carries only exists for a real request; a non-HTTP caller (the artifacts
+    refresh) passes ``None`` and is capped by the per-user daily quota alone.
+
+    ``conn`` is the system-state connection the route gets from ``_get_db``:
+    ``None`` on a Postgres instance (state lives in PG and every consumer
+    goes through the repository factory) and a system-DuckDB handle
+    otherwise. A non-HTTP caller on Postgres — where artifacts live, PG-only
+    under the A3 ratchet — passes nothing and gets the same ``None`` the
+    dependency would have yielded.
+    """
+    request = QueryRequest(sql=sql, limit=max_rows)
     _t0 = time.monotonic()
     sql_lower = request.sql.strip().lower()
 
@@ -1960,12 +2022,16 @@ def execute_query(
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
-        return _run_internal_query(request, user, conn, _t0, internal_refs)
+        return QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs), _t0)
 
     # Get allowed tables for this user
     allowed = get_accessible_tables(user, conn)
 
     analytics = get_analytics_db_readonly()
+    # Wall-clock deadline (``timeout_s``): a watchdog that interrupts the
+    # analytics connection. The route passes no timeout, so this is inert
+    # for ``POST /api/query`` and only the artifacts runner arms it.
+    _deadline = _arm_query_deadline(analytics, timeout_s)
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
@@ -2405,7 +2471,7 @@ def execute_query(
             )
         except Exception:
             logger.exception("audit_log write failed for %s; continuing", _action)
-        return response
+        return QueryResult.of(response, _t0)
     except HTTPException as exc:
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
@@ -2473,7 +2539,49 @@ def execute_query(
             raise HTTPException(status_code=400, detail=helpful)
         raise HTTPException(status_code=400, detail=f"Query error: {msg}")
     finally:
+        if _deadline is not None:
+            _deadline.cancel()
         analytics.close()
+
+
+@router.post("", response_model=QueryResponse)
+def execute_query(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Execute SQL against the server analytics DuckDB.
+
+    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
+    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
+    synchronously, which blocks for the full BQ jobs.query wait when a
+    referenced view resolves through the BQ extension. Under ``async def``
+    that block holds the single uvicorn event loop, freezing every other
+    request (UI, /api/health, auth) until the query returns. Plain ``def``
+    runs each invocation on its own thread, so heavy queries no longer
+    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
+    Tier 1 event-loop unblocking rollout.
+
+    The body lives in :func:`run_catalog_query`, which the artifacts
+    live-data runner calls too.
+    """
+    result = run_catalog_query(
+        request.sql,
+        user=user,
+        max_rows=request.limit,
+        http_request=http_request,
+        conn=conn,
+    )
+    return QueryResponse(
+        columns=result.columns,
+        rows=result.rows,
+        row_count=len(result.rows),
+        truncated=result.truncated,
+        bytes_scanned=result.bytes_scanned,
+        row_scope=result.row_scope,
+        semantic_validation=result.semantic_validation,
+    )
 
 
 def _materialized_hint_for_query_error(
