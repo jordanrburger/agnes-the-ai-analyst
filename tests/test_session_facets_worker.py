@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app.worker.kinds_session_facets import record_from_conversation, run_session_facets
 
 _CONV = {
@@ -1516,14 +1518,22 @@ def test_the_sweep_runs_even_when_the_extractor_cannot_be_built(monkeypatch):
 
     monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
 
-    out = run_session_facets({})
+    with pytest.raises(RuntimeError, match="no provider credentials"):
+        run_session_facets({})
 
-    assert out["feedback_refreshed"] == 1
+    # The sweep ran to completion FIRST, and its writes are committed —
+    # re-raising afterwards reports the outage without discarding that work.
     assert facets.rows["c1"]["task_succeeded"] is False
+    assert facets.rows["c1"]["success_signal_source"] == "explicit_feedback"
 
 
-def test_an_extractor_failure_still_fails_the_walk_it_blocks(monkeypatch):
-    """The sweep running on is not a licence to silently swallow the outage."""
+def test_an_extractor_failure_still_fails_the_job(monkeypatch):
+    """The sweep running on is not a licence to swallow the outage.
+
+    The worker marks any RETURNED result completed — only a raised exception
+    reaches job-failure monitoring. Reporting the error in the result dict
+    instead would turn a dead provider into a silently healthy job.
+    """
     import app.worker.kinds_session_facets as mod
 
     _facets, _marks = _enable(monkeypatch, mod)
@@ -1536,10 +1546,8 @@ def test_an_extractor_failure_still_fails_the_walk_it_blocks(monkeypatch):
 
     monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
 
-    out = run_session_facets({})
-
-    assert out["processed"] == 0
-    assert out.get("extractor_error"), "the outage must be reported, not hidden"
+    with pytest.raises(RuntimeError, match="no provider credentials"):
+        run_session_facets({})
 
 
 def test_an_older_sweep_does_not_rewind_the_feedback_cursor(monkeypatch):

@@ -410,8 +410,11 @@ Four details worth knowing:
   freshness pair alone cannot tell them apart.
 - **The sweep does not need an LLM.** Reconciling late feedback reads and
   writes Postgres only, so an instance holding facet rows that has since lost
-  its provider credentials still applies new thumbs; only the main walk is
-  skipped, and the outage is reported on the job result.
+  its provider credentials still applies new thumbs: the sweep runs first and
+  its writes commit, and the provider error is then re-raised so the job
+  fails. That ordering is deliberate — the worker marks any *returned* result
+  completed, so reporting the outage in the result dict would hide a dead
+  provider from job-failure monitoring.
 - The feedback cursor only moves forward. Two handlers can be in flight (the
   queue dedupes a pending key, not a running one), so a handler that started
   first must not overwrite progress a later one recorded — the same guard the

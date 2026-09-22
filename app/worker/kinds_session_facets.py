@@ -416,15 +416,15 @@ def run_session_facets(payload: dict) -> dict:
     # here and the stale verdict stood forever. The main walk is what
     # genuinely needs the model, so only it is skipped — and the outage is
     # reported on the result rather than swallowed.
-    extractor_error: str | None = None
+    extractor_error: BaseException | None = None
     try:
         extractor = create_extractor_from_env_or_config(ai_config)
     except Exception as exc:
         extractor = None
-        extractor_error = f"{type(exc).__name__}: {exc}"
+        extractor_error = exc
         logger.warning(
-            "session-facets: no usable LLM (%s); running the late-feedback sweep only",
-            extractor_error,
+            "session-facets: no usable LLM (%s); running the late-feedback sweep before failing",
+            exc,
         )
     # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
     # `ai:` block, `create_extractor_from_env_or_config` falls back to an
@@ -458,21 +458,23 @@ def run_session_facets(payload: dict) -> dict:
     # where the page ended, which is a property of the ordered page, not of
     # whichever worker happened to finish last.
     if extractor is None:
-        # Hold the walk's watermark: these conversations are not done, they
-        # are unattempted, and the next tick with a working provider must
-        # still see them.
-        return {
-            "status": "ok",
-            "processed": 0,
-            "failed": 0,
-            "skipped_cached": 0,
-            "extractor_error": extractor_error,
-            "feedback_refreshed": _sweep_feedback_updates(
-                facets_repo=facets_repo,
-                feedback_repo=chat_message_feedback_repo(),
-                watermarks=watermarks,
-            ),
-        }
+        # Do the feedback work first — it needs no model, and its writes
+        # commit independently — then RE-RAISE. The worker marks any returned
+        # result completed, so reporting the outage in the result dict would
+        # make a dead provider look like a healthy job and job-failure
+        # monitoring would never see it. Raising also holds the walk's
+        # watermark, which is correct: these conversations are unattempted,
+        # not done.
+        refreshed = _sweep_feedback_updates(
+            facets_repo=facets_repo,
+            feedback_repo=chat_message_feedback_repo(),
+            watermarks=watermarks,
+        )
+        logger.info(
+            "session-facets: refreshed %d conversation(s) from feedback before failing on the LLM",
+            refreshed,
+        )
+        raise extractor_error
 
     raw_page = _iter_chat_conversations(
         since=since,
