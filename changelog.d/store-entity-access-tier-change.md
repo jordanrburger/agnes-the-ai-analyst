@@ -35,3 +35,13 @@
   whatever rules are current — a bundle that no longer clears them is
   rejected the same way a fresh upload would be, with no visibility
   change and no submission created.
+- **That private → everyone re-check now runs before any part of the
+  request is persisted, and against the request's own proposed
+  `description` rather than the entity's stale on-record one.** A
+  combined request (`access=everyone` plus a new `description`/`category`/
+  etc.) previously could have its metadata written via the update path
+  before the access-tier check ran, and the check itself validated the
+  OLD description instead of the new one — so a bad new description went
+  unchecked while a stale old one could needlessly block. Both are now
+  validated up front; a rejected combined request leaves the entity's
+  metadata and access tier fully unchanged.

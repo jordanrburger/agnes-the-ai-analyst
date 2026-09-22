@@ -1008,6 +1008,64 @@ class TestUpdateAccessTier:
         assert after_sub["id"] == before_sub["id"], "a rejected access change must not mint a submission"
         assert after_sub["status"] == "unpublished"
 
+    def test_private_to_everyone_with_new_description_checks_the_new_one(self, web_client, monkeypatch):
+        """Round-4 Devin finding: the private->everyone inline re-check must
+        validate the PROPOSED description from this same PUT, not the
+        entity's stale on-record one. The old (pre-fix) description was
+        fine — only the new one is bad — so a check against the old value
+        would wrongly pass. Also asserts atomicity: the rejected request
+        must not have persisted the bad description via ``repo.update()``
+        before the access-tier check ran."""
+        self._enable_guardrails_held(monkeypatch)
+        _, cookies = _create_user(web_client, "acc-new-desc@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-new-desc-skill")
+
+        from src.repositories import store_entities_repo, store_submissions_repo
+
+        before = store_entities_repo().get(eid)
+        assert before["description"] == _OK_DESC
+        before_sub = store_submissions_repo().latest_for_entity(eid)
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone", "description": "bad"},
+            cookies=cookies,
+        )
+        assert u.status_code == 422, u.text
+        assert u.json()["detail"]["code"] == "validation_failed"
+
+        after = store_entities_repo().get(eid)
+        assert after["description"] == _OK_DESC, "rejected request still persisted the new description"
+        assert after["visibility_status"] == "hidden", "rejected request still changed access"
+
+        after_sub = store_submissions_repo().latest_for_entity(eid)
+        assert after_sub["id"] == before_sub["id"], "rejected request still touched the submission"
+        assert after_sub["status"] == "unpublished"
+
+    def test_rejected_access_change_with_bad_category_leaves_metadata_unchanged(self, web_client, monkeypatch):
+        """Combining ``access=everyone`` with an unrelated invalid field
+        (``category``) must fail before any mutation runs at all — not just
+        before the access-tier mutation. Regression for the ordering half
+        of the round-4 finding: the private->everyone inline check used to
+        run *inside* ``_apply_access_tier_change``, which is called AFTER
+        ``repo.update()`` already persisted the request's metadata."""
+        self._enable_guardrails_held(monkeypatch)
+        _, cookies = _create_user(web_client, "acc-bad-cat@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-bad-cat-skill")
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone", "category": "Not A Category"},
+            cookies=cookies,
+        )
+        assert u.status_code == 400
+        assert u.json()["detail"]["code"] == "invalid_category"
+
+        from src.repositories import store_entities_repo
+
+        after = store_entities_repo().get(eid)
+        assert after["visibility_status"] == "hidden", "rejected request still changed access"
+
 
 class TestStoreSkillFileUpload:
     """A single ``.skill`` file (a lone SKILL.md document) is accepted as an

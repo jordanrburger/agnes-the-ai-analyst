@@ -701,6 +701,16 @@ def _apply_access_tier_change(
     The caller (``_update_entity_locked``) has already checked the latest
     submission is not ``pending_inline``/``pending_llm`` (the block-while-
     pending gate), so there is never a concurrent review in flight here.
+
+    The private -> everyone inline re-check (bundle-on-disk vs. CURRENT
+    rules, and the PROPOSED — not stale — description from this same PUT)
+    already ran in the caller, before any mutation of this request was
+    applied (``repo.update()`` included) — see ``_update_entity_locked``'s
+    early-guard section. It must run there, not here: by the time this
+    function runs the caller's metadata has already been persisted, so a
+    422 raised from inside this function would leave a partially-applied
+    request. This function only performs the mutation the earlier check
+    already cleared.
     """
     if access == _current_access(entity):
         return  # idempotent — re-asserting the current tier costs nothing.
@@ -714,32 +724,7 @@ def _apply_access_tier_change(
     # private -> everyone.
     from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
 
-    # The bundle on disk may be unchanged since upload, but the RULES that
-    # judge it are not fixed in time — a deny-list pattern or manifest
-    # requirement added since the original (private) upload must still
-    # catch a bundle that passed back then. Re-run inline checks against
-    # the entity's LIVE plugin dir before either releasing a deferred
-    # review or minting a fresh submission, so a bundle that no longer
-    # passes current rules is rejected the same way a fresh upload would
-    # be — never silently forwarded to LLM review (and potentially
-    # straight to `approved`) on the strength of a stale verdict.
     plugin_dir = _plugin_dir(entity_id)
-    inline = run_inline_checks(
-        plugin_dir,
-        type_=entity["type"],
-        description=entity.get("description"),
-    )
-    _reject_inline_or_continue(
-        conn=conn,
-        user=user,
-        inline=inline,
-        plugin_dir=plugin_dir,
-        cleanup_paths=[],  # the live bundle stays — nothing staged to clean up
-        type_=entity["type"],
-        name=entity["name"],
-        context="access_change",
-    )
-
     guardrails_enabled = get_guardrails_enabled()
     provider_ready = get_guardrails_llm_provider_ready()
     hold_for_review = guardrails_enabled
@@ -3672,6 +3657,37 @@ async def _update_entity_locked(
     # let a since-rejected request still flip visibility_status, create or
     # release a submission, and schedule an LLM review before the 400 was
     # ever raised (Devin review follow-up on #2715).
+    #
+    # The private -> everyone transition's own inline re-check (see
+    # `_apply_access_tier_change`'s docstring for why it re-runs at all)
+    # must ALSO run here, up front, rather than inside that later mutation
+    # function — otherwise its 422 would land AFTER `repo.update()` below
+    # has already persisted this request's metadata (Devin review
+    # follow-up round 4 on #2715). It must additionally validate against
+    # the PROPOSED description from THIS request, not the entity's stale
+    # on-record one — a bad new description submitted alongside
+    # `access=everyone` previously went unchecked entirely (the old code
+    # checked `entity.get("description")`, never the caller's `description`
+    # argument). Mirrors `_apply_access_tier_change`'s own idempotency
+    # check: skip entirely when this call would be a no-op, or is bound
+    # for `private` (which needs no review).
+    if access == "everyone" and _current_access(entity) == "private":
+        access_plugin_dir = _plugin_dir(entity_id)
+        access_inline = run_inline_checks(
+            access_plugin_dir,
+            type_=entity["type"],
+            description=description if description is not None else entity.get("description"),
+        )
+        _reject_inline_or_continue(
+            conn=conn,
+            user=user,
+            inline=access_inline,
+            plugin_dir=access_plugin_dir,
+            cleanup_paths=[],  # the live bundle stays — nothing staged to clean up
+            type_=entity["type"],
+            name=entity["name"],
+            context="access_change",
+        )
 
     if category:
         canonical_category = normalize_category(category)
