@@ -155,6 +155,7 @@ class ArtifactReadsPgRepository:
                         SELECT
                           COUNT(DISTINCT COALESCE(user_id, guest_id)) FILTER (WHERE NOT anonymous) AS readers,
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
+                          COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
                         FROM artifact_reads WHERE publication_id = :pid
                         """
@@ -175,9 +176,56 @@ class ArtifactReadsPgRepository:
                 .mappings()
                 .all()
             )
+        readers = int(row["readers"] or 0)
         return {
-            "readers": int(row["readers"] or 0),
+            "readers": readers,
+            # The CLI's name for the same number (`agnes artifact reads`).
+            "unique_readers": readers,
             "anonymous": int(row["anonymous"] or 0),
+            # Every recorded open, anonymous ones included — one per reader
+            # per window, so "opens" rather than raw page hits.
+            "total": int(row["total"] or 0),
             "last_read_at": row["last_read_at"],
             "by_version": {int(r["version_number"]): int(r["reads"]) for r in per_version},
         }
+
+    def readers(self, publication_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """One row per reader, most recent first — the Access analytics table.
+
+        ``opens`` counts that reader's recorded windows; ``version_number``
+        is the version of their LATEST open. Every anonymous read shares one
+        identity (both ids NULL), so they fold into a single "Anonymous" row
+        rather than into as many rows as there were windows.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT user_id, guest_id, anonymous,
+                               COUNT(*) AS opens,
+                               MAX(read_at) AS last_read_at,
+                               (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
+                          FROM artifact_reads
+                         WHERE publication_id = :pid
+                         GROUP BY user_id, guest_id, anonymous
+                         ORDER BY MAX(read_at) DESC
+                         LIMIT :lim
+                        """
+                    ),
+                    {"pid": publication_id, "lim": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [
+            {
+                "user_id": r["user_id"],
+                "guest_id": r["guest_id"],
+                "anonymous": bool(r["anonymous"]),
+                "opens": int(r["opens"]),
+                "last_read_at": r["last_read_at"],
+                "version_number": int(r["version_number"]),
+            }
+            for r in rows
+        ]

@@ -175,6 +175,10 @@ def test_summary_counts_distinct_readers_not_rows(repos, pg_engine):
     assert summary["anonymous"] == 1
     assert summary["last_read_at"] is not None
     assert summary["by_version"] == {1: 1, 2: 3}
+    # `total` counts every recorded open, anonymous ones included;
+    # `unique_readers` is the CLI's name for `readers`.
+    assert summary["total"] == 4
+    assert summary["unique_readers"] == 2
 
 
 def test_summary_of_an_artifact_with_no_reads_is_zeroed_not_empty(repos):
@@ -182,10 +186,30 @@ def test_summary_of_an_artifact_with_no_reads_is_zeroed_not_empty(repos):
     pub = _mk(pubs)
     assert reads.summary(pub["id"]) == {
         "readers": 0,
+        "unique_readers": 0,
         "anonymous": 0,
+        "total": 0,
         "last_read_at": None,
         "by_version": {},
     }
+
+
+def test_readers_groups_opens_per_reader_newest_first(repos, pg_engine):
+    """One row per reader for the Access analytics table: how often they
+    opened it, when last, and which version they last saw."""
+    pubs, reads = repos
+    pub = _mk(pubs)
+    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+    _age(pg_engine, pub["id"], seconds=901)
+    reads.record(publication_id=pub["id"], version_number=2, user_id="u1")
+
+    rows = reads.readers(pub["id"])
+    assert [(r["user_id"], r["anonymous"], r["opens"], r["version_number"]) for r in rows] == [
+        ("u1", False, 2, 2),
+        (None, True, 1, 1),
+    ]
+    assert rows[0]["last_read_at"] >= rows[1]["last_read_at"]
 
 
 def test_deleting_the_artifact_cascades_its_reads(repos):

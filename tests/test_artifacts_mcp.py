@@ -62,6 +62,7 @@ def test_artifact_tools_registered():
         "artifact_data_settings",
         "artifact_reads",
         "artifact_webhook_add",
+        "artifact_webhook_test",
         "design_system_list",
         "design_system_get",
         "admin_artifacts_gc",
@@ -652,6 +653,24 @@ class TestArtifactWebhookAddTool:
 
         posted = mock_post.call_args[1]["json"]
         assert posted["events"] == ["read"]
+
+
+# ── artifact_webhook_test ─────────────────────────────────────────────────────
+
+
+class TestArtifactWebhookTestTool:
+    def test_posts_to_the_test_route(self):
+        mod = _import_mod()
+        data = {"status_code": 204, "ok": True, "error": None, "duration_ms": 12}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_webhook_test("pub1", "wh1"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/webhooks/wh1/test")
 
 
 # ── admin_artifacts_audience ──────────────────────────────────────────────────

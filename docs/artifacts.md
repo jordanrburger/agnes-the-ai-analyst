@@ -350,9 +350,10 @@ flowing rather than quietly reaching people the admin never signed the
 account up for. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
-## Readership
+## Access analytics (readership)
 
-Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
+Shown as **Access analytics** on the artifact's detail page (the API
+keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
 `PATCH /api/artifacts/{id}`, manage) — disclosed to readers via the reader
 menu's About row ("Reads are recorded") whenever it is on. Once enabled,
 the reader host records at most one read per reader per artifact per
@@ -362,10 +363,16 @@ the reader host records at most one read per reader per artifact per
 count, never a person. The window holds under concurrent serves: besides the
 sliding check, every row carries its fixed window slot under a unique index,
 so two simultaneous serves cannot both count. `GET /api/artifacts/{id}/reads` (manage-only)
-returns `{summary: {readers, anonymous, last_read_at, by_version},
-recent: [...]}`; not separately audited beyond the route's own read
-posture, since it exposes nothing an owner/manager could not already infer
-from the artifact itself.
+returns `{summary: {readers, unique_readers, anonymous, total,
+last_read_at, by_version}, recent: [...], readers: [...]}` — `total` counts
+every recorded open (anonymous ones included), and `readers` is one row per
+reader with `kind` (`user`/`guest`/`anonymous`), a display `name` (the
+user's name, the guest's invitation name, or "Anonymous"), `email` for a
+user, `opens`, `last_read_at` and the `version_number` of their latest
+open. The detail page renders these as four tiles (total opens, unique
+readers, anonymous opens, last opened) over the per-reader table. Not
+separately audited beyond the route's own read posture, since it exposes
+nothing an owner/manager could not already infer from the artifact itself.
 
 ## Webhooks
 
@@ -398,6 +405,17 @@ to the header. A webhook auto-deactivates after
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
 
+**Send test.** `POST /api/artifacts/{id}/webhooks/{webhook_id}/test`
+(manage; the detail page's *Send test* button, `agnes artifact webhook test
+ID WEBHOOK_ID`, MCP `artifact_webhook_test`) delivers one body with
+`kinds: ["test"]` synchronously, through the same SSRF re-validation,
+address pinning and signing key as a real delivery, and answers `{status_code,
+ok, error, duration_ms}` — `200` even when the receiver refuses or cannot be
+reached, since that is the answer being asked for. A test never moves the
+failure counter, so it cannot push a webhook toward auto-deactivation, and it
+may be sent to a deactivated webhook to check whether the receiver is back.
+Audited as `artifact.webhook.test`.
+
 ## Versions, proposals, review
 
 - `POST /api/artifacts` creates the artifact and
@@ -416,6 +434,13 @@ webhooks) consecutive delivery failures; the owner's own `DELETE
 - Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
   retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
   refused above `publications.limits.diff_max_bytes` (2 MiB per side).
+  On the detail page, *Compare with head* opens a modal: **Changes** renders
+  the `json` diff as a colour-coded line diff with unchanged runs folded
+  (plus the `queries.json` diff when either side has one), and **Side by
+  side** links to the reader host's own `?format=visual` view. It does not
+  frame the versions itself: author content only ever renders on the
+  publications host, whose frame policy (`frame-ancestors 'self'`) admits no
+  main-origin parent.
 - Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
   evict silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,

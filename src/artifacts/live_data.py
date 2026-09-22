@@ -158,6 +158,9 @@ class LiveDataService:
                 "row_count": None,
                 "truncated": False,
                 "last_error": None,
+                # When a refresh last TRIED this query — differs from
+                # `refreshed_at` exactly when the latest attempt failed.
+                "last_attempt_at": None,
             }
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
@@ -168,6 +171,7 @@ class LiveDataService:
                     row_count=row.get("row_count"),
                     truncated=bool(row.get("truncated")),
                     last_error=row.get("last_error"),
+                    last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
