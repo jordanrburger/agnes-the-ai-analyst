@@ -37,11 +37,18 @@
  *    (`window._agCodeMirrorUrl`, stamped in _app_scripts.html).
  *
  *  • THE DEGRADED PATH IS THE DEFAULT, not a fallback bolted on. Until
- *    the bundle resolves — and forever, if it 404s — the page is exactly
- *    what it is today: a plain textarea carrying its own `maxlength` and
- *    its hint line. The toolbar is built by this file, so a failure
- *    cannot leave buttons on screen that do nothing. A reply is never
- *    blocked by a decoration.
+ *    the bundle resolves — and forever, if it 404s — the page is a plain
+ *    textarea carrying its own `maxlength`. The toolbar is built by this
+ *    file, so a failure cannot leave buttons on screen that do nothing. A
+ *    reply is never blocked by a decoration.
+ *
+ *    It used to say "and its hint line". The hint went when this toolbar
+ *    arrived, because it named the constructs these buttons name. The
+ *    degraded path therefore tells a reporter nothing about markdown —
+ *    accepted, because markdown still WORKS there and the box is then no
+ *    worse than any plain comment field. The fix, if that ever matters,
+ *    is the template keeping its hint and `attach` removing it, not a
+ *    second hint built here.
  *
  *  • THE LENGTH CAP IS ENFORCED TWICE, because an editor does not honour
  *    `maxlength`. The cap is READ from the textarea's own attribute so

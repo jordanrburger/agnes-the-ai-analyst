@@ -114,7 +114,10 @@ Each of these is a decision, and each is pinned by a test.
   tracker-authored content is a door this file does not open.
 - **There are no backslash escapes**, so a `|` inside a table cell splits it
   and backticks do not rescue it. Backticks remain the escape hatch for
-  everything inline, which is what the hint under the reply box says.
+  everything inline. Nothing on the page says so: the hint line under the
+  reply box was removed once the toolbar named the same constructs, and the
+  glob warning it carried had an example, `*.csv` beside `**/`, that loses
+  no asterisks in CommonMark or here.
 - **Indentation inside a paragraph is kept verbatim.** The container is
   `white-space: pre-wrap`, and the most common thing in a bug report is a
   pasted traceback, YAML or log whose shape IS the information — flattening
