@@ -404,6 +404,45 @@ def test_an_empty_result_is_a_success_not_an_error(svc, repos, live, runner):
     assert snapshot["rows"] == [] and snapshot["columns"] == ["n"] and snapshot["last_error"] is None
 
 
+def test_an_unreadable_snapshot_object_is_an_error_not_an_empty_result(svc, repos, live, store):
+    """The row says 1 row, no error; the object behind it is gone. Serving
+    ``rows=[]`` with ``row_count=1`` would pass corrupted data off as valid."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    key = repos["data"].get(pub["id"], "revenue")["object_key"]
+    del store.objects[key]
+
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["last_error"] == "snapshot_unavailable"
+    assert "rows" not in snapshot
+    assert snapshot["row_count"] is None
+
+    store.objects[key] = b"{not json"
+    assert live.snapshot(pub, "revenue")["last_error"] == "snapshot_unavailable"
+
+
+def test_an_artifact_with_no_queries_cannot_be_refreshed(svc, repos, live, limits):
+    """An empty manifest stores nothing, so the cadence never engages; every
+    request would otherwise enqueue (and be charged for) another no-op run."""
+    from src.artifacts.live_data import shared_refresh_pending
+
+    shared = _artifact(svc, repos, mode="shared", queries=[])
+    with pytest.raises(PublicationError) as exc:
+        shared_refresh_pending(live, shared)
+    assert exc.value.code == "data_disabled" and exc.value.status == 409
+
+    viewer = _artifact(svc, repos, mode="viewer", queries=[])
+    with pytest.raises(PublicationError) as exc:
+        live.refresh_viewer(viewer, viewer=VIEWER)
+    assert exc.value.code == "data_disabled"
+
+    # A job queued before the queries were removed is a free no-op: with a
+    # cap of one, two runs would exhaust it if either were charged.
+    limits["max_refreshes_per_day"] = 1
+    live.refresh_shared(shared, actor_user_id="u1")
+    live.refresh_shared(shared, actor_user_id="u1")
+
+
 def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runner, limits):
     limits["max_result_bytes"] = 200
     pub = _artifact(svc, repos, mode="shared")

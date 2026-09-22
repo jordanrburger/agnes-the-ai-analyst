@@ -1359,6 +1359,9 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     """The retained source. Text, not a document: served as ``text/markdown``
     (or escaped HTML) so a browser shows it rather than rendering it — which
     is why this route is NOT a content route."""
+    if v is not None:
+        # ``?v=N`` must not reach a proposal the version view would hide.
+        _require_version_visibility(ctx, v)
     result = _service().read_source(ctx.publication_id, v)
     if result is None:
         raise NotFound("this version has no retained source")
@@ -1387,6 +1390,9 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
     """
     from app.auth.client_ip import trusted_client_ip
 
+    if v is not None:
+        # Same rule as ``/source``: no side door around proposal visibility.
+        _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or (ctx.guest or {}).get("id") or trusted_client_ip(request) or "anonymous")
     filename, content_type, body, kind = _service().export_markdown(ctx.publication_id, v, client_key=client_key)

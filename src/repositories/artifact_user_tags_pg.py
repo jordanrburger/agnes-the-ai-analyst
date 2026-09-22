@@ -131,6 +131,14 @@ class ArtifactUserTagsPgRepository:
         to_add = normalize_tags(add)
         to_remove = set(normalize_tags(remove))
         with self._engine.begin() as conn:
+            # The row lock below locks nothing when the user has no tags on
+            # this artifact yet, so two first edits would both read an empty
+            # set and together pass the cap. A transaction-scoped advisory
+            # lock on (user, artifact) is a key that always exists.
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-tags:' || :uid || ':' || :pid))"),
+                {"uid": user_id, "pid": publication_id},
+            )
             current = [
                 r[0]
                 for r in conn.execute(

@@ -393,3 +393,27 @@ def test_a_proposal_is_not_readable_by_a_plain_link_holder(reader_client, reader
     assert reader_client.get(f"/p/{SHARE}/v/2").status_code == 404
     listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
     assert [row["number"] for row in listed] == [1]
+
+
+def test_a_proposals_source_and_export_are_hidden_like_the_version_view(reader_client, reader_state):
+    """``?v=N`` on the text routes must not be a side door around the
+    proposal visibility rule the version view enforces."""
+    reader_state["repo"].versions.append(_fx.make_version(2, state="proposed"))
+    assert reader_client.get(f"/p/{SHARE}/source?v=2").status_code == 404
+    assert reader_client.get(f"/p/{SHARE}/export/markdown?v=2").status_code == 404
+    # The head (no ?v=) and a live version stay readable.
+    assert reader_client.get(f"/p/{SHARE}/source").status_code == 200
+    assert reader_client.get(f"/p/{SHARE}/export/markdown?v=1").status_code == 200
+
+
+def test_a_manager_may_read_a_proposals_source_and_export(reader_client, reader_state):
+    from starlette.requests import Request
+
+    from app.api import artifacts_reader
+    from app.artifacts.reader_auth import ReaderContext
+
+    reader_state["repo"].versions.append(_fx.make_version(2, state="proposed"))
+    ctx = ReaderContext(publication=reader_state["publication"], actor={"id": "m1", "level": "manage"}, level="manage")
+    assert artifacts_reader.source(v=2, ctx=ctx).status_code == 200
+    request = Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)})
+    assert artifacts_reader.export_markdown(request, v=2, ctx=ctx).status_code == 200

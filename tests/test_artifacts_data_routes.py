@@ -41,6 +41,7 @@ class FakeLive:
         self.mode = "shared"
         self.allowed = True
         self.next_at: datetime | None = None
+        self.no_queries = False
         self.snapshots: dict[str, dict] = {
             "revenue": {
                 "columns": ["n"],
@@ -76,6 +77,11 @@ class FakeLive:
 
     def next_allowed_at(self, publication: dict, viewer: dict | None = None):
         return self.next_at
+
+    def manifest(self, publication: dict):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(queries=[] if self.no_queries else ["revenue"])
 
     def enqueue_refresh(self, publication_id: str, actor_user_id: str | None) -> str:
         self.enqueued.append((publication_id, actor_user_id))
@@ -240,6 +246,14 @@ def test_a_shared_refresh_enqueues_one_job(data_client, reader_state, live):
     assert body["generation"] == 3
     assert live.enqueued == [("pub_1", READER)]
     assert live.shared_runs == []  # never inline on the request thread
+
+
+def test_a_shared_refresh_of_an_artifact_with_no_queries_is_refused(data_client, reader_state, live):
+    live.no_queries = True
+    token = _token(reader_state["publication"])
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 409, response.text
+    assert live.enqueued == []
 
 
 def test_a_shared_refresh_inside_the_cadence_answers_the_last_snapshot(data_client, reader_state, live):

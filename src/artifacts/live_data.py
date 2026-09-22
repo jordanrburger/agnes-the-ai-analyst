@@ -242,6 +242,21 @@ class LiveDataService:
             return None
         refreshed = _aware(row.get("refreshed_at"))
         payload = self._read_object(row.get("object_key"))
+        if row.get("object_key") and not isinstance((payload or {}).get("rows"), list):
+            # The row says there is a result, but its object is missing,
+            # unreadable or malformed. Serving ``rows=[]`` next to the row's
+            # successful ``row_count`` would pass corrupted data off as a
+            # valid empty answer, so say it is unavailable instead — no rows,
+            # no count — and let the reader chrome show the error.
+            return {
+                "columns": row.get("columns") or [],
+                "row_count": None,
+                "truncated": False,
+                "refreshed_at": _iso(refreshed),
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": row.get("generation") or 0,
+                "last_error": "snapshot_unavailable",
+            }
         return {
             "columns": row.get("columns") or (payload or {}).get("columns") or [],
             "rows": (payload or {}).get("rows") or [],
@@ -311,7 +326,12 @@ class LiveDataService:
 
         identity = self._identity(publication)
         manifest = self.manifest(publication)
-        self._charge_daily(pid)
+        if manifest.queries:
+            # An empty manifest runs nothing, so it is not charged. Both
+            # routes refuse to enqueue that case (``shared_refresh_pending``);
+            # this covers a job queued before the head lost its queries,
+            # which still goes through the fence below like any other run.
+            self._charge_daily(pid)
         head = publication.get("head_version")
         generation = self.data_repo.latest_generation(pid) + 1
         # Only a prior snapshot of the SAME query set may be carried over a
@@ -412,6 +432,8 @@ class LiveDataService:
     def refresh_viewer(self, publication: dict, *, viewer: dict) -> dict:
         """Run every query AS ``viewer`` and cache it for that viewer alone."""
         self._require_mode(publication, "viewer")
+        if not self.manifest(publication).queries:
+            raise _no_queries()
         pid = publication["id"]
         pending = self.next_allowed_at(publication, viewer)
         if pending is not None:
@@ -715,8 +737,27 @@ def shared_refresh_pending(live: Any, publication: dict) -> str | None:
             f"this artifact's data mode is {mode!r}, not 'shared'",
             hint="a viewer-mode refresh runs as the reader, from the document itself",
         )
+    # An empty manifest stores no result, so the cadence below never engages
+    # and every request would enqueue another run that does nothing.
+    if not live.manifest(publication).queries:
+        raise _no_queries()
     pending = live.next_allowed_at(publication)
     return pending.isoformat() if pending is not None else None
+
+
+def _no_queries() -> PublicationError:
+    """Refresh refused: the head version publishes no queries.
+
+    ``data_disabled`` rather than a new code — to a caller it is the same
+    situation (there is no live data to refresh), and the reader helper and
+    CLI already know how to present it.
+    """
+    return PublicationError(
+        "data_disabled",
+        409,
+        "this artifact's current version publishes no queries",
+        hint="publish a version with a queries.json to enable refresh",
+    )
 
 
 def _aware_iso(value: Any) -> datetime | None:

@@ -135,6 +135,62 @@ def test_cap_of_twenty_per_artifact_writes_nothing_when_exceeded(repos):
     assert len(tags.tags_on("u1", pub["id"])) == 20
 
 
+def test_concurrent_first_updates_cannot_both_pass_the_cap(repos, pg_engine):
+    """Two untagged-artifact updates adding 15 distinct tags each: the empty
+    ``FOR UPDATE`` read locks nothing, so without a lock on a key that always
+    exists both see zero tags and the artifact ends with 30. Each run is held
+    after its read until the other has read too; with the lock in place the
+    second cannot read while the first holds it, so the wait times out, the
+    first commits, and the second sees 15 tags and is refused."""
+    import contextlib
+    import threading
+
+    from src.repositories.artifact_user_tags_pg import ArtifactUserTagsPgRepository, InvalidTag
+
+    pubs, _tags, _reads = repos
+    pub = _mk(pubs)
+    barrier = threading.Barrier(2, timeout=2)
+
+    class _Conn:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, statement, *args, **kwargs):
+            result = self._inner.execute(statement, *args, **kwargs)
+            if "SELECT tag FROM artifact_user_tags" in str(statement):
+                rows = result.all()
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    barrier.wait()
+                return type("R", (), {"all": lambda self_: rows})()
+            return result
+
+    class _Engine:
+        @contextlib.contextmanager
+        def begin(self):
+            with pg_engine.begin() as conn:
+                yield _Conn(conn)
+
+    repo = ArtifactUserTagsPgRepository(pg_engine)
+    repo._engine = _Engine()  # type: ignore[assignment]
+    outcomes: list[str] = []
+
+    def _run(prefix: str) -> None:
+        try:
+            repo.update_tags("u1", pub["id"], add=[f"{prefix}{i}" for i in range(15)])
+            outcomes.append("ok")
+        except InvalidTag:
+            outcomes.append("refused")
+
+    threads = [threading.Thread(target=_run, args=(p,)) for p in ("a", "b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert sorted(outcomes) == ["ok", "refused"]
+    assert len(ArtifactUserTagsPgRepository(pg_engine).tags_on("u1", pub["id"])) == 15
+
+
 def test_list_tags_counts_artifacts_and_tags_for_batches(repos):
     pubs, tags, _reads = repos
     a, b = _mk(pubs, title="A"), _mk(pubs, title="B")
