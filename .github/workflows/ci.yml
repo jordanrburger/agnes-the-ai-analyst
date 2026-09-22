@@ -110,6 +110,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
@@ -148,6 +149,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
@@ -218,6 +220,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
@@ -337,6 +340,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Build wheel
         run: uv build --wheel --out-dir dist
@@ -433,6 +437,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Free disk space
         # torch does not fit alongside the runner's preinstalled toolchains;
@@ -477,6 +482,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server
