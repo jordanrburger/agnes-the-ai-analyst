@@ -1,14 +1,18 @@
 """Keboola extractor — produces extract.duckdb + data/*.parquet using DuckDB Keboola extension."""
 
+import contextlib
+import fcntl
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 
+from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
+from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
 from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import (
     is_safe_quoted_identifier,
@@ -121,7 +125,7 @@ def _row_group_rows_for(parquet_path) -> int:
         return _ROW_GROUP_MAX_ROWS
 
 
-def _open_consolidation_conn(db_path: Optional[str] = None):
+def _open_consolidation_conn(db_path: str | None = None):
     """Return a DuckDB connection with memory/thread caps applied.
 
     Use for short-lived ``COPY (SELECT … FROM read_parquet/read_csv)``
@@ -182,7 +186,7 @@ def _open_consolidation_conn(db_path: Optional[str] = None):
     return conn
 
 
-def _duckdb_type_for(pa_type) -> Optional[str]:
+def _duckdb_type_for(pa_type) -> str | None:
     """Map a pyarrow target type to the DuckDB type name used in the
     streaming retype cast, or None when no cast is needed/possible
     (string targets keep Storage API's native VARCHAR; unmapped types
@@ -221,9 +225,9 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
     try:
         import pyarrow.parquet as pq
 
-        def null_counts(path: str) -> Dict[str, Optional[int]]:
+        def null_counts(path: str) -> dict[str, int | None]:
             md = pq.read_metadata(path)
-            counts: Dict[str, Optional[int]] = {}
+            counts: dict[str, int | None] = {}
             for rg in range(md.num_row_groups):
                 group = md.row_group(rg)
                 for ci in range(group.num_columns):
@@ -284,7 +288,7 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     source_schema = pq.read_schema(str(tmp_parquet))
     target_types = {f.name: f.type for f in target_schema}
 
-    casts: Dict[str, str] = {}
+    casts: dict[str, str] = {}
     for field in source_schema:
         target = target_types.get(field.name)
         if target is None or field.type == target:
@@ -422,10 +426,10 @@ def materialize_query(
     *,
     bucket: str,
     source_table: str,
-    source_query: Optional[str] = None,
+    source_query: str | None = None,
     storage_client=None,  # KeboolaStorageClient (avoid circular import)
-    keboola_url: Optional[str] = None,
-    keboola_token: Optional[str] = None,
+    keboola_url: str | None = None,
+    keboola_token: str | None = None,
     output_dir: Path,
 ) -> dict:
     """Materialize a Keboola Storage table to a local parquet via Storage API.
@@ -535,7 +539,7 @@ def materialize_query(
         try:
             export_filter.where_filters = resolve_placeholders(
                 parse_filters(export_filter.where_filters),
-                datetime.now(timezone.utc),
+                datetime.now(UTC),
             )
         except InvalidFilterError as e:
             raise ValueError(f"source_query for {table_id} has an invalid where_filters placeholder: {e}") from e
@@ -839,7 +843,7 @@ def materialize_query(
     }
 
 
-def _read_last_sync_for_tc(tc: Dict[str, Any]):
+def _read_last_sync_for_tc(tc: dict[str, Any]):
     """Resolve last_sync for an incremental/partitioned table_config.
 
     Two paths, in order of preference:
@@ -1022,8 +1026,17 @@ def _create_meta_table(conn: duckdb.DuckDBPyConnection) -> None:
     )""")
 
 
-def _create_remote_attach_table(conn: duckdb.DuckDBPyConnection, keboola_url: str) -> None:
-    """Write _remote_attach so orchestrator can re-ATTACH the Keboola extension."""
+def _create_remote_attach_table(
+    conn: duckdb.DuckDBPyConnection, keboola_url: str, alias: str = _KBC_GLOBAL_ALIAS
+) -> None:
+    """Write _remote_attach so orchestrator can re-ATTACH the Keboola extension.
+
+    ``alias`` (#2624) is per-connection — :data:`_KBC_GLOBAL_ALIAS` (``kbc``)
+    for the global/default project, ``kbc_<connection_id>`` (see
+    :func:`connectors.keboola.remote_attach.alias_for_connection`) for a
+    named ``source_connections`` row — so a named connection's remote rows
+    get their own attach instead of colliding with the global one's.
+    """
     conn.execute("DROP TABLE IF EXISTS _remote_attach")
     conn.execute("""CREATE TABLE _remote_attach (
         alias VARCHAR,
@@ -1033,22 +1046,33 @@ def _create_remote_attach_table(conn: duckdb.DuckDBPyConnection, keboola_url: st
     )""")
     conn.execute(
         "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
-        ["kbc", "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
+        [alias, "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
     )
 
 
-def _ensure_remote_attach_row(conn: duckdb.DuckDBPyConnection, keboola_url: str) -> None:
+def _ensure_remote_attach_row(
+    conn: duckdb.DuckDBPyConnection, keboola_url: str, alias: str = _KBC_GLOBAL_ALIAS
+) -> None:
     """Merge-mode variant of :func:`_create_remote_attach_table` — creates the
-    table if absent and inserts the ``kbc`` alias row only when no row already
-    claims that alias.
+    table if absent and (re)writes ``alias``'s row to the CURRENT
+    ``keboola_url``, replacing any earlier row for the same alias.
 
-    First writer wins: ``_run_sync`` dispatches the global (``connection_id
-    IS NULL``) credential group first, so when both the global project and a
-    named connection carry ``remote`` rows, the alias keeps pointing at the
-    global stack — matching how the orchestrator resolves the re-ATTACH token
-    (``token_env='KEBOOLA_STORAGE_TOKEN'``, the global env credential). A
-    DROP-and-recreate here would silently repoint every remote view of the
-    pass at the LAST group's stack URL.
+    Per-``alias`` isolation (#2624): each connection's remote rows have their
+    OWN alias (see :func:`_create_remote_attach_table`'s docstring), so
+    replacing only THIS alias's row never touches a DIFFERENT connection's —
+    which now always merges after the first group of a pass, per
+    ``_run_sync``'s per-``connection_id`` dispatch, and must survive
+    untouched.
+
+    Devin review on #2624/#2711 (BUG_..._0001): this used to insert only
+    when no row for the alias existed yet ("first-writer-wins"), so once an
+    alias had a row, a later stack-URL change on that same connection
+    (``source_connections.config.stack_url`` repointed to a new project) was
+    never reflected — every merge rebuild kept replaying the OLD url. Since
+    the alias is derived from ``connection_id`` alone (never the url), an
+    unconditional replace-this-alias's-row is exactly as safe as the
+    original first-writer-wins was for cross-alias isolation, and additionally
+    self-heals a duplicate row for the same alias.
     """
     conn.execute("""CREATE TABLE IF NOT EXISTS _remote_attach (
         alias VARCHAR,
@@ -1056,16 +1080,32 @@ def _ensure_remote_attach_row(conn: duckdb.DuckDBPyConnection, keboola_url: str)
         url VARCHAR,
         token_env VARCHAR
     )""")
-    existing = conn.execute("SELECT count(*) FROM _remote_attach WHERE alias = 'kbc'").fetchone()[0]
-    if not existing:
-        conn.execute(
-            "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
-            ["kbc", "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
-        )
+    conn.execute("DELETE FROM _remote_attach WHERE alias = ?", [alias])
+    conn.execute(
+        "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
+        [alias, "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
+    )
 
 
-def _try_attach_extension(conn: duckdb.DuckDBPyConnection, keboola_url: str, keboola_token: str) -> bool:
-    """Try to install and attach the Keboola DuckDB extension. Returns True on success."""
+def _try_attach_extension(
+    conn: duckdb.DuckDBPyConnection,
+    keboola_url: str,
+    keboola_token: str,
+    alias: str = _KBC_GLOBAL_ALIAS,
+) -> bool:
+    """Try to install and attach the Keboola DuckDB extension under ``alias``
+    (default ``kbc``). Returns True on success.
+
+    ``alias`` (#2624): local (``full_refresh``) extraction always reads
+    through the default ``kbc`` attach (:func:`_extract_via_extension`);
+    ``run()`` additionally attaches the SAME credential a second time under
+    this connection's OWN alias (``kbc_<connection_id>`` for a named
+    connection, a no-op re-attach of ``kbc`` for the global one) whenever the
+    group carries ``remote`` rows — because a `remote` row's persisted view
+    must bind (at CREATE VIEW time) against the alias a LATER process's
+    re-ATTACH will use, which is this connection's own alias, not
+    necessarily ``kbc``.
+    """
     try:
         conn.execute("INSTALL keboola FROM community; LOAD keboola;")
         escaped_token = keboola_token.replace("'", "''")
@@ -1074,21 +1114,77 @@ def _try_attach_extension(conn: duckdb.DuckDBPyConnection, keboola_url: str, keb
         # `https://connection.us-east4.gcp.keboola.com/` form). Bare host
         # works.
         attach_url = keboola_url.rstrip("/")
-        conn.execute(f"ATTACH '{attach_url}' AS kbc (TYPE keboola, TOKEN '{escaped_token}')")
-        logger.info("Using DuckDB Keboola extension")
+        conn.execute(f"ATTACH '{attach_url}' AS {alias} (TYPE keboola, TOKEN '{escaped_token}')")
+        logger.info("Using DuckDB Keboola extension (alias=%s)", alias)
         return True
     except Exception as e:
         logger.warning("Keboola extension unavailable (%s), falling back to legacy client", e)
         return False
 
 
+@contextlib.contextmanager
+def _extract_write_lock(output_path: Path):
+    """Blocking, cross-process advisory lock serializing every writer to
+    this Keboola extract (``<output_path>/extract.duckdb``).
+
+    Devin review on #2624/#2711 (BUG_..._0003): a scheduled sync pass
+    invokes :func:`run` once per credential group in a CHILD PROCESS
+    (``app.api.sync``'s extractor subprocess), while a `remote` row's
+    synchronous at-registration rebuild
+    (``connectors.keboola.extract_init.rebuild_from_registry``) invokes it
+    IN-PROCESS under its own ``_REBUILD_LOCK`` — a ``threading.RLock``,
+    which only serializes callers inside that one process and is invisible
+    to the subprocess. Both write the SAME fixed ``extract.duckdb.tmp``
+    path (unlinked, optionally seeded, then moved onto the live file), so
+    without a lock spanning BOTH call sites one writer's unlink/move could
+    delete or half-publish the other's in-flight build.
+
+    ``fcntl.flock`` is cross-process (unlike ``threading.Lock``), mirroring
+    the pattern ``connectors/bigquery/extractor.py::_try_acquire_file_lock``
+    already uses for the same class of problem — blocking here (not
+    try-and-fail) because a scheduled sweep and a synchronous registration
+    rebuild should simply wait their turn rather than abort one of them.
+    """
+    output_path.mkdir(parents=True, exist_ok=True)
+    lock_path = output_path / ".extract_write.lock"
+    f = open(lock_path, "w")
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        finally:
+            f.close()
+
+
 def run(
     output_dir: str,
-    table_configs: List[Dict[str, Any]],
+    table_configs: list[dict[str, Any]],
     keboola_url: str,
     keboola_token: str,
     merge: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
+    """Cross-process-locked entry point — see :func:`_run_locked` for the
+    extraction contract itself (args, ``merge`` semantics, return value).
+
+    Every writer to ``output_dir``'s extract (the scheduled-sync subprocess
+    and the synchronous registration rebuild alike) goes through this
+    function, never :func:`_run_locked` directly, so
+    :func:`_extract_write_lock` actually serializes them — see its
+    docstring for why that lock has to be cross-process (#2624/#2711).
+    """
+    with _extract_write_lock(Path(output_dir)):
+        return _run_locked(output_dir, table_configs, keboola_url, keboola_token, merge=merge)
+
+
+def _run_locked(
+    output_dir: str,
+    table_configs: list[dict[str, Any]],
+    keboola_url: str,
+    keboola_token: str,
+    merge: bool = False,
+) -> dict[str, Any]:
     """Extract tables from Keboola into output_dir using DuckDB extension.
 
     Args:
@@ -1139,12 +1235,12 @@ def run(
     conn = _open_duckdb(str(tmp_db_path))
 
     stats = {"tables_extracted": 0, "tables_failed": 0, "errors": []}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # Per-table workitems whose extension scan failed and need the legacy
     # Storage-API fallback. Drained in a parallel pool below the per-table
     # serial loop. Items are `(tc, pq_path)` tuples.
-    legacy_queue: List[tuple] = []
+    legacy_queue: list[tuple] = []
 
     try:
         # Try DuckDB Keboola extension
@@ -1162,11 +1258,36 @@ def run(
             _create_meta_table(conn)
 
         has_remote = any(tc.get("query_mode") == "remote" for tc in table_configs)
-        if has_remote and use_extension:
+        # #2624: one `run()` call authenticates with exactly one credential
+        # (`keboola_url`/`keboola_token`), and `_run_sync` groups
+        # `table_configs` by `connection_id` before calling `run()` — so
+        # every remote row in THIS call belongs to the same connection.
+        # Derive that connection's alias once and reuse it for the
+        # `_remote_attach` row and every remote row's view below, so they
+        # can never disagree.
+        remote_connection_id = next(
+            (tc.get("connection_id") for tc in table_configs if tc.get("query_mode") == "remote"),
+            None,
+        )
+        remote_alias = _kbc_alias_for_connection(remote_connection_id)
+        # `CREATE VIEW ... FROM <alias>....` binds `<alias>` as a real
+        # attached catalog AT CREATE TIME, not lazily at query time — so a
+        # remote row's view can only be created once `remote_alias` itself is
+        # attached in THIS session. `_try_attach_extension` above already
+        # attached the credential under the literal `kbc` alias (which local
+        # `full_refresh` rows in this same group still read through); attach
+        # the SAME credential a second time under `remote_alias` when it
+        # differs, so a remote row's persisted view text can bind against the
+        # alias a later re-ATTACH (`src.orchestrator._attach_remote_
+        # extensions`) will actually use.
+        remote_use_extension = use_extension and (
+            remote_alias == _KBC_GLOBAL_ALIAS or _try_attach_extension(conn, keboola_url, keboola_token, remote_alias)
+        )
+        if has_remote and remote_use_extension:
             if merge:
-                _ensure_remote_attach_row(conn, keboola_url)
+                _ensure_remote_attach_row(conn, keboola_url, remote_alias)
             else:
-                _create_remote_attach_table(conn, keboola_url)
+                _create_remote_attach_table(conn, keboola_url, remote_alias)
 
         for tc in table_configs:
             table_name = tc["name"]
@@ -1222,28 +1343,52 @@ def run(
                     stats["tables_failed"] += 1
                     stats["errors"].append({"table": table_name, "error": "unsafe bucket/source_table"})
                     continue
-                if use_extension and bucket:
-                    # The extension validates the referenced table eagerly at
-                    # CREATE VIEW. Isolate the failure per row: unguarded, one
-                    # bad row raised out of run(), skipped the atomic
-                    # extract.duckdb rename, and took every other table of this
-                    # source down with it — every sibling branch degrades to
-                    # tables_failed and continues.
-                    try:
-                        conn.execute(
-                            f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS SELECT * FROM kbc.{quote_ident(bucket)}.{quote_ident(source_table)}"
-                        )
-                    except Exception as view_err:
-                        logger.warning(
-                            "Remote view creation failed for %s (%s.%s): %s",
-                            table_name,
-                            bucket,
-                            source_table,
-                            view_err,
-                        )
-                        stats["tables_failed"] += 1
-                        stats["errors"].append({"table": table_name, "error": f"remote view failed: {view_err}"})
-                        continue
+                if not remote_use_extension:
+                    # Devin review on #2624/#2711 (BUG_..._0003): a named
+                    # connection's group attaches the SAME credential twice —
+                    # once as `kbc` (still needed for any `full_refresh` rows
+                    # sharing this group), once again under its own
+                    # `remote_alias` — and the second attach can fail
+                    # independently of the first. Falling through to the
+                    # unconditional `_meta` insert below would then report
+                    # this row as successfully extracted with no view behind
+                    # it at all. Fail it loudly instead — bucket is already
+                    # known non-empty here (validated above).
+                    stats["tables_failed"] += 1
+                    stats["errors"].append(
+                        {"table": table_name, "error": f"remote extension attach unavailable for alias {remote_alias}"}
+                    )
+                    continue
+                # The extension validates the referenced table eagerly at
+                # CREATE VIEW. Isolate the failure per row: unguarded, one
+                # bad row raised out of run(), skipped the atomic
+                # extract.duckdb rename, and took every other table of this
+                # source down with it — every sibling branch degrades to
+                # tables_failed and continues.
+                try:
+                    # `remote_alias` (#2624) is the alias THIS run()
+                    # call's `_remote_attach` row was written under
+                    # (`kbc` for the global project, `kbc_<connection_
+                    # id>` for a named one), and is also attached in
+                    # THIS session under that same name
+                    # (`remote_use_extension` above) — so the persisted
+                    # view text and what a LATER process's re-ATTACH
+                    # resolves against always agree.
+                    conn.execute(
+                        f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
+                        f"SELECT * FROM {remote_alias}.{quote_ident(bucket)}.{quote_ident(source_table)}"
+                    )
+                except Exception as view_err:
+                    logger.warning(
+                        "Remote view creation failed for %s (%s.%s): %s",
+                        table_name,
+                        bucket,
+                        source_table,
+                        view_err,
+                    )
+                    stats["tables_failed"] += 1
+                    stats["errors"].append({"table": table_name, "error": f"remote view failed: {view_err}"})
+                    continue
                 conn.execute(
                     "INSERT INTO _meta VALUES (?, ?, 0, 0, ?, 'remote')",
                     [table_name, tc.get("description", ""), now],
@@ -1273,7 +1418,7 @@ def run(
                 try:
                     resolved_filters = resolve_placeholders(
                         parse_filters(raw_filters),
-                        datetime.now(timezone.utc),
+                        datetime.now(UTC),
                     )
                 except InvalidFilterError as e:
                     logger.error("where_filters invalid for %s: %s", table_name, e)
@@ -1488,7 +1633,7 @@ def run(
 
 def _register_local_meta(
     conn: duckdb.DuckDBPyConnection,
-    tc: Dict[str, Any],
+    tc: dict[str, Any],
     pq_path: str,
     extracted_at: datetime,
 ) -> None:
@@ -1509,10 +1654,10 @@ def _register_local_meta(
 
 def _extract_via_extension(
     conn: duckdb.DuckDBPyConnection,
-    tc: Dict[str, Any],
+    tc: dict[str, Any],
     pq_path: str,
-    keboola_url: Optional[str] = None,
-    keboola_token: Optional[str] = None,
+    keboola_url: str | None = None,
+    keboola_token: str | None = None,
 ) -> None:
     """Extract a table using the DuckDB Keboola extension.
 
@@ -1597,11 +1742,11 @@ def _legacy_worker(tc_pq, keboola_url: str, keboola_token: str):
 
 
 def _extract_via_legacy(
-    tc: Dict[str, Any],
+    tc: dict[str, Any],
     pq_path: str,
     keboola_url: str,
     keboola_token: str,
-    where_filters: Optional[List[Dict[str, Any]]] = None,
+    where_filters: list[dict[str, Any]] | None = None,
 ) -> None:
     """Per-table extract via the Storage API export-async path with typed parquet.
 
@@ -1713,7 +1858,7 @@ def _extract_via_legacy(
         warn_if_scratch_survived(_tmp_ctx.name)
 
 
-def compute_exit_code(stats: Dict[str, Any], total: int) -> int:
+def compute_exit_code(stats: dict[str, Any], total: int) -> int:
     """Map an extraction `stats` dict to a process exit code.
 
     Issue #81 Group B: distinguish full success from partial failure so
@@ -1737,7 +1882,7 @@ def compute_exit_code(stats: Dict[str, Any], total: int) -> int:
     return 2
 
 
-def _registered_keboola_tables() -> List[Dict[str, Any]]:
+def _registered_keboola_tables() -> list[dict[str, Any]]:
     """Read Keboola rows from ``table_registry`` via the backend-aware factory.
 
     Standalone-entrypoint helper for the ``__main__`` block below — reachable
