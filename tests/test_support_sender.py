@@ -57,6 +57,9 @@ def _comment(**over):
         "issue_id": "iss_abc123",
         "body": "still broken",
         "created_at": datetime(2026, 9, 17, 12, 5, tzinfo=UTC),
+        "author_kind": "reporter",
+        "author_display_name": None,
+        "author_email": "analyst@example.com",
     }
     return {**base, **over}
 
@@ -168,6 +171,34 @@ def test_the_comment_payload_carries_the_contract_shape(monkeypatch):
     assert body["issue_id"] == "iss_abc123"
     assert body["comment"]["id"] == "isc_c1"
     assert body["comment"]["body"] == "still broken"
+    assert body["comment"]["author_kind"] == "reporter"
+
+
+def test_an_admin_reply_says_who_wrote_it(monkeypatch):
+    """Without this the receiver builds its ticket line from the reporter, so
+    an admin's words reach the tracker under the reporter's name. That is why
+    the queue refused to send one at all until the field existed.
+
+    The name is the author's email: `author_display_name` is the tracker's
+    name for a comment that came FROM it and is null for one written here, so
+    the email is all this row holds and it is what `/admin/issues` shows.
+    """
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+
+    sender.post_comment(_comment(author_kind="admin", author_email="ops@example.com"))
+
+    assert sent["json"]["comment"]["author_kind"] == "admin"
+    assert sent["json"]["comment"]["author_display_name"] == "ops@example.com"
+
+
+def test_a_synced_display_name_wins_over_the_email(monkeypatch):
+    """Precedence, not a preference: a name is what a reader wants and the
+    email is the fallback, which is the order `/me/issues` renders in too."""
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+
+    sender.post_comment(_comment(author_display_name="Jana Nováková"))
+
+    assert sent["json"]["comment"]["author_display_name"] == "Jana Nováková"
 
 
 def test_a_comment_response_without_an_id_is_not_a_success(monkeypatch):

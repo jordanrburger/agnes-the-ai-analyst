@@ -52269,7 +52269,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.",
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {

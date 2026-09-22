@@ -1344,7 +1344,7 @@ the page a person writes rather than a machine: tags, a note, a review state
 and a good/bad call, with who/when. The PUT is **partial** — only the fields
 in the body are written, and `null` clears a field where leaving it out
 leaves it alone — so rating a session never drops somebody else's tags.
-Postgres-only (`session_annotations`, 0135); a DuckDB instance answers the
+Postgres-only (`session_annotations`, 0136); a DuckDB instance answers the
 typed `501`.
 
 - /api/admin/sessions/facets
@@ -3216,7 +3216,12 @@ the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
 `404 issue_not_found`, never `403` — ids must not be probeable.
 `POST /api/issues/{issue_id}/comments` (`{body}`) adds a follow-up; the
 reporter's own comment is stamped `author_kind: "reporter"`, an admin's
-`"admin"`.
+`"admin"`. A third value, `"support"`, is written only by the inbound tracker
+push and means the comment was written on the support tracker rather than on
+this instance: `admin` is an administrator HERE, who on a customer-run
+instance is the customer's own staff, and one word for both named the wrong
+organisation. Both of the first two reach the tracker; `support` never goes
+back to it.
 
 `PUT /api/issues/{issue_id}/screenshot` (raw `image/png` body, owner only)
 attaches one PNG (magic-byte checked, 3 MiB cap) under
@@ -3380,8 +3385,12 @@ Three behaviours a caller depends on. A change whose `updated_at` is not
 snapshots racing on one ticket cannot walk `status` backwards. Comments
 deduplicate on the tracker's own comment id, so a re-pushed thread inserts
 nothing and a comment Agnes itself sent is never re-imported. `author_kind`
-is taken verbatim and an unrecognised value is refused rather than
-defaulted.
+comes from the sender and an unrecognised value is refused rather than
+defaulted. The sender's `"admin"` is stored as `"support"`, the vocabulary this
+side keeps, because its `admin` is a tracker-side agent while ours is an
+administrator of this instance. `"support"` is accepted as itself too: no
+sender says it today, and accepting it is what lets the translation be
+retired rather than making one wire word mean opposite parties by direction.
 
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
 comments_added}`; `401 unauthorized`; `400 invalid_payload` /

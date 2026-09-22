@@ -18,7 +18,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE, OUTBOUND_AUTHOR_KINDS_SQL
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -838,7 +838,11 @@ class IssueReportsPgRepository:
         prevent, under precisely the conditions that make ordering matter. One
         indexed row has no window to fall out of.
 
-        Served by the same partial index as the queue (migration 0125).
+        Served by the same partial index as the queue (migration 0125,
+        widened by 0135), and its kind filter is the same
+        ``OUTBOUND_AUTHOR_KINDS_SQL``. That is not tidiness: widening one of
+        the two alone would let an admin's reply overtake an older unsent one,
+        which is the reordering this function exists to prevent.
         """
         with self._engine.connect() as conn:
             return conn.execute(
@@ -846,12 +850,12 @@ class IssueReportsPgRepository:
                     """
                     SELECT c.id FROM issue_comments c
                      WHERE c.issue_id = :id
-                       AND c.author_kind = 'reporter'
+                       AND c.{kinds}
                        AND c.external_comment_id IS NULL
                        AND c.external_error IS NULL
                      ORDER BY c.created_at, c.id
                      LIMIT 1
-                    """
+                    """.format(kinds=OUTBOUND_AUTHOR_KINDS_SQL)
                 ),
                 {"id": issue_id},
             ).scalar()
@@ -1135,11 +1139,14 @@ class IssueReportsPgRepository:
 
         Three conditions, each load-bearing:
 
-        * ``author_kind = 'reporter'`` — an admin's reply in ``/admin/issues``
-          is excluded because the outbound attribution is built from the
-          reporter, so sending one would put an admin's words under the
-          reporter's name. Widening this needs an author on the contract
-          first, not just a different ``WHERE``.
+        * ``OUTBOUND_AUTHOR_KINDS_SQL`` — everything written HERE, which
+          since 2026-09-22 includes an admin's reply in ``/admin/issues``. It
+          excludes exactly one kind, ``support``, and that is a comment which
+          arrived FROM the tracker: sending it back would put the tracker's
+          own words on its own ticket twice. Composed rather than typed out,
+          because the partial index (migration 0135) is built from the same
+          constant and a planner proves the implication only when the two
+          texts match.
         * ``external_comment_id IS NULL`` — the echo guard. A comment that
           ARRIVED from the tracker already carries its id, and authorship
           cannot tell the two apart: both reply channels produce
@@ -1202,7 +1209,7 @@ class IssueReportsPgRepository:
                                    ) AS thread_due
                               FROM issue_comments c
                               JOIN issue_reports r ON r.id = c.issue_id
-                             WHERE c.author_kind = 'reporter'
+                             WHERE c.{kinds}
                                AND c.external_comment_id IS NULL
                                AND c.external_error IS NULL
                                AND r.external_key IS NOT NULL
@@ -1212,7 +1219,7 @@ class IssueReportsPgRepository:
                            AND thread_due <= current_timestamp
                          ORDER BY thread_started, issue_id, created_at, id
                          LIMIT :limit
-                        """
+                        """.format(kinds=OUTBOUND_AUTHOR_KINDS_SQL)
                     ),
                     {
                         "limit": max(1, min(int(limit), 500)),
