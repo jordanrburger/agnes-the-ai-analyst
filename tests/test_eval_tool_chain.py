@@ -25,6 +25,7 @@ import json
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from scripts.eval.arms import AgnesArm, ChatSurface
 from scripts.eval.records import RunRecord, TokenCounts, Turn, read_record, write_record
@@ -32,6 +33,7 @@ from scripts.eval.tool_chain import (
     FACT_CHAIN,
     ChainSpec,
     ChainStep,
+    MalformedTranscript,
     ToolCall,
     chain_completion_rate,
     extract_tool_calls,
@@ -126,16 +128,41 @@ def test_a_non_dict_argument_value_is_dropped_not_carried_into_grading():
     assert grade_chain(calls, FACT_CHAIN).entered is True
 
 
-def test_a_scalar_parts_or_tool_calls_value_does_not_raise():
-    """Capture runs after the answer is already paid for, so a structurally
-    malformed row must cost the observation and never the run. `parts=1` used
-    to raise `TypeError` straight through `fetch_tool_calls`."""
-    assert extract_tool_calls([{"role": "assistant", "parts": 1}]) == []
-    assert extract_tool_calls([{"role": "assistant", "tool_calls": 1}]) == []
-    # An unreadable `parts` still lets the positionless list answer — that is
-    # what the fallback is for.
-    messages = [{"role": "assistant", "parts": 1, "tool_calls": [{"name": "fact_search"}]}]
-    assert [c.name for c in extract_tool_calls(messages)] == ["fact_search"]
+def test_an_unreadable_container_is_unobserved_not_an_empty_call_list():
+    """One rule for the whole module: a structurally broken CONTAINER means we
+    do not know what the run called, which is `None` at the capture boundary —
+    never `[]`, which asserts the agent called nothing and grades as an
+    abandoned chain. Returning a silently short list here while
+    `fetch_tool_calls` was careful to say "unobserved" was two answers to one
+    question (#2531 review)."""
+    for payload in (
+        ["not-an-object", 42],
+        [{"role": "assistant", "parts": 1}],
+        [{"role": "assistant", "tool_calls": 1}],
+    ):
+        with pytest.raises(MalformedTranscript):
+            extract_tool_calls(payload)
+
+    # A readable row that simply holds no call is NOT malformed.
+    assert extract_tool_calls([{"role": "user", "parts": None, "tool_calls": None}]) == []
+
+
+def test_an_unusable_entry_inside_a_readable_list_is_still_skipped():
+    """The line sits at the container. A text part, a non-object entry or a
+    nameless call inside a well-formed list is a readable payload that holds
+    no call there — skipping it is not a guess about what ran."""
+    messages = [
+        {
+            "role": "assistant",
+            "parts": [
+                {"type": "text", "text": "thinking"},
+                "not-a-part",
+                {"type": "tool", "args": {}},
+                {"type": "tool", "tool": "catalog"},
+            ],
+        }
+    ]
+    assert [c.name for c in extract_tool_calls(messages)] == ["catalog"]
 
 
 def test_grading_survives_a_rehydrated_call_with_junk_arguments():
@@ -235,6 +262,40 @@ def test_a_later_repeat_can_still_complete_a_chain_after_an_out_of_order_start()
     early, traverses, then cites again HAS completed the prescribed chain."""
     r = grade_chain(_calls("fact_search", "fact_claims", "fact_neighbors", "fact_claims"), FACT_CHAIN)
     assert r.completed is True
+
+
+def test_inline_evidence_from_an_unrelated_call_does_not_cite_the_traversal():
+    """`include_claims` on a SECOND search returns quotes for that search, not
+    for the traversal before it. Accepting the argument on any later call let
+    unrelated evidence complete the chain (#2531 review)."""
+    calls = [
+        ToolCall(name="fact_search", ordinal=0),
+        ToolCall(name="fact_neighbors", ordinal=1),
+        ToolCall(name="fact_search", ordinal=2, arguments={"include_claims": 1}),
+    ]
+    r = grade_chain(calls, FACT_CHAIN)
+    assert r.completed is False
+    assert r.missing == ("cite",)
+
+
+def test_inline_evidence_on_a_later_traversal_call_still_cites():
+    """Scoping must not become "only the call that matched": a second
+    traversal carrying the quotes inline is a real citation of a real
+    traversal."""
+    calls = [
+        ToolCall(name="fact_search", ordinal=0),
+        ToolCall(name="fact_neighbors", ordinal=1),
+        ToolCall(name="fact_edges", ordinal=2, arguments={"include_claims": 1}),
+    ]
+    assert grade_chain(calls, FACT_CHAIN).completed is True
+
+
+def test_an_inline_shortcut_must_name_the_tools_it_is_meaningful_on():
+    """A spec cannot declare a bare argument shortcut: without naming the
+    tools, the grader has no way to tell citing evidence from an unrelated
+    call's, which is the defect above in spec form."""
+    with pytest.raises(ValueError, match="inline_tools"):
+        ChainStep(label="cite", tools=frozenset({"x"}), inline_arguments=frozenset({"include_claims"}))
 
 
 def test_a_run_that_never_entered_is_not_a_failed_chain():
@@ -433,8 +494,8 @@ def test_agnes_arm_attaches_captured_calls_to_the_record(monkeypatch):
 
 def test_a_malformed_transcript_never_costs_the_run():
     """The capture promise is 'after the answer, never instead of it'. A
-    transcript whose rows are not objects must yield `None`, not an
-    exception that loses an already-completed run."""
+    transcript whose rows are not objects must yield `None` — unobserved, and
+    not an exception that loses an already-completed run."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/responses"):
@@ -443,13 +504,7 @@ def test_a_malformed_transcript_never_costs_the_run():
 
     surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
     result = surface.ask("hello", token="t", timeout_s=5)
-    assert surface.fetch_tool_calls(result, token="t", timeout_s=5) == []
-
-
-def test_extract_skips_non_dict_messages():
-    assert extract_tool_calls(["nope", 7, {"parts": [{"type": "tool", "tool": "catalog"}]}]) == [
-        ToolCall(name="catalog", ordinal=0)
-    ]
+    assert surface.fetch_tool_calls(result, token="t", timeout_s=5) is None
 
 
 # ── MCP namespacing ───────────────────────────────────────────────────────
@@ -568,3 +623,111 @@ def test_capture_returns_none_when_extraction_itself_explodes(monkeypatch):
     surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
     result = surface.ask("hello", token="t", timeout_s=5)
     assert surface.fetch_tool_calls(result, token="t", timeout_s=5) is None
+
+
+# ── the credential the A4 arm actually runs on ────────────────────────────
+
+
+def test_capture_falls_back_to_the_endpoint_an_agent_pat_can_read():
+    """An agent PAT is only allowed under `/api/v1/agents/`, `/api/v1/sessions/`
+    and `/api/v1/jobs/` (`app/auth/pat_resolver.py`), so the legacy chat
+    transcript 401s and every completed run was recorded as unobserved — the
+    metric silently absent on the credential the arm is meant to use."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"answer": "a", "session_id": "chat-1"})
+        if request.url.path.startswith("/api/chat/"):
+            return httpx.Response(401, json={"detail": "agent_pat_wrong_surface"})
+        assert request.url.path == "/api/v1/sessions/chat-1"
+        return httpx.Response(
+            200,
+            json={
+                "session_id": "chat-1",
+                "messages": [
+                    {"role": "user", "tool_calls": None},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"tool": "fact_search", "args": {"q": "Acme"}},
+                            {"tool": "fact_edges", "args": {"include_claims": 1}},
+                        ],
+                    },
+                ],
+            },
+        )
+
+    surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
+    result = surface.ask("hello", token="t", timeout_s=5)
+    calls = surface.fetch_tool_calls(result, token="t", timeout_s=5)
+
+    assert [c.name for c in calls] == ["fact_search", "fact_edges"]
+    assert grade_chain(calls, FACT_CHAIN).completed is True
+    # The richer endpoint is still tried first — it is the only one with `parts`.
+    assert seen[1] == "/api/chat/sessions/chat-1/messages"
+
+
+def test_the_richer_transcript_endpoint_wins_when_the_token_can_read_it():
+    """A user PAT must not be downgraded to the positionless projection."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"answer": "a", "session_id": "chat-1"})
+        return _messages_response()
+
+    surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
+    result = surface.ask("hello", token="t", timeout_s=5)
+    assert [c.name for c in surface.fetch_tool_calls(result, token="t", timeout_s=5)] == [
+        "fact_search",
+        "fact_claims",
+    ]
+    assert "/api/v1/sessions/chat-1" not in seen
+
+
+def test_both_transcript_endpoints_refusing_is_unobserved():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"answer": "a", "session_id": "chat-1"})
+        return httpx.Response(403, text="nope")
+
+    surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
+    result = surface.ask("hello", token="t", timeout_s=5)
+    assert surface.fetch_tool_calls(result, token="t", timeout_s=5) is None
+
+
+# ── one file per run, including per persona ───────────────────────────────
+
+
+def test_a_second_persona_does_not_overwrite_the_first_ones_record(tmp_path):
+    """A round loops personas INSIDE (prompt, run_index), so a filename
+    carrying neither meant `associate` silently overwrote `principal` — half
+    the round's results gone, and the printed chain rate describing runs the
+    directory no longer held (#2531 review)."""
+    from scripts.eval.records import iter_records
+
+    for persona in ("principal", "associate"):
+        rec = _record("A4", _calls("fact_search"))
+        write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
+
+    assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
+    assert {p.name for p in (tmp_path / "R1" / "A4").glob("*.json")} == {
+        "P1_principal_1.json",
+        "P1_associate_1.json",
+    }
+
+
+def test_a_run_without_a_persona_keeps_the_original_filename(tmp_path):
+    """Existing artifact trees must not churn for the common single-persona
+    case."""
+    assert write_record(tmp_path, _record("A0", None)).name == "P1_1.json"
+
+
+def test_a_persona_with_path_characters_cannot_escape_the_run_directory(tmp_path):
+    rec = _record("A4", None)
+    path = write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": "../../etc/passwd"}))
+    assert path.parent == tmp_path / "R1" / "A4"
+    assert "/" not in path.name

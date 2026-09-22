@@ -10,6 +10,7 @@ one in-flight run.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -117,12 +118,33 @@ class RunRecord:
         return cls(**d)
 
 
-def record_path(runs_dir: Path, round_id: str, arm: str, prompt_id: str, run_index: int) -> Path:
-    return runs_dir / round_id / arm / f"{prompt_id}_{run_index}.json"
+_UNSAFE_IN_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def record_path(
+    runs_dir: Path,
+    round_id: str,
+    arm: str,
+    prompt_id: str,
+    run_index: int,
+    persona: str | None = None,
+) -> Path:
+    """Where one run's record lives.
+
+    `persona` is part of the name because a round loops personas INSIDE
+    `(prompt, run_index)`: without it, `principal`'s `X1_1.json` was
+    overwritten by `associate`'s, so a two-persona round silently kept only
+    the last persona's half of its own results (#2531 review). A run with no
+    persona keeps the original name, so existing artifact trees are untouched.
+    """
+    stem = f"{prompt_id}_{run_index}"
+    if persona:
+        stem = f"{prompt_id}_{_UNSAFE_IN_FILENAME.sub('-', persona)}_{run_index}"
+    return runs_dir / round_id / arm / f"{stem}.json"
 
 
 def write_record(runs_dir: Path, record: RunRecord) -> Path:
-    path = record_path(runs_dir, record.round, record.arm, record.prompt_id, record.run_index)
+    path = record_path(runs_dir, record.round, record.arm, record.prompt_id, record.run_index, record.persona)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path

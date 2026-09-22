@@ -43,6 +43,7 @@ __all__ = [
     "ChainSpec",
     "ChainStep",
     "CompletionRate",
+    "MalformedTranscript",
     "ToolCall",
     "chain_completion_rate",
     "extract_tool_calls",
@@ -51,6 +52,22 @@ __all__ = [
 
 
 # ── extraction ────────────────────────────────────────────────────────────
+
+
+class MalformedTranscript(ValueError):
+    """The payload's STRUCTURE is unreadable, so what the run called is unknown.
+
+    Raised rather than returning a short list, because the two are different
+    answers and this module's whole discipline rests on keeping them apart:
+    `[]` asserts the agent called nothing, which grades as an abandoned chain.
+    `fetch_tool_calls` turns this into the honest `None` (unobserved).
+
+    The line is drawn at CONTAINERS -- a row that is not an object, or a
+    ``parts``/``tool_calls`` that is present but not a list. Inside a
+    well-formed list, an entry that is simply not a usable tool call (a text
+    part, a non-object, one with no name) is skipped as before: that is a
+    readable payload that happens to hold no call there.
+    """
 
 
 def _arguments(raw: dict[str, Any]) -> dict[str, Any] | None:
@@ -91,19 +108,19 @@ def extract_tool_calls(messages: Iterable[dict[str, Any]]) -> list[ToolCall]:
     ``ordinal`` counts across the WHOLE run, not per message: a chain
     routinely spans several assistant turns, and per-message numbering would
     make "did this step happen after the entry call" unanswerable.
+
+    Raises :class:`MalformedTranscript` when the payload's structure is
+    unreadable -- see that class for where the line sits and why it is not a
+    silently short list.
     """
     calls: list[ToolCall] = []
     for message in messages:
-        # Defensive at the row level, not just the part level: this parses a
-        # payload fetched over HTTP on a best-effort path, and an
-        # AttributeError here would cost an already-completed run the caller
-        # cannot re-run for free. Same reason every container below is
-        # type-checked before it is iterated: `parts` arriving as a scalar
-        # must skip the row, not raise through `fetch_tool_calls`.
         if not isinstance(message, dict):
-            continue
+            raise MalformedTranscript(f"transcript row is {type(message).__name__}, not an object")
         parts = message.get("parts")
-        if isinstance(parts, list) and parts:
+        if parts is not None and not isinstance(parts, list):
+            raise MalformedTranscript(f"`parts` is {type(parts).__name__}, not a list")
+        if parts:
             for part in parts:
                 if not isinstance(part, dict) or part.get("type") != "tool":
                     continue
@@ -115,13 +132,10 @@ def extract_tool_calls(messages: Iterable[dict[str, Any]]) -> list[ToolCall]:
                     continue
                 calls.append(ToolCall(name=str(name), ordinal=len(calls), arguments=_arguments(part)))
             continue
-        # `parts` present but unreadable falls through here on purpose: an
-        # unusable ordered array is exactly the case the positionless list
-        # exists to cover.
         raw_calls = message.get("tool_calls")
-        if not isinstance(raw_calls, list):
-            continue
-        for raw in raw_calls:
+        if raw_calls is not None and not isinstance(raw_calls, list):
+            raise MalformedTranscript(f"`tool_calls` is {type(raw_calls).__name__}, not a list")
+        for raw in raw_calls or []:
             if not isinstance(raw, dict):
                 continue
             name = raw.get("name") or raw.get("tool")
@@ -139,15 +153,32 @@ class ChainStep:
     """One stage after the entry call.
 
     ``tools`` are the names that satisfy it. ``inline_arguments`` are argument
-    names whose TRUTHY presence on any in-chain call satisfies it instead --
-    the shortcut described in this module's docstring. A falsy value
-    (``include_claims=0``) satisfies nothing: the caller asked for no inline
-    evidence, which is the same position as not having asked at all.
+    names whose TRUTHY presence satisfies it instead -- the shortcut described
+    in this module's docstring. A falsy value (``include_claims=0``) satisfies
+    nothing: the caller asked for no inline evidence, which is the same
+    position as not having asked at all.
+
+    ``inline_tools`` names the tools the shortcut is meaningful ON, and is
+    REQUIRED whenever ``inline_arguments`` is set. An argument only stands in
+    for a step when the call carrying it is the operation whose result the
+    step describes: `include_claims` on `fact_edges` returns the quotes for
+    that traversal, while the same argument on a later `fact_search` returns
+    quotes for a different query entirely and cites nothing that was
+    traversed. Accepting it anywhere let unrelated evidence complete the
+    chain (#2531 review).
     """
 
     label: str
     tools: frozenset[str]
     inline_arguments: frozenset[str] = frozenset()
+    inline_tools: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.inline_arguments and not self.inline_tools:
+            raise ValueError(
+                f"ChainStep {self.label!r}: inline_arguments needs inline_tools -- name the tools the "
+                "argument is meaningful on, or the shortcut credits evidence from an unrelated call"
+            )
 
 
 @dataclass(frozen=True)
@@ -213,7 +244,9 @@ def _first_match(calls: Sequence[ToolCall], step: ChainStep, *, cursor: int, inl
     which is the call that satisfied the previous step. The shortcut means the
     evidence came back WITH the traversal, so `fact_edges(include_claims=1)`
     is a single call satisfying `traverse` and then `cite`; demanding a later
-    call would fail the very run the shortcut exists to bless.
+    call would fail the very run the shortcut exists to bless. It is confined
+    to ``step.inline_tools`` in exchange, so the argument credits the step only
+    on a call whose result the step actually describes.
     """
     best: int | None = None
     for i in range(cursor, len(calls)):
@@ -221,7 +254,7 @@ def _first_match(calls: Sequence[ToolCall], step: ChainStep, *, cursor: int, inl
             best = i
             break
     for i in range(inline_from, len(calls)):
-        if _truthy_inline(calls[i], step.inline_arguments):
+        if _bare(calls[i].name) in step.inline_tools and _truthy_inline(calls[i], step.inline_arguments):
             if best is None or i < best:
                 best = i
             break
@@ -328,6 +361,10 @@ FACT_CHAIN = ChainSpec(
             label="cite",
             tools=frozenset({"fact_claims"}),
             inline_arguments=frozenset({"include_claims"}),
+            # The traversal tools, and only those: inline claims cite what the
+            # traversal returned. The same argument on a second `fact_search`
+            # is evidence for that search, not for the traversal before it.
+            inline_tools=frozenset({"fact_neighbors", "fact_edges"}),
         ),
     ),
 )
