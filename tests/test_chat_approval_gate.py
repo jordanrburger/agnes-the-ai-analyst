@@ -1807,3 +1807,70 @@ def test_a_cancelled_approval_still_names_its_tool_call(tmp_path):
         assert resolved["tool_use_id"] == "toolu_cancel"
 
     asyncio.run(_run())
+
+
+def test_a_remembered_approval_still_reaches_its_tool_row(tmp_path):
+    """A call allowed from the "allow for session" cache raises no card, so
+    it emitted nothing — and its tool row was the one row in the turn that
+    looked ungated, live and on reload. It now closes with a cardless
+    `approval_resolved` marked `remembered`, carrying THIS call's
+    tool_use_id, which is what the manager pairs on (Devin review on
+    #2726). The engine provider has done exactly this since #2161."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme"), "toolu_first", {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "allow_session")
+        assert _decision_of(await task) == "allow"
+
+        # The identical command again: allowed from the cache, no card…
+        emitted.clear()
+        assert _decision_of(await gate.check(_bash("askme"), "toolu_second", {})) == "allow"
+        assert [f for f in emitted if f["type"] == "approval_request"] == []
+        # …but the decision still reaches the row it authorised.
+        (resolved,) = [f for f in emitted if f["type"] == "approval_resolved"]
+        assert resolved["decision"] == "allow_session"
+        assert resolved["remembered"] is True
+        assert resolved["tool_use_id"] == "toolu_second", "must name THIS call, not the cached one"
+
+    asyncio.run(_run())
+
+
+def test_a_remembered_approval_without_a_tool_id_still_closes(tmp_path):
+    """The fake-agent path and an SDK that passes no id have none; the frame
+    is still emitted so nothing depends on the id being there."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "allow_session")
+        await task
+        emitted.clear()
+        assert _decision_of(await gate.check(_bash("askme"), None, {})) == "allow"
+        (resolved,) = [f for f in emitted if f["type"] == "approval_resolved"]
+        assert resolved["remembered"] is True
+        # Optional on the wire like everywhere else, rather than a null the
+        # manager would have to special-case.
+        assert "tool_use_id" not in resolved
+
+
+def test_an_ordinary_resolution_carries_no_remembered_flag(tmp_path):
+    """`remembered` is dropped when false, so a normal card's resolution is
+    byte-identical to the shape every existing client already parses."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "deny")
+        await task
+        (resolved,) = [f for f in emitted if f["type"] == "approval_resolved"]
+        assert "remembered" not in resolved
+        assert set(resolved) == {"type", "request_id", "decision"}
+
+    asyncio.run(_run())

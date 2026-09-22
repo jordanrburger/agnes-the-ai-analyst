@@ -6,4 +6,6 @@
   `kai-agent` provider recorded it: the native runner's `appr-…` request ids
   match no tool call, so every Bash, MCP and plan decision it took looked
   ungated. The agent API's `APPROVAL_REQUEST` / `APPROVAL_RESOLVED` events
-  carry the id too, when there is one.
+  carry the id too, when there is one. A call allowed from an earlier "allow for
+  session" now closes with a cardless resolution marked `remembered`, so its row
+  says which decision let it through instead of looking ungated.

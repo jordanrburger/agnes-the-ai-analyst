@@ -6800,7 +6800,13 @@ function renderApprovalRequest(frame) {
   // card for this call is already on screen it claims "running…" while the
   // tool is actually parked on this decision — say so. (Native-runner ids
   // are unrelated to tool ids; the lookup just misses there.)
-  const inflightCard = inFlightToolCalls.get(frame.request_id);
+  // Same key derivation as resolveApprovalCard: the engine provider's
+  // request_id IS the tool id, the native runner sends the tool id
+  // separately, and tool rows are keyed by the tool id. Looking this up by
+  // request_id alone left every native approval's row saying "running…" for
+  // the whole wait (Devin review on #2726).
+  const requestToolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "waiting for approval";

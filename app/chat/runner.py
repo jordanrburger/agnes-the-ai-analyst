@@ -744,25 +744,32 @@ _PLAN_COPY = _ApprovalCopy(
 )
 
 
-def _resolved_frame(request_id: str, decision: str, tool_use_id: str) -> dict:
+def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
     """The ``approval_resolved`` frame, with the tool id when there is one.
 
-    Both emissions build it here so the cancellation path cannot quietly
-    lose the id that the normal path carries — the two used to be separate
-    literals and had already drifted once.
+    EVERY emission builds it here so no path can quietly lose the id the
+    others carry — they were separate literals once and had already drifted.
+
+    ``remembered`` marks a resolution that closes a call nobody was asked
+    about, because an earlier "allow for session" already covered it; the
+    engine provider has used the same flag since #2161.
     """
     frame = {
         "type": "approval_resolved",
         "request_id": request_id,
         "decision": decision,
+        # Literal key for the drift guard, like the others; dropped when
+        # false so an ordinary resolution keeps exactly the shape it had.
+        "remembered": remembered,
         # Literal key, deleted when empty — `tests/test_agent_sse.py`'s
         # emitter/mapper drift guard parses this module's AST and sees
         # literal keys only, so a field added by assignment reads to it as
         # one the mapper invents (spec Decision 8).
         "tool_use_id": tool_use_id,
     }
-    if not frame["tool_use_id"]:
-        del frame["tool_use_id"]
+    for optional in ("remembered", "tool_use_id"):
+        if not frame[optional]:
+            del frame[optional]
     return frame
 
 
@@ -1214,6 +1221,22 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
+            # Cardless, but NOT silent. No request was raised, so there is
+            # nothing to draw — yet this call still ran on a human's earlier
+            # decision, and without a resolution frame its tool row is the
+            # one row in the turn that looks ungated. `remembered` is how a
+            # reader tells "you approved this one" from "you approved the
+            # one it was cached from"; the engine provider has emitted
+            # exactly this for the same case since #2161 (Devin review on
+            # #2726).
+            self._emit(
+                _resolved_frame(
+                    f"appr-remembered-{uuid.uuid4().hex[:12]}",
+                    "allow_session",
+                    req.tool_use_id,
+                    remembered=True,
+                )
+            )
             return _hook_output("allow", "approved by user for this session")
         # ONE window for this request: the deployment's, raised to the
         # class's floor. Used for the await, for the countdown the clients
