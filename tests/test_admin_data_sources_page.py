@@ -4993,3 +4993,78 @@ class TestTheLedeNamesEveryConnectorType:
         for name in ("Keboola", "BigQuery", "Snowflake", "Databricks", "Jira", "SharePoint"):
             assert name in body, f"lede missing {name}"
         assert "CSV" in body or "csv" in body
+
+
+class TestFinishWizardStripsTheAddParam:
+    """TCRD-347 item 4: `finishWizard()` reloaded the Snowflake wizard with
+    `window.location.reload()`, which keeps the current query string — so
+    re-entering via `?add=1` (the deep link honoured further down this
+    file) reopened an empty wizard on top of the page the admin had just
+    finished adding a source to."""
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        start = tpl.index(signature)
+        depth = 0
+        started = False
+        for i in range(start, len(tpl)):
+            ch = tpl[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return tpl[start : i + 1]
+        raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+    def _run(self, href: str, wizard_source: str) -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fn = self._extract_function(tpl, "async function finishWizard() {")
+        script = f"""
+const calls = {{ replace: [], reload: 0 }};
+async function closeWizard() {{}}
+let _wizardSource = {json.dumps(wizard_source)};
+const window = {{
+  location: {{
+    href: {json.dumps(href)},
+    replace: (url) => {{ calls.replace.push(url); }},
+    reload: () => {{ calls.reload += 1; }},
+  }},
+}};
+{fn}
+finishWizard().then(() => {{ console.log(JSON.stringify(calls)); }});
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_add_param_is_stripped_before_reload(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "snowflake")
+        assert calls["reload"] == 0
+        assert len(calls["replace"]) == 1
+        assert "add=1" not in calls["replace"][0]
+        assert calls["replace"][0] == "https://example.com/admin/data-sources"
+
+    def test_no_add_param_still_reloads_plainly(self):
+        calls = self._run("https://example.com/admin/data-sources", "snowflake")
+        assert calls["reload"] == 1
+        assert calls["replace"] == []
+
+    def test_other_wizard_sources_do_not_reload_at_all(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "keboola")
+        assert calls["reload"] == 0
+        assert calls["replace"] == []

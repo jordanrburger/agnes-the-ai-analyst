@@ -5390,7 +5390,17 @@ async function _loadWizardTables(connId) {
 async function finishWizard() {
   await closeWizard();
   if (_wizardSource === "snowflake") {
-    window.location.reload();
+    // Strip ?add=1 first: a plain reload() keeps the query string, and
+    // `?add=1` re-enters this same deep link on load — reopening an empty
+    // wizard on top of the page an admin just finished adding a source to.
+    const url = new URL(window.location.href);
+    const hadAddParam = url.searchParams.has("add");
+    url.searchParams.delete("add");
+    if (hadAddParam) {
+      window.location.replace(url.toString());
+    } else {
+      window.location.reload();
+    }
   }
 }
 
