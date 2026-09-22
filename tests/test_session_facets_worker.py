@@ -1627,3 +1627,70 @@ def test_an_old_thumb_with_no_row_stops_holding_the_cursor(monkeypatch):
     assert out["feedback_refreshed"] == 0
     assert facets.rows == {}
     assert marks.feedback_value is not None, "the cursor must not stall forever"
+
+
+def test_a_matching_verdict_still_advances_the_freshness_stamp(monkeypatch):
+    """"Same verdict" is not the same as "same feedback".
+
+    A stored thumbs-down carries stamp 10:00. An extraction snapshots a
+    temporary thumbs-up at 10:05 and stalls. The user reverts to thumbs-down
+    at 10:10. The sweep sees the failure already stored and — comparing only
+    the six verdict fields — returns, leaving 10:00 recorded. The stalled
+    10:05 extraction then clears the repository's freshness guard (10:05 >
+    10:00) and stores success, although the current feedback is down.
+
+    Skipping is only safe when the verdict AND the feedback version are both
+    current.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=datetime.fromisoformat("2026-09-01T10:00:00+00:00"),
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {
+        "c1": [{"verdict": "down", "updated_at": "2026-09-01T10:10:00+00:00"}]
+    }
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 1, "the stamp had to be advanced"
+    assert facets.rows["c1"]["feedback_seen_at"] == datetime.fromisoformat("2026-09-01T10:10:00+00:00")
+    assert facets.rows["c1"]["task_succeeded"] is False
+
+
+def test_a_fully_current_row_is_still_not_rewritten(monkeypatch):
+    """Verdict and stamp both current — nothing to do, no write."""
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    seen = datetime.fromisoformat("2026-09-01T10:10:00+00:00")
+    original = datetime.fromisoformat("2026-09-01T10:06:00+00:00")
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=seen,
+        extracted_at=original,
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down", "updated_at": seen.isoformat()}]}
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 0
+    assert facets.rows["c1"]["extracted_at"] == original

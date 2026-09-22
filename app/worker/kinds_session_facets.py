@@ -770,7 +770,18 @@ def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedba
             row.get("failure_detail") or "",
             row.get("success_signal_source"),
         )
-        if already == (
+        observed = _feedback_seen_at(feedback)
+        stored_seen = row.get("feedback_seen_at")
+        # "Same verdict" is NOT "same feedback". A row can already show the
+        # right answer while recording an older feedback version — the thumb
+        # went down, up, and down again, and only the middle state differs
+        # from what is stored. Returning here would leave that stale stamp,
+        # and an extraction that snapshotted the intermediate thumbs-up would
+        # later clear the repository's freshness guard against it and store
+        # the withdrawn verdict. So the stamp has to move even when the
+        # verdict does not.
+        stamp_is_current = observed is None or (stored_seen is not None and stored_seen >= observed)
+        if stamp_is_current and already == (
             verdict.task_succeeded,
             verdict.failure_category,
             verdict.is_technical_failure,
@@ -778,10 +789,10 @@ def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedba
             verdict.failure_detail,
             verdict.success_signal_source,
         ):
-            # Already at this verdict — a comment edit, a re-submitted
-            # identical thumb, or a re-extraction that saw the feedback and
-            # reconciled it inline. Writing would burn a row version (and move
-            # `extracted_at`) for no change.
+            # Verdict and feedback version both current — a comment edit, a
+            # re-submitted identical thumb, or a re-extraction that saw the
+            # feedback and reconciled it inline. Writing would burn a row
+            # version (and move `extracted_at`) for no change.
             return False
         if facets_repo.update_reconciliation(
             source="chat",
@@ -795,7 +806,7 @@ def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedba
             failure_category=verdict.failure_category,
             is_technical_failure=verdict.is_technical_failure,
             success_signal_source=verdict.success_signal_source,
-            feedback_seen_at=_feedback_seen_at(feedback),
+            feedback_seen_at=observed,
         ):
             return True
         # Lost the race — re-read BOTH the row and its feedback and decide
