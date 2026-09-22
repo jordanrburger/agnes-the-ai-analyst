@@ -2657,11 +2657,16 @@
             </a>
             {# An agent TEMPLATE — a Library resource others build their own agent
                from. The agents a user configures for themselves live on /agents
-               and are reached from the rail, never from this menu. #}
+               and are reached from the rail, never from this menu. Gated the same
+               way /agents itself is (get_agent_profiles_enabled → can_agent_profiles,
+               app/web/router.py) — with the feature off there is nowhere for a
+               template to be consumed (TCRD-347). #}
+            {% if can_agent_profiles %}
             <a class="lib-new__item" href="/skills?type=agent" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
               <span>Build an agent template<small>A role others build their own agent from</small></span>
             </a>
+            {% endif %}
             <div class="lib-new__sep"></div>
             <div class="lib-new__cap">Just for you</div>
             <button type="button" class="lib-new__item" role="menuitem" data-new-upload>

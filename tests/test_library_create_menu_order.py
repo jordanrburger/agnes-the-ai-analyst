@@ -56,8 +56,35 @@ class TestAdminTablesConnectCTAsOpenTheWizard:
 
     def test_edit_table_modal_keboola_banner_link(self):
         html = self._html()
-        assert 'href="/admin/data-sources?add=1" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>' in html
+        assert (
+            'href="/admin/data-sources?add=1" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>'
+            in html
+        )
 
     def test_disconnected_source_strip_link(self):
         html = self._html()
         assert '<a href="/admin/data-sources?add=1">Connect a project →</a>' in html
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_build_agent_template_shown_when_agent_profiles_enabled(seeded_app):
+    """ "Build an agent template" opens /skills?type=agent, a Library resource
+    others build their own agent from — reachable only when the agent-profiles
+    feature (/agents) is itself enabled, the same gate /agents uses."""
+    c = seeded_app["client"]
+    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert 'href="/skills?type=agent"' in resp.text
+
+
+def test_build_agent_template_hidden_when_agent_profiles_disabled(seeded_app, monkeypatch):
+    """With the feature off, /agents redirects home (test_web_nav_agents.py),
+    so a template built here would have nowhere to be consumed (TCRD-347)."""
+    monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
+    c = seeded_app["client"]
+    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert 'href="/skills?type=agent"' not in resp.text
