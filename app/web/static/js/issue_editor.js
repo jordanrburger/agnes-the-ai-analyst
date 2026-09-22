@@ -390,9 +390,76 @@
    *  That is this file's own opening rule read in the other direction: a
    *  preview richer than the thread is the two surfaces disagreeing about
    *  the writer's words, exactly as a button for an unrendered construct
-   *  would be. Ordinary `[text](url)` links are unaffected. */
+   *  would be. Ordinary `[text](url)` links are decided by rendersAsLink. */
   function rendererLeavesLiteral(parentName) {
     return parentName === "Image" || parentName === "Autolink";
+  }
+
+  // Answers already given, keyed by the link's source. A rebuild runs on
+  // every keystroke and caret move, and the links in a reply rarely change.
+  var linkVerdicts = {};
+  var linkVerdictCount = 0;
+
+  /** Will the thread render `source`, one `[text](url)` span, as a link?
+   *
+   *  ASKED OF js/issue_markdown.js RATHER THAN DECIDED HERE. The parser in
+   *  this box calls far more things a Link than the renderer builds as one:
+   *  `[WIP]` with no destination at all, `[text][ref]`, `[text](` with no
+   *  closing bracket, `[text]()`, a `javascript:` destination the renderer
+   *  refuses, `[text](<a b>)`. Each of those previewed as underlined link
+   *  text with its brackets hidden, and reached the reader as its own source
+   *  text. Writing the renderer's rules down a second time here is the
+   *  second markdown model the dialect rule forbids, so the renderer is
+   *  asked, on the span alone. A link's meaning does not depend on what
+   *  surrounds it, which is what makes asking on the span alone sound.
+   *
+   *  No renderer on the page means the thread shows plain text, so nothing
+   *  previews as a link either. */
+  function rendersAsLink(source) {
+    if (Object.prototype.hasOwnProperty.call(linkVerdicts, source)) return linkVerdicts[source];
+    var md = global.AgnesIssueMarkdown;
+    var verdict = false;
+    if (md && typeof md.render === "function") {
+      try {
+        var out = md.render(source);
+        var para = out && out.childNodes && out.childNodes.length === 1 ? out.childNodes[0] : null;
+        var only = para && para.childNodes && para.childNodes.length === 1 ? para.childNodes[0] : null;
+        verdict = !!(para && para.tagName === "P" && only && only.tagName === "A");
+      } catch (e) {
+        verdict = false;
+      }
+    }
+    if (linkVerdictCount > 500) {
+      linkVerdicts = {};
+      linkVerdictCount = 0;
+    }
+    linkVerdicts[source] = verdict;
+    linkVerdictCount++;
+    return verdict;
+  }
+
+  /** A link the thread will render: its text takes the link look, and
+   *  while the caret is outside it `[` and everything from `]` on (the
+   *  destination, a title, the spaces around them) are hidden. A link the
+   *  thread will NOT render gets neither, and reads as the source text it
+   *  will be.
+   *
+   *  An empty label keeps its source too. The renderer shows the address
+   *  in that case, and hiding the markers would leave nothing on screen. */
+  function decorateLink(state, link, hide, look) {
+    var marks = [];
+    for (var child = link.firstChild; child; child = child.nextSibling) {
+      if (child.name === "LinkMark") marks.push(child);
+    }
+    if (marks.length < 2 || marks[0].from !== link.from) return;
+    if (!rendersAsLink(state.doc.sliceString(link.from, link.to))) return;
+    var textFrom = marks[0].to;
+    var textTo = marks[1].from;
+    if (textTo <= textFrom) return;
+    look(textFrom, textTo);
+    if (selectionTouches(state, link.from, link.to)) return;
+    hide(link.from, textFrom);
+    hide(textTo, link.to);
   }
 
   /** Does any cursor or selection touch [from, to]?
@@ -413,8 +480,10 @@
   // every keystroke AND every caret move, so "cheap per rebuild" is the unit
   // that matters here.
   var hiddenMark = null;
+  var linkMark = null;
 
-  /** Every hidden range in `state`, as a decoration set.
+  /** Every hidden range in `state`, as a decoration set, plus the link
+   *  look on the text of each link the thread will render.
    *
    *  Over the whole document rather than the viewport: the box is capped
    *  at the textarea's `maxlength`, and a state field has no viewport to
@@ -422,13 +491,23 @@
    *  and no DOM (tests/test_issue_comment_editor.py). */
   function buildMarkerDecorations(state) {
     if (!hiddenMark) hiddenMark = CM.Decoration.replace({});
+    if (!linkMark) linkMark = CM.Decoration.mark({ class: linkLook().style([CM.tags.link]) });
     var hidden = hiddenMark;
     var ranges = [];
     function hide(from, to) {
       if (to > from) ranges.push(hidden.range(from, to));
     }
+    function look(from, to) {
+      ranges.push(linkMark.range(from, to));
+    }
     CM.syntaxTree(state).iterate({
       enter: function (node) {
+        if (node.name === "Link") {
+          // Its own rule, then on into its children: emphasis inside the
+          // link text follows the ordinary one.
+          decorateLink(state, node.node, hide, look);
+          return;
+        }
         if (node.name === "FencedCode") {
           // Its own rule, then on into its children: a quote marker can
           // sit inside a fence's node (see ownerOf).
@@ -438,11 +517,13 @@
         if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
         var owner = ownerOf(node.node);
         if (owner && owner.name === "FencedCode") return; // hideFence's
+        if (owner && owner.name === "Link") return; // decorateLink's
         if (owner && rendererLeavesLiteral(owner.name)) return;
-        // A `URL` is a marker only as a link's destination. GFM also parses
-        // a bare address as one, straight under its paragraph, and hiding it
-        // there made the address itself disappear.
-        if (node.name === "URL" && (!owner || owner.name !== "Link")) return;
+        // A `URL` is a marker only as a link's destination, and those are
+        // decorateLink's. GFM also parses a bare address as one, straight
+        // under its paragraph, and hiding it there made the address itself
+        // disappear.
+        if (node.name === "URL") return;
         var from = owner ? owner.from : node.from;
         var to = owner ? owner.to : node.to;
         if (selectionTouches(state, from, to)) return;
@@ -485,7 +566,8 @@
   }
 
   /** What the box shows for `doc` with the caret at `anchor`: the text
-   *  with every hidden range cut out. For tests/test_issue_comment_editor.py,
+   *  with every hidden range cut out, and link-look text between « and ».
+   *  For tests/test_issue_comment_editor.py,
    *  which hands in the loaded bundle because node has no page to load it
    *  into. */
   function previewText(mod, doc, anchor) {
@@ -495,13 +577,25 @@
       selection: CM.EditorSelection.cursor(anchor),
       extensions: [markdownLanguage()],
     });
-    var out = "";
-    var at = 0;
-    buildMarkerDecorations(state).between(0, doc.length, function (from, to) {
-      out += doc.slice(at, from);
-      at = to;
+    // Character by character: this is test-only, and the plain loop is
+    // easier to trust than an interval merge.
+    var hiddenAt = [];
+    var opens = {};
+    var closes = {};
+    buildMarkerDecorations(state).between(0, doc.length, function (from, to, deco) {
+      if (deco.point) {
+        for (var i = from; i < to; i++) hiddenAt[i] = true;
+      } else {
+        opens[from] = (opens[from] || "") + "\u00ab";
+        closes[to] = (closes[to] || "") + "\u00bb";
+      }
     });
-    return out + doc.slice(at);
+    var out = "";
+    for (var at = 0; at <= doc.length; at++) {
+      out += (closes[at] || "") + (opens[at] || "");
+      if (at < doc.length && !hiddenAt[at]) out += doc.charAt(at);
+    }
+    return out;
   }
 
   /** What the constructs look like once their markers are gone.
@@ -509,6 +603,22 @@
    *  A heading is ONE step for every level — the same answer
    *  issue_markdown.js gives on the read side, so the box and the thread
    *  agree about what a heading looks like. */
+  var linkLookStyle = null;
+
+  /** The link look, kept OUT of highlightStyle on purpose. There it would
+   *  land on everything the parser calls a Link, and the parser calls far
+   *  more things a link than the thread renders as one (see rendersAsLink).
+   *  decorateLink applies it instead, to the links the renderer accepts; its
+   *  stylesheet is mounted in `extensions` beside the highlighter's. */
+  function linkLook() {
+    if (!linkLookStyle) {
+      linkLookStyle = CM.HighlightStyle.define([
+        { tag: CM.tags.link, color: "var(--ds-primary)", textDecoration: "underline" },
+      ]);
+    }
+    return linkLookStyle;
+  }
+
   function highlightStyle() {
     var t = CM.tags;
     return CM.HighlightStyle.define([
@@ -517,7 +627,6 @@
       { tag: t.strikethrough, textDecoration: "line-through" },
       { tag: t.monospace, fontFamily: "var(--ds-font-mono)", fontSize: "0.92em" },
       { tag: t.heading, fontWeight: "600", fontSize: "var(--text-base)" },
-      { tag: t.link, color: "var(--ds-primary)", textDecoration: "underline" },
       { tag: t.url, color: "var(--ds-text-muted)" },
       { tag: t.quote, color: "var(--ds-text-secondary)" },
       { tag: t.list, color: "var(--ds-text-secondary)" },
@@ -647,6 +756,7 @@
       CM.keymap.of(keys.concat(CM.historyKeymap, CM.defaultKeymap)),
       markdownLanguage(),
       CM.syntaxHighlighting(highlightStyle()),
+      CM.EditorView.styleModule.of(linkLook().module),
       markerField(),
       CM.EditorView.lineWrapping,
       CM.placeholder(placeholderText || ""),

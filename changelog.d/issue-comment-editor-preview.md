@@ -7,3 +7,9 @@
 - **A bare web address no longer vanishes from the reply box.** Typing
   `https://...` or `www.` and moving to another paragraph hid the whole
   address, because the editor treated it as a link destination to tuck away.
+- **The reply box previews a link only when the thread will render one.**
+  `[WIP]`, `[text][ref]`, an unfinished `[text](`, an empty destination and a
+  refused `javascript:` address all previewed as underlined link text with
+  their brackets hidden, then reached the reader as literal source. The box
+  now asks the thread's renderer, and a link's title and padding no longer
+  linger in the preview.

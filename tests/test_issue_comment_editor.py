@@ -71,7 +71,7 @@ def _node_run(script: str) -> str:
 # why there is none), `test_issue_markdown_rendering.py` carries the meta-test
 # proving it is not so eager that it swallows a real assignment, and a second
 # copy is how one of the two ends up handling a case the other does not.
-from tests.test_issue_markdown_rendering import _code_only  # noqa: E402
+from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only  # noqa: E402
 
 
 # ── The editing rules ─────────────────────────────────────────────────────
@@ -468,13 +468,19 @@ def test_a_stale_mirror_no_longer_costs_the_comment():
 # module because node has no <script> tag to load it through.
 
 
-def _shown_many(cases: list[tuple[str, int]]) -> list[str]:
+def _shown_many(cases: list[tuple[str, int]], renderer: bool = True) -> list[str]:
     """What the box shows for each (document, caret) pair: the text with
-    every hidden range cut out. One node process for the lot, because the
-    bundle is half a megabyte to parse."""
+    every hidden range cut out, and link-look text between « and ». One node
+    process for the lot, because the bundle is half a megabyte to parse.
+
+    The thread's renderer is loaded beside it, as both pages load it,
+    because the editor asks it which links are links. It goes AFTER the
+    bundle: the renderer's DOM stand-in defines `document`, and CodeMirror
+    probes that global when it loads."""
     script = (
         BUNDLE.read_text(encoding="utf-8")
         + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
+        + ((DOM_SHIM + "\n" + MARKDOWN_JS.read_text(encoding="utf-8") + "\n") if renderer else "")
         + EDITOR_JS.read_text(encoding="utf-8")
         + "\nconst cases = "
         + json.dumps(cases)
@@ -545,6 +551,62 @@ def test_a_bare_url_stays_on_screen():
     paragraph. The thread renders it as the text it is."""
     docs = ["see https://example.com here\n\nnext", "see www.example.com\n\nnext"]
     assert _shown_many([(d, len(d)) for d in docs]) == docs
+
+
+def test_a_link_the_thread_renders_previews_as_its_text():
+    """The destination, a title and the spaces around them all go, not just
+    the bracket characters: `[a]( http://u )` used to preview as `a` plus two
+    stray spaces, and a title as a quoted string after the text."""
+    docs = ["[t](http://u) x\n\nnext", '[t](http://u "title")\n\nnext', "[a]( http://u )\n\nnext", "[**b**](/p)\n\nnext"]
+    assert _shown_many([(d, len(d)) for d in docs]) == [
+        "«t» x\n\nnext",
+        "«t»\n\nnext",
+        "«a»\n\nnext",
+        "«b»\n\nnext",
+    ]
+
+
+def test_a_link_shows_its_source_while_the_caret_is_in_it():
+    doc = "[t](http://u) x"
+    assert _shown(doc, 2) == "[«t»](http://u) x"
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "[WIP] fix",
+        "[t][ref]",
+        "[x]()",
+        "[link](u",
+        "[t](javascript:alert(1))",
+        "[t](//evil.example/x)",
+        "[a](<u v>)",
+        "[](http://x)",
+    ],
+)
+def test_a_link_the_thread_will_not_render_previews_as_source(doc: str):
+    """The parser calls all of these a Link. The renderer builds none of
+    them as one (or, for the empty label, shows the address rather than
+    nothing), so each used to preview as underlined link text with its
+    brackets hidden and reach the reader as literal source. The editor now
+    asks js/issue_markdown.js instead of keeping its own rules."""
+    body = doc + "\n\nnext"
+    assert _shown(body, len(body)) == body
+
+
+def test_with_no_renderer_on_the_page_nothing_previews_as_a_link():
+    """The thread then shows plain text, so the box must not promise more."""
+    doc = "[t](http://u)\n\nnext"
+    assert _shown_many([(doc, len(doc))], renderer=False) == [doc]
+
+
+def test_the_link_look_is_not_a_highlight_rule():
+    """In the highlight style it would land on everything the PARSER calls a
+    link, which is exactly the over-promise the renderer check removes."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    start = src.index("function highlightStyle(")
+    body = src[start : src.index("\n  }", start)]
+    assert "t.link" not in body
 
 
 def test_hiding_a_fence_never_touches_the_document():
