@@ -245,6 +245,31 @@ def test_a_shared_snapshot_is_stored_once_and_served_to_every_reader(client, sta
     assert body["stale_seconds"] is not None
 
 
+def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
+    """A row for a query the head no longer publishes is not reachable with a
+    valid token -- the route answers ``no_such_query``, not the old rows."""
+    share = stack["publication"]["share_id"]
+    stack["live"].refresh_shared(stack["publication"], actor_user_id=READER)
+    row = stack["data_repo"].get(stack["publication"]["id"], "revenue")
+    with stack["data_repo"].engine.begin() as conn:
+        stack["data_repo"].upsert(
+            conn,
+            publication_id=stack["publication"]["id"],
+            query_name="removed",
+            generation=row["generation"],
+            version_number=row["version_number"],
+            queries_hash=row["queries_hash"],
+            object_key=row["object_key"],
+            row_count=1,
+            bytes=1,
+            columns=["n"],
+            refreshed_by=SERVICE,
+        )
+    response = client.get(f"/p/{share}/data/removed", headers=_auth(stack))
+    assert response.status_code == 404
+    assert response.json()["error"] == "no_such_query"
+
+
 def test_a_refresh_request_queues_exactly_one_job_and_the_status_is_readable(client, stack):
     share = stack["publication"]["share_id"]
     first = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))

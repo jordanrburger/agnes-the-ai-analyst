@@ -39,7 +39,8 @@ def _age(engine, pub_id, *, seconds: int) -> None:
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE artifact_reads SET read_at = read_at - make_interval(secs => :s) WHERE publication_id = :pid"
+                "UPDATE artifact_reads SET read_at = read_at - make_interval(secs => :s), "
+                "window_bucket = window_bucket - make_interval(secs => :s) WHERE publication_id = :pid"
             ),
             {"s": seconds, "pid": pub_id},
         )
@@ -194,3 +195,41 @@ def test_deleting_the_artifact_cascades_its_reads(repos):
 
     pubs.delete(pub["id"])
     assert reads.list(pub["id"]) == []
+
+
+def test_the_window_slot_index_refuses_a_duplicate_the_sliding_check_misses(repos, pg_engine):
+    """The race the sliding ``NOT EXISTS`` alone loses: a concurrent insert it
+    cannot see. Simulated by hiding the first row from the sliding check
+    (``read_at`` moved outside the window) while it keeps its window slot --
+    the unique index is then the only guard, and it answers ``False``."""
+    pubs, reads = repos
+    pub = _mk(pubs)
+    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is True
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_reads SET read_at = read_at - interval '2 hours' WHERE publication_id = :pid"),
+            {"pid": pub["id"]},
+        )
+    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is False
+    assert len(reads.list(pub["id"])) == 1
+
+
+def test_concurrent_reads_in_one_window_count_once(repos):
+    import threading
+
+    pubs, reads = repos
+    pub = _mk(pubs)
+    barrier = threading.Barrier(8)
+    results: list[bool] = []
+
+    def one() -> None:
+        barrier.wait()
+        results.append(reads.record(publication_id=pub["id"], version_number=1, user_id="u1"))
+
+    threads = [threading.Thread(target=one) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) <= 1
+    assert len(reads.list(pub["id"])) == 1

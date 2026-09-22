@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -143,7 +144,7 @@ class LiveDataService:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
         mode = publication.get("data_mode") or "none"
         manifest = self.manifest(publication) if mode != "none" else parse_manifest(None)
-        rows = {r["query_name"]: r for r in self.data_repo.list(publication["id"])} if mode == "shared" else {}
+        rows = self._current_rows(publication, manifest) if mode == "shared" else {}
         cached = self._viewer_cached(publication, viewer) if mode == "viewer" and viewer else None
         now = datetime.now(UTC)
         queries = []
@@ -199,6 +200,20 @@ class LiveDataService:
         """
         mode = publication.get("data_mode") or "none"
         now = datetime.now(UTC)
+        # Only a name in the HEAD version's manifest is servable. A row (or a
+        # cache entry) for a query the author has since removed is still in
+        # the table until something deletes it, and "the token is valid for
+        # this artifact" must not mean "every result this artifact ever
+        # stored" -- a removed query is often removed because it showed too
+        # much.
+        manifest = self.manifest(publication) if mode != "none" else parse_manifest(None)
+        if name not in manifest.names:
+            raise PublicationError(
+                "no_such_query",
+                404,
+                f"this artifact has no query named {name!r}",
+                hint="GET /p/{share_id}/data lists the queries this artifact publishes",
+            )
         if mode == "viewer":
             cached = self._viewer_cached(publication, viewer) if viewer else None
             if cached is None:
@@ -217,7 +232,7 @@ class LiveDataService:
                 "generation": 0,
                 "last_error": result.get("error"),
             }
-        row = self.data_repo.get(publication["id"], name)
+        row = self._current_rows(publication, manifest).get(name)
         if row is None:
             return None
         refreshed = _aware(row.get("refreshed_at"))
@@ -243,9 +258,13 @@ class LiveDataService:
         interval = self._interval(publication)
         last: datetime | None = None
         if mode == "shared":
+            # From the last SUCCESSFUL refresh of the CURRENT query set: a
+            # failed attempt keeps the old ``refreshed_at`` (so a retry after
+            # a warehouse outage is not blocked for a whole interval), and a
+            # new head's query set has no data yet, so it may run at once.
             stamps = [
                 stamp
-                for stamp in (_aware(r.get("refreshed_at")) for r in self.data_repo.list(publication["id"]))
+                for stamp in (_aware(r.get("refreshed_at")) for r in self._current_rows(publication).values())
                 if stamp is not None
             ]
             last = max(stamps) if stamps else None
@@ -279,12 +298,15 @@ class LiveDataService:
         self._charge_daily(pid, actor_user_id)
         head = publication.get("head_version")
         generation = self.data_repo.latest_generation(pid) + 1
-        previous = {r["query_name"]: r for r in self.data_repo.list(pid)}
+        # Only a prior snapshot of the SAME query set may be carried over a
+        # failure: rows from an earlier head ran different SQL.
+        previous = self._current_rows(publication, manifest)
+        run = secrets.token_hex(4)
 
         writes: list[dict[str, Any]] = []
         results: dict[str, Any] = {}
         for query in manifest.queries:
-            key = self._object_key(pid, query.name)
+            key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             try:
                 result = self._run(query, identity)
@@ -297,12 +319,15 @@ class LiveDataService:
                 writes.append(
                     {
                         "query_name": query.name,
-                        "object_key": (prior or {}).get("object_key") or key,
+                        # No prior object: "" -- nothing to serve, and nothing
+                        # the reconcile keep-set would have to protect.
+                        "object_key": (prior or {}).get("object_key") or "",
                         "row_count": (prior or {}).get("row_count") or 0,
                         "bytes": (prior or {}).get("bytes") or 0,
                         "columns": (prior or {}).get("columns"),
                         "truncated": bool((prior or {}).get("truncated")),
                         "last_error": message,
+                        "succeeded": False,
                     }
                 )
                 continue
@@ -321,9 +346,14 @@ class LiveDataService:
                     "columns": list(result.columns),
                     "truncated": bool(result.truncated),
                     "last_error": None,
+                    "succeeded": True,
                 }
             )
 
+        # The objects above are immutable and qualified by THIS run, so a
+        # run that loses the fence below has written only keys nothing will
+        # ever reference; the reconcile pass sweeps them
+        # (:func:`src.artifacts.gc.data_key_sweepable`).
         with self.data_repo.engine.begin() as conn:
             current = self.repo.get_in(conn, pid)
             superseded = (
@@ -526,8 +556,31 @@ class LiveDataService:
         default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
         return max(floor, int(publication.get("refresh_min_interval_s") or default))
 
-    def _object_key(self, publication_id: str, name: str) -> str:
-        return f"artifacts/{publication_id}/data/{name}.json"
+    def _object_key(self, publication_id: str, name: str, *, generation: int, run: str) -> str:
+        """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``.
+
+        Two overlapping refreshes can claim the same generation, so the
+        generation alone would not keep one from overwriting the other's
+        object; the run nonce does. Only the fenced transaction publishes a
+        key (by pointing the row at it).
+        """
+        return f"artifacts/{publication_id}/data/g{int(generation)}.{run}/{name}.json"
+
+    def _current_rows(self, publication: dict, manifest: Manifest | None = None) -> dict[str, dict]:
+        """This artifact's stored snapshots that belong to the head's query set.
+
+        A row written under another ``queries_hash`` ran different SQL (or a
+        query the head no longer has), so it is neither served nor counted
+        for the cadence.
+        """
+        if manifest is None:
+            manifest = self.manifest(publication)
+        names = set(manifest.names)
+        return {
+            r["query_name"]: r
+            for r in self.data_repo.list(publication["id"])
+            if r["query_name"] in names and r.get("queries_hash") == manifest.hash
+        }
 
     def _read_object(self, key: str | None) -> dict | None:
         if not key:

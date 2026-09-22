@@ -1340,7 +1340,7 @@ class PublicationsService:
         """Delete one version and queue its blobs, in one transaction."""
         with self.repo.engine.begin() as conn:
             row = self.repo.delete_version(conn, publication_id, number)
-            keys = [k for k in (row.get("html_key"), row.get("source_key")) if k]
+            keys = [k for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key")) if k]
             self.repo.enqueue_blob_deletions(conn, publication_id, keys)
             if recompute_head:
                 self.repo.recompute_head(conn, publication_id)

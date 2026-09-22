@@ -79,6 +79,7 @@ from app.artifacts.reader_auth import (
     set_csrf_cookie,
     unlock_cookie_name,
     verify_data_token,
+    verify_data_token_or_public_snapshot,
 )
 from app.auth.rate_limit import limiter
 from src.artifacts.errors import NotFound, PublicationError
@@ -236,6 +237,15 @@ def _data(request: Request, share_id: str) -> DataContext:
 
 
 _DATA = Depends(_data)
+
+
+def _data_read(request: Request, share_id: str) -> DataContext:
+    return verify_data_token_or_public_snapshot(request, share_id)
+
+
+#: The two READ-ONLY data routes also answer an anonymous reader of a
+#: published public snapshot; refresh and job status never do.
+_DATA_READ = Depends(_data_read)
 
 
 def _reader(need: str = "read"):
@@ -650,7 +660,9 @@ def context() -> Response:
             "authentication": "Authorization: Bearer <data token from the document's helper tag>",
             "sign_in_rule": (
                 "Live data needs an Agnes identity: an anonymous link holder or a guest is "
-                "answered 403 sign_in_required and the document shows whatever snapshot it has."
+                "answered 403 sign_in_required and the document shows whatever snapshot it has -- "
+                "unless the author published a public snapshot (public_snapshot_allowed on a shared, "
+                "public, passwordless artifact), which the two read routes serve without a token."
             ),
             "skill": "artifact-live-data",
         },
@@ -893,6 +905,10 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     if (pub.get("data_mode") or "none") == "none":
         return None
     if ctx.actor is None or not ctx.actor.get("id"):
+        from app.artifacts.reader_auth import public_snapshot_allowed
+
+        if public_snapshot_allowed(pub):
+            return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), "", public_snapshot=True)).encode("utf-8")
         return None
     version = _version_for_token(ctx, number)
     # ``qh`` is the HEAD's query set, not the shown version's: the data
@@ -1175,6 +1191,9 @@ async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Respon
     if base_version is None:
         raise PublicationError("invalid_body", 400, "base_version is required")
     content = _content_of(body.get("html"), body.get("markdown"), body.get("markdown_source"))
+    queries = body.get("queries")
+    if queries is not None and not isinstance(queries, list):
+        raise PublicationError("invalid_body", 400, "queries must be a list of query objects")
     v = _service().submit_version(
         actor=ctx.service_actor,
         publication_id=ctx.publication_id,
@@ -1183,6 +1202,11 @@ async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Respon
         base_version=int(base_version),
         title=body.get("title"),
         design_system_ref=body.get("design_system"),
+        # A guest's proposal may change the queries too; they are validated
+        # and stored with the version and stay inert until a manager promotes
+        # it (spec section 4) -- a proposal is never a head, and only the
+        # head's manifest is ever run or served.
+        queries=queries,
     )
     _audit_version_submit(ctx, v)
     response = JSONResponse(jsonable_encoder({**v, **_service().reader_urls(ctx.publication)}), status_code=201)
@@ -1444,9 +1468,13 @@ def _data_json(payload: dict, status_code: int = 200) -> Response:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
-def data_manifest(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is."""
-    return _data_json(live.manifest_for(ctx.publication, viewer=ctx.user))
+    manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
+    if ctx.user is None:
+        # A public-snapshot reader reads; it never refreshes.
+        manifest["can_refresh"] = False
+    return _data_json(manifest)
 
 
 @router.get("/p/{share_id}/data/jobs/{job_id}", dependencies=[Depends(_require_host_scope)])
@@ -1479,7 +1507,7 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
-def data_snapshot(name: str, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
     ``viewer`` mode answers ``409 refresh_required`` rather than ``404`` when

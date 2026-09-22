@@ -9,8 +9,11 @@ the API). Schema: migration ``0123_artifacts_live_data``, model
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §2.
 
 This table is an INDEX over objects in the store, not their history: one row
-per ``(artifact, query name)``, pointing at the single object under
-``artifacts/{id}/data/{name}.json`` that a refresh overwrites in place. So
+per ``(artifact, query name)``, pointing at the object the last successful
+refresh wrote. Objects are immutable and run-qualified
+(``artifacts/{id}/data/g{generation}.{run}/{name}.json``), so a superseded
+refresh can never overwrite what a winner published; the row is what makes
+one of them current, and the reconcile pass sweeps the rest. So
 :meth:`upsert` is the only write, and it takes the caller's ``conn``: a
 shared refresh writes every query's object and then all their rows in ONE
 transaction, so a reader never sees a half-refreshed set of queries.
@@ -31,7 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
     "publication_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
-    "columns, refreshed_at, refreshed_by, last_error, truncated"
+    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at"
 )
 
 
@@ -100,13 +103,17 @@ class ArtifactDataPgRepository:
         refreshed_by: str | None,
         last_error: str | None = None,
         truncated: bool = False,
+        succeeded: bool = True,
     ) -> dict[str, Any]:
         """Write one query's current snapshot, in the caller's transaction.
 
-        ``refreshed_at`` is always ``current_timestamp``: it records when the
-        refresh actually ran, which is the only thing "data as of …" in the
-        reader chrome may be derived from, so it is deliberately not a
-        parameter a caller could backdate.
+        ``refreshed_at`` is the last SUCCESSFUL refresh and is never a
+        parameter a caller could backdate: a success stamps
+        ``current_timestamp``, a failure (``succeeded=False``) keeps the
+        stored value — NULL when no run ever succeeded. ``last_attempt_at``
+        is stamped on every write. "Data as of …" in the reader chrome and
+        the refresh cadence both derive from ``refreshed_at``, so a failed
+        retry neither makes stale rows look fresh nor blocks the next retry.
 
         A failed query still writes a row — with ``last_error`` set and the
         previous ``object_key``/``row_count`` carried by the caller — so the
@@ -119,10 +126,12 @@ class ArtifactDataPgRepository:
                     """
                     INSERT INTO artifact_data_snapshots
                       (publication_id, query_name, generation, version_number, queries_hash, object_key,
-                       row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated)
+                       row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
+                       last_attempt_at)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
-                       current_timestamp, :by, :err, :trunc)
+                       CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
+                       current_timestamp)
                     ON CONFLICT (publication_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
@@ -131,10 +140,13 @@ class ArtifactDataPgRepository:
                        row_count = EXCLUDED.row_count,
                        bytes = EXCLUDED.bytes,
                        columns = EXCLUDED.columns,
-                       refreshed_at = EXCLUDED.refreshed_at,
-                       refreshed_by = EXCLUDED.refreshed_by,
+                       refreshed_at = CASE WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.refreshed_at
+                                           ELSE artifact_data_snapshots.refreshed_at END,
+                       refreshed_by = CASE WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.refreshed_by
+                                           ELSE artifact_data_snapshots.refreshed_by END,
                        last_error = EXCLUDED.last_error,
-                       truncated = EXCLUDED.truncated
+                       truncated = EXCLUDED.truncated,
+                       last_attempt_at = EXCLUDED.last_attempt_at
                     RETURNING """
                     + _COLS
                 ),
@@ -151,6 +163,7 @@ class ArtifactDataPgRepository:
                     "by": refreshed_by,
                     "err": last_error,
                     "trunc": truncated,
+                    "ok": succeeded,
                 },
             )
             .mappings()

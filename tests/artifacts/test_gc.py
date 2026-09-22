@@ -12,8 +12,8 @@ import pytest
 import sqlalchemy as sa
 
 from src.artifacts.gc import drain_blob_deletions, expire_reserved, reconcile
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 
 def _ds(repos):
@@ -185,6 +185,42 @@ def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
     assert out["unknown_deleted"] == 1
+
+
+def test_data_key_sweepable_spares_only_a_run_still_in_flight():
+    from src.artifacts.gc import data_key_sweepable
+
+    gens = {"p1": 4}
+    assert data_key_sweepable("artifacts/p1/data/g3.aa/q.json", gens)  # older generation
+    assert data_key_sweepable("artifacts/p1/data/g4.bb/q.json", gens)  # lost the race at 4
+    assert not data_key_sweepable("artifacts/p1/data/g5.cc/q.json", gens)  # still writing
+    assert data_key_sweepable("artifacts/gone/data/g9.dd/q.json", gens)  # artifact purged
+    assert data_key_sweepable("artifacts/p1/data/q.json", gens)  # pre-fix layout
+
+
+def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    current = f"artifacts/{pid}/data/g2.aa/revenue.json"
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_data_snapshots (publication_id, query_name, generation, version_number, "
+                "queries_hash, object_key) VALUES (:pid, 'revenue', 2, 1, 'h', :key)"
+            ),
+            {"pid": pid, "key": current},
+        )
+    loser = f"artifacts/{pid}/data/g2.bb/revenue.json"
+    older = f"artifacts/{pid}/data/g1.cc/revenue.json"
+    in_flight = f"artifacts/{pid}/data/g3.dd/revenue.json"
+    for key in (current, loser, older, in_flight):
+        store.objects[key] = b"{}"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["unknown_deleted"] == 2
+    assert current in store.objects and in_flight in store.objects
+    assert loser not in store.objects and older not in store.objects
 
 
 def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):

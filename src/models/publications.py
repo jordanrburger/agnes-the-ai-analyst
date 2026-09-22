@@ -278,10 +278,11 @@ class PublicationBlobDeletion(Base):
 class ArtifactDataSnapshot(Base):
     """One stored result per (artifact, query name) — wave 2 ``shared`` mode.
 
-    Keyed by the query NAME rather than an id because the object under
-    ``artifacts/{id}/data/{name}.json`` is overwritten in place on every
-    refresh: there is exactly one current snapshot per query and the table is
-    its index, not its history. ``generation`` is the fencing token a refresh
+    Keyed by the query NAME: there is exactly one current snapshot per query
+    and the table is its index, not its history. The objects themselves are
+    immutable and run-qualified (``artifacts/{id}/data/g{gen}.{run}/{name}.json``)
+    so a superseded run can never overwrite a published one; the row is what
+    makes one current, and the reconcile pass sweeps the rest. ``generation`` is the fencing token a refresh
     writes under, so a slow worker whose run was superseded can detect that
     and drop its result instead of overwriting a newer one.
 
@@ -304,21 +305,27 @@ class ArtifactDataSnapshot(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     columns: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
-    refreshed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    #: The last SUCCESSFUL refresh (migration ``0124``): a failed query keeps
+    #: the previous value, so reader freshness and the refresh cadence both
+    #: describe the data actually served. NULL when no run ever succeeded.
+    refreshed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, server_default=text("CURRENT_TIMESTAMP")
     )
     refreshed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    #: When a refresh last tried this query, successful or not.
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ArtifactRead(Base):
     """One recorded read, at most one per reader per artifact per 15 minutes.
 
-    The window is enforced by the repository's ``record`` (a guarded INSERT),
-    not by a unique constraint: the window slides, so no fixed key could
-    express it, and "already counted" has to be an ordinary False return
-    rather than an integrity error the caller must catch on a serving path.
+    The window is enforced by the repository's ``record``: a guarded INSERT
+    for the sliding window, backed by a unique index on the fixed window slot
+    (``window_bucket``) with ``ON CONFLICT DO NOTHING`` so two concurrent
+    serves cannot both count, and "already counted" stays an ordinary False
+    return rather than an integrity error the caller must catch.
 
     A public-link reader with no Agnes identity is stored as ``anonymous``
     with both id columns NULL — a count, never a person.
@@ -338,8 +345,23 @@ class ArtifactRead(Base):
     read_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: The fixed window slot of ``read_at`` (migration ``0124``). The unique
+    #: index over it is what makes the per-window dedup hold under concurrent
+    #: serves; NULL on rows written before it existed.
+    window_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (Index("ix_artifact_reads_pub_read_at", "publication_id", text("read_at DESC")),)
+    __table_args__ = (
+        Index("ix_artifact_reads_pub_read_at", "publication_id", text("read_at DESC")),
+        Index(
+            "ux_artifact_reads_window",
+            "publication_id",
+            text("COALESCE(user_id, '')"),
+            text("COALESCE(guest_id, '')"),
+            "anonymous",
+            "window_bucket",
+            unique=True,
+        ),
+    )
 
 
 class ArtifactWebhook(Base):

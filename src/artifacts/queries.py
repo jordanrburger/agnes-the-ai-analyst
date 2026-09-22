@@ -44,7 +44,7 @@ SCHEMA_VERSION = 1
 
 #: Query-name grammar. Lowercase snake because the name is both the key a
 #: document uses (``Agnes.data("revenue_by_region")``) and an object key
-#: (``artifacts/{id}/data/{name}.json``) — one spelling for both, and no
+#: segment (``artifacts/{id}/data/g{gen}.{run}/{name}.json``) — one spelling for both, and no
 #: character that could escape a path segment.
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 

@@ -407,6 +407,8 @@ class DataContext:
     """
 
     publication: dict
+    #: ``None`` only for an anonymous reader of a published public snapshot
+    #: (:func:`verify_data_token_or_public_snapshot`) -- read routes only.
     user: dict
     level: str
     claims: dict
@@ -544,6 +546,59 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
 
     require_audience(publication, status_code=403)
     return DataContext(publication=publication, user=dict(user), level=str(level), claims=claims)
+
+
+def public_snapshot_allowed(publication: dict) -> bool:
+    """Does this artifact publish its ``shared`` snapshot to anonymous readers?
+
+    The author's explicit opt-in (``public_snapshot_allowed``, off by
+    default; spec section 2.1), and only where an anonymous reader may see
+    the document at all: a ``public`` link, external access allowed, no
+    password (a data route has no way to know the reader typed it), not
+    trashed, ``shared`` data -- never ``viewer`` mode, whose rows belong to
+    one reader. The backing account's audience rule is checked by the
+    caller, exactly as for a token.
+    """
+    from app.instance_config import publications_config
+
+    return (
+        bool(publication.get("public_snapshot_allowed"))
+        and (publication.get("data_mode") or "none") == "shared"
+        and publication.get("visibility") == "public"
+        and publication.get("status") != "trashed"
+        and not publication.get("password_hash")
+        and publications_config().get("external_access") != "deny"
+    )
+
+
+def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> DataContext:
+    """The READ-ONLY data routes' caller: a data token, or -- with NO
+    ``Authorization`` header at all -- an anonymous reader of an artifact
+    whose author published an audience-safe static snapshot
+    (:func:`public_snapshot_allowed`). That reader gets ``user=None`` and
+    ``level="public"``: the stored snapshot, never a refresh, never a query
+    run under anyone. A header that is present but bad is still refused, so
+    a stale token never silently degrades into the public path.
+    """
+    from src.artifacts.errors import PublicationError
+    from src.repositories import publications_repo
+
+    if (request.headers.get("authorization") or "").strip():
+        return verify_data_token(request, share_id)
+    publication = publications_repo().get_by_share_id(share_id)
+    if publication is None or publication.get("status") == "trashed":
+        raise NotFound("no such publication")
+    if not public_snapshot_allowed(publication):
+        raise PublicationError(
+            "sign_in_required",
+            403,
+            "live data is for signed-in readers",
+            hint="open the artifact while signed in to this Agnes instance",
+        )
+    from src.artifacts.audience import require_audience
+
+    require_audience(publication, status_code=403)
+    return DataContext(publication=publication, user=None, level="public", claims={})  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

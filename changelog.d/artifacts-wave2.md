@@ -9,4 +9,13 @@
 
 ### Changed
 - **Artifacts: the service-account audience rule now covers instance-wide and public sharing.** An artifact visible to everyone on the instance, or behind a public link, counts as shared with the `Everyone` group, so its `shared` live data needs a backing account whose artifact audience includes `Everyone`; widening `instance_audience` or visibility beyond the account's audience is refused `409 audience_exceeded`. `GET /api/artifacts/{id}/data` and `POST /api/artifacts/{id}/data/refresh` (and `agnes artifact data`, MCP `artifact_data`/`artifact_refresh`) apply the same rule, and the refresh route now refuses an artifact without `shared` data (`409`) and answers `429 refresh_too_soon` inside the refresh cadence. A document's data token stops working once the reader's account is deactivated or the artifact's query set changes.
+- **Artifacts live data: only the head's queries are served.** A stored result for a query the head version no longer names answers `404 no_such_query`, and a result written under a different query set is not served until the new set has been refreshed.
+- **Artifacts live data: honest freshness after a failure.** A failed refresh keeps the last successful "data as of" time instead of relabelling stale rows as fresh, and the refresh cadence counts from the last success, so a retry after an outage is not held back.
+- **Artifacts live data: public snapshot.** `public_snapshot_allowed` (off by default) now takes effect: on a `shared`, public, passwordless artifact, anonymous and guest readers see the stored snapshot, read-only.
+- **Artifacts: guest proposals may change queries.** The reader host's `POST /p/{share_id}/versions` now accepts `queries`, like the main API; they stay inert until a manager promotes the proposal.
 - `agnes publish` and the `publication_*` CLI/MCP names remain registered as deprecated aliases; each now prints or returns a one-line note pointing at the current `artifact_*` name.
+
+### Fixed
+- **Artifacts live data:** overlapping shared refreshes can no longer overwrite each other's result objects, and superseded ones are cleaned up by the reconcile job.
+- **Artifacts:** deleting a version or purging an artifact now also removes its `queries.json` and stored live-data results.
+- **Artifacts readership:** two simultaneous page loads by the same reader no longer count as two reads.

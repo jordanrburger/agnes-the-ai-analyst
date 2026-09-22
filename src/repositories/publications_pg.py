@@ -360,6 +360,16 @@ class PublicationsPgRepository:
         live row pointing at content that is already gone.
         """
         keys = self._version_keys(conn, publication_id)
+        # The live-data snapshot rows go with the publication (ON DELETE
+        # CASCADE); their objects must go through the outbox with the rest.
+        keys += [
+            k
+            for k in conn.execute(
+                sa.text("SELECT object_key FROM artifact_data_snapshots WHERE publication_id = :id"),
+                {"id": publication_id},
+            ).scalars()
+            if k
+        ]
         conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": publication_id})
         return keys
 
@@ -585,6 +595,20 @@ class PublicationsPgRepository:
                 )
             ).scalars()
             return {k for k in rows if k}
+
+    def data_generations(self) -> dict[str, int]:
+        """``{artifact id: latest committed live-data generation}`` for every
+        existing artifact (0 when never refreshed) -- what the reconcile pass
+        needs to tell a superseded snapshot object from one a refresh is
+        still writing (:func:`src.artifacts.gc.data_key_sweepable`)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, COALESCE(MAX(d.generation), 0) FROM publications p "
+                    "LEFT JOIN artifact_data_snapshots d ON d.publication_id = p.id GROUP BY p.id"
+                )
+            ).all()
+        return {str(pid): int(gen) for pid, gen in rows}
 
     def usage(self) -> dict[str, Any]:
         """Per-owner and instance-wide publication/version/byte totals."""

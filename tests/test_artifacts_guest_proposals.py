@@ -57,6 +57,21 @@ def test_guest_with_valid_invitation_submits_a_proposal(reader_client, invited, 
     assert call["base_version"] == 1
 
 
+def test_a_guest_proposal_carries_its_queries_through(reader_client, invited, reader_state):
+    """Body parity with the main API: a proposal may change queries.json too
+    (inert until a manager promotes it -- spec section 4)."""
+    reader_state["service"].next_version_state = "proposed"
+    queries = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders"}]
+    response = reader_client.post(f"/p/{SHARE}/versions", json=_body(queries=queries), headers=_guest_header())
+    assert response.status_code == 201, response.text
+    assert reader_state["service"].submit_version_calls[0]["queries"] == queries
+
+
+def test_non_list_queries_are_refused(reader_client, invited):
+    response = reader_client.post(f"/p/{SHARE}/versions", json=_body(queries="nope"), headers=_guest_header())
+    assert response.status_code == 400
+
+
 def test_missing_base_version_is_refused(reader_client, invited):
     response = reader_client.post(f"/p/{SHARE}/versions", json={"markdown": "# Hi"}, headers=_guest_header())
     assert response.status_code == 400

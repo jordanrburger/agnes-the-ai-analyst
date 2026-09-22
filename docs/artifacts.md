@@ -205,8 +205,8 @@ itself any credential of its own.
               "description": "Revenue by region", "max_rows": 5000}]}
 ```
 
-`name` is `^[a-z][a-z0-9_]{0,63}$` (also the object key
-`artifacts/{id}/data/{name}.json` and the `Agnes.data(name)` argument), up
+`name` is `^[a-z][a-z0-9_]{0,63}$` (also the last segment of the object
+key and the `Agnes.data(name)` argument), up
 to 50 queries per bundle, SQL capped at 20 000 chars. Validation
 (`src/artifacts/queries.py`) reuses `POST /api/query`'s own
 `_assert_select_only` guard — a SELECT/CTE only — plus its own refusal of
@@ -225,12 +225,18 @@ off, while the (immutable) bundle keeps saying what it said.
 
 - **`shared`** — every query runs under one admin-managed *service
   account* (a `users` row with `kind='service'`, §Admin below), and every
-  reader sees the SAME snapshot: a dashboard. Results are stored as JSON
-  objects in the artifact's own bucket prefix
-  (`artifacts/{id}/data/{name}.json`) and a `publication_data` row per
-  query tracks `row_count`/`truncated`/`last_error`/`refreshed_at`, so the
-  panel survives a process restart and every reader reads the same object
-  without re-running SQL.
+  reader sees the SAME snapshot: a dashboard. Results are stored as
+  immutable JSON objects in the artifact's own bucket prefix, one per run
+  (`artifacts/{id}/data/g{generation}.{run}/{name}.json`), and an
+  `artifact_data_snapshots` row per query points at the current one and
+  tracks `row_count`/`truncated`/`last_error`/`refreshed_at`/
+  `last_attempt_at`, so the panel survives a process restart and every
+  reader reads the same object without re-running SQL. Only the head
+  version's queries are served: a stored result for a query the head no
+  longer names answers `404 no_such_query`, and one written under a
+  different query set is not served (nor counted for the cadence) until
+  the new set has been refreshed. Superseded objects are swept by the
+  `publications-reconcile` job.
 - **`viewer`** — every query runs as the *reader themselves*, so table
   access policies bind to that person: a per-rep report. The result is
   never stored — only cached, per viewer, in the coordination backend, keyed
@@ -249,7 +255,11 @@ version unmoved — so a slow refresh superseded by a newer one writes
 nothing rather than resurrecting stale data over fresh. One failing query
 never fails the others; a failure keeps the PREVIOUS snapshot and records
 `last_error`, shown in the reader chrome — an empty result is a success
-(zero rows is an answer), a failure is not silently blanked.
+(zero rows is an answer), a failure is not silently blanked. `refreshed_at`
+is the last SUCCESSFUL refresh: a failed attempt only moves
+`last_attempt_at`, so stale data is never relabelled fresh, and the cadence
+counts from the last success, so a retry after a warehouse outage is not
+held back a whole interval (the daily refresh cap still applies).
 
 **The data token and the in-document helper.** A document never holds a
 long-lived credential. Each reader response mints a short-lived (15 minute)
@@ -275,7 +285,15 @@ truncation and a manual Refresh control.
 any caller with no resolved instance user (`403 sign_in_required`), which
 is why a public/anonymous or guest reader sees the document but no data
 panel: the mechanism has nowhere to bind an identity a table access policy
-or a `viewer`-mode query could run as.
+or a `viewer`-mode query could run as. The one exception is the author's
+explicit **public snapshot** (`public_snapshot_allowed`, off by default):
+on a `shared`-mode artifact behind a `public` link with no password (and
+external access allowed), an anonymous or guest reader's document gets the
+helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
+answer it — without an `Authorization` header — with the stored snapshot,
+read-only (`can_refresh: false`; refresh and job status still need a
+token), subject to the same audience rule and trash/rotation cut-offs. A
+request that carries a bad token is refused, never downgraded to this path.
 
 **Limits** (`publications.limits.*`, every key editable in
 `/admin/server-config`):
@@ -341,7 +359,9 @@ the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
 `/review` and `/review/frame`: a signed-in reader by `user_id`, a guest by
 `guest_id`, and a public-link visitor with neither as `anonymous: true` — a
-count, never a person. `GET /api/artifacts/{id}/reads` (manage-only)
+count, never a person. The window holds under concurrent serves: besides the
+sliding check, every row carries its fixed window slot under a unique index,
+so two simultaneous serves cannot both count. `GET /api/artifacts/{id}/reads` (manage-only)
 returns `{summary: {readers, anonymous, last_read_at, by_version},
 recent: [...]}`; not separately audited beyond the route's own read
 posture, since it exposes nothing an owner/manager could not already infer

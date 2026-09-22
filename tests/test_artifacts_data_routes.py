@@ -416,3 +416,63 @@ def test_context_documents_the_live_data_surface(data_client):
     assert section["helper"] == "/_static/agnes-artifact.js"
     assert set(section["modes"]) == {"none", "shared", "viewer"}
     assert "sign" in section["sign_in_rule"].lower()
+
+
+# -- the author-published public snapshot (spec section 2.1) ----------------
+
+
+def _publish_snapshot(reader_state, **over) -> dict:
+    pub = reader_state["publication"]
+    pub.update(visibility="public", public_snapshot_allowed=True, password_hash=None)
+    pub.update(over)
+    return pub
+
+
+@pytest.mark.parametrize("path", ["/data", "/data/revenue"])
+def test_a_published_public_snapshot_is_readable_without_a_token(data_client, reader_state, path):
+    _publish_snapshot(reader_state)
+    response = data_client.get(f"/p/{SHARE}{path}")
+    assert response.status_code == 200, response.text
+    if path == "/data":
+        # A public-snapshot reader reads; it never refreshes.
+        assert response.json()["can_refresh"] is False
+    else:
+        assert response.json()["rows"] == [[1]]
+
+
+def test_a_public_snapshot_never_refreshes(data_client, reader_state, live):
+    _publish_snapshot(reader_state)
+    response = data_client.post(f"/p/{SHARE}/data/refresh")
+    assert response.status_code == 403
+    assert live.enqueued == []
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"public_snapshot_allowed": False},
+        {"visibility": "instance"},
+        {"data_mode": "viewer"},
+        {"password_hash": "x"},
+    ],
+)
+def test_the_public_snapshot_needs_every_condition(data_client, reader_state, over):
+    _publish_snapshot(reader_state, **over)
+    response = data_client.get(f"/p/{SHARE}/data/revenue")
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_a_bad_token_does_not_fall_back_to_the_public_snapshot(data_client, reader_state):
+    _publish_snapshot(reader_state)
+    response = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth("not-a-token"))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_an_anonymous_reader_of_a_published_snapshot_gets_a_tokenless_helper(data_client, reader_state):
+    _publish_snapshot(reader_state)
+    body = data_client.get(f"/p/{SHARE}").text
+    assert 'src="/_static/agnes-artifact.js"' in body
+    assert 'data-token=""' in body
+    assert 'data-public-snapshot="1"' in body

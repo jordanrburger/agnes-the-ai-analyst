@@ -30,7 +30,10 @@
   if (!script) { return; }
   var share = script.getAttribute("data-share") || "";
   var token = script.getAttribute("data-token") || "";
-  if (!share || !token) { return; }
+  /* An anonymous reader of an artifact whose author published its snapshot
+   * has no token; the read routes answer it without one, refresh does not. */
+  var publicSnapshot = script.getAttribute("data-public-snapshot") === "1";
+  if (!share || (!token && !publicSnapshot)) { return; }
 
   var base = "/p/" + encodeURIComponent(share) + "/data";
   var listeners = [];
@@ -40,6 +43,7 @@
   var pollSeconds = 0;
 
   function headers() {
+    if (!token) { return { "Accept": "application/json" }; }
     return { "Authorization": "Bearer " + token, "Accept": "application/json" };
   }
 

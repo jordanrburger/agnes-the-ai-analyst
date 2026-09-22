@@ -31,6 +31,7 @@ grace/limit values from config, and records the summary.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,7 +46,34 @@ logger = logging.getLogger(__name__)
 #: prefixes is none of this module's business, even if it lives in the same
 #: bucket (``publications.object_store.prefix`` is dedicated, but a future
 #: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("publications/", "design-systems/")
+_SWEPT_PREFIXES = ("publications/", "design-systems/", "artifacts/")
+
+#: A wave-2 live-data snapshot object: ``artifacts/{id}/data/g{gen}.{run}/...``
+#: (see ``LiveDataService._object_key``).
+_DATA_KEY = re.compile(r"^artifacts/([^/]+)/data/g(\d+)\.[0-9a-f]+/")
+
+
+def data_key_sweepable(key: str, generations: dict[str, int]) -> bool:
+    """May the reconcile pass delete this UNREFERENCED ``artifacts/`` key?
+
+    Unreferenced is not enough for a live-data object: a refresh writes its
+    objects first and points the rows at them in a later fenced transaction,
+    so a key from a run still in flight is unreferenced too. That run always
+    holds a generation ABOVE the artifact's latest committed one, so only a
+    key at or below it is swept -- a lost race (same generation, other run),
+    an older generation, or a failed run that can never commit now.
+    ``generations`` maps every existing artifact id to its latest committed
+    generation; a key of an artifact that no longer exists, or in a layout
+    no current writer produces, is always sweepable.
+    """
+    match = _DATA_KEY.match(key)
+    if match is None:
+        return True
+    pid, generation = match.group(1), int(match.group(2))
+    if pid not in generations:
+        return True
+    return generation <= generations[pid]
+
 
 #: Single global lease name — reconcile is an instance-wide sweep, not
 #: per-publication, so there is exactly one lease to hold regardless of how
@@ -234,6 +262,10 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_syste
 
 
 def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any) -> dict:
+    # Read BEFORE the referenced set: a refresh that commits in between then
+    # only makes a key look older than it is relative to a stale map, never
+    # sweepable while it is still the one a row points at.
+    generations = repo.data_generations() if hasattr(repo, "data_generations") else {}
     referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
@@ -243,6 +275,8 @@ def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int, desi
         for key in store.list_keys(prefix):
             seen.add(key)
             if key in referenced or key in pending:
+                continue
+            if prefix == "artifacts/" and not data_key_sweepable(key, generations):
                 continue
             age = _object_age_seconds(store, key)
             if age is None or age >= grace_seconds:

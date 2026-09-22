@@ -12,10 +12,13 @@ Readership is opt-in per artifact and disclosed on the page. Two properties
 shape this module:
 
 - **One row per reader per artifact per window** (15 minutes by default).
-  The window slides, so no unique constraint can express it; :meth:`record`
-  does it with an ``INSERT … SELECT … WHERE NOT EXISTS`` — one statement, so
-  two concurrent serves of the same document cannot both pass a separate
-  check and then both insert.
+  :meth:`record` does it in ONE statement with two guards. The sliding
+  window is an ``INSERT … SELECT … WHERE NOT EXISTS``; that alone still
+  races under READ COMMITTED (two concurrent serves both see no row), so
+  every row also carries ``window_bucket`` — ``read_at`` floored to a fixed
+  window slot — under the unique index ``ux_artifact_reads_window``, and
+  ``ON CONFLICT DO NOTHING`` turns the loser of such a race into the
+  ordinary "already counted". Migration ``0124_artifacts_snapshot_attempts``.
 - **An anonymous reader is a count, never a person.** A public-link visitor
   with no Agnes identity is stored with both id columns NULL and
   ``anonymous = true``; every such read inside a window collapses into one
@@ -69,10 +72,15 @@ class ArtifactReadsPgRepository:
                 sa.text(
                     """
                     INSERT INTO artifact_reads
-                      (id, publication_id, version_number, user_id, guest_id, anonymous, source, read_at)
+                      (id, publication_id, version_number, user_id, guest_id, anonymous, source, read_at,
+                       window_bucket)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:uid AS TEXT), CAST(:gid AS TEXT), CAST(:anon AS BOOLEAN),
-                           CAST(:src AS TEXT), current_timestamp
+                           CAST(:src AS TEXT), current_timestamp,
+                           to_timestamp(
+                             floor(extract(epoch FROM current_timestamp) / CAST(:win AS DOUBLE PRECISION))
+                             * CAST(:win AS DOUBLE PRECISION)
+                           )
                      WHERE NOT EXISTS (
                         SELECT 1 FROM artifact_reads
                          WHERE publication_id = CAST(:pid AS TEXT)
@@ -81,6 +89,7 @@ class ArtifactReadsPgRepository:
                            AND anonymous = CAST(:anon AS BOOLEAN)
                            AND read_at > current_timestamp - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                      )
+                    ON CONFLICT DO NOTHING
                     """
                 ),
                 {

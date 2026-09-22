@@ -153,3 +153,20 @@ def test_deleting_the_artifact_cascades_its_snapshots(repos):
 
     pubs.delete(pub["id"])
     assert data.list(pub["id"]) == []
+
+
+def test_a_failed_upsert_keeps_the_last_successful_refresh_time(repos):
+    pubs, data = repos
+    pub = _mk(pubs)
+    good = _upsert(data, pub["id"], "revenue")
+    failed = _upsert(data, pub["id"], "revenue", generation=2, last_error="down", succeeded=False)
+    assert failed["refreshed_at"] == good["refreshed_at"]
+    assert failed["last_attempt_at"] >= good["last_attempt_at"]
+    assert failed["last_error"] == "down"
+
+
+def test_a_first_upsert_that_failed_has_no_refresh_time(repos):
+    pubs, data = repos
+    pub = _mk(pubs)
+    row = _upsert(data, pub["id"], "revenue", object_key="", last_error="down", succeeded=False)
+    assert row["refreshed_at"] is None and row["last_attempt_at"] is not None

@@ -549,6 +549,44 @@ def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
     assert keys <= set(store.objects)
 
 
+class _Catalog:
+    def list_all(self):
+        return [{"id": "orders", "query_mode": "local"}]
+
+
+_QUERIES = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders"}]
+
+
+def test_deleting_a_version_queues_its_queries_json_too(svc, monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Catalog(), raising=False)
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=_QUERIES)
+    first = svc.repo.get_version(pub["id"], 1)
+    assert first["queries_key"]
+    svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
+    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    assert first["queries_key"] in queued
+
+
+def test_purge_queues_queries_json_and_live_data_snapshots(svc, monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Catalog(), raising=False)
+    pub = _create(svc, queries=_QUERIES)
+    snapshot_key = f"artifacts/{pub['id']}/data/g1.ab/revenue.json"
+    with svc.repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_data_snapshots (publication_id, query_name, generation, version_number, "
+                "queries_hash, object_key) VALUES (:pid, 'revenue', 1, 1, 'h', :key)"
+            ),
+            {"pid": pub["id"], "key": snapshot_key},
+        )
+    queries_key = svc.repo.get_version(pub["id"], 1)["queries_key"]
+    svc.trash(actor=U1, publication_id=pub["id"])
+    svc.purge(actor=U1, publication_id=pub["id"])
+    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    assert {queries_key, snapshot_key} <= queued
+
+
 def test_every_write_on_a_missing_publication_is_a_clean_not_found(svc):
     for call in (
         lambda: svc.update_settings(actor=U1, publication_id="nope", title="x"),
