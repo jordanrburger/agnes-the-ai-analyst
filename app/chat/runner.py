@@ -32,6 +32,8 @@ import sys
 import traceback
 import uuid
 import time
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -294,6 +296,250 @@ def _mcp_tool_display_name(tool_name: str) -> str:
     return tool if server == _AGNES_MCP_SERVER_NAME else f"{server}.{tool}"
 
 
+# ── Which gate owns a tool ────────────────────────────────────────────────
+#
+# One table, read by ONE catch-all PreToolUse matcher. Before #2693 the
+# gate matched `Bash` and `mcp__.*`, and every other tool — every builtin —
+# fell off the end of `_check` and ran with no opinion. That is right for
+# `Read`, and it was silently wrong for `ExitPlanMode`: the CLI's own
+# permission check for that tool is an unconditional "ask", and
+# `permission_mode="bypassPermissions"` answers an unconditional ask with
+# "yes". The agent heard "User has approved your plan" milliseconds after
+# proposing it, with no card ever drawn and no human ever asked.
+#
+# A tool whose whole purpose is to put a decision in front of a person
+# cannot be gated by a pattern someone has to remember to widen. So the
+# matcher stopped being a pattern and became this table: `_check`
+# dispatches on it, `_tool_runs_ungated` (the fail-closed wrapper's "still
+# allow this one" rule) is DERIVED from it, and a name it does not carry
+# is UNKNOWN — which asks. "Exactly one gate owns each tool" is then a
+# property of a dict rather than of a test nobody wrote.
+#
+# NOTE — this module is staged into the sandbox as ONE file
+# (`app/chat/docker_provider.py::_stage_runner`) and the `app` package
+# exists in there only after a best-effort wheel install. Everything the
+# gate needs therefore has to stay in this file: no `app/chat/tool_policy`
+# to import the table from, and no extracting `ApprovalGate`. Changing
+# that means changing the staging to copy a package, which is a separate
+# piece of work — please do not re-litigate it here.
+
+
+class ToolGate(StrEnum):
+    """Who decides whether one tool call runs."""
+
+    #: Runs unasked — no card, and not even a file-hook subprocess. NOT a
+    #: claim that the tool is harmless (`Write` and `Edit` are here): only
+    #: that no human decision is taken on it in this deployment, which has
+    #: been true of every builtin but `Bash` since the gate existed.
+    UNGATED = "ungated"
+    #: Someone else's tool. `AskUserQuestion` is `QuestionGate`'s, through
+    #: the SDK's `can_use_tool` callback; a card from here as well would
+    #: make the user answer twice for one question.
+    ELSEWHERE = "elsewhere"
+    #: `Bash` — the workspace file hook decides allow/ask/deny, unchanged.
+    COMMAND = "command"
+    #: `mcp__<server>__<tool>` — file hook first, then the tool's own
+    #: read-only annotation, unchanged.
+    MCP = "mcp"
+    #: `EnterPlanMode` — free while approvals work, refused when they do
+    #: not (see `ApprovalGate._check_plan_entry`).
+    PLAN_ENTRY = "plan_entry"
+    #: `ExitPlanMode` — always a human decision, never the file hook's.
+    PLAN = "plan"
+    #: Not in the table: a builtin a newer CLI added. Asks (fail closed).
+    UNKNOWN = "unknown"
+
+
+#: Every builtin the sandbox CLI exposes that takes no human decision.
+#:
+#: Seeded from the inventory the sandbox image's CLI actually reports (the
+#: `init` system message's `tools`, read live out of
+#: `agnes-chat-sandbox:latest`), widened with the rest of the tool schemas
+#: that CLI ships (`sdk-tools.d.ts`) and the names a newer CLI adds, so
+#: that rebuilding the image onto a newer `claude-code` does not start
+#: raising cards for tools that were never gated. Everything here is a row
+#: in `_BUILTIN_GATES` below; nothing here is a judgment that the tool is
+#: safe, only that Agnes has never asked a human about it.
+_UNGATED_BUILTIN_TOOLS = frozenset(
+    {
+        # Files and search.
+        "Edit",
+        "Glob",
+        "Grep",
+        "LS",
+        "MultiEdit",
+        "NotebookEdit",
+        "NotebookRead",
+        "Read",
+        "Write",
+        # Shell side-channels. `Bash` itself is COMMAND; these only read or
+        # end a shell the file hook already had its say about.
+        "BashOutput",
+        "KillBash",
+        "KillShell",
+        # Sub-agents and tasks. A subagent's OWN tool calls come back
+        # through this same gate, so `Task` is not a hole.
+        "Agent",
+        "Task",
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskOutput",
+        "TaskStop",
+        "TaskUpdate",
+        # Web.
+        "WebFetch",
+        "WebSearch",
+        # Bookkeeping the model does for itself.
+        "TodoWrite",
+        "ReportFindings",
+        "SendFeedback",
+        # Skills, commands and tool discovery.
+        "Skill",
+        "SlashCommand",
+        "ToolSearch",
+        # MCP resource plumbing (resources, not tools — a tool call from a
+        # server is `mcp__…` and routes to MCP above).
+        "ListMcpResources",
+        "ListMcpResourcesTool",
+        "Mcp",
+        "ReadMcpResource",
+        "ReadMcpResourceDir",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+        # Scheduling, messaging and the rest of the newer surface. All of
+        # these ran unasked before this table existed; listing them keeps
+        # that true rather than quietly changing it under #2693's banner.
+        "Artifact",
+        "ArtifactComments",
+        "ArtifactData",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "DesignSync",
+        "EndConversation",
+        "EnterWorktree",
+        "ExitWorktree",
+        "FetchInboxMessage",
+        "ListAgents",
+        "Monitor",
+        "Projects",
+        "PushNotification",
+        "REPL",
+        "ReadNotifications",
+        "RemoteTrigger",
+        "ScheduleWakeup",
+        "SendMessage",
+        "SendUserFile",
+        "ShareOnboardingGuide",
+        "ShowOnboardingRolePicker",
+        "Workflow",
+    }
+)
+
+#: The table. One row per tool, one owner per row.
+_BUILTIN_GATES: dict[str, ToolGate] = {
+    **dict.fromkeys(_UNGATED_BUILTIN_TOOLS, ToolGate.UNGATED),
+    # Written AFTER the bulk rows on purpose: a name that somehow appears
+    # in both is owned by the specific gate, never by the bulk default.
+    "Bash": ToolGate.COMMAND,
+    "AskUserQuestion": ToolGate.ELSEWHERE,
+    "EnterPlanMode": ToolGate.PLAN_ENTRY,
+    "ExitPlanMode": ToolGate.PLAN,
+}
+
+
+def classify_tool(tool_name: str) -> ToolGate:
+    """Which gate owns ``tool_name``. Unknown ⇒ :data:`ToolGate.UNKNOWN`."""
+    if tool_name.startswith(_MCP_TOOL_PREFIX):
+        return ToolGate.MCP
+    return _BUILTIN_GATES.get(tool_name, ToolGate.UNKNOWN)
+
+
+def _tool_runs_ungated(tool_name: str) -> bool:
+    """True when the gate is not responsible for this call at all.
+
+    Derived from the same table `_check` dispatches on, so the two cannot
+    disagree about who owns a tool. `ApprovalGate.check`'s fail-closed
+    wrapper asks this to decide what an internal gate bug is allowed to
+    take down with it: a tool nobody was ever going to be asked about
+    still runs, everything else is denied.
+    """
+    return classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE) or _mcp_tool_is_read_only(tool_name)
+
+
+#: Names already reported to the sandbox log, so an unclassified tool the
+#: agent calls in a loop costs one line and not one per call.
+_UNKNOWN_TOOLS_SEEN: set[str] = set()
+
+
+def _unclassified_tools(init_data: object) -> list[str]:
+    """The tools in the SDK's ``init`` message that `_BUILTIN_GATES` does
+    not classify.
+
+    The proactive half of the fail-closed default: the `init` message
+    names the whole inventory before the model calls anything, so an
+    image rebuilt onto a CLI with a new builtin says so in the sandbox log
+    at connect — rather than first telling a user about it as a card they
+    did not expect. Pure and defensive for the same reason
+    `_mcp_server_startup_warnings` is: it runs inside the turn loop.
+    """
+    if not isinstance(init_data, dict):
+        return []
+    tools = init_data.get("tools")
+    if not isinstance(tools, list):
+        return []
+    return sorted({t for t in tools if isinstance(t, str) and classify_tool(t) is ToolGate.UNKNOWN})
+
+
+def _args_preview(tool_input: dict) -> str:
+    """A tool call's arguments, as the approval card shows them.
+
+    The card renders `command` verbatim and nothing else names the call,
+    so the arguments are part of it: "delete a draft" is not a decision
+    anyone can make without knowing which draft.
+    """
+    try:
+        return json.dumps(tool_input, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):  # pragma: no cover - defensive
+        return str(tool_input)
+
+
+#: The shortest approval window a PLAN may be given, whatever the
+#: deployment's `chat.approval_timeout_seconds` is.
+#:
+#: A command card is a glance — "may I run `rm -rf x`" is one line, and the
+#: reader already has an opinion. A plan card is prose they have to READ
+#: before they have one, and it is the agent asking to go and do all of it.
+#: The two do not deserve the same clock, and without this floor an
+#: operator who tuned the knob down for commands silently gave plans the
+#: same few seconds. Applied with `max`, never `min`: it only ever raises
+#: the window, so a deployment more generous than the floor keeps its own.
+_PLAN_MIN_TIMEOUT_SECONDS = 120.0
+
+#: Hard cap on the plan text put on the wire. A plan is agent-authored
+#: prose with no length contract of its own, and it crosses a WebSocket to
+#: every attached client; 16 KB is far more than any plan a human will
+#: read on a card and small enough that a runaway one cannot wedge the
+#: frame channel.
+_PLAN_MAX_CHARS = 16_000
+
+
+def _plan_summary(plan: str) -> str:
+    """The one-line preview of a plan, for the card's ``command`` field.
+
+    `command` is what every client built before plan approvals renders —
+    a `<pre>` one-liner — so the plan's first real line goes there and the
+    full text rides the separate `plan` field. A leading `#` is stripped
+    because a plan written as Markdown starts with its own title.
+    """
+    for raw in plan.splitlines():
+        line = raw.strip().lstrip("#").strip()
+        if line:
+            return line[:200]
+    return "(plan)"
+
+
 #: How many consecutive unanswered APPROVALS end the turn outright.
 #:
 #: Two, the kai-agent engine's number (AI-3432), which hit this first: the
@@ -394,22 +640,142 @@ class TurnStopSignal:
         self.stop_requested.clear()
 
 
-def approval_timeout_message(seconds: float, reason: str = "") -> str:
-    """The model-facing text for an approval nobody answered in time.
+#: What the gate says when it is not armed at all. A reason, so it always
+#: ends in a full stop and reads as one sentence in front of the advice.
+_APPROVALS_OFF_REASON = "approvals are switched off for this deployment (AGNES_APPROVALS=off)."
 
-    Says "stop", not "carry on": the request was never seen, so the tool did
-    not run and nothing downstream of it can be assumed. Without this the
-    model read a bare "timed out" as a transient failure and either retried
-    the same call on the next ~5-minute cycle or proceeded as though the
-    action had happened — the complaint that this wording exists to answer.
+
+@dataclass(frozen=True, slots=True)
+class _ApprovalCopy:
+    """What the MODEL is told when a request does not end in "allow".
+
+    One record per CLASS of approval — a command, an MCP tool, an
+    unclassified builtin, a plan — because the right thing to say differs
+    per class and not per call: "run the command yourself" is useless
+    advice about a plan. Templates rather than four `if` branches inside
+    `_round_trip`, because those branches were identical apart from their
+    wording, which is precisely the shape that drifts the moment a fifth
+    class is added (this one was).
+
+    Each field is a `str.format` template over: ``{reason}`` (the file
+    hook's, or the gate's own), ``{prefix}`` (``"<reason> — "``, empty
+    when there is no reason), ``{seconds}`` (the approval window) and
+    ``{disabled_reason}`` (why the gate is not armed). A template is free
+    to ignore any of them.
     """
-    return (
-        (f"{reason} — " if reason else "")
-        + f"The user did not approve this action: the request timed out after {int(seconds)}s, "
-        "so they have most likely stepped away. The action was NOT performed. Do not retry it "
-        "and do not call any other tools. End your turn now, telling them it timed out and that "
-        "you will continue when they are back."
+
+    #: A human was there and said no.
+    denied: str
+    #: Nobody answered inside the window.
+    timeout: str
+    #: Nobody could have answered — no interactive client is attached.
+    unattended: str
+    #: The gate is not armed (operator kill-switch, or an SDK that cannot
+    #: block), so the request was never raised.
+    disabled: str
+
+
+def _action_copy(advice: str) -> _ApprovalCopy:
+    """Copy for a class that gates an ACTION — a command, an MCP tool, an
+    unclassified builtin.
+
+    The three share every string but the closing advice, which is the only
+    thing that differs between "run this command yourself" and "do this in
+    a session you can answer from". Reproduced byte-for-byte from the four
+    outcome branches these templates replaced, and pinned there by
+    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
+
+    The timeout wording says "stop", not "carry on", deliberately: the
+    request was never seen, so the tool did not run and nothing downstream
+    of it can be assumed. Without it the model read a bare "timed out" as
+    a transient failure and either retried the same call on its next cycle
+    or proceeded as though the action had happened.
+    """
+    return _ApprovalCopy(
+        denied="The user denied this action: {reason}",
+        timeout=(
+            "{prefix}The user did not approve this action: the request timed out after "
+            "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
+            "Do not retry it and do not call any other tools. End your turn now, telling them "
+            "it timed out and that you will continue when they are back."
+        ),
+        unattended=(
+            "{prefix}This action needs a human to approve it, and this session has no "
+            "interactive client that could be shown an approve/deny card (it runs through the "
+            "agent API). Ask the caller to run the command themselves, or to start the task in "
+            "a chat session they can answer from."
+        ),
+        disabled="{prefix}{disabled_reason} " + advice,
     )
+
+
+_COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
+_MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
+_UNKNOWN_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
+
+#: A plan is not an action, and every one of these sentences exists to
+#: stop the same wrong move: implementing an unapproved plan. "You are
+#: still in plan mode" is a statement of fact — the CLI flips back to the
+#: default mode inside `ExitPlanMode.call()`, which a PreToolUse deny
+#: never reaches — so a refused exit leaves the session exactly where it
+#: was, with the agent free to revise and ask again.
+_PLAN_COPY = _ApprovalCopy(
+    denied=(
+        "The user did not approve this plan. You are still in plan mode: do not implement "
+        "anything. Ask the user what they want changed (a direct question, or AskUserQuestion), "
+        "revise the plan, then present it again with ExitPlanMode."
+    ),
+    timeout=(
+        "The user did not approve this plan: the request timed out after {seconds}s, so they "
+        "have most likely stepped away. The plan was NOT approved and you are still in plan "
+        "mode. Do not implement anything and do not call any other tools. End your turn now, "
+        "telling them the plan is waiting for their approval and that you will present it again "
+        "when they are back."
+    ),
+    unattended=(
+        "This plan needs a human to approve it and this session has no interactive client that "
+        "could be shown it (it runs through the agent API). Do not implement it. Tell the caller "
+        "to re-run with an interactive client, or to skip plan mode."
+    ),
+    disabled=(
+        "{disabled_reason} Plan mode cannot be exited here, so do not use plan mode in this "
+        "deployment — work without it."
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovalRequest:
+    """One tool call suspended on a human, as both the card and the model
+    see it.
+
+    A record rather than six keyword arguments because the four builders
+    (`_check_command`, `_check_mcp_tool`, `_check_unknown_tool`,
+    `_check_plan_exit`) each assemble one and hand it to a single
+    `_round_trip`: with kwargs, adding the plan field meant touching every
+    builder's signature and the round-trip's, and a builder that forgot
+    one got a runtime error rather than a missing field.
+    """
+
+    tool_name: str
+    #: Rendered verbatim on the card. It is the whole of what the user is
+    #: deciding about, so it names the call AND its arguments.
+    command: str
+    reason: str
+    #: "Allow for this session" cache key. Empty means "never remember
+    #: this" — see `_check_plan_exit`.
+    session_key: str
+    copy: _ApprovalCopy
+    #: The shortest window this class may be answered in. `_round_trip`
+    #: takes `max(gate timeout, this)`, so it is a floor and never a cap:
+    #: a class that needs reading time gets it, without shortening a
+    #: deployment that is more generous than the floor.
+    min_timeout_seconds: float = 0.0
+    #: Agent-authored plan text (the PLAN class only). Its PRESENCE is
+    #: what makes a client draw a plan card instead of a command card —
+    #: never the tool name, so a second tool that proposes a plan needs no
+    #: client change.
+    plan: str = ""
 
 
 class ApprovalGate:
@@ -438,6 +804,16 @@ class ApprovalGate:
     a ``deny`` in it is an operator policy decision and outranks any
     annotation; its ``allow`` means nothing here (the bundled hook allows
     every non-Bash tool by default).
+
+    ``ExitPlanMode`` takes it too, and takes it unconditionally: the CLI's
+    own permission check for that tool is an unconditional "ask", which
+    ``bypassPermissions`` answers with "yes", so in cloud chat the agent
+    used to approve its own plan and start implementing it (#2693). Its
+    card carries the plan text, and a deny leaves the session in plan
+    mode. Which gate owns which tool is :data:`_BUILTIN_GATES`, read
+    through :func:`classify_tool`; a tool the table does not carry asks
+    rather than runs, so the next builtin whose job is to ask a human is
+    covered before anyone has heard of it.
 
     ``allow_session`` remembers the exact approved COMMAND (for an MCP tool,
     the tool plus its arguments) and auto-allows later asks for that
@@ -555,9 +931,12 @@ class ApprovalGate:
         that errored as having no opinion and runs the tool — the gate's own
         bug would silently restore exactly the unasked execution it exists to
         remove. So an internal error denies whatever the gate is responsible
-        for gating (an ask-flagged command, a mutating MCP tool) and says so,
-        while a known read-only MCP tool still runs: a broken gate must not
-        take `catalog` down with it.
+        for gating (an ask-flagged command, a mutating MCP tool, an
+        unclassified builtin, a plan exit) and says so, while a call it was
+        never going to ask about still runs: a broken gate must not take
+        `Read` or `catalog` down with it. What counts as "never going to ask"
+        is `_tool_runs_ungated`, derived from the same table `_check`
+        dispatches on, so the two cannot drift apart.
         """
         tool_name = str(input_data.get("tool_name") or "")
         try:
@@ -572,7 +951,7 @@ class ApprovalGate:
                 file=sys.stderr,
                 flush=True,
             )
-            if _mcp_tool_is_read_only(tool_name):
+            if _tool_runs_ungated(tool_name):
                 return {}
             return _hook_output(
                 "deny",
@@ -582,49 +961,185 @@ class ApprovalGate:
             )
 
     async def _check(self, tool_name: str, tool_input: dict) -> dict:
-        """Unguarded body of :meth:`check` — see it for the fail-closed wrap."""
-        is_mcp = tool_name.startswith(_MCP_TOOL_PREFIX)
-        if not is_mcp and tool_name != "Bash":
-            # Same reach the gate has always had. The bundled workspace hook
-            # returns `allow` for every non-Bash tool, so nothing is lost,
-            # and gating every Read/Grep/Edit through a per-call file-hook
-            # subprocess would add real latency (scope note on #1145). The
-            # MCP matcher is why this branch is now reachable at all.
-            return {}
-        payload = {"tool_name": tool_name, "tool_input": tool_input}
-        # The file hook runs for MCP tools too — including the read-only ones.
-        # It is the operator's policy surface, and a `deny` it returns has to
-        # be ENFORCED: routing MCP calls straight to the annotation check
-        # downgraded an operator deny to an approval card the user could click
-        # past (review finding). The cost is one subprocess per MCP call,
-        # accepted for the same reason it is accepted per Bash call. Only
-        # `deny` is honoured here: the bundled hook answers `allow` for every
-        # non-Bash tool, so reading `allow` as a decision would switch the
-        # whole MCP gate off as shipped.
-        verdict = await asyncio.to_thread(self.run_file_hook, payload)
-        decision = (verdict or {}).get("permissionDecision")
-        reason = (verdict or {}).get("permissionDecisionReason", "")
+        """Unguarded body of :meth:`check` — see it for the fail-closed wrap.
+
+        A dispatch over :func:`classify_tool` and nothing else. Every arm
+        is short because every arm is one class's whole policy; the shared
+        parts (the file hook, the round-trip) are the two helpers below.
+        """
+        gate = classify_tool(tool_name)
+        match gate:
+            case ToolGate.UNGATED | ToolGate.ELSEWHERE:
+                # No card AND no subprocess. The old matcher kept every
+                # Read/Grep out of the gate to avoid a per-call file-hook
+                # subprocess (scope note on #1145); the catch-all matcher
+                # brings them here instead, and this arm is what keeps
+                # that promise — a dict lookup, then out.
+                return {}
+            case ToolGate.PLAN_ENTRY:
+                return self._check_plan_entry()
+            case ToolGate.PLAN:
+                return await self._check_plan_exit(tool_input)
+
+        # COMMAND / MCP / UNKNOWN: the workspace file hook runs FIRST for
+        # all three. It is the operator's policy surface and a `deny` it
+        # returns has to be ENFORCED — routing straight to the annotation
+        # check once downgraded an operator deny to a card the user could
+        # click past (review finding). Only `deny` is honoured: the
+        # bundled hook answers `allow` for every non-Bash tool, so reading
+        # its `allow` as a decision would switch the MCP and unknown gates
+        # off as shipped.
+        decision, reason = await self._file_hook_verdict(tool_name, tool_input)
         if decision == "deny":
             return _hook_output("deny", reason or "Denied by workspace policy.")
-        if is_mcp:
-            return await self._check_mcp_tool(tool_name, tool_input)
+        match gate:
+            case ToolGate.MCP:
+                return await self._check_mcp_tool(tool_name, tool_input)
+            case ToolGate.UNKNOWN:
+                return await self._check_unknown_tool(tool_name, tool_input)
         if decision != "ask":
             return {}
+        return await self._check_command(tool_input, reason)
+
+    async def _file_hook_verdict(self, tool_name: str, tool_input: dict) -> tuple[str, str]:
+        """Run the workspace hook off the event loop; ``(decision, reason)``."""
+        verdict = await asyncio.to_thread(self.run_file_hook, {"tool_name": tool_name, "tool_input": tool_input})
+        return str((verdict or {}).get("permissionDecision") or ""), str(
+            (verdict or {}).get("permissionDecisionReason") or ""
+        )
+
+    async def _check_command(self, tool_input: dict, reason: str) -> dict:
+        """A `Bash` command the workspace hook flagged ``ask``."""
         command = str(tool_input.get("command", ""))
         return await self._round_trip(
-            tool_name=tool_name,
-            command=command,
-            reason=reason,
-            # "Allow for session" dedupes on the exact COMMAND, not the
-            # hook's reason string: the bundled hook emits one fixed reason
-            # for the whole `agnes admin grant|group|user` family, so a
-            # reason-keyed cache would let approving one `agnes admin grant
-            # …` silently pre-approve every `agnes admin user delete …` for
-            # the runner's life. Command-keyed keeps the "Allow for session"
-            # blast radius to the identical command (review finding on
-            # #1145).
-            session_key=command,
-            advice="Ask the user to confirm and run the command themselves.",
+            _ApprovalRequest(
+                tool_name="Bash",
+                command=command,
+                reason=reason,
+                # "Allow for session" dedupes on the exact COMMAND, not the
+                # hook's reason string: the bundled hook emits one fixed reason
+                # for the whole `agnes admin grant|group|user` family, so a
+                # reason-keyed cache would let approving one `agnes admin grant
+                # …` silently pre-approve every `agnes admin user delete …` for
+                # the runner's life. Command-keyed keeps the "Allow for session"
+                # blast radius to the identical command (review finding on
+                # #1145).
+                session_key=command,
+                copy=_COMMAND_COPY,
+            )
+        )
+
+    def _check_plan_entry(self) -> dict:
+        """`EnterPlanMode` — free, unless nobody could ever approve the exit.
+
+        Plan mode is only worth entering when a human can be shown the
+        plan at the end of it. With the gate unarmed — the operator
+        kill-switch, or an SDK that cannot block — `ExitPlanMode` is
+        denied forever, so admitting the agent would trap it in a mode it
+        cannot leave: plan, refused, revise, refused, and the work never
+        starts. Fail closed at the DOOR instead, and say why, so the agent
+        simply gets on with the task without plan mode.
+
+        The tempting alternative — auto-allow the EXIT while approvals are
+        off — is fail-open, and an ExitPlanMode nobody was asked about is
+        the exact incident this gate exists to close (#2693).
+        """
+        if self._enabled:
+            return {}
+        return _hook_output(
+            "deny",
+            f"{self._disabled_reason or _APPROVALS_OFF_REASON} Plan mode needs a human to "
+            "approve the plan before you may act on it, so it cannot be used here. Work "
+            "without plan mode: think the approach through, say what you are about to do, "
+            "and do it.",
+        )
+
+    async def _check_plan_exit(self, tool_input: dict) -> dict:
+        """`ExitPlanMode` — always a human decision (#2693).
+
+        The CLI's own permission check for this tool is an unconditional
+        "ask", and `permission_mode="bypassPermissions"` answers an
+        unconditional ask with "yes": in cloud chat the agent heard "User
+        has approved your plan" ~28 ms after proposing it, with no card
+        drawn and nobody asked. So the plan takes the same round-trip an
+        ask-flagged command takes, and the card carries the plan itself.
+
+        No file hook here, unlike the three action classes. Leaving plan
+        mode is not an action for the operator's action-policy hook to
+        have an opinion about, and a card is already the strongest verdict
+        that hook could ask for.
+
+        A deny leaves the session IN plan mode, which is why the copy can
+        tell the agent to revise and ask again: the CLI switches back to
+        the default mode inside `ExitPlanMode.call()`, and a PreToolUse
+        deny never reaches `call()`.
+        """
+        plan = tool_input.get("plan")
+        if not isinstance(plan, str) or not plan.strip():
+            # Unreachable in practice — the CLI injects `plan` from the
+            # plan file before hooks run, and refuses the call outright
+            # when there is no plan file — but never guess here: a card
+            # with nothing on it asks the user to approve a plan they were
+            # not shown.
+            return _hook_output(
+                "deny",
+                "No plan text reached the approval gate, so there is nothing the user could be "
+                "shown to approve. Write your plan to the plan file as plan mode instructed, "
+                "then call ExitPlanMode again.",
+            )
+        return await self._round_trip(
+            _ApprovalRequest(
+                tool_name="ExitPlanMode",
+                # The full plan rides `plan`; `command` stays the one-line
+                # preview that every client built before plan approvals
+                # already renders.
+                command=_plan_summary(plan),
+                reason="The agent has finished planning and asks to leave plan mode and implement this plan.",
+                # No session key, deliberately: "allow for this session"
+                # must not exist for a plan, because the next plan is a
+                # different plan. `_round_trip` skips the cache on an
+                # empty key, so even a forged `allow_session` decision on
+                # a plan card is a plain one-shot allow.
+                session_key="",
+                copy=_PLAN_COPY,
+                min_timeout_seconds=_PLAN_MIN_TIMEOUT_SECONDS,
+                plan=plan[:_PLAN_MAX_CHARS],
+            )
+        )
+
+    async def _check_unknown_tool(self, tool_name: str, tool_input: dict) -> dict:
+        """A builtin this table does not classify — ask, and say so.
+
+        Fail closed, the same direction the MCP allowlist fails. The class
+        of bug behind #2693 is "a builtin the gate did not know was
+        auto-yes", and the only way to close a class rather than an
+        instance is to stop reading "not listed" as "fine". The cost is
+        bounded and self-explaining: after a sandbox-image rebuild onto a
+        newer CLI, a brand-new builtin costs one card per call until a
+        release adds its row, and the reason string says exactly that.
+        `_unclassified_tools` reports the same thing at connect, so the
+        usual way to learn about one is a log line and not a user's card.
+        """
+        if tool_name not in _UNKNOWN_TOOLS_SEEN:
+            _UNKNOWN_TOOLS_SEEN.add(tool_name)
+            print(
+                f"approval gate: {tool_name!r} is not classified in _BUILTIN_GATES, so every "
+                "call to it is being put to the user — classify it in app/chat/runner.py",
+                file=sys.stderr,
+                flush=True,
+            )
+        arguments = _args_preview(tool_input)
+        return await self._round_trip(
+            _ApprovalRequest(
+                tool_name=tool_name,
+                command=f"{tool_name}({arguments})",
+                reason=(
+                    f"The approval gate does not know the tool {tool_name!r}, so it cannot tell "
+                    "whether it changes state or needs a human; confirm it, or classify it."
+                ),
+                session_key=f"{tool_name} {arguments}",
+                copy=_UNKNOWN_COPY,
+            )
         )
 
     async def _check_mcp_tool(self, tool_name: str, tool_input: dict) -> dict:
@@ -640,59 +1155,53 @@ class ApprovalGate:
         """
         if _mcp_tool_is_read_only(tool_name):
             return {}
-        try:
-            arguments = json.dumps(tool_input, ensure_ascii=False, sort_keys=True, default=str)
-        except (TypeError, ValueError):  # pragma: no cover - defensive
-            arguments = str(tool_input)
+        arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
         return await self._round_trip(
-            tool_name=tool_name,
-            # The card renders `command` verbatim and nothing else names the
-            # call, so it carries the tool AND its arguments: "delete a
-            # draft" is not a decision anyone can make without knowing which
-            # draft.
-            command=f"{display}({arguments})",
-            reason=(
-                f"The MCP tool {display!r} is not declared read-only, so it can change state; confirm before it runs."
-            ),
-            # Keyed on tool + arguments, mirroring the Bash path's exact-
-            # command key: approving one delete must not pre-approve the
-            # next one with different arguments.
-            session_key=f"{tool_name} {arguments}",
-            advice="Ask the user to perform this action themselves, or to confirm it in a chat session.",
+            _ApprovalRequest(
+                tool_name=tool_name,
+                command=f"{display}({arguments})",
+                reason=(
+                    f"The MCP tool {display!r} is not declared read-only, so it can change state; confirm before it runs."
+                ),
+                # Keyed on tool + arguments, mirroring the Bash path's exact-
+                # command key: approving one delete must not pre-approve the
+                # next one with different arguments.
+                session_key=f"{tool_name} {arguments}",
+                copy=_MCP_COPY,
+            )
         )
 
-    async def _round_trip(
-        self,
-        *,
-        tool_name: str,
-        command: str,
-        reason: str,
-        session_key: str,
-        advice: str,
-    ) -> dict:
+    async def _round_trip(self, req: _ApprovalRequest) -> dict:
         """Emit an ``approval_request``, suspend on the user's decision.
 
-        Shared by the Bash (file-hook ``ask``) and MCP (non-read-only
-        annotation) paths so both get the same session cache, kill-switch
-        behaviour, cancellation handling and outcome messages.
+        Shared by every gated class so they all get the same session
+        cache, kill-switch behaviour, cancellation handling and outcome
+        messages — the wording is the only thing that varies, and it
+        varies through ``req.copy``.
         """
-        if session_key and session_key in self._session_approved:
+        if req.session_key and req.session_key in self._session_approved:
             return _hook_output("allow", "approved by user for this session")
+        # ONE window for this request: the deployment's, raised to the
+        # class's floor. Used for the await, for the countdown the clients
+        # render, and for the `{seconds}` the model is told — those three
+        # disagreeing is how a card expires while the user is still reading
+        # a timer that says there is time left.
+        timeout_seconds = max(self.timeout_seconds, req.min_timeout_seconds)
+        # Every outcome template sees the same fields, so a new class
+        # cannot find one of them missing.
+        fields = {
+            "reason": req.reason,
+            "prefix": f"{req.reason} — " if req.reason else "",
+            "seconds": int(timeout_seconds),
+            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
+        }
         if not self._enabled:
-            return _hook_output(
-                "deny",
-                (reason + " — " if reason else "")
-                + (
-                    getattr(self, "_disabled_reason", "")
-                    # No longer reachable via the surface: the gate is armed
-                    # everywhere and "nobody can answer this" is decided per
-                    # request by the manager. What remains is the operator
-                    # kill-switch.
-                    or "approvals are switched off for this deployment (AGNES_APPROVALS=off)."
-                )
-                + f" {advice}",
-            )
+            # No longer reachable via the surface: the gate is armed
+            # everywhere and "nobody can answer this" is decided per
+            # request by the manager. What remains is the operator
+            # kill-switch and an SDK that cannot block safely.
+            return _hook_output("deny", req.copy.disabled.format(**fields))
         self._counter += 1
         # Globally unique, not per-process: a respawned sandbox restarts the
         # counter at zero and can be handed the same pid, so the old scheme
@@ -701,6 +1210,25 @@ class ApprovalGate:
         # the command hung until the approval window expired (review finding
         # on #1145). The counter stays for readable ordering within a process.
         request_id = f"appr-{self._counter}-{uuid.uuid4().hex[:12]}"
+        frame = {
+            "type": "approval_request",
+            "request_id": request_id,
+            "tool": req.tool_name,
+            "command": req.command[:2000],
+            "reason": req.reason,
+            "timeout_seconds": int(timeout_seconds),
+            # Present only for a plan — clients branch on the FIELD, not on
+            # the tool name, so `command` stays the universal preview and an
+            # older client keeps working unchanged. Written as a literal key
+            # and deleted when empty rather than assigned in when non-empty:
+            # `tests/test_agent_sse.py`'s emitter/mapper drift guard parses
+            # this module's AST and sees literal keys only, so a field added
+            # by assignment reads to it as a field nobody writes (spec
+            # Decision 8 — the same trap `remembered` fell into).
+            "plan": req.plan,
+        }
+        if not frame["plan"]:
+            del frame["plan"]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
         # what makes the request answerable: once it leaves this process the
         # answer can come back at any moment, and `resolve()` drops a decision
@@ -715,21 +1243,12 @@ class ApprovalGate:
         fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         try:
-            self._emit(
-                {
-                    "type": "approval_request",
-                    "request_id": request_id,
-                    "tool": tool_name,
-                    "command": command[:2000],
-                    "reason": reason,
-                    "timeout_seconds": int(self.timeout_seconds),
-                }
-            )
+            self._emit(frame)
         except BaseException:
             self._pending.pop(request_id, None)
             raise
         try:
-            outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
+            outcome = await asyncio.wait_for(fut, timeout=timeout_seconds)
         except asyncio.TimeoutError:
             outcome = "timeout"
         except asyncio.CancelledError:
@@ -765,48 +1284,57 @@ class ApprovalGate:
         if outcome in ("allow", "allow_session"):
             if self.stop_signal is not None:
                 self.stop_signal.record_human_response()
-            if outcome == "allow_session" and session_key:
-                self._session_approved.add(session_key)
+            # An empty session key is "never remember this" — the PLAN
+            # class is the one that sets it, so an `allow_session` decision
+            # forged onto a plan card degrades to a plain allow here rather
+            # than pre-approving whatever plan comes next.
+            if outcome == "allow_session" and req.session_key:
+                self._session_approved.add(req.session_key)
             return _hook_output("allow", "approved by user")
         if outcome == "timeout":
             # Counted, unlike the deliberate deny below: a deny is a human
             # being present and saying no, a timeout is nobody there at all.
             if self.stop_signal is not None:
                 self.stop_signal.record_timeout()
-            return _hook_output("deny", approval_timeout_message(self.timeout_seconds, reason))
+            return _hook_output("deny", req.copy.timeout.format(**fields))
         if outcome == UNATTENDED:
-            return _hook_output(
-                "deny",
-                (reason + " — " if reason else "")
-                + "This action needs a human to approve it, and this session has no interactive "
-                "client that could be shown an approve/deny card (it runs through the agent API). "
-                "Ask the caller to run the command themselves, or to start the task in a chat "
-                "session they can answer from.",
-            )
+            return _hook_output("deny", req.copy.unattended.format(**fields))
         if self.stop_signal is not None:
             self.stop_signal.record_human_response()
-        return _hook_output("deny", f"The user denied this action: {reason}")
+        return _hook_output("deny", req.copy.denied.format(**fields))
 
 
 def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
-    """Build the PreToolUse matchers that arm ``gate``.
+    """Build the PreToolUse matcher that arms ``gate``.
 
-    TWO matchers, deliberately not one ``Bash|mcp__.*`` alternation:
+    ONE catch-all (``matcher=None``, which the installed SDK means as
+    "every tool"), not a pattern per gated family. Two reasons, both paid
+    for already:
 
-    - ``Bash`` — the exact matcher the gate has always used, carrying the
-      workspace file hook's ``ask``/``deny`` verdicts. Left untouched so
-      its coverage cannot regress on the MCP pattern.
-    - ``mcp__.*`` — every MCP tool, from every connected server. Without
-      it, mutating MCP tools (``data_app_delete_draft``, ``data_app_deploy``,
-      ``pull``, and anything a future connector adds) bypassed the
-      confirmation round-trip entirely, despite their own contracts asking
-      for one. The two patterns are disjoint, so one tool call never fires
-      the gate twice.
+    - A pattern is a list of the tools somebody REMEMBERED. `ExitPlanMode`
+      is the one nobody remembered, and it is the tool whose entire job is
+      to put a decision in front of a person (#2693). With a catch-all
+      there is no pattern left to forget: :data:`_BUILTIN_GATES` decides,
+      and a name it does not carry ASKS rather than runs.
+    - A catch-all ALONGSIDE the old `Bash` and `mcp__.*` matchers would
+      fire the hook twice for one Bash call and raise two cards for it, so
+      this replaces them rather than joining them.
+
+    What the widening costs per call is a dict lookup: `_check` returns
+    `{}` for an UNGATED tool before it touches the file hook, so no
+    Read/Grep pays for a subprocess (the scope note on #1145 that kept
+    them out of the old matcher in the first place).
 
     HookMatcher.timeout is newer than HookMatcher itself. The margin over
     the gate's own await is what stops the CLI-side matcher timeout from
     firing first; without it the CLI could time the hook out and treat it
     as non-blocking, running the tool while a human is still being asked.
+    It is measured from the LONGEST wait any class can ask for — the gate's
+    own timeout raised to the plan floor — and not from the gate's timeout
+    alone: a deployment whose commands get 20s still lets a plan wait
+    :data:`_PLAN_MIN_TIMEOUT_SECONDS`, and a margin computed from the 20s
+    would have the CLI abandon the hook while the plan card was still on
+    screen. That is the one failure mode this margin exists to prevent.
 
     Two assumptions ride on that margin and cannot be checked from here
     (they live in the CLI, not the SDK): that the value is in SECONDS, and
@@ -817,27 +1345,27 @@ def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
     ≥75s block during development. A test pins the field's existence,
     which is what we can assert offline (review note on #1145).
 
-    So on an SDK without it we still REGISTER both matchers, with the gate
+    So on an SDK without it we still REGISTER the matcher, with the gate
     disabled. A disabled gate denies instantly instead of waiting, so there
     is nothing for a CLI-side timeout to cut short — whereas skipping
     registration would leave nothing to deny at all, and ask-flagged
-    commands (and now mutating MCP tools) would run unasked: the exact
-    behavior this gate exists to remove (review finding on #1145).
+    commands, mutating MCP tools and plan exits would run unasked: the
+    exact behavior this gate exists to remove (review finding on #1145).
     """
 
     async def _gate_hook(input_data, tool_use_id, context):
         return await gate.check(input_data, tool_use_id, context)
 
-    patterns = ("Bash", _MCP_TOOL_MATCHER)
+    longest_wait = max(gate.timeout_seconds, _PLAN_MIN_TIMEOUT_SECONDS)
     try:
-        return [HookMatcher(matcher=p, hooks=[_gate_hook], timeout=gate.timeout_seconds + 30) for p in patterns]
+        return [HookMatcher(matcher=None, hooks=[_gate_hook], timeout=longest_wait + 30)]
     except TypeError:
         gate.disable_unsupported(
             "the installed claude-agent-sdk HookMatcher takes no `timeout`, so the gate "
-            "cannot block safely; ask-flagged commands and mutating MCP tools are DENIED "
-            "instead of confirmed — upgrade the SDK to restore approvals"
+            "cannot block safely; ask-flagged commands, mutating MCP tools and plan exits "
+            "are DENIED instead of confirmed — upgrade the SDK to restore approvals"
         )
-        return [HookMatcher(matcher=p, hooks=[_gate_hook]) for p in patterns]
+        return [HookMatcher(matcher=None, hooks=[_gate_hook])]
 
 
 #: Hard caps on a ``question_answer`` payload accepted from stdin. The
@@ -1649,6 +2177,11 @@ async def _fake_agent_loop(
     - ``__approval__:<command>`` — runs the ApprovalGate against a
       synthetic Bash call so tests exercise the real stdin round-trip
       (approval_request out → approval_decision in) without the SDK.
+    - ``__approval__:ExitPlanMode:<plan>`` — the same round-trip against a
+      synthetic plan exit, so the plan card's wire shape is covered by a
+      subprocess test rather than only by a unit call. One trigger with a
+      tool prefix rather than a second trigger: what the test needs to
+      vary is which gate arm runs, not how a fake agent is driven.
     - ``__question__:<question>`` — runs the QuestionGate against a
       synthetic AskUserQuestion input so tests exercise the real stdin
       round-trip (question_request out → question_answer in) without the
@@ -1696,10 +2229,14 @@ async def _fake_agent_loop(
             if stop_signal is not None:
                 stop_signal.reset()
             if text.startswith("__approval__:") and gate is not None:
-                command = text.split(":", 1)[1]
+                rest = text.split(":", 1)[1]
+                if rest.startswith("ExitPlanMode:"):
+                    tool_call = {"tool_name": "ExitPlanMode", "tool_input": {"plan": rest.split(":", 1)[1]}}
+                else:
+                    tool_call = {"tool_name": "Bash", "tool_input": {"command": rest}}
 
-                async def _run_gate(cmd: str) -> None:
-                    out = await gate.check({"tool_name": "Bash", "tool_input": {"command": cmd}}, None, {})
+                async def _run_gate(call: dict) -> None:
+                    out = await gate.check(call, None, {})
                     if _turn_stopped():
                         _emit_stop_notice()
                         return
@@ -1709,7 +2246,7 @@ async def _fake_agent_loop(
 
                 # Concurrent task: the loop must keep reading stdin so the
                 # approval_decision frame can reach gate.resolve above.
-                _spawn(_run_gate(command))
+                _spawn(_run_gate(tool_call))
                 continue
             if text.startswith("__question__:") and question_gate is not None:
                 question = text.split(":", 1)[1]
@@ -1928,8 +2465,8 @@ async def _real_agent_loop(
             gate.disable_unsupported(
                 "the installed claude-agent-sdk cannot register a PreToolUse hook "
                 f"({'ClaudeAgentOptions has no `hooks` field' if not _hooks_supported else 'no HookMatcher'}); "
-                "APPROVALS ARE NOT ENFORCED in this session (ask-flagged commands and mutating "
-                "MCP tools run unasked) — upgrade the sandbox template's SDK"
+                "APPROVALS ARE NOT ENFORCED in this session (ask-flagged commands, mutating "
+                "MCP tools and plan exits run unasked) — upgrade the sandbox template's SDK"
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
@@ -2540,6 +3077,19 @@ async def _consume_turn(
             # without its tools — so say so in the sandbox log.
             for line in _mcp_server_startup_warnings(msg.data):
                 print(line, file=sys.stderr, flush=True)
+            # …and the one place it reports the whole tool inventory. A
+            # builtin this CLI has and `_BUILTIN_GATES` does not is named
+            # here, at connect, rather than first surfacing as a card a
+            # user did not expect (#2693).
+            unclassified = _unclassified_tools(msg.data)
+            if unclassified:
+                print(
+                    "approval gate: the sandbox CLI exposes tools this build does not classify, "
+                    f"so each call to one asks the user: {', '.join(unclassified)} — add them to "
+                    "_BUILTIN_GATES in app/chat/runner.py",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
         elif isinstance(msg, ResultMessage):
             if msg.usage:
