@@ -90,7 +90,7 @@ Legend — **I** = internal only, no caller outside this repo can observe it;
 | 5 | `fact_collection_type_counts` | `node_collection_type_counts` | I | |
 | 6 | `fact_collection_stats` | `graph_collection_stats` | I | counts nodes *and* edges — `graph_`, not `node_` |
 | 7 | `facts_ingest_runs` | `graph_ingest_runs` | I | |
-| 8 | `facts_llm_cache` | `graph_llm_cache` | I | extraction-stage cache |
+| 8 | `facts_llm_cache` | **unchanged** | — | extraction-stage cache, not a graph table — see §4 (corrected during stage 2; the original proposal renamed this, contradicting its own rule) |
 | 9 | `edges` | `edges` | — | **unchanged** |
 | 10 | `claims` | `claims` | — | **unchanged** (§4) |
 | 11 | `corrections` | `corrections` | — | **unchanged** |
@@ -172,9 +172,16 @@ audit rows automatically, whether or not we touch the catalog.
   The single most valuable property of choosing `nodes` is that the
   producer's *payload* needs no change at all — only its URL moves, and
   that is covered by an alias (§5).
-- **`extraction.facts.*` config** (row 36) — names the extraction stage that
-  *produces* the graph, which is a pipeline concern, not a graph concern.
-  Renaming it would suggest a coupling that does not exist.
+- **The whole extraction stage keeps `facts` vocabulary** — `extraction.facts.*`
+  config (row 36), `facts_llm_cache` + `facts_prompt` (their repositories,
+  models and `_REGISTRY` keys), `connectors/sharepoint/facts_extraction.py`,
+  `facts_prompt.py`, the `sharepoint-facts-extraction` job kind, and every
+  `facts_pass_*` / `facts_job*` / `facts_progress` / `FACTS_EXTRACT*`
+  identifier. These name the pipeline that *produces* the graph, which is a
+  different concern; renaming them would suggest a coupling that does not
+  exist. The boundary rule: **the graph is renamed, the stage that fills it
+  is not.** The only thing `facts_extraction.py` changes is the URL it POSTs
+  to.
 - **Historical `audit_log` rows** (§3).
 
 ## 5. Migration and rollout cost
