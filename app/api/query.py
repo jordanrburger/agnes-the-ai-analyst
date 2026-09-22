@@ -54,6 +54,7 @@ from src.access_policy import (
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
 from src.remote_engines import (
@@ -65,12 +66,12 @@ from src.remote_engines import (
     rewrite_bare_names,
 )
 from src.remote_query import _strip_leading_sql_comments
-from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
 from src.sql_ident import quote_ident
+from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -877,6 +878,8 @@ def _run_internal_query(
     conn: duckdb.DuckDBPyConnection,
     t0: float,
     internal_refs: list[str],
+    *,
+    timeout_s: float | None = None,
 ) -> "QueryResponse":
     """Execute a SELECT against system.duckdb under per-request RBAC views.
 
@@ -911,9 +914,15 @@ def _run_internal_query(
             is_admin=is_admin,
             sql=request.sql,
             limit=request.limit,
+            timeout_s=timeout_s,
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
+    except duckdb.InterruptException as exc:
+        # The ``timeout_s`` deadline fired. Same answer the analytics path
+        # gives for an interrupted statement, so a caller (the artifacts
+        # refresh) cannot tell which engine ran out of time.
+        raise HTTPException(status_code=400, detail=f"Query error: {exc}")
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
@@ -1888,22 +1897,14 @@ class QueryResult:
         )
 
 
-def _arm_query_deadline(analytics, timeout_s: int | None):
+def _arm_query_deadline(analytics, timeout_s: float | None):
     """Interrupt ``analytics`` after ``timeout_s`` seconds, or return ``None``.
 
-    DuckDB has no per-statement timeout setting, but a connection can be
-    interrupted, which is what makes a deadline real rather than advisory:
-    the running statement aborts and the caller gets an error instead of a
-    server thread held for as long as the query cares to run. Covers the
-    analytics path only — the internal-tables short-circuit returns before
-    this connection exists, and those statements read one small local file.
+    Thin alias of :func:`src.query_deadline.arm_query_deadline`, which the
+    internal-tables executor shares — so the deadline binds BOTH engines a
+    statement can run on, not only the analytics connection.
     """
-    if not timeout_s or timeout_s <= 0:
-        return None
-    timer = threading.Timer(float(timeout_s), analytics.interrupt)
-    timer.daemon = True
-    timer.start()
-    return timer
+    return arm_query_deadline(analytics, timeout_s)
 
 
 def run_catalog_query(
@@ -1911,7 +1912,7 @@ def run_catalog_query(
     *,
     user: dict,
     max_rows: int = 1000,
-    timeout_s: int | None = None,
+    timeout_s: float | None = None,
     http_request: Request | None = None,
     conn: duckdb.DuckDBPyConnection | None = None,
 ) -> QueryResult:
@@ -2022,7 +2023,7 @@ def run_catalog_query(
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
-        return QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs), _t0)
+        return QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0)
 
     # Get allowed tables for this user
     allowed = get_accessible_tables(user, conn)

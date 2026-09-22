@@ -525,6 +525,18 @@ def test_the_daily_refresh_counter_is_charged_and_capped(svc, repos, live, limit
     assert exc.value.code == "refresh_quota_exhausted"
 
 
+def test_the_daily_refresh_cap_is_per_artifact_not_per_actor(svc, repos, live, limits):
+    """The shared backing account pays for every run, whoever pressed Refresh,
+    so a second actor must not get a fresh budget of their own."""
+    limits["max_refreshes_per_day"] = 1
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    with pytest.raises(PublicationError) as exc:
+        live.refresh_shared(pub, actor_user_id="u2")
+    assert exc.value.code == "refresh_quota_exhausted"
+
+
 # -- review fixes --------------------------------------------------------
 
 

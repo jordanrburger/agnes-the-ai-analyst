@@ -175,3 +175,33 @@ def test_a_timeout_is_armed_only_when_one_is_asked_for(orders):
         "SELECT id FROM orders", user=orders["reader"], max_rows=10, timeout_s=30, conn=orders["conn"]
     )
     assert len(result.rows) == 3
+
+
+# A statement that runs far longer than any test timeout, unless interrupted.
+_ENDLESS = "max(hash(a.range * b.range)) FROM range(1000000) a, range(1000000) b"
+
+
+def _interrupted_detail(orders, sql: str, user: dict) -> str:
+    from fastapi import HTTPException
+
+    from app.api.query import run_catalog_query
+
+    with pytest.raises(HTTPException) as exc:
+        run_catalog_query(sql, user=user, max_rows=10, timeout_s=0.3, conn=orders["conn"])
+    assert exc.value.status_code == 400
+    return str(exc.value.detail)
+
+
+def test_a_timeout_interrupts_an_analytics_statement(orders):
+    detail = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM orders)", orders["reader"])
+    assert "Interrupted" in detail
+
+
+def test_a_timeout_interrupts_an_internal_table_statement_the_same_way(orders):
+    """Internal tables short-circuit before the analytics connection exists;
+    the deadline must still reach them, with the same error the analytics
+    path gives, or an artifact refresh over ``agnes_*`` has no deadline."""
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    analytics = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM orders)", admin)
+    internal = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM agnes_sessions)", admin)
+    assert internal == analytics

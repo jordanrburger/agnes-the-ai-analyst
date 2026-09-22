@@ -38,6 +38,7 @@ already resolved it does not pay for a second lookup.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import time
@@ -516,7 +517,18 @@ class PublicationsService:
                 f"the head moved to v{publication['head_version']} while you were reviewing v{number}",
                 hint="re-read the current head and promote again",
             )
+        # The proposal's queries were validated when it was submitted, but
+        # ``remote_allowed`` and the catalog may have moved while it waited
+        # for review. Re-validate against what is true NOW, the same way
+        # publishing does, so a promotion can never install a head whose
+        # every data request is then refused. The publication row is locked
+        # for the check, so a concurrent settings write cannot slip between
+        # the verdict and the head move.
+        stored_queries = self._stored_queries(version)
         with self.repo.engine.begin() as conn:
+            if stored_queries is not None:
+                locked = self.repo.lock_in(conn, publication_id) or publication
+                self._validate_queries(stored_queries, remote_allowed=bool(locked.get("remote_allowed")))
             self.repo.set_version_state(conn, publication_id, number, "live")
             head = self.repo.recompute_head(conn, publication_id)
             self.repo.update_settings_in(conn, publication_id, design_system_ref=version["design_system_ref"])
@@ -1463,6 +1475,25 @@ class PublicationsService:
             markdown=self._source_markdown(version),
             queries=self._queries_text(version),
         )
+
+    def _stored_queries(self, version: dict) -> Any:
+        """A version's parsed ``queries.json``, or ``None`` when it has none.
+
+        An unreadable document is ``invalid_queries`` (422), exactly what the
+        live-data reader answers for the same bytes.
+        """
+        text = self._queries_text(version)
+        if text is None:
+            return None
+        try:
+            return json.loads(text)
+        except ValueError as exc:
+            raise PublicationError(
+                "invalid_queries",
+                422,
+                f"v{version['number']}'s queries.json could not be read",
+                hint="submit a new version with a valid queries.json",
+            ) from exc
 
     def _queries_text(self, version: dict) -> str | None:
         """The raw ``queries.json`` text a version carries, or ``None``."""

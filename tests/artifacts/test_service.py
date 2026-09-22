@@ -1111,6 +1111,27 @@ def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
     assert version["queries_key"]
 
 
+def test_promote_revalidates_a_proposals_queries_against_current_settings(svc, catalog):
+    """A proposal validated while remote tables were allowed must not become
+    the head after they were switched off — every data request would fail."""
+    remote = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
+    pub = _create(svc, accept_versions_mode="shared")
+    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
+    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"}, queries=remote)
+    assert proposal["state"] == "proposed"
+    svc.repo.set_data_settings(pub["id"], remote_allowed=False)
+
+    with pytest.raises(PublicationError) as exc:
+        svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    assert svc.repo.get_version(pub["id"], proposal["number"])["state"] == "proposed"
+
+    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
+    promoted = svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
+    assert promoted["head_version"] == proposal["number"]
+
+
 def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, catalog, monkeypatch):
     # Instance-scoped on purpose: a public link reaches Everyone, which no
     # account below may serve (see the next test).

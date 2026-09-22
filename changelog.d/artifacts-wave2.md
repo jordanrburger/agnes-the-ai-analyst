@@ -35,3 +35,6 @@
 - **Artifacts readership:** two simultaneous page loads by the same reader no longer count as two reads, including loads that straddle a window boundary.
 - **Artifacts webhooks:** concurrent creates can no longer push an artifact past its webhook cap.
 - **CLI:** `agnes artifact data` prints the artifact's data mode instead of `data_mode=None`.
+- **Query timeout on internal tables:** a statement over the internal `agnes_*` tables now honours the query deadline like any other catalog statement, and is interrupted with the same error, instead of running unbounded. This covers artifact live-data refreshes (`query_timeout_s`) and every caller of the shared `/api/query` execution path that sets a deadline.
+- **Artifacts:** promoting a proposal re-checks its `queries.json` against the artifact's current settings and the catalog, and refuses with `422 invalid_queries` (the head does not move) rather than making live a version whose every data request would fail.
+- **Artifacts live data:** the daily refresh cap (`max_refreshes_per_day`, default 500) now counts per artifact, across all readers, instead of per artifact and reader, so the account backing a shared artifact is bounded no matter how many people press Refresh.

@@ -311,7 +311,7 @@ class LiveDataService:
 
         identity = self._identity(publication)
         manifest = self.manifest(publication)
-        self._charge_daily(pid, actor_user_id)
+        self._charge_daily(pid)
         head = publication.get("head_version")
         generation = self.data_repo.latest_generation(pid) + 1
         # Only a prior snapshot of the SAME query set may be carried over a
@@ -424,7 +424,7 @@ class LiveDataService:
                 "refreshed": False,
             }
         manifest = self.manifest(publication)
-        self._charge_daily(pid, self._viewer_id(viewer))
+        self._charge_daily(pid)
         results: dict[str, Any] = {}
         for query in manifest.queries:
             try:
@@ -562,13 +562,19 @@ class LiveDataService:
             )
         return dict(user)
 
-    def _charge_daily(self, publication_id: str, actor_user_id: str | None) -> None:
+    def _charge_daily(self, publication_id: str) -> None:
+        """Charge one run against the artifact's daily refresh cap.
+
+        Keyed per ARTIFACT, not per actor: a ``shared`` refresh runs as the
+        backing account whoever pressed Refresh, so a per-actor key would hand
+        every new reader a fresh budget on somebody else's warehouse bill.
+        """
         day = datetime.now(UTC).strftime("%Y-%m-%d")
         cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
         if not cap:
             return
         with self.repo.engine.begin() as conn:
-            used = self.repo.bump_counter(conn, "refreshes", f"{publication_id}:{actor_user_id or 'anon'}", day)
+            used = self.repo.bump_counter(conn, "refreshes", publication_id, day)
             if used > cap:
                 # Raising rolls the bump back, so the counter rests AT the cap
                 # — same discipline as the version counter in the service.
