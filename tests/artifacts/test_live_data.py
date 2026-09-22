@@ -350,6 +350,38 @@ def test_a_superseded_refresh_writes_nothing(svc, repos, live, monkeypatch):
     assert repos["data"].latest_generation(pub["id"]) == 1
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"data_mode": "viewer", "data_identity_user_id": None},
+        {"data_identity_user_id": "u2"},
+        {"remote_allowed": True},
+    ],
+)
+def test_a_data_settings_change_mid_run_fences_the_refresh(svc, repos, live, runner, change):
+    """Results computed under the OLD identity/mode must not become current
+    once a manager changed the data settings while the run was in flight."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")
+
+    original_run = runner.run
+    changed = []
+
+    def run_then_change(sql, **kw):
+        if not changed:
+            repos["pub"].set_data_settings(pub["id"], **change)
+            changed.append(True)
+        return original_run(sql, **kw)
+
+    runner.run = run_then_change  # type: ignore[method-assign]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+    assert repos["data"].get(pub["id"], "revenue")["object_key"] == before["object_key"]
+
+
 def test_a_run_whose_generation_was_already_claimed_writes_nothing(svc, repos, live):
     pub = _artifact(svc, repos, mode="shared")
     live.refresh_shared(pub, actor_user_id="u1")

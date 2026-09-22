@@ -29,6 +29,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
+    BqQueryTimeout,
     bq_query_parameters_from_policy_params,
     get_bq_access,
     run_bq_query_to_arrow,
@@ -1907,6 +1908,16 @@ def _arm_query_deadline(analytics, timeout_s: float | None):
     return arm_query_deadline(analytics, timeout_s)
 
 
+def _remaining_deadline(timeout_s: float | None, started: float) -> float | None:
+    """What is left of ``timeout_s`` for a transport the DuckDB watchdog
+    cannot interrupt (a BigQuery job, a Databricks statement), or ``None``
+    when the caller set no deadline -- which leaves those transports on
+    their own defaults, exactly as ``POST /api/query`` always ran them."""
+    if not timeout_s or timeout_s <= 0:
+        return None
+    return max(1.0, float(timeout_s) - (time.monotonic() - started))
+
+
 def run_catalog_query(
     sql: str,
     *,
@@ -2032,6 +2043,13 @@ def run_catalog_query(
     # Wall-clock deadline (``timeout_s``): a watchdog that interrupts the
     # analytics connection. The route passes no timeout, so this is inert
     # for ``POST /api/query`` and only the artifacts runner arms it.
+    # Transports that never run on that connection -- the policied BigQuery
+    # jobs-API arm and a Databricks statement -- are handed the remaining
+    # budget as their own deadline (``_remaining_deadline``). The
+    # ``bigquery_query()`` extension push-down has only a connection-wide
+    # ``bq_query_timeout_ms`` (``data_source.bigquery.query_timeout_ms``), so
+    # for it the interrupt is best-effort and that setting is the bound
+    # (docs/artifacts.md, Limits).
     _deadline = _arm_query_deadline(analytics, timeout_s)
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
@@ -2200,7 +2218,9 @@ def run_catalog_query(
                 # BigQuery they are result bytes, not scanned bytes, so they
                 # are deliberately NOT billed against the BQ daily byte quota
                 # (which prices a different thing on a different engine).
-                columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(_dbx_plan, request.limit, user_id)
+                columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(
+                    _dbx_plan, request.limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
+                )
                 _executed_engine = "databricks"
             else:
                 # Performance fix: rewrite user SQL referencing BQ-remote tables
@@ -2257,6 +2277,7 @@ def run_catalog_query(
                             labels=job_labels_for(user, "query"),
                             outer_limit=request.limit + 1,
                             expected_ids=policied_table_ids,
+                            timeout_s=_remaining_deadline(timeout_s, _t0),
                         )
                     except PolicyNameCollision as exc:
                         raise HTTPException(
@@ -3744,7 +3765,7 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     return policied_table_ids
 
 
-def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
+def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s: float | None = None):
     """Run a planned Databricks statement; return ``(columns, rows, truncated, bytes)``.
 
     Holds the caller's concurrent-scan slot for the duration. That slot is the
@@ -3765,9 +3786,17 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
     filled ``plan["parameters"]`` with the identity values it binds. Those
     travel as Statement Execution API request parameters, never as spliced SQL
     text — the same guarantee the DuckDB and BigQuery arms give (§6.2).
+
+    ``timeout_s`` is a caller's deadline (the artifacts refresh): it can only
+    shorten the configured ``remote_query_timeout_seconds``, never extend it,
+    and the client cancels the statement on the warehouse when it expires.
+    ``None`` leaves the configured value alone.
     """
     from connectors.databricks.remote import DatabricksRemoteError, execute_select
 
+    statement_timeout_s = _databricks_statement_timeout_s()
+    if timeout_s:
+        statement_timeout_s = min(statement_timeout_s, float(timeout_s))
     quota = _build_quota_tracker()
     try:
         with quota.acquire(user=user_id):
@@ -3776,7 +3805,7 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
                 settings=plan["settings"],
                 limit=limit,
                 cap_bytes=_databricks_remote_cap_bytes(),
-                timeout_s=_databricks_statement_timeout_s(),
+                timeout_s=statement_timeout_s,
                 parameters=plan.get("parameters") or None,
             )
             _assert_databricks_policy_columns_unique(plan, result[0])
@@ -4271,6 +4300,7 @@ def _execute_policied_remote_bq(
     labels: dict,
     outer_limit: int | None = None,
     expected_ids=None,
+    timeout_s: float | None = None,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -4288,6 +4318,13 @@ def _execute_policied_remote_bq(
     materialise an entire remote table into the worker process. `None`
     for a caller that wants the full, uncapped result (the
     snapshot-materialize path, `run_remote_select_to_arrow`).
+
+    `timeout_s` (a caller's deadline; `None` for everyone but the artifacts
+    refresh) is handed to the BigQuery job itself -- see
+    `run_bq_query_to_arrow`. Its expiry is the one failure that is NOT
+    flattened into a `PolicyError`: `BqQueryTimeout` names only the deadline,
+    so it cannot quote the policy body, and the caller answers it like any
+    interrupted query.
 
     Returns the full `pyarrow.Table` (labeled cost-attribution job, #752
     -- same shape `run_bq_query_to_arrow` always returns); callers needing
@@ -4313,7 +4350,10 @@ def _execute_policied_remote_bq(
             bq_sql,
             query_parameters=query_parameters,
             labels=labels,
+            timeout_s=timeout_s,
         )
+    except BqQueryTimeout:
+        raise
     except Exception as exc:
         raise PolicyError(next(iter(policied_table_ids), "unknown")) from exc
     return table

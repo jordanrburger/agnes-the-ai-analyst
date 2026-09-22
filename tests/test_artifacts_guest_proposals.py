@@ -77,6 +77,22 @@ def test_missing_base_version_is_refused(reader_client, invited):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("bad", ["latest", {}, [], 1.5])
+def test_non_integer_base_version_is_400_not_500(reader_client, invited, reader_state, bad):
+    """The reader host parses an untyped JSON object; a malformed base is the
+    caller's error (``invalid_body``), never an unhandled conversion 500."""
+    response = reader_client.post(f"/p/{SHARE}/versions", json=_body(base_version=bad), headers=_guest_header())
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "invalid_body"
+    assert reader_state["service"].submit_version_calls == []
+
+
+def test_over_long_note_is_refused_like_the_main_api(reader_client, invited, reader_state):
+    response = reader_client.post(f"/p/{SHARE}/versions", json=_body(note="x" * 501), headers=_guest_header())
+    assert response.status_code == 400
+    assert reader_state["service"].submit_version_calls == []
+
+
 def test_wrong_guest_secret_falls_back_to_the_handoff(reader_client, invited):
     response = reader_client.post(
         f"/p/{SHARE}/versions", json=_body(), headers=_guest_header(secret="wrong"), follow_redirects=False

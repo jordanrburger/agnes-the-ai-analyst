@@ -177,6 +177,30 @@ def test_a_timeout_is_armed_only_when_one_is_asked_for(orders):
     assert len(result.rows) == 3
 
 
+@pytest.mark.parametrize("timeout_s", [None, 30])
+def test_the_deadline_reaches_a_databricks_statement(orders, monkeypatch, timeout_s):
+    """A warehouse statement never runs on the analytics connection the
+    DuckDB watchdog interrupts, so the remaining budget must travel with it
+    -- and nothing changes for a caller that set no deadline."""
+    from app.api.query import run_catalog_query
+
+    seen: dict = {}
+
+    def _execute(plan, limit, user_id, *, timeout_s=None):
+        seen["timeout_s"] = timeout_s
+        return ["id"], [("1",)], False, 8
+
+    monkeypatch.setattr("app.api.query._databricks_remote_plan", lambda *a, **k: {"sql": "SELECT 1"})
+    monkeypatch.setattr("app.api.query._execute_databricks_plan", _execute)
+    run_catalog_query(
+        "SELECT id FROM orders", user=orders["reader"], max_rows=10, timeout_s=timeout_s, conn=orders["conn"]
+    )
+    if timeout_s is None:
+        assert seen["timeout_s"] is None
+    else:
+        assert 0 < seen["timeout_s"] <= timeout_s
+
+
 # A statement that runs far longer than any test timeout, unless interrupted.
 _ENDLESS = "max(hash(a.range * b.range)) FROM range(1000000) a, range(1000000) b"
 

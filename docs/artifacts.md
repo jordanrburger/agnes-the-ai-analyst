@@ -312,6 +312,19 @@ request that carries a bad token is refused, never downgraded to this path.
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
+How the query timeout binds depends on where the statement runs. A local or
+materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
+read and a Databricks statement get what is left of the budget as the
+engine's own deadline: the BigQuery job carries a job timeout and is
+cancelled when the wait expires, and the Databricks timeout is lowered to it
+(never raised above `remote_query_timeout_seconds`) and the statement is
+cancelled on the warehouse. An unpolicied BigQuery `remote` read runs through
+DuckDB's `bigquery_query()` extension, whose timeout is a connection-wide
+setting rather than a per-query one, so there the per-query timeout is
+best-effort: DuckDB is interrupted, but a job already submitted is bounded
+only by the instance's `data_source.bigquery.query_timeout_ms` (default
+600s) and the scan cap.
+
 Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
 `data_mode`, `data_identity_user_id`, `refresh_min_interval_s`,
 `remote_allowed`, `public_snapshot_allowed`; `GET /api/artifacts/{id}/data`

@@ -64,6 +64,19 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+def _settings_fingerprint(publication: dict) -> tuple:
+    """What a shared refresh ran under: a change to any of it between the
+    run's start and its commit fences the run (see ``refresh_shared``).
+    ``share_generation`` moves on every data-settings write; the explicit
+    fields keep the fence honest even if a writer forgot to bump it."""
+    return (
+        int(publication.get("share_generation") or 0),
+        publication.get("data_mode") or "none",
+        publication.get("data_identity_user_id"),
+        bool(publication.get("remote_allowed")),
+    )
+
+
 class LiveDataService:
     """Live data for one instance's artifacts.
 
@@ -338,6 +351,7 @@ class LiveDataService:
             # which still goes through the fence below like any other run.
             self._charge_daily(pid)
         head = publication.get("head_version")
+        settings_at_start = _settings_fingerprint(publication)
         generation = self.data_repo.latest_generation(pid) + 1
         # Only a prior snapshot of the SAME query set may be carried over a
         # failure: rows from an earlier head ran different SQL.
@@ -407,6 +421,10 @@ class LiveDataService:
             superseded = (
                 current is None
                 or current.get("head_version") != head
+                # A data-settings change (mode, identity, remote_allowed ...)
+                # bumps share_generation without moving the head; results
+                # computed under the OLD identity must not become current.
+                or _settings_fingerprint(current) != settings_at_start
                 or self.data_repo.latest_generation(pid, conn=conn) >= generation
             )
             if superseded:

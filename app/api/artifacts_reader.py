@@ -1561,24 +1561,34 @@ async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Respon
     ``may_propose`` (spec §4). Same body as the main API's
     ``POST /api/artifacts/{id}/versions``; the service decides live vs.
     proposed vs. refused, including the guest branch."""
-    from app.api.artifacts import _content_of
+    from pydantic import ValidationError
+
+    from app.api.artifacts import VersionSubmit
 
     body = await _json_body(request)
-    base_version = body.get("base_version")
-    if base_version is None:
+    if body.get("base_version") is None:
         raise PublicationError("invalid_body", 400, "base_version is required")
-    content = _content_of(body.get("html"), body.get("markdown"), body.get("markdown_source"))
-    queries = body.get("queries")
-    if queries is not None and not isinstance(queries, list):
+    if body.get("queries") is not None and not isinstance(body["queries"], list):
         raise PublicationError("invalid_body", 400, "queries must be a list of query objects")
+    # The reader host parses an untyped JSON object, so it validates through
+    # the main API's own model: a malformed field (a non-integer
+    # base_version, an over-long note) is the caller's 400, never a 500 from
+    # a bare int() -- and both hosts accept exactly the same body. Only the
+    # offending field names are echoed, never their (possibly content) values.
+    try:
+        submit = VersionSubmit.model_validate(body)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
+        raise PublicationError("invalid_body", 400, "invalid field(s): " + ", ".join(fields)) from exc
+    queries = submit.queries
     v = _service().submit_version(
         actor=ctx.service_actor,
         publication_id=ctx.publication_id,
-        content=content,
-        note=body.get("note"),
-        base_version=int(base_version),
-        title=body.get("title"),
-        design_system_ref=body.get("design_system"),
+        content=submit.content(),
+        note=submit.note,
+        base_version=submit.base_version,
+        title=submit.title,
+        design_system_ref=submit.design_system,
         # A guest's proposal may change the queries too; they are validated
         # and stored with the version and stay inert until a manager promotes
         # it (spec section 4) -- a proposal is never a head, and only the
