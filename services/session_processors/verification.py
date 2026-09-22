@@ -66,9 +66,24 @@ class TimeBudgetExceeded(Exception):
     tick — see _TIME_BUDGET_SECONDS above."""
 
 
+#: Bumping this invalidates every session's ``session_processor_state`` row
+#: (the runner stores the version alongside the content hash), so already-
+#: scanned transcripts are offered again exactly once and backfill what the
+#: new version can now see.
+#:
+#: 2 — #2694. Version 1 sent the model a transcript of empty turns for every
+#: session (``_format_turns`` read a record shape nothing produces), so every
+#: row written at version 1 records a scan that could not have found anything.
+#: Without this bump the fix would only ever apply to sessions arriving after
+#: it deploys, and every historical transcript would stay pinned as
+#: "processed, nothing found" forever.
+VERIFICATION_PROCESSOR_VERSION = 2
+
+
 class VerificationProcessor:
     name: str = "verification"
     cadence_minutes: int = 15
+    version: int = VERIFICATION_PROCESSOR_VERSION
 
     def __init__(self, extractor: StructuredExtractor):
         self.extractor = extractor
@@ -499,7 +514,12 @@ def dry_run_verification_detection(
     allowed_set = set(allowed_detection_types) if allowed_detection_types is not None else None
 
     state_repo = session_processor_state_repo()
-    candidates = state_repo.scan_unprocessed_for("verification", effective_dir, version=None)[:limit]
+    # Same version the processor scans with — passing None here would show
+    # an admin an empty preview while the real run had every session
+    # queued (they disagree about what "already processed" means).
+    candidates = state_repo.scan_unprocessed_for(
+        "verification", effective_dir, version=VERIFICATION_PROCESSOR_VERSION
+    )[:limit]
 
     knowledge = knowledge_repo()
 

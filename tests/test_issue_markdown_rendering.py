@@ -881,12 +881,29 @@ def test_a_deeply_nested_list_does_not_blow_the_stack():
 # ── Both halves of the thread use one renderer ────────────────────────────
 
 
-def _function_source(name: str) -> str:
-    """One top-level function of issue_pages.js, verbatim — never a copy."""
+def _declaration_source(opener: str, closer: str) -> str:
+    """One top-level declaration of issue_pages.js, verbatim — never a copy.
+
+    Both callers below slice on the file's own indentation, which is what
+    keeps the tests running the SHIPPED source instead of a transcription
+    that would agree with itself for ever. Written once because two copies of
+    that assumption is how one of them stops matching the file.
+    """
     src = PAGES_JS.read_text(encoding="utf-8")
-    at = src.index("\n  function " + name + "(")
+    at = src.index(opener)
     rest = src[at + 1 :]
-    return rest[: rest.index("\n  }\n") + 5]
+    return rest[: rest.index(closer) + len(closer)]
+
+
+def _function_source(name: str) -> str:
+    """One top-level function."""
+    return _declaration_source("\n  function " + name + "(", "\n  }\n")
+
+
+def _object_source(name: str) -> str:
+    """One top-level object literal. A table the renderer reads is as much
+    shipped source as the code reading it."""
+    return _declaration_source("\n  var " + name + " = {", "\n  };\n")
 
 
 def _render_comment(comment: dict) -> dict:
@@ -895,7 +912,12 @@ def _render_comment(comment: dict) -> dict:
         DOM_SHIM
         + MARKDOWN_JS.read_text(encoding="utf-8")
         + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
-        + "".join(_function_source(name) for name in ("relTime", "el", "renderMarkdownInto", "badge", "renderComment"))
+        + _object_source("COMMENT_FACETS")
+        + _object_source("UNKNOWN_FACET")
+        + "".join(
+            _function_source(name)
+            for name in ("relTime", "el", "renderMarkdownInto", "badge", "commentFacet", "renderComment")
+        )
         + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
         + json.dumps(comment)
         + "))));\n"
@@ -903,7 +925,7 @@ def _render_comment(comment: dict) -> dict:
     return json.loads(_node_run(script))
 
 
-@pytest.mark.parametrize("author_kind", ["admin", "reporter"])
+@pytest.mark.parametrize("author_kind", ["admin", "reporter", "support"])
 def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
     """Not a wiring assertion: this runs the shipped `renderComment` and
     looks at the card it builds. Rendering only support's replies would leave
@@ -927,11 +949,51 @@ def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
 def test_the_comment_body_is_not_chosen_by_who_wrote_it():
     """The behavioural test above would still pass if the branch existed and
     both arms happened to render — this is the branch itself. `author_kind`
-    may be read exactly once, for the Admin/Reporter badge."""
+    may be read exactly once, and that one reading is the facet lookup that
+    decides the badge and which side of the thread the card sits on.
+
+    The pinned expression changed on 2026-09-22, when a third author kind
+    arrived and the badge stopped being a two-way conditional. What it is
+    protecting did not change, and is the count above: one reading means the
+    renderer cannot be chosen by who wrote the comment."""
     src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
     body = src[src.index("function renderComment(") : src.index("function submitComment(")]
     assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
-    assert 'c.author_kind === "admin" ? "Admin" : "Reporter"' in body, "sanity: that one reading is the badge"
+    assert "commentFacet(c.author_kind)" in body, "sanity: that one reading is the facet lookup"
+
+
+@pytest.mark.parametrize(
+    ("author_kind", "label", "side"),
+    [
+        ("reporter", "Reporter", "iss-comment--left"),
+        ("admin", "Admin", "iss-comment--right"),
+        ("support", "Support", "iss-comment--right"),
+        # An unrecognised kind is neutral, on the answering side. Reading it
+        # as the reporter is the one mistake that must never happen by
+        # accident: it renders somebody else's words as though the reporter
+        # wrote them, in the reporter's own thread.
+        ("something_new", "Other", "iss-comment--right"),
+    ],
+)
+def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str):
+    """Three parties share a thread, not two. `admin` is an administrator of
+    THIS instance, who on a customer-run instance is the customer's own staff;
+    `support` answers on the support tracker. Badging both **Admin** named a
+    role on an instance the reporter has no account on.
+
+    Badge and alignment are asserted together because they are one lookup: a
+    fourth kind must not need an edit in two places."""
+    card = _render_comment(
+        {
+            "author_kind": author_kind,
+            "author_display_name": "Someone",
+            "created_at": "2026-09-18T10:00:00Z",
+            "body": "any news?",
+        }
+    )
+    assert side in (card.get("attrs") or {}).get("class", "")
+    badges = [e for e in walk(card) if "badge" in (e.get("attrs") or {}).get("class", "")]
+    assert [text_of(b) for b in badges] == [label]
 
 
 def test_the_report_body_renders_through_the_same_renderer():

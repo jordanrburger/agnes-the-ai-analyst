@@ -179,15 +179,19 @@ def test_a_reporters_comment_is_mirrored(state_backend, seeded_app_both, configu
     assert _repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
 
 
-def test_an_admins_reply_is_not_mirrored(state_backend, seeded_app_both, configured, sends):
-    """Outbound attribution is built from the reporter, so an admin's words
-    would go out under the reporter's name."""
+def test_an_admins_reply_is_mirrored_too(state_backend, seeded_app_both, configured, sends):
+    """It was not, until 2026-09-22: outbound attribution was built from the
+    reporter, so an admin's words would have gone out under their name. The
+    author is on the contract now, and the route schedules the send for either
+    author because those are the sender's rules to apply, not this route's to
+    duplicate."""
     _pg_only(state_backend)
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
-    _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
+    cm = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
 
-    assert sends["comment"] == []
+    assert [x["id"] for x in sends["comment"]] == [cm["id"]]
+    assert [x["author_kind"] for x in sends["comment"]] == ["admin"]
 
 
 def test_a_comment_on_an_unfiled_report_is_left_for_the_worker(state_backend, seeded_app_both, configured, monkeypatch):

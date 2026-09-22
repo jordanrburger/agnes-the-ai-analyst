@@ -13,8 +13,8 @@ worse than an orphan nobody reads.
 PG-ONLY (A3 PG-first ratchet): no ``src/db.py`` ladder step, no DuckDB
 sibling. ``SCHEMA_VERSION`` does not move.
 
-Revision ID: 0135_session_annotations
-Revises: 0134_issue_comment_attachments
+Revision ID: 0136_session_annotations
+Revises: 0135_issue_comment_support_kind
 Create Date: 2026-09-21
 """
 
@@ -25,8 +25,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0135_session_annotations"
-down_revision: str | None = "0134_issue_comment_attachments"
+revision: str = "0136_session_annotations"
+down_revision: str | None = "0135_issue_comment_support_kind"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
