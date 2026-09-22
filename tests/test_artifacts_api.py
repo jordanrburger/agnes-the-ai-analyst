@@ -185,6 +185,9 @@ class FakePublicationsRepo:
         html_key,
         source_key,
         design_system_ref,
+        author_guest_id=None,
+        queries_key=None,
+        queries_hash=None,
     ) -> None:
         self._versions[(publication_id, number)] = {
             "publication_id": publication_id,
@@ -192,7 +195,9 @@ class FakePublicationsRepo:
             "state": "reserved",
             "author_user_id": author_user_id,
             "author_agent_id": author_agent_id,
-            "author_guest_id": None,
+            "author_guest_id": author_guest_id,
+            "queries_key": queries_key,
+            "queries_hash": queries_hash,
             "title": title,
             "note": note,
             "base_version": base_version,
@@ -247,12 +252,13 @@ class FakePublicationsRepo:
     def invitations_for(self, publication_id: str) -> list[dict]:
         return [dict(i) for i in self._invitations.values() if i["publication_id"] == publication_id]
 
-    def create_invitation(self, publication_id, *, name, secret_hash, created_by, expires_at) -> dict:
+    def create_invitation(self, publication_id, *, name, secret_hash, created_by, expires_at, may_propose=True) -> dict:
         inv_id = self._new_id("pin_")
         row = {
             "id": inv_id,
             "publication_id": publication_id,
             "name": name,
+            "may_propose": may_propose,
             "secret_hash": secret_hash,
             "created_by": created_by,
             "expires_at": expires_at,
