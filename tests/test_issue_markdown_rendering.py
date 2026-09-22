@@ -59,6 +59,11 @@ function adopt(parent, node) {
 Frag.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.setAttribute = function (k, v) { this.attrs[String(k)] = String(v); };
+// Kept, not invoked, so a test can fire the handler the renderer registers —
+// which is the only way to see the attachment fallback without a network.
+Elem.prototype.addEventListener = function (type, fn) {
+  (this.listeners = this.listeners || {})[String(type)] = fn;
+};
 Object.defineProperty(Elem.prototype, "textContent", {
   get: function () { return flatten(this); },
   // The empty string leaves ZERO children, which is what the spec says and
@@ -651,22 +656,100 @@ def test_indentation_inside_a_paragraph_is_preserved():
     assert text_of(render(source)) == source
 
 
-# ── Images are not rendered ───────────────────────────────────────────────
+# ── Only an image this instance minted is rendered ────────────────────────
+#
+# The allowlist is a URL SHAPE, not a host: a same-origin
+# `/api/issues/<id>/attachments/<id>` path is a file that came with a support
+# comment, which this instance fetched and now serves itself. Every other
+# image URL keeps its source text, because an image loads without a click and
+# a comment body is written by whoever can reach the customer's tracker.
+
+MINTED = "/api/issues/iss_abc123/attachments/26793"
 
 
-def test_an_image_renders_as_its_own_source_and_never_an_img():
-    """Attachments are not fetched, so there is nothing to show. Downgrading
-    it to a link would invent a destination the reader never asked to visit,
-    so the source text stands as written."""
-    source = "![screenshot](https://tracker.example.com/a.png)"
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://tracker.example.com/a.png",
+        # This instance's own route spelled ABSOLUTELY is still refused: the
+        # test is the shape, and a host test would admit any image on it.
+        "https://agnes.example.com/api/issues/iss_abc123/attachments/26793",
+        # Protocol-relative to somebody else, wearing the right path.
+        "//evil.example/api/issues/iss_abc123/attachments/26793",
+        # Nearly right, and not: a different route on this origin.
+        "/api/issues/iss_abc123/screenshot",
+        "/static/img/logo.png",
+        # A traversal dressed as the minted shape.
+        "/api/issues/../../etc/passwd/attachments/1",
+    ],
+)
+def test_an_image_this_instance_did_not_mint_renders_as_its_own_source(url):
+    """Downgrading it to a link would invent a destination the reader never
+    asked to visit, so the source text stands as written."""
+    source = f"![screenshot]({url})"
     tree_ = render(source)
     assert "img" not in tags(tree_)
     assert elements(tree_, "a") == []
     assert text_of(tree_) == source
 
 
+def test_a_minted_attachment_renders_as_an_image():
+    tree_ = render(f"![screenshot.png]({MINTED})")
+    images = elements(tree_, "img")
+    assert len(images) == 1
+    assert images[0]["attrs"]["src"] == MINTED
+    # The filename doubles as the alt text and as what a failed load shows.
+    assert images[0]["attrs"]["alt"] == "screenshot.png"
+    assert images[0]["attrs"]["loading"] == "lazy"
+
+
+def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
+    """The serve route answers 404 for three states a reader cannot tell
+    apart — not fetched yet, fetch failed, too large to fetch at all — so the
+    fallback is the filename in plain text rather than a broken-image icon.
+
+    The handler is fired directly: there is no network in this harness, which
+    is the only reason this behaviour is reachable at all."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\nvar out = globalThis.AgnesIssueMarkdown.render("
+        + json.dumps(f"![screenshot.png]({MINTED})")
+        + ");\n"
+        # Walk to the <img>, fire what the renderer registered, then serialize.
+        + """
+        (function fire(node) {
+          if (node.tagName === "IMG" && node.listeners && node.listeners.error) {
+            node.listeners.error();
+            return true;
+          }
+          return (node.childNodes || []).some(fire);
+        })(out);
+        process.stdout.write(JSON.stringify(tree(out)));
+        """
+    )
+    tree_ = json.loads(_node_run(script))
+    assert elements(tree_, "img") == []
+    assert text_of(tree_) == "screenshot.png (not available)"
+    assert [e["attrs"].get("class") for e in walk(tree_) if e["tag"] == "span"] == [
+        "iss-attachment-missing"
+    ]
+
+
+def test_a_non_image_attachment_is_a_link_to_the_same_route():
+    """A file that is not an image arrives as an ordinary link, which
+    `safeUrl` would refuse for being relative — so the minted shape is a
+    legal destination for a link as well as for an image."""
+    tree_ = render(f"[report.pdf]({MINTED})")
+    anchors = elements(tree_, "a")
+    assert len(anchors) == 1
+    assert anchors[0]["attrs"]["href"] == MINTED
+    assert text_of(tree_) == "report.pdf"
+
+
 def test_the_literal_image_placeholder_is_left_exactly_as_it_arrives():
-    """An inline image from the tracker arrives as these seven characters."""
+    """What a tracker comment carried before attachments were fetched. Still
+    just text: nothing about this renderer treats it specially."""
     assert text_of(render("see [image] above")) == "see [image] above"
 
 

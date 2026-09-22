@@ -565,6 +565,7 @@ class IssueReportsPgRepository:
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
+                    "attachments_added": 0,
                 }
 
             owner = conn.execute(
@@ -594,11 +595,13 @@ class IssueReportsPgRepository:
             }
 
             added = 0
+            attachments_added = 0
             for comment in comments:
                 external_id = str(comment["id"])
                 if external_id in seen:
                     continue
                 seen.add(external_id)
+                comment_row_id = f"isc_{uuid4().hex[:16]}"
                 conn.execute(
                     sa.text(
                         """
@@ -611,7 +614,7 @@ class IssueReportsPgRepository:
                         """
                     ),
                     {
-                        "id": f"isc_{uuid4().hex[:16]}",
+                        "id": comment_row_id,
                         "issue_id": issue_id,
                         # Denormalized from `issue_reports.created_by` so the
                         # internal table row-filters without a join. Miss it
@@ -631,6 +634,45 @@ class IssueReportsPgRepository:
                         "display_name": comment.get("author_display_name"),
                     },
                 )
+                # The files that came with it, as REFS. Inside the same
+                # transaction as the comment on purpose: a comment whose
+                # attachments were written separately could be visible in the
+                # thread with its images missing and nothing queued to fetch
+                # them, and the sender — which got its 200 — would never
+                # re-push it.
+                #
+                # Only ever reached for a comment this push is INSERTING. A
+                # comment already held was skipped above, so a re-pushed
+                # snapshot cannot add refs to it; that is what keeps the
+                # unique index from firing on an ordinary re-push, and it
+                # means an attachment added to an existing tracker comment
+                # after the fact does not arrive. The tracker does not permit
+                # that (a file is attached by writing a comment), and were it
+                # ever to, the fix is a diff against the held refs rather
+                # than dropping this guard.
+                for attachment in comment.get("attachments") or ():
+                    attachments_added += 1
+                    conn.execute(
+                        sa.text(
+                            """
+                            INSERT INTO issue_comment_attachments
+                              (id, comment_id, issue_id, external_attachment_id,
+                               filename, media_type, size_bytes)
+                            VALUES
+                              (:id, :comment_id, :issue_id, :external_attachment_id,
+                               :filename, :media_type, :size_bytes)
+                            """
+                        ),
+                        {
+                            "id": f"ica_{uuid4().hex[:16]}",
+                            "comment_id": comment_row_id,
+                            "issue_id": issue_id,
+                            "external_attachment_id": attachment["external_attachment_id"],
+                            "filename": attachment["filename"],
+                            "media_type": attachment["media_type"],
+                            "size_bytes": attachment["size_bytes"],
+                        },
+                    )
                 added += 1
 
             if added:
@@ -639,7 +681,147 @@ class IssueReportsPgRepository:
                     {"id": issue_id},
                 )
 
-        return {"applied": True, "reason": "applied", "comments_added": added}
+        return {
+            "applied": True,
+            "reason": "applied",
+            "comments_added": added,
+            "attachments_added": attachments_added,
+        }
+
+    def list_pending_attachments(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Files named by a synced comment whose bytes are not here yet.
+
+        **The absence of ``stored_path`` is the queue**, the same way a NULL
+        ``external_key`` is the send queue: nothing marks a row as pending,
+        so a transient failure needs no cleanup and a crash mid-fetch leaves
+        the row exactly as re-fetchable as it was.
+
+        Ordered by the schedule and then by age so a wedged file yields its
+        slot — see migration ``0134``. Served by the partial index, which
+        covers precisely this WHERE.
+
+        **Selecting is not claiming, and that is accepted rather than
+        overlooked.** No row is locked and no schedule is bumped, so a push's
+        background task and a worker tick running together can pick the same
+        rows and fetch the same file twice. It costs a repeated download, never
+        a wrong result: the write publishes atomically under a unique temporary
+        name and :meth:`mark_attachment_stored` is idempotent. Claiming would
+        mean ``FOR UPDATE SKIP LOCKED`` and a row that stays claimed when a
+        process dies mid-fetch — a stuck file needing a sweeper — which is the
+        worse trade for a queue whose entire failure mode is "try again later".
+        The report and comment queues have the same shape for the same reason.
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, issue_id, external_attachment_id, filename, media_type, size_bytes, attempts
+                      FROM issue_comment_attachments
+                     WHERE stored_path IS NULL
+                       AND fetch_error IS NULL
+                       AND next_attempt_at <= current_timestamp
+                     ORDER BY next_attempt_at, created_at
+                     LIMIT :limit
+                    """
+                ),
+                {"limit": max(1, int(limit))},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def get_attachment(self, issue_id: str, external_attachment_id: str) -> dict[str, Any] | None:
+        """One file on one report, for the serve route.
+
+        Scoped by ``issue_id`` rather than found by its id alone, and that is
+        the authorization rather than a convenience: the caller has already
+        established that this reporter may read THIS report, so a row that
+        does not belong to it must not be reachable by naming its id.
+
+        Two comments may legitimately reference one file, so this can match
+        more than one row; it prefers a row whose bytes have landed, because
+        every such row points at the same file and only one of them can serve
+        it.
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, issue_id, external_attachment_id, filename, media_type,
+                           size_bytes, stored_path, fetch_error
+                      FROM issue_comment_attachments
+                     WHERE issue_id = :issue_id
+                       AND external_attachment_id = :external_attachment_id
+                     ORDER BY (stored_path IS NULL), created_at
+                     LIMIT 1
+                    """
+                ),
+                {"issue_id": issue_id, "external_attachment_id": external_attachment_id},
+            ).mappings().first()
+            return dict(row) if row else None
+
+    def mark_attachment_stored(self, attachment_id: str, *, stored_path: str) -> None:
+        """Record that the bytes landed. Clears any earlier failure counter.
+
+        ``attempts`` is reset rather than left standing: it exists to pace
+        retries, and a row that has succeeded has nothing left to pace. Left
+        behind it would only mislead whoever reads the table next.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_attachments "
+                    "SET stored_path = :path, attempts = 0, fetch_error = NULL WHERE id = :id"
+                ),
+                {"id": attachment_id, "path": stored_path},
+            )
+
+    def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """A transient fetch failure: back off, and leave the row fetchable.
+
+        The same exponential shape as :meth:`record_failed_comment_send`, for
+        the same starvation: the window is ``ORDER BY next_attempt_at LIMIT
+        n``, so a handful of files that keep failing would otherwise occupy
+        every tick and a screenshot a reporter is waiting for right now would
+        never be attempted.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comment_attachments
+                           SET attempts = attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(attempts, 12))
+                                   )
+                               )
+                         WHERE id = :id
+                        RETURNING attempts
+                        """
+                    ),
+                    {
+                        "id": attachment_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+        """Stamp a NON-retryable fetch failure, and stay clearable.
+
+        For a file the tracker will never hand over: one past its response
+        ceiling, or one deleted over there. Everything else backs off
+        instead — stamp a blip here and that file is stranded for ever, which
+        is the contract ``external_error`` already carries one level up.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
+                {"id": attachment_id, "err": error},
+            )
 
     def oldest_pending_comment_id(self, issue_id: str) -> str | None:
         """The id of the oldest not-yet-sent reporter comment on one issue.

@@ -304,9 +304,17 @@
    *  and `URL` are shared by links, images and autolinks. Hiding them
    *  indiscriminately previews `![alt](url)` as the word `alt`, promising a
    *  picture, and `<https://x>` as a bare link — and the reader gets the raw
-   *  source of both, because the renderer emits images verbatim by decision
-   *  (it will not invent a destination nobody asked to visit) and has no
-   *  autolink rule at all.
+   *  source of both, because the renderer emits images verbatim unless the
+   *  URL is one this instance minted for a support attachment (it will not
+   *  invent a destination nobody asked to visit, and an arbitrary remote
+   *  image is a tracking pixel), and has no autolink rule at all.
+   *
+   *  **A reporter typing a minted path is the one case where this preview is
+   *  now poorer than the thread**, and it stays that way deliberately: those
+   *  paths are minted by the tracker side for files support sent, so nobody
+   *  types one, and under-promising is the safe direction for this rule. A
+   *  preview that showed a picture the thread might not is the failure worth
+   *  avoiding; this is its harmless mirror.
    *
    *  That is this file's own opening rule read in the other direction: a
    *  preview richer than the thread is the two surfaces disagreeing about

@@ -38,11 +38,14 @@
  *
  * Decisions worth knowing before you extend it:
  *
- *  • IMAGES ARE NOT RENDERED. An inline image from the tracker arrives as
- *    the literal text "[image]" today because attachments are not fetched;
- *    displaying images is a separate feature that does not exist yet. So
- *    `![alt](url)` is emitted verbatim — NOT quietly downgraded to a link,
- *    which would invent a destination the reader never asked to visit.
+ *  • ONLY AN IMAGE THIS INSTANCE MINTED IS RENDERED. `![alt](url)` builds
+ *    an <img> when the URL is a same-origin `/api/issues/<id>/attachments/
+ *    <id>` path — a file that came with a support comment, which this
+ *    instance fetched and now serves itself. Every other image URL is
+ *    emitted verbatim, NOT quietly downgraded to a link, which would invent
+ *    a destination the reader never asked to visit. The reason for the
+ *    allowlist is in `mintedAttachmentPath`, and it is a tracking pixel
+ *    rather than a matter of taste: an image loads without a click.
  *
  *  • LINKS OPEN IN A NEW TAB (`target="_blank"`, `rel="noopener
  *    noreferrer"`). The drawer holds an unsent reply in a textarea and a
@@ -109,6 +112,39 @@
    *  it. One allowlist per page and not two: a second copy is the drift
    *  where one of them keeps admitting a scheme the other has dropped.
    */
+  /** The one shape of image URL this renderer will actually LOAD, or null.
+   *
+   *  A same-origin path this instance itself minted for a file that came
+   *  with a support comment: `/api/issues/<id>/attachments/<id>`, relative,
+   *  with no scheme and no host. Everything else — including an `https://`
+   *  image on any host at all, including this one spelled absolutely —
+   *  keeps rendering as its own source text.
+   *
+   *  **This is not fussiness, and the asymmetry with links is deliberate.**
+   *  A comment body is written by whoever can reach the customer's support
+   *  tracker. A link is something the reader chooses to follow; an image is
+   *  fetched the instant the thread renders, so an arbitrary remote one is a
+   *  tracking pixel that reports the reporter's IP address and the moment
+   *  they opened the thread, with no click and no way to decline. The
+   *  allowlist is the URL SHAPE rather than a host, because a host check
+   *  would still admit any other image on this instance's own origin.
+   *
+   *  A leading `//` is excluded by construction: the pattern demands
+   *  `/api/` immediately, so `//evil.example/api/issues/x/attachments/y`
+   *  — a protocol-relative URL to another host — does not match.
+   */
+  // The character class mirrors `ATTACHMENT_ID_RE` in
+  // src/models/issue_reports.py, which the receiver, the fetch and the serve
+  // route all share. It cannot import it across the language boundary, so it
+  // names it instead: widen one without the other and this renders source
+  // text for a file the server happily serves.
+  var MINTED_ATTACHMENT_RE = /^\/api\/issues\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,128}$/;
+
+  function mintedAttachmentPath(raw) {
+    var url = String(raw == null ? "" : raw).trim();
+    return MINTED_ATTACHMENT_RE.test(url) ? url : null;
+  }
+
   function safeUrl(raw) {
     var url = String(raw == null ? "" : raw).trim();
     if (!url) return null;
@@ -377,10 +413,19 @@
         i += run;
         continue;
       } else if (ch === "!" && text.charAt(i + 1) === "[") {
-        // An image. Nothing to show and nothing to link to: keep the source.
         var img = matchLink(text, i + 1);
         if (img) {
-          buf += text.slice(i, i + 1 + img.length);
+          // A file this instance fetched and serves renders as the picture;
+          // every other image URL keeps its source text, which is what this
+          // renderer does with everything it declines. See
+          // `mintedAttachmentPath`.
+          var minted = mintedAttachmentPath(img.href);
+          if (minted) {
+            flush();
+            out.push({ type: "image", src: minted, alt: img.label });
+          } else {
+            buf += text.slice(i, i + 1 + img.length);
+          }
           i += 1 + img.length;
           continue;
         }
@@ -393,7 +438,10 @@
       } else if (ch === "[" && !inLink) {
         var link = matchLink(text, i);
         if (link) {
-          var href = safeUrl(link.href);
+          // A minted attachment path as well as the scheme allowlist: a
+          // non-image attachment arrives as an ordinary link to the same
+          // route, and `safeUrl` refuses a relative URL by design.
+          var href = safeUrl(link.href) || mintedAttachmentPath(link.href);
           if (href) {
             flush();
             out.push({ type: "link", href: href, children: parseInline(link.label, true) });
@@ -891,6 +939,10 @@
         parent.appendChild(taskMark(node.checked));
         return;
       }
+      if (node.type === "image") {
+        parent.appendChild(attachmentImage(node));
+        return;
+      }
       if (node.type === "link") {
         var a = document.createElement("a");
         a.setAttribute("href", node.href);
@@ -911,6 +963,48 @@
         parent.appendChild(wrap);
       }
     });
+  }
+
+  /** An attachment that came with a support comment, as a picture.
+   *
+   *  Only ever called for a path `mintedAttachmentPath` accepted, so the
+   *  destination is this instance's own attachment route and nothing else.
+   *
+   *  **The error handler is the feature, not defensive habit.** The route
+   *  answers 404 for three states a reader cannot tell apart and should not
+   *  have to: the bytes have not been fetched yet, the fetch failed, or the
+   *  file was past the size the tracker will hand over at all. A broken
+   *  image icon says none of that, so a failed load is replaced by the
+   *  filename in plain text — which is exactly what the thread showed before
+   *  images rendered at all, and is honest about there having been a file.
+   *
+   *  `alt` carries the filename for the same reason, so a screen reader and
+   *  a failed load say the same thing.
+   */
+  function attachmentImage(node) {
+    var alt = node.alt || "attachment";
+    // A wrapper the handler can rewrite, rather than the <img> replacing
+    // ITSELF through `parentNode`: at the moment this runs the image has no
+    // parent yet, and reaching for one later couples the fallback to where
+    // the caller happened to put it.
+    // No class until it needs one: the wrapper is a handle for the error
+    // handler, not a styling hook, and a selector nothing matches reads as
+    // load-bearing next to two that are.
+    var wrap = document.createElement("span");
+    var img = document.createElement("img");
+    img.setAttribute("class", "iss-attachment");
+    img.setAttribute("src", node.src);
+    img.setAttribute("alt", alt);
+    // Nothing on this page is above the fold before the thread renders, and
+    // one thread can carry several of these.
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
+    img.addEventListener("error", function () {
+      wrap.setAttribute("class", "iss-attachment-missing");
+      wrap.textContent = alt + " (not available)";
+    });
+    wrap.appendChild(img);
+    return wrap;
   }
 
   /** The task-list glyph: a MARK, never an <input type="checkbox">.
