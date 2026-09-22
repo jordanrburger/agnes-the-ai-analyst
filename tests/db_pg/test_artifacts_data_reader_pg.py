@@ -170,8 +170,12 @@ def stack(pg_engine, tmp_path, monkeypatch):
         design_system_ref=None,
         queries=QUERIES,
     )
-    # The backing account may serve the group this artifact is shared with.
-    users.set_artifact_audience(SERVICE, [SHARE_GROUP])
+    # The backing account may serve the group this artifact is shared with —
+    # and Everyone, because the artifact is instance-wide (the audience rule
+    # counts that as sharing with the Everyone group).
+    from src.artifacts.audience import everyone_group_id
+
+    users.set_artifact_audience(SERVICE, [SHARE_GROUP, everyone_group_id()])
     repo.set_data_settings(publication["id"], data_mode="shared", data_identity_user_id=SERVICE)
 
     monkeypatch.setattr("src.repositories.publications_repo", lambda: repo)
@@ -204,9 +208,20 @@ def client(shared_app, stack) -> TestClient:
 
 
 def _auth(stack, user_id: str = READER) -> dict:
+    """A data token as the reader page would mint it — bound to the HEAD
+    version's query hash, which the routes now verify."""
     from app.artifacts.reader_auth import mint_data_token
+    from src.repositories import publications_repo
 
-    return {"Authorization": f"Bearer {mint_data_token(stack['publication'], user_id=user_id)}"}
+    pub = publications_repo().get(stack["publication"]["id"]) or stack["publication"]
+    head = publications_repo().get_version(pub["id"], int(pub["head_version"])) if pub.get("head_version") else None
+    token = mint_data_token(
+        pub,
+        user_id=user_id,
+        version_number=(head or {}).get("number"),
+        queries_hash=(head or {}).get("queries_hash"),
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 # -- shared mode -----------------------------------------------------------
@@ -271,7 +286,8 @@ def test_sharing_beyond_the_backing_account_audience_cuts_the_data_off(client, s
 
     share = stack["publication"]["share_id"]
     assert client.get(f"/p/{share}/data", headers=_auth(stack)).status_code == 200
-    stack["repo"].set_grant(stack["publication"]["id"], "grp-everyone", "read")
+    # The admin narrows the account to one group while the artifact stays
+    # instance-wide: the sharing now exceeds the audience.
     UsersPgRepository(stack["data_repo"].engine).set_artifact_audience(SERVICE, [SHARE_GROUP])
     response = client.get(f"/p/{share}/data", headers=_auth(stack))
     assert response.status_code == 403
