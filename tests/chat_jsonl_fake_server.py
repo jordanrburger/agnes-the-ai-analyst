@@ -422,17 +422,23 @@ class Child:
     def _read_loop(self) -> None:
         """Drain stdout via the raw fd, never through `proc.stdout`'s own API.
 
-        `test_epipe_exits_without_hang` closes `proc.stdout` directly from
-        the test's own thread to force the child into EPIPE. If this loop
-        read through that same `io.BufferedReader` (`.readline()`), its
-        internal per-stream lock is held for the duration of a blocking
-        read — and since nothing is arriving yet (the server is deliberately
-        holding), that `.close()` call would block forever waiting for the
-        same lock instead of ever reaching the code, deadlocking the test
-        rather than exercising it. Reading the integer fd directly with a
-        bounded `select()` avoids sharing any lock with `proc.stdout`: a
-        concurrent `close()` either wakes the pending `select()`/`read()` or,
-        worst case, is only ever seen up to one poll interval late.
+        `test_epipe_exits_without_hang` closes the read end from the test's
+        own thread to force the child into EPIPE. If this loop read through
+        that same `io.BufferedReader` (`.readline()`), its internal
+        per-stream lock is held for the duration of a blocking read — and
+        since nothing is arriving yet (the server is deliberately holding),
+        the close would block forever waiting for the same lock instead of
+        ever reaching the code, deadlocking the test rather than exercising
+        it. Reading the integer fd directly with a bounded `select()` shares
+        no lock with `proc.stdout`.
+
+        It does NOT make a concurrent close harmless, though — that costs a
+        join, which is why nothing closes the read end except
+        `close_stdout()`. A close landing while this thread sits in
+        `select()`/`os.read()` is not merely "seen up to one poll interval
+        late": on Linux the parked syscall holds a reference to the open
+        file description, so until it returns the pipe still has a reader
+        and the child's writes keep succeeding. See `close_stdout`.
         """
         stream = self.proc.stdout
         assert stream is not None
@@ -521,6 +527,45 @@ class Child:
         assert self.proc.stdin is not None
         try:
             self.proc.stdin.close()
+        except OSError:
+            pass
+
+    def close_stdout(self, timeout: float = 5.0) -> None:
+        """Close the read end of the child's stdout pipe — for real, on every platform.
+
+        Stops the reader thread and **joins** it before closing. That join
+        is the whole point: on Linux a thread parked in `select()`/`read()`
+        on an fd holds a reference to the underlying open file description
+        for the duration of the syscall, so `close()` from another thread
+        does not drop the pipe's last reader while the reader thread is
+        still inside its 200 ms `select()`. Until that syscall returns the
+        kernel still counts a reader, and the child's writes keep
+        *succeeding* instead of raising EPIPE.
+
+        A test that closes stdout to provoke EPIPE therefore has a window
+        in which the child can write everything it had left and never fail
+        — after which it legitimately has nothing more to write and simply
+        goes on running, and the test blames the product for the harness's
+        own dangling reference. macOS hides this completely (`close()`
+        there releases the fd and even wakes the parked `select()` with
+        EBADF), so it reproduces only on Linux CI, and only under enough
+        load that the reader thread is not rescheduled before the child's
+        remaining records are out: measured 9/10 failures on a Linux box
+        loaded to a run-queue of ~16, and 0/35 with this join in place.
+
+        Draining stops here, so call this only when nothing further needs
+        to be read — which is inherent to closing stdout anyway.
+        """
+        self.stop_reading()
+        self._thread.join(timeout)
+        assert not self._thread.is_alive(), (
+            "the reader thread did not stop within "
+            f"{timeout}s — it still references the stdout fd, so closing it "
+            "would not make the child's next write fail with EPIPE"
+        )
+        assert self.proc.stdout is not None
+        try:
+            self.proc.stdout.close()
         except OSError:
             pass
 
