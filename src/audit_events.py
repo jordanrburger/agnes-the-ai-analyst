@@ -1803,6 +1803,11 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A one-time handoff code was redeemed on the publications host.",
     ),
+    "publication.data.refresh": AuditEvent(
+        "publication.data.refresh",
+        "mutation",
+        "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
     "publication.unlock": AuditEvent(
         "publication.unlock",
         "auth",

@@ -1,0 +1,387 @@
+"""The reader host's ``/data`` routes — wave-2 spec §2.3, §7.
+
+What is under test here is the GATE, not the query engine: which caller gets
+data at all, which token is accepted, and what a refresh answers in each
+mode. The :class:`LiveDataService` is therefore a double injected through the
+route's dependency (``tests/artifacts/test_live_data.py`` is where the real
+service's cadence, fencing and failure rules are proven, against Postgres).
+
+The security half is the reason this file is long: a data token is the only
+credential a published document carries, so "a token from artifact A cannot
+call B", "a token minted before the share generation moved is dead" and "an
+anonymous or guest reader never gets one" each get their own test.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.artifacts import reader_fixtures as _fx
+
+HOST = _fx.HOST
+BASE_URL = _fx.BASE_URL
+SHARE = "sharE1"
+READER = "reader-1"
+
+publication = _fx.publication
+publications_on = _fx.publications_on
+reader_state = _fx.reader_state
+
+
+# -- doubles ---------------------------------------------------------------
+
+
+class FakeLive:
+    """Just the nine calls the routes make."""
+
+    def __init__(self) -> None:
+        self.mode = "shared"
+        self.allowed = True
+        self.next_at: datetime | None = None
+        self.snapshots: dict[str, dict] = {
+            "revenue": {
+                "columns": ["n"],
+                "rows": [[1]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-22T10:00:00+00:00",
+                "stale_seconds": 12,
+                "generation": 3,
+                "last_error": None,
+            }
+        }
+        self.enqueued: list[tuple[str, str | None]] = []
+        self.viewer_runs: list[dict] = []
+        self.shared_runs: list[str | None] = []
+
+    def manifest_for(self, publication: dict, *, viewer: dict | None = None) -> dict:
+        return {
+            "mode": self.mode,
+            "queries": [{"name": "revenue", "description": "money", "max_rows": 5000}],
+            "generation": 3,
+            "refresh_min_interval_s": 3600,
+            "can_refresh": self.allowed,
+            "next_allowed_at": self.next_at.isoformat() if self.next_at else None,
+            "viewer_id": (viewer or {}).get("id"),
+        }
+
+    def snapshot(self, publication: dict, name: str, *, viewer: dict | None = None):
+        return self.snapshots.get(name)
+
+    def can_refresh(self, publication: dict, viewer: dict | None = None) -> bool:
+        return self.allowed
+
+    def next_allowed_at(self, publication: dict, viewer: dict | None = None):
+        return self.next_at
+
+    def enqueue_refresh(self, publication_id: str, actor_user_id: str | None) -> str:
+        self.enqueued.append((publication_id, actor_user_id))
+        return "job_1"
+
+    def refresh_shared(self, publication: dict, *, actor_user_id: str | None) -> dict:
+        self.shared_runs.append(actor_user_id)
+        return {"generation": 4, "results": {}, "next_allowed_at": None, "refreshed": True}
+
+    def refresh_viewer(self, publication: dict, *, viewer: dict) -> dict:
+        self.viewer_runs.append(viewer)
+        return {
+            "generation": 0,
+            "results": {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
+            "refreshed_at": "2026-09-22T10:05:00+00:00",
+            "next_allowed_at": None,
+            "refreshed": True,
+        }
+
+
+class FakeJobs:
+    def __init__(self, publication_id: str) -> None:
+        self.rows = {
+            "job_1": {
+                "id": "job_1",
+                "kind": "artifacts-refresh",
+                "status": "running",
+                "error": None,
+                "payload": {"publication_id": publication_id},
+            }
+        }
+
+    def get(self, job_id: str):
+        return self.rows.get(job_id)
+
+
+class FakeUsers:
+    def __init__(self) -> None:
+        self.audience: list[str] | None = ["g-sales"]
+
+    def get_by_id(self, user_id: str):
+        if user_id in {READER, "svc"}:
+            return {"id": user_id, "email": f"{user_id}@example.com", "is_admin": False}
+        return None
+
+    def artifact_audience(self, user_id: str):
+        return self.audience
+
+
+# -- fixtures --------------------------------------------------------------
+
+
+@pytest.fixture
+def live() -> FakeLive:
+    return FakeLive()
+
+
+@pytest.fixture
+def users() -> FakeUsers:
+    return FakeUsers()
+
+
+@pytest.fixture
+def data_client(shared_app, publications_on, reader_state, live, users, tmp_path, monkeypatch) -> TestClient:
+    """A reader-host client whose live-data service is the fake above."""
+    from app.api import artifacts_reader
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    pub = reader_state["publication"]
+    pub.update(
+        visibility="instance",
+        instance_audience="everyone",
+        data_mode="shared",
+        data_identity_user_id="svc",
+        refresh_min_interval_s=3600,
+        remote_allowed=False,
+        share_generation=0,
+        status="published",
+    )
+    monkeypatch.setattr("src.repositories.users_repo", lambda: users)
+    # The reader's standing comes from the instance-wide audience, so neither
+    # group membership nor a grant row has to exist for this fixture.
+    monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id: set())
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobs(pub["id"]), raising=False)
+    shared_app.dependency_overrides[artifacts_reader.live_data_dependency] = lambda: live
+    try:
+        yield TestClient(shared_app, base_url=BASE_URL)
+    finally:
+        shared_app.dependency_overrides.pop(artifacts_reader.live_data_dependency, None)
+
+
+def _token(publication: dict, *, user_id: str | None = READER, **over) -> str:
+    from app.artifacts.reader_auth import mint_data_token
+
+    return mint_data_token(publication, user_id=user_id, **over)
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# -- the manifest ----------------------------------------------------------
+
+
+def test_the_manifest_answers_a_signed_in_reader(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "shared"
+    assert [q["name"] for q in body["queries"]] == ["revenue"]
+    assert body["can_refresh"] is True
+    # A data response is never cached: the gate is re-evaluated per request.
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "sandbox" not in response.headers["content-security-policy"]
+
+
+def test_a_snapshot_is_served_with_its_freshness(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    body = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token)).json()
+    assert body["rows"] == [[1]]
+    assert body["stale_seconds"] == 12
+    assert body["generation"] == 3
+
+
+def test_an_unknown_query_is_a_404(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data/nope", headers=_auth(token))
+    assert response.status_code == 404
+    assert response.json()["error"] == "no_snapshot"
+
+
+def test_viewer_mode_without_a_cached_result_asks_for_a_refresh(data_client, reader_state, live):
+    live.mode = "viewer"
+    live.snapshots = {}
+    reader_state["publication"]["data_mode"] = "viewer"
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token))
+    assert response.status_code == 409
+    assert response.json()["error"] == "refresh_required"
+
+
+# -- refresh ---------------------------------------------------------------
+
+
+def test_a_shared_refresh_enqueues_one_job(data_client, reader_state, live):
+    token = _token(reader_state["publication"])
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["job_id"] == "job_1"
+    assert body["generation"] == 3
+    assert live.enqueued == [("pub_1", READER)]
+    assert live.shared_runs == []  # never inline on the request thread
+
+
+def test_a_shared_refresh_inside_the_cadence_answers_the_last_snapshot(data_client, reader_state, live):
+    live.allowed = False
+    live.next_at = datetime.now(UTC) + timedelta(minutes=30)
+    token = _token(reader_state["publication"])
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["refreshed"] is False
+    assert body["next_allowed_at"]
+    assert live.enqueued == []
+
+
+def test_a_viewer_refresh_runs_as_the_caller_and_returns_the_rows(data_client, reader_state, live):
+    live.mode = "viewer"
+    reader_state["publication"]["data_mode"] = "viewer"
+    token = _token(reader_state["publication"])
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    assert response.json()["results"]["revenue"]["rows"] == [[7]]
+    assert [v["id"] for v in live.viewer_runs] == [READER]
+
+
+def test_a_refresh_with_a_null_origin_is_refused(data_client, reader_state, live):
+    """``Origin: null`` is what a sandboxed document sends — and every
+    published document is sandboxed, so this must not be a write channel."""
+    token = _token(reader_state["publication"])
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers={**_auth(token), "Origin": "null"})
+    assert response.status_code == 403
+    assert response.json()["error"] == "origin_not_allowed"
+    assert live.enqueued == []
+
+
+def test_the_job_status_is_readable_for_this_artifact_only(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    assert data_client.get(f"/p/{SHARE}/data/jobs/job_1", headers=_auth(token)).json()["status"] == "running"
+    assert data_client.get(f"/p/{SHARE}/data/jobs/job_x", headers=_auth(token)).status_code == 404
+
+
+# -- the token -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/data", "/data/revenue"])
+def test_no_token_is_sign_in_required(data_client, path):
+    response = data_client.get(f"/p/{SHARE}{path}")
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_a_token_without_an_identity_is_refused(data_client, reader_state):
+    """A public reader's or a guest's document carries no identity, so even a
+    well-formed token from it never reaches the catalog."""
+    token = _token(reader_state["publication"], user_id=None)
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_a_token_minted_for_another_artifact_is_refused(data_client, reader_state):
+    other = dict(reader_state["publication"], id="pub_other", share_id="othR")
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(_token(other)))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_a_token_from_before_the_share_generation_moved_is_dead(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    reader_state["publication"]["share_generation"] = 1
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_an_expired_token_is_refused(data_client, reader_state):
+    token = _token(reader_state["publication"], ttl_s=-10)
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_a_session_cookie_token_is_not_a_data_token(data_client, reader_state):
+    from app.auth.jwt import create_access_token
+
+    session = create_access_token(READER, "r@example.com")
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(session))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_a_trashed_artifact_answers_404(data_client, reader_state):
+    token = _token(reader_state["publication"])
+    reader_state["publication"]["status"] = "trashed"
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).status_code == 404
+
+
+def test_a_backing_account_whose_audience_no_longer_covers_the_sharing_is_refused(data_client, reader_state, users):
+    reader_state["service"].share_groups = ["g-everyone"]
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "audience_exceeded"
+
+
+def test_an_account_with_no_artifact_audience_cannot_back_data(data_client, reader_state, users):
+    users.audience = None
+    token = _token(reader_state["publication"])
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "audience_exceeded"
+
+
+# -- the helper tag on the document ---------------------------------------
+
+
+def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
+    data_client, reader_state, monkeypatch, users
+):
+    """The token is minted per document response, from the reader's context —
+    never stored, never in a cookie."""
+    from app.artifacts import reader_auth
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
+    body = data_client.get(f"/p/{SHARE}").text
+    assert 'src="/_static/agnes-artifact.js"' in body
+    assert 'data-token="' in body
+    assert f'data-share="{SHARE}"' in body
+
+
+def test_an_anonymous_reader_gets_the_document_but_no_token(data_client, reader_state):
+    body = data_client.get(f"/p/{SHARE}").text
+    assert "agnes-artifact.js" not in body
+
+
+def test_an_artifact_without_live_data_injects_nothing(data_client, reader_state, monkeypatch):
+    from app.artifacts import reader_auth
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
+    reader_state["publication"]["data_mode"] = "none"
+    assert "agnes-artifact.js" not in data_client.get(f"/p/{SHARE}").text
+
+
+def test_the_helper_is_served_from_the_static_allowlist(data_client):
+    response = data_client.get("/_static/agnes-artifact.js")
+    assert response.status_code == 200
+    assert "Agnes.data" in response.text or "data:" in response.text
+
+
+def test_context_documents_the_live_data_surface(data_client):
+    body = data_client.get("/context").json()
+    section = body["live_data"]
+    assert "/p/{share_id}/data" in section["routes"]
+    assert section["helper"] == "/_static/agnes-artifact.js"
+    assert set(section["modes"]) == {"none", "shared", "viewer"}
+    assert "sign" in section["sign_in_rule"].lower()

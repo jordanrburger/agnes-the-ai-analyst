@@ -385,6 +385,22 @@ def reader_menu_script_tag(
     )
 
 
+def live_data_script_tag(share_id: str, token: str) -> str:
+    """The live-data helper tag (wave 2 §2.3), appended like the menu above.
+
+    The token rides on the ELEMENT, not in a cookie and not in the URL: it is
+    the document's only credential, and a cookie would be sent to every route
+    on the host by every document on it, while a query string would land in
+    access logs and ``Referer``.
+    """
+    return (
+        '<script src="/_static/agnes-artifact.js"'
+        f' data-share="{html.escape(share_id, quote=True)}"'
+        f' data-token="{html.escape(token, quote=True)}"'
+        "></script>"
+    )
+
+
 # ---------------------------------------------------------------------------
 # unlock
 # ---------------------------------------------------------------------------

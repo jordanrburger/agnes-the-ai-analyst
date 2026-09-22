@@ -235,6 +235,77 @@
     return a;
   }
 
+  /* --- live data: freshness in the TRUSTED chrome (wave 2 §2.4, §2.5) ---
+     The author's own script may render the numbers any way it likes; WHEN
+     they were last refreshed, whether the last refresh failed and whether a
+     result was truncated are reported here instead, in Agnes's own row, so a
+     document cannot show fresh-looking figures over stale or partial data.
+     Everything is read from `window.Agnes` (agnes-artifact.js, injected on
+     the same document for signed-in readers) and nothing is fetched here. */
+  var freshLine = el("p", null, "");
+  var freshNote = el("p", null, "");
+  var refreshBtn = el("button", "pubmenu-copy", "Refresh data");
+  refreshBtn.type = "button";
+  refreshBtn.hidden = true;
+  var freshExtra = document.createElement("span");
+  freshExtra.appendChild(freshNote);
+  freshExtra.appendChild(refreshBtn);
+  var freshRow = el("div", "pubmenu-item");
+  freshRow.appendChild(el("strong", null, "Live data"));
+  freshRow.appendChild(freshLine);
+  freshRow.appendChild(freshExtra);
+  freshRow.hidden = true;
+  panel.appendChild(freshRow);
+
+  function state() {
+    return (window.Agnes && typeof window.Agnes.freshness === "function") ? window.Agnes.freshness() : null;
+  }
+
+  function ago(seconds) {
+    if (typeof seconds !== "number") { return "never"; }
+    if (seconds < 90) { return "just now"; }
+    if (seconds < 5400) { return Math.round(seconds / 60) + " minutes ago"; }
+    if (seconds < 172800) { return Math.round(seconds / 3600) + " hours ago"; }
+    return Math.round(seconds / 86400) + " days ago";
+  }
+
+  function renderFreshness() {
+    var info = state();
+    if (!info || info.mode === "none") { freshRow.hidden = true; return; }
+    freshRow.hidden = false;
+    freshLine.textContent = "Data as of " + ago(info.stale_seconds) +
+      (info.refreshed_at ? " (" + info.refreshed_at + ")" : "") +
+      (info.mode === "viewer" ? " — computed for you" : "");
+    var notes = [];
+    if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
+    if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
+    if (!info.can_refresh && info.next_allowed_at) {
+      notes.push("The author set a refresh interval; next refresh allowed at " + info.next_allowed_at + ".");
+    }
+    freshNote.textContent = notes.join(" ");
+    refreshBtn.hidden = !info.can_refresh;
+  }
+
+  refreshBtn.addEventListener("click", function () {
+    if (!window.Agnes || typeof window.Agnes.refresh !== "function") { return; }
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "Refreshing...";
+    window.Agnes.refresh().then(function () {
+      refreshBtn.textContent = "Refresh data";
+      refreshBtn.disabled = false;
+      renderFreshness();
+    }, function () {
+      /* Say so rather than reporting a refresh that did not happen. */
+      refreshBtn.textContent = "Refresh failed";
+      refreshBtn.disabled = false;
+      renderFreshness();
+    });
+  });
+
+  /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
+     exist yet; its first manifest arrives as this event. */
+  document.addEventListener("agnes:data", renderFreshness);
+
   item(
     link(base + "/review", "Comment on this document"),
     "Select a passage, write a note. You need to be signed in to this Agnes " +
@@ -311,7 +382,7 @@
     }
   }
 
-  btn.addEventListener("click", function () { setOpen(panel.hidden); });
+  btn.addEventListener("click", function () { renderFreshness(); setOpen(panel.hidden); });
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
   });

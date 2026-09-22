@@ -142,6 +142,10 @@ class FakeService:
         self.closed: list[str] = []
         self.store = _FakeStore()
         self.guests: dict[tuple[str, str], dict] = {}
+        #: Groups the publication is shared with, for the live-data audience
+        #: rule (wave 2). Empty by default: sharing is not what the reader
+        #: fixtures are about, and an empty set satisfies every audience.
+        self.share_groups: list[str] = []
 
     def read_html(self, publication_id: str, number: int | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
@@ -166,6 +170,9 @@ class FakeService:
 
     def export_markdown(self, publication_id: str, number=None, *, client_key=None):
         return "quarterly-report.md", "text/markdown; charset=utf-8", "# Hello", "original"
+
+    def share_group_ids(self, publication_id: str) -> list[str]:
+        return list(self.share_groups)
 
     def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
         return self.guests.get((invitation_id, secret))
