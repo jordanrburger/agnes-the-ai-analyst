@@ -391,7 +391,6 @@ def run_session_facets(payload: dict) -> dict:
                 facets_repo=facets_repo,
                 feedback_repo=chat_message_feedback_repo(),
                 watermarks=watermarks,
-                exclude=set(),
             ),
         }
 
@@ -527,16 +526,10 @@ def run_session_facets(payload: dict) -> dict:
                 last_key,
             )
 
-    # Threads this tick already extracted carry whatever feedback existed at
-    # query time, folded in by `record_from_conversation` — so re-reconciling
-    # them in the sweep would be a duplicate write for the same verdict.
-    # Anything landing after that is caught next tick, since the sweep's
-    # window opens at its own watermark.
     refreshed = _sweep_feedback_updates(
         facets_repo=facets_repo,
         feedback_repo=chat_message_feedback_repo(),
         watermarks=watermarks,
-        exclude={r.thread_id for r in candidates},
     )
 
     return {
@@ -549,7 +542,7 @@ def run_session_facets(payload: dict) -> dict:
     }
 
 
-def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks, exclude: set[str]) -> int:
+def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     """Re-decide stored verdicts for conversations whose feedback moved.
 
     Runs after the main walk, on every tick — including one where the walk
@@ -602,10 +595,17 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks, exclude: 
         watermarks.set(FEEDBACK_WATERMARK_NAME, until, "-")
         return 0
 
-    # Excluded AFTER the capped page is fetched, never inside the query: an
-    # excluded id still counts as scanned, so the watermark advances past it
-    # rather than re-reading it every tick.
-    session_ids = [sid for sid, _updated_at in rows if sid not in exclude]
+    # EVERY scanned id is reconciled — including one this tick just extracted.
+    # Skipping those looks right (their record carried the feedback visible
+    # when the page was read, so re-deciding is usually redundant) and is a
+    # data-loss bug: a thumb landing AFTER that read but before this scan is
+    # in neither the record nor, once skipped, the sweep — while the
+    # watermark still advances past it. Nothing would revisit the
+    # conversation afterwards, because `conversation_end` never moved and the
+    # next window opens after the feedback just stepped over. The redundant
+    # case costs nothing anyway: the verdict matches what is stored, and the
+    # equality check below skips the write.
+    session_ids = [sid for sid, _updated_at in rows]
     stored = facets_repo.rows_for_threads("chat", session_ids) if session_ids else {}
     feedback_by_session = feedback_repo.list_for_sessions(list(stored)) if stored else {}
 
@@ -618,11 +618,28 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks, exclude: 
             # rules 2-5 needs the transcript this sweep does not have — so
             # the row is left for the next re-extraction to settle.
             continue
-        was_model_verdict = row.get("success_signal_source") == "llm_verdict"
+        # Which stored rows hold failure fields that came from the MODEL.
+        # `llm_verdict` is the obvious one. `explicit_feedback` belongs here
+        # too: Rule 1 either carried the model's own fields onto that row or
+        # wrote its `quality_issue` fallback, and re-applying the rule to
+        # EITHER is idempotent (`x or "quality_issue"`). Trusting only
+        # `llm_verdict` looked stricter but silently DEGRADED data — a second
+        # feedback event on an already-reconciled row (a comment edit bumps
+        # `updated_at` without changing a verdict, and the first sweep after
+        # deploy revisits every historical thumb) replaced a specific
+        # `capability_gap` with the generic fallback, drifting away from what
+        # a fresh extraction would have kept.
+        #
+        # `recorded_error` and `abrupt_termination` stay untrusted: those
+        # failure types are reconciliation's own, never the model's, and
+        # feeding one back through Rule 1 — which hardcodes
+        # `failure_category="behavioral"` — would store the contradictory
+        # `rate_limit_error` / `behavioral` pairing.
+        from_model = row.get("success_signal_source") in ("llm_verdict", "explicit_feedback")
         verdict = reconcile_explicit_feedback(
             rating,
-            (row.get("failure_type") or "") if was_model_verdict else "",
-            (row.get("failure_detail") or "") if was_model_verdict else "",
+            (row.get("failure_type") or "") if from_model else "",
+            (row.get("failure_detail") or "") if from_model else "",
         )
         already = (
             row.get("task_succeeded"),

@@ -893,19 +893,32 @@ def test_an_unchanged_verdict_is_not_rewritten(monkeypatch):
     assert facets.rows["c1"]["extracted_at"] == original_extracted_at
 
 
-def test_a_thread_extracted_in_this_tick_is_excluded(monkeypatch):
-    """Its record already carried whatever feedback existed at query time, so
-    re-reconciling it here is a wasted write."""
+def test_a_thread_whose_extraction_already_saw_the_feedback_is_not_rewritten(monkeypatch):
+    """The redundant case costs nothing, which is why the sweep can scan every id.
+
+    When the extraction's own record carried the feedback, Rule 1 already ran
+    inline and the sweep recomputes the SAME verdict — so the equality check
+    skips the write. This is what makes skipping this-tick threads
+    unnecessary, and skipping them was actively harmful: see
+    ``test_feedback_landing_during_this_tick_is_not_lost`` for the thumb that
+    arrives between the record read and the scan.
+    """
     import app.worker.kinds_session_facets as mod
 
-    _facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    facets, marks = _enable(monkeypatch, mod)
+    # This record DOES carry the thumb, unlike `_page`'s default.
+    conv = dict(_CONV, thread_id="c0", feedback_json=[{"verdict": "down"}])
+    page = [(conv, (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0"))]
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: page)
     marks.feedback.updated = [("c0", _feedback_at(0))]
     marks.feedback.by_session = {"c0": [{"verdict": "down"}]}
 
     out = run_session_facets({})
 
     assert out["processed"] == 1
+    # Reconciled by the EXTRACTION, so the sweep finds nothing to change.
+    assert facets.rows["c0"]["success_signal_source"] == "explicit_feedback"
+    assert facets.rows["c0"]["task_succeeded"] is False
     assert out["feedback_refreshed"] == 0
 
 
@@ -985,3 +998,96 @@ def test_the_sweep_is_skipped_when_the_feature_is_off(monkeypatch):
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
     assert run_session_facets({})["status"] == "skipped"
+
+
+def test_feedback_landing_during_this_tick_is_not_lost(monkeypatch):
+    """The race the sweep's watermark would otherwise step straight over.
+
+    The main walk reads a conversation's record at 10:00 (no feedback), the
+    thumb lands at 10:01 while the LLM call is still running, and the
+    extraction stores a success at 10:02. The sweep then scans that 10:01
+    feedback — and if it skipped the thread merely because this tick had
+    extracted it, it would still advance its watermark past 10:01. Nothing
+    revisits the conversation after that: `conversation_end` never moved, so
+    the walk skips it as already done, and the next sweep window opens after
+    the feedback it just stepped over. The stale verdict would be permanent
+    — exactly the defect this whole sweep exists to fix, re-entering through
+    a one-tick window.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    # The record carries NO feedback: this is the page read before the thumb.
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    marks.feedback.updated = [("c0", _feedback_at(0))]
+    marks.feedback.by_session = {"c0": [{"verdict": "down"}]}
+
+    out = run_session_facets({})
+
+    assert out["processed"] == 1, "the main walk still extracted it"
+    assert out["feedback_refreshed"] == 1, "and the sweep still reconciled it"
+    assert facets.rows["c0"]["task_succeeded"] is False
+    assert facets.rows["c0"]["success_signal_source"] == "explicit_feedback"
+
+
+def test_repeated_feedback_keeps_the_models_failure_diagnosis(monkeypatch):
+    """A second feedback event must not degrade a specific diagnosis.
+
+    Once Rule 1 has carried the model's `capability_gap` onto a row, the
+    row's `success_signal_source` reads `explicit_feedback` — so a
+    provenance test that trusts only `llm_verdict` would treat the model's
+    own failure_type as untrusted on the NEXT event (a comment edit bumps
+    `updated_at` without any verdict change) and overwrite it with the
+    generic `quality_issue` fallback. A fresh extraction would have kept
+    `capability_gap`, so the sweep would drift away from the walk with every
+    repeat.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=False,
+        failure_type="capability_gap",
+        failure_detail="Asked for X, got Y.",
+        failure_category="behavioral",
+        success_signal_source="explicit_feedback",
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    run_session_facets({})
+
+    assert facets.rows["c1"]["failure_type"] == "capability_gap"
+    assert facets.rows["c1"]["failure_detail"] == "Asked for X, got Y."
+
+
+def test_a_derived_technical_type_is_still_not_trusted_as_the_models(monkeypatch):
+    """The widened provenance test must not also start trusting rules 2/3.
+
+    Guards the other side of the fix above: a row decided by Rule 2 stores a
+    failure_type reconciliation DERIVED, and feeding it back through Rule 1
+    would store `rate_limit_error` / `behavioral`.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=False,
+        failure_type="rate_limit_error",
+        failure_category="technical",
+        is_technical_failure=True,
+        success_signal_source="recorded_error",
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    run_session_facets({})
+
+    assert facets.rows["c1"]["failure_type"] == "quality_issue"
+    assert facets.rows["c1"]["is_technical_failure"] is False

@@ -328,14 +328,22 @@ has. So the sweep reconciles **in place**, rewriting only the six reconciled
 columns plus `extracted_at`, and re-extraction stays reserved for a
 conversation that actually changed.
 
-Three details worth knowing:
+Four details worth knowing:
 
 - The model's failure fields are carried forward only when the stored row's
-  `success_signal_source` is `llm_verdict` — i.e. when they genuinely are the
-  model's. A row decided by Rule 2 stores a *derived* type
-  (`rate_limit_error`), and feeding that back through Rule 1 would store the
-  self-contradictory `rate_limit_error` / `behavioral` pairing. Those fall
-  back to Rule 1's own `quality_issue` default.
+  `success_signal_source` is `llm_verdict` or `explicit_feedback` — i.e. when
+  they are the model's own, or Rule 1's `quality_issue` fallback, both of
+  which re-apply idempotently. A row decided by Rule 2 or Rule 3 stores a
+  *derived* type (`rate_limit_error`, `abrupt_termination`); feeding that back
+  through Rule 1 would store the self-contradictory `rate_limit_error` /
+  `behavioral` pairing, so those fall back to `quality_issue` instead.
+- **Every scanned conversation is reconciled, including one the same tick just
+  extracted.** Skipping those reads as an obvious saving — their record
+  already carried the feedback visible when the page was read — but it loses
+  data: a thumb landing *after* that read and before the scan is in neither
+  the record nor the sweep, while the watermark still advances past it, and
+  nothing revisits the conversation afterwards. The redundant case is free
+  anyway: the recomputed verdict matches what is stored, so no write happens.
 - The write is a compare-and-set on `(conversation_end, prompt_version)`. If
   a fresh extraction moved the row on in between, the sweep's verdict was
   computed against a row that no longer exists and is dropped — that
