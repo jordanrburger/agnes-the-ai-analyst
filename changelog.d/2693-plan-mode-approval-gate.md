@@ -16,10 +16,11 @@
   Every builtin the sandbox CLI offers today keeps the behaviour it has:
   `Read`, `Write`, `Edit`, `WebFetch` and the rest still run unasked and still
   never pay for a file-hook subprocess, and `Bash` and MCP are byte-for-byte
-  unchanged. Nothing that works today starts asking. Read-only builtins the
-  image does not expose yet (`Glob`, `Grep`, `BashOutput`, the MCP resource
-  readers, …) are pre-classified too, since there is nothing to decide about a
-  read. A builtin the table does not classify — one a newer
+  unchanged. Nothing that works today starts asking. Builtins the image does not
+  expose yet are classified in advance where the answer is not in doubt — reads,
+  other names for already-ungated tools, the model's own plan list — so a CLI
+  upgrade does not start asking about them; anything that runs code, writes or
+  reaches outward still asks on first sight. A builtin the table does not classify — one a newer
   CLI adds — raises a card instead of running unasked, and is named in the
   sandbox log at connect. With approvals switched off
   (`chat.approvals_enabled: false`) `EnterPlanMode` is refused at the door

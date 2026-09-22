@@ -400,31 +400,30 @@ _UNGATED_REACHABLE_TOOLS = frozenset(
     }
 )
 
-#: Builtins this sandbox does NOT currently expose, pre-classified anyway
-#: because they only ever READ.
+#: Builtins this sandbox does NOT currently expose, classified in advance
+#: so that a newer CLI — or a feature switch — does not start asking about
+#: them the day it makes them reachable.
 #:
-#: The fail-closed default earns its keep on a tool that can change
-#: something: the card is the human deciding whether that change happens.
-#: On a pure read there is nothing to decide, so the card buys nothing and
-#: costs a click on every `Glob` — and these are exactly the tools an agent
-#: calls in a tight loop. So when a newer CLI or a feature switch makes one
-#: reachable, it runs, the same way `Read` and `Grep`'s sibling `agnes`
-#: MCP tools already do (`_READ_ONLY_AGNES_MCP_TOOLS`).
+#: Separate from the reachable set above because the justification is
+#: different, and asserted disjoint from it so the two cannot blur: that
+#: one is a RECORD of what runs unasked today, this one is a DECISION taken
+#: ahead of time. A name that becomes reachable belongs in the other set,
+#: where the equality check governs it.
 #:
-#: The bar for adding a name here is that it cannot change state ANYWHERE
-#: — not the workspace, not the server, not the user's account, not
-#: something outside Agnes. Anything whose effect is arguable stays out and
-#: asks: `SlashCommand` and `REPL` run arbitrary code, `TaskCreate`/
-#: `TaskUpdate` and `Artifact*` write, `RemoteTrigger` and
-#: `ShareOnboardingGuide` reach outward, and `Mcp`/`Projects` are simply
-#: not understood well enough to vouch for. `TodoWrite` is the deliberate
-#: borderline: its only effect is the model's own plan list, which nothing
-#: but the UI reads, so it is harmless — but it is a write, and the bar
-#: here is "reads only", not "probably fine". It asks if it ever shows up,
-#: and adding it is then a one-line decision someone takes on purpose.
-_UNGATED_READ_ONLY_TOOLS = frozenset(
+#: Each cluster below carries its own reason. What is deliberately NOT here
+#: keeps asking: `SlashCommand` and `REPL` run arbitrary code,
+#: `TaskCreate`/`TaskUpdate` and `Artifact*` write, `RemoteTrigger`,
+#: `SendUserFile` and `ShareOnboardingGuide` reach outward, and
+#: `Mcp`/`Projects`/`EndConversation`/`ShowOnboardingRolePicker` are not
+#: understood well enough to vouch for. Those are the ones where a card is
+#: worth a click, and where being asked once is the cheapest way to find
+#: out a new tool exists at all.
+_UNGATED_PRECLASSIFIED_TOOLS = frozenset(
     {
-        # Filesystem reads and search.
+        # --- Pure reads. Nothing for a human to decide, and these are what
+        # an agent calls in a tight loop, so a card buys nothing and costs a
+        # click every time. Same posture as the read-only half of the Agnes
+        # MCP allowlist (`_READ_ONLY_AGNES_MCP_TOOLS`).
         "Glob",
         "Grep",
         "LS",
@@ -445,11 +444,33 @@ _UNGATED_READ_ONLY_TOOLS = frozenset(
         "TaskOutput",
         # Reads tool schemas so the model can call something.
         "ToolSearch",
+        # --- Other names for tools already ungated above. Without these the
+        # SAME action would ask or not depending on which name the installed
+        # CLI happens to use — `Agent` is `Task`'s newer name for subagent
+        # dispatch, `MultiEdit` is `Edit` over several hunks. A subagent's
+        # own tool calls come back through this gate either way, so `Agent`
+        # is no more a hole than `Task` is.
+        "Agent",
+        "MultiEdit",
+        # --- The model's own bookkeeping. `TodoWrite` is a write, but the
+        # only thing it writes is the plan list the UI renders back to the
+        # user: it touches no file, no server and nothing outside the turn.
+        "TodoWrite",
+        # --- Shell lifecycle. Ends a background shell the file hook already
+        # ruled on; it can stop work in flight but cannot start any.
+        "KillBash",
+        "KillShell",
+        # --- Inbox. Reads what was queued for this session;
+        # `ReadNotifications` also marks them delivered, which is why it sits
+        # here rather than with the pure reads above.
+        "ReadNotifications",
+        "FetchInboxMessage",
     }
 )
 
-#: What `_BUILTIN_GATES` treats as UNGATED: today's behaviour, plus reads.
-_UNGATED_BUILTIN_TOOLS = _UNGATED_REACHABLE_TOOLS | _UNGATED_READ_ONLY_TOOLS
+#: What `_BUILTIN_GATES` treats as UNGATED: today's behaviour, plus the
+#: names classified ahead of time.
+_UNGATED_BUILTIN_TOOLS = _UNGATED_REACHABLE_TOOLS | _UNGATED_PRECLASSIFIED_TOOLS
 
 #: The table. One row per tool, one owner per row.
 _BUILTIN_GATES: dict[str, ToolGate] = {

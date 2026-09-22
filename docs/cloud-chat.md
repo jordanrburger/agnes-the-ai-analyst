@@ -480,10 +480,15 @@ question gate, `ExitPlanMode` → always a human, and every other builtin the
 sandbox CLI actually offers → ungated, exactly as before. That last set is
 read off a live session's tool inventory, not off the CLI's tool schemas
 (which list far more than a session exposes), so it is a record of what runs
-unasked today rather than a guess about what might. Pure READS are the one
-thing pre-classified in advance (`Glob`, `Grep`, `BashOutput`, the MCP
-resource readers, …): there is nothing for a human to decide about a read,
-so a card would buy nothing and cost a click on every call. A name the table
+unasked today rather than a guess about what might. A second, smaller set is
+classified in advance so a CLI bump does not start asking about it the day
+it becomes reachable: pure reads (`Glob`, `Grep`, `BashOutput`, the MCP
+resource readers, …), other names for tools already ungated (`Agent` is
+`Task`, `MultiEdit` is `Edit`), the model's own plan list (`TodoWrite`),
+shell lifecycle (`KillShell`) and the session inbox. What stays out and
+keeps asking is anything that runs arbitrary code (`SlashCommand`, `REPL`),
+writes (`TaskCreate`, `Artifact*`) or reaches outward (`RemoteTrigger`,
+`ShareOnboardingGuide`). A name the table
 does not carry — a builtin a newer CLI added, or one a feature switch turns
 on — raises a card saying so, and is named in the sandbox log at connect. That default is fail
 closed on purpose: the matcher used to be the two patterns someone

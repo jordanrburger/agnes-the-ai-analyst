@@ -1696,26 +1696,75 @@ def test_the_reachable_set_is_exactly_todays_behaviour():
     assert set(runner._UNGATED_REACHABLE_TOOLS) == set(_SANDBOX_TOOL_INVENTORY) - specifically_gated
 
 
-def test_the_read_only_set_is_only_for_tools_this_sandbox_cannot_reach():
-    """UNGATED's second half is the deliberate exception: a pure read has
-    nothing for a human to decide, so it is pre-classified rather than left
-    to ask once a newer CLI exposes it.
+def test_the_preclassified_set_is_only_for_tools_this_sandbox_cannot_reach():
+    """UNGATED's second half is the deliberate exception: names decided in
+    advance so a CLI bump does not start asking about them the day it makes
+    them reachable.
 
     Kept a SEPARATE set from the reachable half, and asserted disjoint from
-    it, so the two rationales cannot blur: one is "this is what runs today",
-    the other is "this is a read we have vouched for in advance". A name
-    that becomes reachable belongs in the first set, where the equality
-    check above governs it.
+    it, so the two rationales cannot blur: one is a RECORD of what runs
+    unasked today, the other is a DECISION taken ahead of time. A name that
+    becomes reachable belongs in the first set, where the equality check
+    above governs it.
     """
-    assert set(runner._UNGATED_READ_ONLY_TOOLS).isdisjoint(_SANDBOX_TOOL_INVENTORY)
+    assert set(runner._UNGATED_PRECLASSIFIED_TOOLS).isdisjoint(_SANDBOX_TOOL_INVENTORY)
     assert set(runner._UNGATED_BUILTIN_TOOLS) == set(runner._UNGATED_REACHABLE_TOOLS) | set(
-        runner._UNGATED_READ_ONLY_TOOLS
+        runner._UNGATED_PRECLASSIFIED_TOOLS
     )
-    # Reads run; anything that writes, executes or reaches outward asks.
-    for read_only in ("Glob", "Grep", "NotebookRead", "BashOutput", "TaskList", "ToolSearch"):
-        assert runner.classify_tool(read_only) is runner.ToolGate.UNGATED, read_only
-    for not_a_read in ("SlashCommand", "REPL", "TaskCreate", "TaskUpdate", "Artifact", "RemoteTrigger", "TodoWrite"):
-        assert runner.classify_tool(not_a_read) is runner.ToolGate.UNKNOWN, not_a_read
+
+
+def test_what_was_vouched_for_in_advance_and_what_still_asks():
+    """The four clusters, and the line they were drawn against.
+
+    Pinned by name because the distinction is a judgement, not something a
+    reader can re-derive from the code: a pure read and a rename of an
+    already-ungated tool are free, arbitrary code and anything reaching
+    outward are not.
+    """
+    ungated, unknown = runner.ToolGate.UNGATED, runner.ToolGate.UNKNOWN
+    for name in (
+        # Pure reads.
+        "Glob",
+        "Grep",
+        "NotebookRead",
+        "BashOutput",
+        "TaskList",
+        "ToolSearch",
+        # Other names for tools already ungated — `Agent` is `Task`,
+        # `MultiEdit` is `Edit`. The same action must not ask or not
+        # depending on which name the installed CLI uses.
+        "Agent",
+        "MultiEdit",
+        # The model's own plan list; touches nothing outside the turn.
+        "TodoWrite",
+        # Ends a shell the file hook already ruled on.
+        "KillBash",
+        "KillShell",
+        # Reads what was queued for this session.
+        "ReadNotifications",
+        "FetchInboxMessage",
+    ):
+        assert runner.classify_tool(name) is ungated, name
+
+    for name in (
+        # Runs arbitrary code.
+        "SlashCommand",
+        "REPL",
+        # Writes.
+        "TaskCreate",
+        "TaskUpdate",
+        "Artifact",
+        "ArtifactData",
+        # Reaches outward, off this machine or to the user.
+        "RemoteTrigger",
+        "SendUserFile",
+        "ShareOnboardingGuide",
+        # Not understood well enough to vouch for.
+        "Mcp",
+        "Projects",
+        "EndConversation",
+    ):
+        assert runner.classify_tool(name) is unknown, name
 
 
 def test_a_plan_gets_a_minimum_window_even_when_commands_get_less(tmp_path):
