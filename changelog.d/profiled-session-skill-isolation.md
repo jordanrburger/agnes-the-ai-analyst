@@ -1,0 +1,4 @@
+### Fixed
+
+- A builder conversation (agent, data package, MCP connect, marketplace, corporate memory, skill, agent author, semantic model) no longer inherits the analyst workspace's own skills. Those are written for a chat user — the web guide's own trigger is "whenever a chat user asks how to do something in the UI" — which is the shape of the sentence an owner opens a builder with, so the model answered with directions to a page instead of filling the panel beside the conversation. A profiled session now carries exactly one skill: its own. The rest of `.claude` (settings, hooks, memory rules) is copied as before, and an ordinary chat session is unchanged.
+- The agent builder's persona says outright that it is not a guide to the web UI: it never answers with where to click or which draft to open, and never points the owner at another agent.
