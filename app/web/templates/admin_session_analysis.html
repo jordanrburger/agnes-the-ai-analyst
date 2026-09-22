@@ -139,6 +139,17 @@
 .sa-sortable{ cursor:pointer; user-select:none; }
 .sa-sortable:hover{ color:var(--ds-text-primary); }
 .sa-pager{ display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:12px; font-size:12px; }
+
+/* Topics section (increment: session-analysis clustering). Same .sa-*
+   family as the rest of the page — the topic mix is a refinement of the
+   category mix above it, not a second visual language. */
+.sa-fact-note{ display:block; font-size:11px; color:var(--ds-text-muted); margin-top:2px; }
+.tp-badge{ display:inline-block; font-size:10px; text-transform:uppercase; letter-spacing:.3px;
+  padding:2px 6px; border-radius:999px; border:1px solid var(--ds-border); color:var(--ds-text-secondary);
+  margin-left:6px; }
+.tp-table tbody tr[data-topic-id]{ cursor:pointer; }
+.tp-drill-table{ margin:6px 0; }
+.tp-drill-table th, .tp-drill-table td{ padding:6px 10px; }
 </style>
 {% endblock %}
 
@@ -1018,6 +1029,282 @@
   load();
   loadTools();
   loadStatus();
+})();
+</script>
+
+<div class="sa-section-head"><h2>Topics</h2><span class="hint">clusters over conversation embeddings</span></div>
+
+<section id="topics" class="sa" aria-label="Conversation topics">
+
+  <div class="sa-manage" aria-label="Topic run management">
+    <div class="sa-manage-facts">
+      <div class="sa-fact"><span class="sa-fact-label">Fitted</span><span class="sa-fact-value" id="tp-fitted">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Topics (k)</span><span class="sa-fact-value" id="tp-k">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Conversations</span><span class="sa-fact-value" id="tp-n">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Drift since fit</span><span class="sa-fact-value" id="tp-drift">—</span></div>
+      <div class="sa-fact">
+        <span class="sa-fact-label">Pending embeddings</span>
+        <span class="sa-fact-value" id="tp-pending">—</span>
+        <span class="sa-fact-note">conversations analysed but not yet embedded</span>
+      </div>
+    </div>
+    <div class="sa-manage-actions">
+      {{ ds.button(label="Refit topics", variant="primary", attrs='id="tp-refit"') }}
+    </div>
+    <span class="sa-run-note" id="tp-note"></span>
+  </div>
+
+  <div id="tp-unavailable" hidden>
+    {% call ds.info_panel_accent(title="Topics are not available", accent="info") %}
+      <span id="tp-reason"></span>
+    {% endcall %}
+  </div>
+
+  <div class="sa-panel" id="tp-panel">
+    <h3>Topics</h3>
+    <table class="sa-table tp-table" id="tp-table"></table>
+  </div>
+
+</section>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  const fmtN = (n) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
+  const pctOf = (n, d) => d ? Math.round((n / d) * 100) : 0;
+
+  function fmtWhen(iso) {
+    if (!iso) return 'never';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
+  }
+
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  // Every value below can originate from an LLM-derived, untrusted field
+  // (provisional_name, task_label, task_summary) — built with createElement
+  // and the text-content property only, per security.md section 3.
+  function td(text, klass) {
+    const el = document.createElement('td');
+    el.textContent = (text === null || text === undefined) ? '—' : String(text);
+    if (klass) el.className = klass;
+    return el;
+  }
+
+  function resetBanner() {
+    ['tp-fitted', 'tp-k', 'tp-n', 'tp-drift', 'tp-pending'].forEach((id) => { $(id).textContent = '—'; });
+  }
+
+  function renderUnavailable(reason) {
+    $('tp-unavailable').hidden = false;
+    $('tp-panel').hidden = true;
+    $('tp-refit').disabled = true;
+    // Shown verbatim — all five availability reasons are already written to
+    // be read by an operator, so no re-wording happens here.
+    $('tp-reason').textContent = reason || 'Topics are unavailable.';
+    resetBanner();
+  }
+
+  function renderBanner(run, drift, pendingEmbeddings) {
+    $('tp-fitted').textContent = run ? fmtWhen(run.completed_at) : 'never';
+    $('tp-k').textContent = (run && run.k != null) ? fmtN(run.k) : '—';
+    $('tp-n').textContent = (run && run.n_conversations != null) ? fmtN(run.n_conversations) : '—';
+    const total = drift ? drift.total : 0;
+    const incremental = drift ? drift.incremental : 0;
+    // Drift ("are the topics still true") and pending embeddings ("are the
+    // topics still about everything") answer different questions, so they
+    // are never folded into one figure — see the design note in
+    // admin_session_analysis.py::get_topics.
+    $('tp-drift').textContent = total
+      ? fmtN(incremental) + ' / ' + fmtN(total) + ' (' + pctOf(incremental, total) + '%)'
+      : '—';
+    $('tp-pending').textContent = fmtN(pendingEmbeddings);
+  }
+
+  async function loadDrillThrough(topicId, hostTd) {
+    clear(hostTd);
+    hostTd.textContent = 'Loading…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics/' + encodeURIComponent(topicId) + '?limit=20');
+      const body = await resp.json().catch(() => ({}));
+      clear(hostTd);
+      if (!resp.ok || body.reason) {
+        hostTd.textContent = body.reason || 'Could not load this topic.';
+        return;
+      }
+      const rows = body.conversations || [];
+      if (!rows.length) {
+        hostTd.textContent = 'No conversations in this topic yet.';
+        return;
+      }
+      const table = document.createElement('table');
+      table.className = 'tp-drill-table';
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      ['Conversation', 'Category', 'Succeeded', 'Distance', ''].forEach((label) => {
+        const th = document.createElement('th');
+        th.textContent = label;
+        hr.appendChild(th);
+      });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      // Ordered by distance ascending (the repository's own order), so row 0
+      // IS the medoid — the conversation nearest the centroid. Flagged
+      // rather than re-sorted, so "most representative first" stays visible.
+      rows.forEach((row, idx) => {
+        const tr = document.createElement('tr');
+        tr.appendChild(td(row.task_label || row.task_summary || (row.source + ' · ' + row.thread_id)));
+        tr.appendChild(td(row.task_category || 'unclassified'));
+        tr.appendChild(td(row.task_succeeded === true ? 'yes' : (row.task_succeeded === false ? 'no' : '—')));
+        tr.appendChild(td(row.distance != null ? Number(row.distance).toFixed(3) : '—', 'num'));
+        const flagTd = document.createElement('td');
+        if (idx === 0) {
+          const tag = document.createElement('span');
+          tag.className = 'tp-badge';
+          tag.textContent = 'Medoid';
+          flagTd.appendChild(tag);
+        }
+        tr.appendChild(flagTd);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      hostTd.appendChild(table);
+    } catch (err) {
+      clear(hostTd);
+      hostTd.textContent = 'Could not load this topic.';
+    }
+  }
+
+  function buildTopicRow(topic, totalConversations) {
+    const tr = document.createElement('tr');
+    tr.dataset.topicId = String(topic.topic_id);
+
+    const nameTd = document.createElement('td');
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = topic.provisional_name || ('Topic ' + topic.topic_id);
+    nameTd.appendChild(nameSpan);
+    if (topic.is_misc) {
+      const badge = document.createElement('span');
+      badge.className = 'tp-badge';
+      badge.textContent = 'Misc';
+      nameTd.appendChild(badge);
+    }
+    tr.appendChild(nameTd);
+
+    tr.appendChild(td(fmtN(topic.size), 'num'));
+    tr.appendChild(td(pctOf(topic.size, totalConversations) + '%', 'num'));
+    tr.appendChild(td(topic.mean_distance != null ? Number(topic.mean_distance).toFixed(3) : '—', 'num'));
+
+    const medoidTd = document.createElement('td');
+    if (topic.medoid_source && topic.medoid_thread_id) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn-ghost';
+      link.textContent = topic.medoid_source + ' · ' + topic.medoid_thread_id;
+      link.title = 'View the medoid conversation in the drill-through below';
+      link.addEventListener('click', (ev) => { ev.stopPropagation(); tr.click(); });
+      medoidTd.appendChild(link);
+    } else {
+      medoidTd.textContent = '—';
+    }
+    tr.appendChild(medoidTd);
+
+    tr.addEventListener('click', () => {
+      const next = tr.nextElementSibling;
+      if (next && next.classList.contains('tp-drill')) {
+        next.remove();
+        return;
+      }
+      // Collapse any other open row — one drill-through open at a time.
+      document.querySelectorAll('#tp-table tr.tp-drill').forEach((el) => el.remove());
+      const drill = document.createElement('tr');
+      drill.className = 'tp-drill';
+      const hostTd = document.createElement('td');
+      hostTd.colSpan = 5;
+      drill.appendChild(hostTd);
+      tr.after(drill);
+      loadDrillThrough(topic.topic_id, hostTd);
+    });
+    return tr;
+  }
+
+  function renderTopics(topics, run) {
+    const table = $('tp-table');
+    clear(table);
+    if (!topics || !topics.length) {
+      const tr = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.className = 'sa-empty';
+      cell.colSpan = 5;
+      cell.textContent = run
+        ? 'No topics in the active run.'
+        : 'No completed run yet — use "Refit topics" to start one.';
+      tr.appendChild(cell);
+      table.appendChild(tr);
+      return;
+    }
+    const totalConversations = topics.reduce((sum, t) => sum + (t.size || 0), 0);
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    ['Topic', 'Size', 'Share', 'Mean distance', 'Medoid conversation'].forEach((label, i) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (i > 0) th.className = 'num';
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    topics.forEach((topic) => tbody.appendChild(buildTopicRow(topic, totalConversations)));
+    table.appendChild(tbody);
+  }
+
+  async function loadTopics() {
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics');
+      if (!resp.ok) { renderUnavailable('Could not load topics.'); return; }
+      const d = await resp.json();
+      if (!d.available) {
+        renderUnavailable(d.reason);
+        return;
+      }
+      $('tp-unavailable').hidden = true;
+      $('tp-panel').hidden = false;
+      $('tp-refit').disabled = false;
+      renderBanner(d.run, d.drift, d.pending_embeddings);
+      renderTopics(d.topics, d.run);
+    } catch (err) {
+      renderUnavailable('Could not load topics.');
+    }
+  }
+
+  async function refitNow() {
+    const btn = $('tp-refit');
+    btn.disabled = true;
+    $('tp-note').textContent = 'Requesting a refit…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics/refit', { method: 'POST' });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        $('tp-note').textContent = 'Could not start: ' + (body.detail || resp.status);
+        return;
+      }
+      $('tp-note').textContent = (body.status === 'enqueued')
+        ? 'Refit queued — reload in a bit to see the new run.'
+        : (body.reason || 'Refit skipped.');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('tp-refit').addEventListener('click', refitNow);
+  loadTopics();
 })();
 </script>
 {% endblock %}
