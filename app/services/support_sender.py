@@ -59,12 +59,26 @@ from uuid import uuid4
 import httpx
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE
+from src.models.issue_reports import ATTACHMENT_ID_RE, OUTBOUND_AUTHOR_KINDS
 
 logger = logging.getLogger(__name__)
 
 #: The contract this instance speaks outbound. Matches the receiver's own
 #: ``CONTRACT_VERSION``; they are the two directions of one agreement.
+#:
+#: **Do not bump this to force a peer to support a new field.** It was
+#: proposed for the comment author in review on #2719 (2026-09-22) and it is
+#: the wrong lever, measured rather than argued: the receiver refuses an
+#: unrecognised version with ``unsupported_version``, which it marks
+#: ``retryable: false``, which ``_classify`` turns into ``external_error``.
+#: So a bump against a peer that has not caught up does not hold back the one
+#: new thing — it permanently strands EVERY comment on the instance, the
+#: reporter's included, each needing a human to clear it. That trades a
+#: bounded misattribution for unbounded, silent comment loss.
+#:
+#: A new optional field rides this version. That is the shape the receiver was
+#: built for: an absent optional field was always a supported payload, which
+#: is how ``kind`` and ``reporter.display_name`` were retired.
 CONTRACT_VERSION = 1
 
 #: Bounded so a hung tracker cannot pin a worker thread or a background task.
@@ -450,7 +464,55 @@ def post_file(row: dict[str, Any]) -> SendResult:
 
 
 def post_comment(comment: dict[str, Any]) -> SendResult:
-    """Send one reporter comment. Returns the tracker's comment id."""
+    """Send one comment written here. Returns the tracker's comment id.
+
+    **The author rides the payload**, since 2026-09-22, because the receiver
+    puts a line above the body saying whose words these are and it used to
+    build that line from the reporter alone. An admin's reply sent without it
+    reaches the ticket under the reporter's name, which is why the queue
+    refused to send one until the field existed.
+
+    **Nothing in the protocol proves the peer reads it, and that is accepted
+    rather than overlooked.** A receiver on the old code answers 200 and drops
+    the fields, so an admin reply sent during a deploy window lands under the
+    reporter's name and the recorded id takes it out of the queue for good; no
+    later deploy repairs that comment. What protects it is release order, the
+    peer being deployed first, which is written in the changelog fragment and
+    in that repo's own notes. Two things make coordination proportionate here:
+    a version bump makes it strictly worse (see ``CONTRACT_VERSION``), and a
+    capability handshake needs a new response field plus somewhere durable to
+    remember the answer, for a peer that is one deployment rather than a
+    fleet. The blast radius if the order is inverted is one customer-side
+    person's name on another customer-side person's words, for the length of
+    the window -- not this side's name on theirs, which is the failure the
+    whole change exists to prevent and which stays impossible either way.
+
+    ``author_display_name`` is what this row holds, and for a comment written
+    here that is the author's email: ``author_display_name`` is the tracker's
+    name for a synced comment and is null for a local one. The receiver falls
+    back to a neutral phrase when it is null, so nothing depends on it.
+
+    **The chain stops at the email, where ``/me/issues`` goes on to
+    ``author_id``.** That page is naming someone to a reader who shares the
+    instance with them, and an id is better than a dash. This names someone
+    on a support ticket, where an opaque local id says less than the
+    receiver's own "An Agnes administrator".
+
+    **Sending the email at all is a decision, and it is this one.** Null was
+    available and would have exported nothing, at the cost of every admin
+    reply on the ticket reading "An Agnes administrator": support could not
+    tell two of them apart, could not address anyone by name, and would be
+    answering a thread whose other side is anonymous. The reporter's own
+    address already crosses on the file operation, so this is the same
+    disclosure to the same configured, secret-authenticated endpoint, made by
+    someone who chose to reply on a ticket that instance opened with support.
+    What does NOT cross is any claim about who employs them: the line reads
+    "(Agnes admin)", a role on this instance, and never a company.
+
+    The kind is sent for a reporter too, not only for an admin. The receiver
+    reads an absent one as ``reporter``, so the two are equivalent on the wire
+    and the explicit one says what it means.
+    """
     payload = {
         "contract_version": CONTRACT_VERSION,
         "op": "comment",
@@ -459,6 +521,8 @@ def post_comment(comment: dict[str, Any]) -> SendResult:
             "id": comment["id"],
             "body": comment.get("body"),
             "created_at": _iso(comment.get("created_at")),
+            "author_kind": comment.get("author_kind"),
+            "author_display_name": comment.get("author_display_name") or comment.get("author_email"),
         },
     }
     return _delivered_id(_post(payload, op="comment"), "external_comment_id", op="comment", ref=comment["id"])
@@ -667,10 +731,16 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         return True  # already sent
     if comment.get("external_error"):
         return False  # stranded until a human clears it
-    if comment.get("author_kind") != "reporter":
-        # Attribution on the wire is built from the reporter, so sending an
-        # admin's reply here would put their words under the reporter's
-        # name. Widening this needs an author on the contract first.
+    if comment.get("author_kind") not in OUTBOUND_AUTHOR_KINDS:
+        # **A tripwire, unreachable by construction.** The only kind this
+        # excludes is `support`, a comment that ARRIVED from the tracker, and
+        # three things already stop one reaching here: it carries an
+        # `external_comment_id` (the branch above), the queue's `WHERE` does
+        # not select it, and the write path hands this function a row whose
+        # kind it derived locally as `reporter` or `admin`. Kept because
+        # sending one would put the tracker's own words back on its own
+        # ticket, and a guard on the function that does the sending is the
+        # one place that cannot be bypassed by a new caller.
         return False
     repo = _repo()
     issue = repo.get(str(comment["issue_id"]))

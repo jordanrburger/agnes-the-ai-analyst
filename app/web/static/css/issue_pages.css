@@ -185,13 +185,27 @@
   gap: var(--space-3);
   margin: 0 0 var(--space-4);
 }
+/* **Who wrote it, read before a word of it.** The reporter's own comments sit
+   left and everything answering them sits right, by the same rule on
+   /me/issues and /admin/issues: a thread that mirrored between the two pages
+   would have the same conversation read two ways. The side comes from
+   `commentFacet` in issue_pages.js, which is the only thing that reads
+   `author_kind`.
+
+   A tinted card rather than the full-width rule that was here: a border-top
+   separator does not read as a side, and two cards of different widths need
+   an edge of their own to sit against. */
 .iss-comment {
-  padding: var(--space-3) 0 0;
-  border-top: 1px solid var(--ds-border-light);
+  max-width: 85%;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--ds-surface-sunken);
 }
-.iss-comment:first-child {
-  padding-top: 0;
-  border-top: none;
+.iss-comment--left {
+  align-self: flex-start;
+}
+.iss-comment--right {
+  align-self: flex-end;
 }
 .iss-comment-meta {
   display: flex;
