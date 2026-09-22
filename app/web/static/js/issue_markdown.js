@@ -387,18 +387,25 @@
     return { canOpen: left, canClose: right };
   }
 
-  /** What CommonMark counts as punctuation for flanking: the WHOLE ASCII
-   *  punctuation set (`!`-`/`, `:`-`@`, `[`-backtick, `{`-`~`), plus the
-   *  Unicode ranges a tracker's own text actually carries — typographic
-   *  quotes, dashes, ellipsis. A renderer with no Unicode general-category
-   *  table cannot honestly go further than that.
+  /** What CommonMark counts as punctuation for flanking, which is its own
+   *  definition verbatim: every character in the Unicode `P` (punctuation)
+   *  or `S` (symbol) general categories.
    *
-   *  Written as ranges rather than a hand-listed set, because a hand-listed
-   *  set is what got it wrong: the first version of this line left out nine
-   *  characters, and `set x=_value_ in the config` then rendered literally
-   *  where CommonMark italicises `value`. Nine omissions were 89 mismatches
-   *  in an 8 000-case fuzz against the reference implementation. */
-  var PUNCT = /[!-\/:-@\[-`\{-~¡§«¶·»¿‐-‧‰-⁞]/;
+   *  Said with property escapes rather than as ranges, because listing them
+   *  is what got this wrong twice. The first version was a hand-listed set
+   *  missing nine ASCII characters, so `set x=_value_ in the config`
+   *  rendered literally where CommonMark italicises `value` — 89 mismatches
+   *  in an 8 000-case fuzz. The second covered ASCII and the typographic
+   *  ranges a tracker carries, and still missed the whole `S` category:
+   *  `the invoice shows €_500_€` is 14 of 64 currency and sign cases that
+   *  disagreed. There is no third list worth writing.
+   *
+   *  `\p{…}` needs the `u` flag and is ES2018 — Safari 11.1, well under the
+   *  17.1 floor icon_sprite.js already works around. A browser without it
+   *  fails to parse this file, which leaves `AgnesIssueMarkdown` undefined
+   *  and issue_pages.js rendering the comment as plain text: the degraded
+   *  path this file already promises, not a blank thread. */
+  var PUNCT = /[\p{P}\p{S}]/u;
 
   /** CommonMark's "process emphasis": walk the delimiter runs left to right
    *  and, for each one that can close, match it against the NEAREST opener

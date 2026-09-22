@@ -1187,6 +1187,14 @@ _EMPHASIS_CASES = [
     "price is $_total_$",
     "col a|_b_|c",
     "a `x`_foo_ b",
+    # Flanking is Unicode `P` OR `S`, and the `S` half is the one a support
+    # comment actually carries: a price, a temperature, a copyright line.
+    # A hand-listed class covering ASCII and typographic punctuation still
+    # missed every one of these.
+    *[f"zz a{c}_x_{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    *[f"zz a{c}*x*{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    "the invoice shows €_500_€ net",
+    "it runs at 40°_C_° under load",
 ]
 
 
