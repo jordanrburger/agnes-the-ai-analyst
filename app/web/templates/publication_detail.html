@@ -186,7 +186,7 @@
           <td>{% if v.reserved_at %}<time datetime="{{ v.reserved_at.isoformat() }}">{{ v.reserved_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
           <td>
             {% if pub.head_version and v.number != pub.head_version %}
-            <a href="/api/publications/{{ pub.id }}/diff/{{ [v.number, pub.head_version] | min }}..{{ [v.number, pub.head_version] | max }}" target="_blank" rel="noopener">Diff vs head</a>
+            <a href="/api/artifacts/{{ pub.id }}/diff/{{ [v.number, pub.head_version] | min }}..{{ [v.number, pub.head_version] | max }}" target="_blank" rel="noopener">Diff vs head</a>
             {% endif %}
             {% if can_manage and v.state == 'proposed' %}
             <button type="button" class="btn btn-secondary btn-sm" data-pub-action="promote" data-version="{{ v.number }}">Promote</button>
@@ -219,7 +219,7 @@
   {% else %}
   <div class="data-table-wrap">
     <table class="data-table" id="pd-invitations-table">
-      <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Status</th><th>Proposing</th><th></th></tr></thead>
       <tbody>
         {% for i in invitations %}
         <tr data-invitation="{{ i.id }}">
@@ -227,6 +227,15 @@
           <td>{% if i.created_at %}{{ i.created_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
           <td>{% if i.expires_at %}{{ i.expires_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
           <td>{% if i.revoked_at %}<span class="badge badge--danger">revoked</span>{% else %}<span class="badge badge--success">active</span>{% endif %}</td>
+          <td>
+            {% if i.may_propose %}<span class="badge badge--info" id="pd-may-propose-{{ i.id }}">may propose</span>{% else %}<span class="badge" id="pd-may-propose-{{ i.id }}">read only</span>{% endif %}
+            {% if not i.revoked_at %}
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="toggle-may-propose"
+                    data-invitation="{{ i.id }}" data-may-propose="{{ 'true' if i.may_propose else 'false' }}">
+              {{ 'Disable proposing' if i.may_propose else 'Enable proposing' }}
+            </button>
+            {% endif %}
+          </td>
           <td>{% if not i.revoked_at %}<button type="button" class="btn btn-secondary btn-sm" data-pub-action="revoke-invitation" data-invitation="{{ i.id }}">Revoke</button>{% endif %}</td>
         </tr>
         {% endfor %}
@@ -258,6 +267,99 @@
          {'value': 'shared', 'label': 'Contributors+'}]) }}
     {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
     {{ ds.button('Save settings', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Data (wave 2, spec §2.1/§6) ──────────────────────────────────────────
+   Manage-only. A reader never sees this section at all — freshness for
+   them lives in the reader chrome (Task 3), not on this owner-facing page.
+   The queries list and refresh outcome are loaded by JS (`GET …/data`),
+   same idiom as the service-account table on /admin/users: the server
+   renders the controls, the panel's own data fetch fills them in. #}
+{% if can_manage and pub.status != 'trashed' %}
+{{ detail.section_open('Data', icon='table') }}
+  <p class="pd-note">Give this Artifact live catalog data: shared under one technical
+    account for every reader, or run per viewer under their own access.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_select(id='pd-data-mode', label='Mode', selected=data_settings.data_mode if data_settings else 'none', options=[
+         {'value': 'none', 'label': 'None'},
+         {'value': 'shared', 'label': 'Shared — one backing account for every reader'},
+         {'value': 'viewer', 'label': 'Viewer — each reader queries as themselves'}]) }}
+    <div class="ds-drawer__field ds-drawer__select" id="pd-data-identity-wrap">
+      <label for="pd-data-identity">Backing account</label>
+      <select id="pd-data-identity" class="fbar-select">
+        <option value="">— choose a service account —</option>
+        {% for a in backing_accounts %}
+        <option value="{{ a.id }}" {% if data_settings and data_settings.data_identity_user_id == a.id %}selected{% endif %}
+                data-audience="{{ (a.audience_names or []) | join(', ') }}">
+          {{ a.name or a.email }} ({{ (a.audience_names or []) | join(', ') or 'no audience' }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    {{ ds.drawer_field(id='pd-data-cadence', label='Cadence (seconds, min 60)', type='number',
+         value=(data_settings.refresh_min_interval_s if data_settings else 3600)) }}
+    {{ ds.drawer_checkbox(id='pd-data-remote', label='Allow remote (BigQuery/Databricks) tables',
+         checked=(data_settings.remote_allowed if data_settings else False)) }}
+    {{ ds.button('Save data settings', variant='primary', size='sm', id='pd-data-save') }}
+    {{ ds.button('Refresh now', variant='secondary', size='sm', id='pd-data-refresh') }}
+  </div>
+  <div class="ds-drawer__err" id="pd-data-err" hidden></div>
+  <div id="pd-data-summary" class="pd-note">Loading…</div>
+  <div class="data-table-wrap">
+    <table class="data-table" id="pd-data-queries-table">
+      <thead><tr><th>Query</th><th>Description</th><th>Rows</th><th>Refreshed</th><th>Error</th></tr></thead>
+      <tbody id="pd-data-queries-tbody"><tr><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Readers (wave 2 Task 5, spec §3) ────────────────────────────────────
+   Manage-only controls; the enable switch plus a note that reads are
+   recorded once turned on. The summary + list are loaded by JS. #}
+{% if can_manage %}
+{{ detail.section_open('Readers', icon='user') }}
+  <div class="pd-form-row">
+    {{ ds.drawer_checkbox(id='pd-readership-enabled', label='Record readers', checked=pub.readership_enabled) }}
+  </div>
+  <p class="pd-note">When on, Agnes records who opened this Artifact (one row per reader
+    per 15 minutes) — anonymous readers of a public link count too, without a name.</p>
+  <div id="pd-readers-summary" class="pd-note"></div>
+  <div class="data-table-wrap" id="pd-readers-table-wrap" hidden>
+    <table class="data-table" id="pd-readers-table">
+      <thead><tr><th>Reader</th><th>Version</th><th>Last read</th></tr></thead>
+      <tbody id="pd-readers-tbody"></tbody>
+    </table>
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Change webhooks (wave 2 Task 5, spec §3) ────────────────────────────
+   Manage-only. The secret is shown exactly once, right after creation. #}
+{% if can_manage %}
+{{ detail.section_open('Webhooks', icon='link') }}
+  <p class="pd-note">Notify an external URL when this Artifact changes — a new version,
+    a comment, a proposal, or a read.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_field(id='pd-webhook-url', label='URL', placeholder='https://example.com/hooks/agnes') }}
+  </div>
+  <div class="pd-form-row" id="pd-webhook-events">
+    <label class="cdw-check"><input type="checkbox" value="version" checked> Version</label>
+    <label class="cdw-check"><input type="checkbox" value="comment" checked> Comment</label>
+    <label class="cdw-check"><input type="checkbox" value="proposal" checked> Proposal</label>
+    <label class="cdw-check"><input type="checkbox" value="read"> Read</label>
+  </div>
+  <div class="pd-form-row">
+    {{ ds.button('Add webhook', variant='secondary', size='sm', id='pd-webhook-add') }}
+  </div>
+  <div class="ds-drawer__err" id="pd-webhook-err" hidden></div>
+  <div class="data-table-wrap">
+    <table class="data-table" id="pd-webhooks-table">
+      <thead><tr><th>URL</th><th>Events</th><th>Active</th><th></th></tr></thead>
+      <tbody id="pd-webhooks-tbody"><tr><td colspan="4">Loading…</td></tr></tbody>
+    </table>
   </div>
 {{ detail.section_close() }}
 {% endif %}

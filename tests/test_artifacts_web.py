@@ -374,3 +374,60 @@ def test_human_id_used_for_fixture_sanity(seeded_app):
     analyst user — a drift here would make every fake_service.create(...)
     call above silently own its Publication as the wrong user."""
     assert human_id({"id": "analyst1"}) == "analyst1"
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Task 8 — Data / Readers / Webhooks panels
+# ---------------------------------------------------------------------------
+def test_manager_sees_data_readers_webhooks_panels(web_client, owner_headers, fake_service):
+    """A manager/owner gets all three wave-2 panels, plus the queries table
+    and the readership enable switch the JS then fills in."""
+    pub = _make_pub(fake_service, "Live-data doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-data-mode"' in text
+    assert 'id="pd-data-save"' in text and 'id="pd-data-refresh"' in text
+    assert 'id="pd-data-queries-table"' in text
+    assert 'id="pd-readership-enabled"' in text
+    assert 'id="pd-webhook-add"' in text and 'id="pd-webhooks-table"' in text
+
+
+def test_reader_does_not_see_data_readers_webhooks_panels(web_client, viewer_headers, fake_service):
+    """A plain reader gets none of the three manage-only panels — freshness
+    for them lives in the reader host chrome, not here."""
+    pub = _make_pub(fake_service, "Reader-only doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-data-mode"' not in text
+    assert 'id="pd-readership-enabled"' not in text
+    assert 'id="pd-webhook-add"' not in text
+
+
+def test_invitation_rows_show_may_propose_badge_and_toggle(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Invited doc")
+    fake_service.create_invitation(actor={"id": "analyst1"}, publication_id=pub["id"], name="Guest A", may_propose=True)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "may propose" in text
+    assert 'data-pub-action="toggle-may-propose"' in text
+
+
+def test_data_panel_hidden_when_trashed(web_client, owner_headers, fake_service):
+    """Mirrors the existing Settings section: no live-data controls on a
+    trashed artifact."""
+    pub = _make_pub(fake_service, "Trashed doc")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-data-mode"' not in text
+    # Readers/Webhooks are not settings-mode-gated — a manager may still
+    # inspect who read a trashed artifact or manage its webhooks.
+    assert 'id="pd-readership-enabled"' in text
+
+
+# ---------------------------------------------------------------------------
+# Admin service-account "Artifact audience" field
+# ---------------------------------------------------------------------------
+def test_admin_service_accounts_page_has_artifact_audience_column(seeded_app):
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    r = seeded_app["client"].get("/admin/users", headers=admin)
+    assert r.status_code == 200
+    assert "Artifact audience" in r.text
+    assert 'id="sa-audience-modal"' in r.text
+    assert "data-sa-audience" in r.text
