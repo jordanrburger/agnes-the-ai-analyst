@@ -37,4 +37,7 @@
   actually editable).
 - **Create menu.** "Connect an MCP source" is now "Connect a tool server",
   and it plus "Connect a source" now appear before "New data package" —
-  a package depends on having a source or tool connected first.
+  a package depends on having a source or tool connected first. "Build an
+  agent template" is now hidden when the agent-profiles feature is
+  disabled, matching the gate `/agents` itself already uses — the menu no
+  longer offers to build a template that has nowhere to be consumed.
