@@ -1385,6 +1385,72 @@ def _facts_llm_cache_enabled() -> bool:
     )
 
 
+#: ``extraction.facts.cache_user_turn`` — whether the per-document user
+#: turn carries a SECOND prompt-cache breakpoint, so that a corrective
+#: retry's re-send of the same document text is billed as a cache READ
+#: (0.1x) instead of fresh input (1.0x).
+#:
+#: OFF by default, and the default is the whole point. The cost-levers
+#: measurement (spec §6.1) priced this at +12.8% of the bill — but on a run
+#: whose corrective retry fired on 85.6% of documents, and it is not a free
+#: lever in either direction: the 1.25x cache WRITE is paid on every
+#: document, while the 0.1x read is only ever collected on a RETRIED one.
+#: Break-even is a retry rate of 27.8%; below that this is a net LOSS on
+#: every document of the pass.
+#:
+#: The spec said to turn it on and re-measure once the zero-token
+#: deterministic quote repair (§2.2) landed. That repair HAS landed, and
+#: nothing has since measured what it did to the retry rate — so the
+#: honest default is off, not a guess in either direction. What settles it
+#: is already in every run report and needs no new instrumentation:
+#: ``facts_retries / docs_extracted``. Above ~0.28, turn this on.
+DEFAULT_CACHE_USER_TURN = False
+
+
+def _user_turn_cache_enabled() -> bool:
+    """``extraction.facts.cache_user_turn`` — see :data:`DEFAULT_CACHE_USER_TURN`."""
+    from app.instance_config import feature_enabled
+
+    return bool(
+        feature_enabled(
+            "extraction",
+            "facts",
+            "cache_user_turn",
+            env_var="AGNES_EXTRACTION_FACTS_CACHE_USER_TURN",
+            default=DEFAULT_CACHE_USER_TURN,
+        )
+    )
+
+
+def resolve_user_turn_cache(retry_mode: str) -> Tuple[bool, str]:
+    """``(enabled, source)`` for a PASS's user-turn cache breakpoint.
+
+    Forced OFF, whatever the configuration says, when ``retry_mode`` is
+    ``off``: the breakpoint's only payer is a corrective retry re-sending
+    the same prefix, so a pass that can never retry would pay the 1.25x
+    write on every document and collect nothing. That is not a policy
+    choice an operator should have to make twice — it is arithmetic, so it
+    is done here.
+
+    Scoped to the SYNC transport (:class:`_Extractor`), which is the
+    default and the one the cost measurement was taken on. The batch
+    transport builds its requests itself and is left alone deliberately:
+    cache hits inside a concurrent batch are best-effort (spec §5.2(f)), so
+    the write would be certain and the read would not, which moves the
+    break-even by an unknown amount rather than a measurable one.
+    """
+    if not _user_turn_cache_enabled():
+        return False, "config"
+    if retry_mode == "off":
+        logger.info(
+            "facts extraction: extraction.facts.cache_user_turn is on but retry_mode=off — "
+            "no retry can ever read the cached prefix, so the breakpoint is disabled "
+            "(it would pay a 1.25x cache write on every document and collect nothing)"
+        )
+        return False, "retry_mode_off"
+    return True, "config"
+
+
 def _resolve_llm_cache() -> Any | None:
     """This pass's content-hash LLM-response cache, or ``None``.
 
@@ -2021,14 +2087,26 @@ def parse_streams(reply_text: str) -> Tuple[List[dict], List[dict], int]:
 
 
 def _normalize_evidence_doc_ids(nodes: List[dict], edges: List[dict], doc_id: str) -> int:
-    """Rewrite every evidence entry's ``doc_id`` to ``doc_id`` — the
-    document actually being processed — and return how many entries were
-    rewritten.
+    """Set every evidence entry's ``doc_id`` to ``doc_id`` — the document
+    actually being processed — and return how many entries had named a
+    DIFFERENT one.
 
-    The model's citation (``evidence.doc_id`` — the prompt tells it to cite
-    "the document you are reading", see ``facts_prompt.py``) is trustworthy
+    The model is no longer asked to emit ``doc_id`` at all (``facts_prompt``
+    rule 2, cost-levers spec 2026-09-02 §3): the caller already holds it on
+    ``_Work.doc_id``, the value was overwritten here unconditionally even
+    when the model did emit it, and restating it on every evidence entry
+    cost ~11.6% of this stage's output characters to produce something that
+    was then thrown away. So the common path here is now INJECTION into an
+    entry that carries only a ``quote``, which is not an anomaly and is not
+    counted. The return value keeps its original, narrower meaning — an
+    entry that named a doc_id and named the WRONG one — because that is the
+    signal worth reporting, and a count that fired on every entry of every
+    document would report nothing at all.
+
+    A mis-citation is still possible and still corrected. It is trustworthy
     on a fresh call, but not necessarily on a content-hash cache hit
-    (:func:`_cache_lookup`): the cache key is ``sha256 | model |
+    (:func:`_cache_lookup`) — nor on a model that ignores rule 2 and emits
+    one anyway. The cache key is ``sha256 | model |
     fingerprint``, where ``sha256`` hashes the CONVERTED markdown, while
     ``doc_id`` identifies the SOURCE bytes. Two documents can convert to
     byte-identical markdown while their source bytes — and therefore
@@ -2057,8 +2135,15 @@ def _normalize_evidence_doc_ids(nodes: List[dict], edges: List[dict], doc_id: st
         for entry in evidence:
             if not isinstance(entry, dict):
                 continue
-            if entry.get("doc_id") != doc_id:
-                entry["doc_id"] = doc_id
+            existing = entry.get("doc_id")
+            if existing == doc_id:
+                continue
+            entry["doc_id"] = doc_id
+            # Counted ONLY when the entry actually named a different
+            # document. An absent (or empty) `doc_id` is the shape the
+            # prompt now asks for, so filling it in is the normal path,
+            # not a correction worth reporting.
+            if existing:
                 rewritten += 1
     return rewritten
 
@@ -2125,6 +2210,93 @@ def verbatim_failures(
         elif not evidence and "src" in fact:
             failures.append((fact, "<edge with no evidence>"))
     return failures
+
+
+#: Bucket edges (characters) for the run report's ``facts_quote_chars``
+#: histogram. Chosen to line up with the cost-levers spec's own sensitivity
+#: table (40/80/160/300/400 — spec §3), plus
+#: :data:`connectors.sharepoint.facts_prompt.QUOTE_MAX_CHARS` so an operator
+#: can read straight off the report whether the prompt's ceiling binds on
+#: their corpus.
+QUOTE_LENGTH_BUCKETS: Tuple[int, ...] = (40, 80, 160, 240, 320, 400)
+
+
+def _quote_length_bucket(length: int) -> str:
+    for edge in QUOTE_LENGTH_BUCKETS:
+        if length <= edge:
+            return f"<={edge}"
+    return f">{QUOTE_LENGTH_BUCKETS[-1]}"
+
+
+def empty_quote_stats() -> Dict[str, Any]:
+    return {"count": 0, "chars": 0, "max": 0, "buckets": {}}
+
+
+def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
+    """Fold every evidence quote's LENGTH in ``facts`` into ``stats``, in place.
+
+    Quote length was the one input the cost-levers measurement could not
+    get (spec §8: "average quote length ... these set §3's saving anywhere
+    between 20% and 52% of output"), because nothing recorded it — the
+    quote is the single largest component of this stage's output and its
+    share of that output ranges from 18% to 69% depending only on how long
+    real quotes are. This is the counter that answers it, at zero model
+    cost, from the pass that was going to run anyway.
+
+    Measures the quotes actually SHIPPED. Quotes the gate dropped are
+    counted separately (``facts_quotes_dropped``) and are not what a future
+    length ceiling would be sized against.
+    """
+    for fact in facts:
+        evidence = fact.get("evidence")
+        if not isinstance(evidence, list):
+            continue
+        for entry in evidence:
+            if not isinstance(entry, dict):
+                continue
+            quote = entry.get("quote")
+            if not isinstance(quote, str) or not quote:
+                continue
+            length = len(quote)
+            stats["count"] = int(stats.get("count", 0)) + 1
+            stats["chars"] = int(stats.get("chars", 0)) + length
+            if length > int(stats.get("max", 0)):
+                stats["max"] = length
+            bucket = _quote_length_bucket(length)
+            buckets = stats.setdefault("buckets", {})
+            buckets[bucket] = int(buckets.get(bucket, 0)) + 1
+
+
+def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
+    """Characters this document sends the model TWICE, because consecutive
+    chunks overlap (cost-levers spec §4).
+
+    ``src.ingest.chunking`` windows long text at 3,200 characters with 400
+    of overlap, and :func:`_document_text` rebuilds the model's view by
+    joining those chunks — so every 2,800 characters of real document
+    arrives as 3,200 characters of prompt, a 14.3% input inflation. That
+    figure is a CEILING, not this corpus's number: ``_window`` returns an
+    element shorter than the target whole, with no overlap at all, so a
+    deck or a table of short elements pays nothing. The spec asks for the
+    real share to be measured BEFORE the de-duplication work, not after —
+    this measures it exactly, per pass, for free.
+
+    Measured as the longest suffix of each chunk that is a prefix of the
+    next (bounded by the configured overlap), which is what an overlap
+    actually is, rather than assumed from the constants.
+    """
+    from itertools import pairwise
+
+    from src.ingest.chunking import _OVERLAP_CHARS
+
+    total = 0
+    for first, second in pairwise(chunk_texts):
+        limit = min(len(first), len(second), _OVERLAP_CHARS)
+        for size in range(limit, 0, -1):
+            if first[-size:] == second[:size]:
+                total += size
+                break
+    return total
 
 
 def _fact_key(fact: dict) -> str:
@@ -2412,6 +2584,7 @@ class _Extractor:
         provider: Optional[str] = None,
         vertex_region: Optional[str] = None,
         max_prompt_tokens: Optional[int] = None,
+        cache_user_turn: bool = False,
     ) -> None:
         self.system_prompt = system_prompt
         self.model = model or _model()
@@ -2441,6 +2614,17 @@ class _Extractor:
         #: (byte-identical for every document/retry of this run) rather
         #: than re-estimated per call.
         self._system_prompt_tokens = _approx_tokens(system_prompt)
+        #: Whether a call may place a cache breakpoint at the end of the
+        #: BASE user message — see :func:`resolve_user_turn_cache`. Read
+        #: once per pass by the caller, never per document.
+        self.cache_user_turn = bool(cache_user_turn)
+        #: Replies the model cut off at ``max_tokens`` (cost-levers spec
+        #: §3.1). Guarded by ``_usage_lock`` like the token totals, since
+        #: worker threads bump it. Not a cost counter — a reply truncated
+        #: mid-line parses as if it were complete (``parse_streams`` drops
+        #: the severed final line as ONE parse error and ships every fact
+        #: before it), so without this the loss is invisible.
+        self.truncated_replies = 0
 
     def char_budget(self, *, tabular: bool) -> int:
         """How many characters of a corrective retry's failing-quote
@@ -2457,11 +2641,28 @@ class _Extractor:
                 )
             return self._client, (self._call_model or self.model)
 
-    def _create(self, user_message: str, *, subject_id: str | None = None) -> Any:
+    def _create(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> Any:
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         client, model = self._ensure_client()
+        content: Any = user_message
+        if self.cache_user_turn and cache_prefix and user_message.startswith(cache_prefix):
+            # A SECOND breakpoint, at the end of the BASE user message
+            # (cost-levers spec §6.1). The corrective retry re-sends this
+            # document's whole text byte-identically and appends its
+            # failing-quote listing, so splitting there makes the retry's
+            # input prefix a cache read instead of fresh input. Unlike the
+            # system block above, this prefix (system + document, ~13k
+            # tokens) clears the model's minimum cacheable length, so it is
+            # the only breakpoint in this request that can cache at all.
+            blocks: List[Dict[str, Any]] = [
+                {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}}
+            ]
+            remainder = user_message[len(cache_prefix) :]
+            if remainder:
+                blocks.append({"type": "text", "text": remainder})
+            content = blocks
         with (
             llm_context(workload="extraction"),
             trace_generation(
@@ -2476,12 +2677,26 @@ class _Extractor:
                 model=model,
                 max_tokens=self.max_output_tokens,
                 # The rules + ontology ride the system channel behind a cache
-                # breakpoint: byte-identical for every document of the run, so
-                # a corpus pass pays for the prefix once instead of per
-                # document. That is the single largest cost lever this stage
-                # has — see the per-document cost note in instance.yaml.example.
+                # breakpoint: byte-identical for every document of the run.
+                #
+                # This breakpoint is INERT on the default model, and saying
+                # so is the point — it was documented here (and in
+                # instance.yaml.example) as "the single largest cost lever
+                # this stage has", and a live 187-document pass then read
+                # cache_creation and cache_read tokens of exactly ZERO
+                # (cost-levers spec 2026-09-02 §6). The minimum cacheable
+                # prefix length is model-dependent and NOT monotonic across
+                # generations — 4,096 tokens on the Haiku tier this stage
+                # defaults to — and this prefix renders to roughly
+                # 1,900-2,450. It is left in place because it costs nothing
+                # and starts paying the moment the prefix grows past the
+                # threshold or the model changes; it is not a lever anyone
+                # should count on today. The breakpoint that CAN cache on
+                # this model is the user-turn one above, and it is
+                # contingent on the retry rate — see
+                # :func:`resolve_user_turn_cache`.
                 system=[{"type": "text", "text": self.system_prompt, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user_message}],
+                messages=[{"role": "user", "content": content}],
             )
             cap.set_output_from_anthropic(response)
         return response
@@ -2514,8 +2729,15 @@ class _Extractor:
         with self._usage_lock:
             return dict(self.usage)
 
-    def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
         """One bounded-retry call.
+
+        ``cache_prefix`` is the leading substring of ``user_message`` that
+        is byte-identical between this document's first call and its
+        corrective retry (i.e. the base user message). It is only honoured
+        when this run enabled the user-turn breakpoint; otherwise the turn
+        is sent as one plain string exactly as before — see
+        :meth:`_create`.
 
         ``subject_id`` is the document's own id (``_Work.file_id``, the
         caller's join key) — passed straight through to :meth:`_create` so
@@ -2552,7 +2774,7 @@ class _Extractor:
         for attempt in range(1, self.max_attempts + 1):
             attempts_made = attempt
             try:
-                response = self._create(user_message, subject_id=subject_id)
+                response = self._create(user_message, subject_id=subject_id, cache_prefix=cache_prefix)
             except FactsExtractionUnavailable:
                 raise
             except Exception as exc:  # noqa: BLE001 — classified below
@@ -2585,6 +2807,22 @@ class _Extractor:
                 self._sleep(delay)
                 continue
             self._record(response)
+            if getattr(response, "stop_reason", None) == "max_tokens":
+                # Cost-levers spec §3.1 — an honesty counter, not a cost
+                # lever. `_reply_text` concatenates text blocks and has
+                # never inspected `stop_reason`, so a reply the model cut
+                # off at `max_tokens` parses as if it were complete: the
+                # severed final line raises `parse_errors` by one and every
+                # fact before it ships normally, with nothing anywhere
+                # saying facts were lost.
+                with self._usage_lock:
+                    self.truncated_replies += 1
+                logger.warning(
+                    "facts extraction: a reply was cut off at max_tokens (%d) — the facts after the cut are "
+                    "lost, not merely unparsed. The cap is DEFAULT_MAX_OUTPUT_TOKENS in this module and is "
+                    "NOT operator-configurable today, so a persistent count here needs a code change",
+                    self.max_output_tokens,
+                )
             return _reply_text(response)
         if last_error is not None:
             limit_reason = classify_provider_limit_error(last_error)
@@ -2796,6 +3034,34 @@ class _Report:
         #: SAME document both count, since each replaces a call that would
         #: otherwise have been made.
         self.facts_cache_hits = 0
+        #: Replies the model cut off at ``max_tokens`` (cost-levers spec
+        #: §3.1). NOT a cost counter — an honesty one. A truncated reply
+        #: parses as if it were complete (the severed final line raises
+        #: `parse_errors` by one; every fact before it ships normally), so
+        #: before this counter existed the facts after the cut were lost
+        #: with nothing anywhere saying so. The cap is
+        #: :data:`DEFAULT_MAX_OUTPUT_TOKENS` (16,000, against ~3,100-5,000
+        #: observed output tokens per call, so it should not bite today);
+        #: it has no config key, so a non-zero count here is a signal to
+        #: raise the constant, not a setting to change.
+        self.facts_replies_truncated = 0
+        #: Shipped-quote length distribution — `count`, total `chars`,
+        #: `max`, and a bucket histogram (:data:`QUOTE_LENGTH_BUCKETS`).
+        #: The quote is the largest single component of this stage's
+        #: output and nothing recorded its length before (cost-levers spec
+        #: §8), which left the value of every output-format lever bracketed
+        #: between 20% and 52% instead of known. Also the only way to see
+        #: whether ``facts_prompt.QUOTE_MAX_CHARS`` binds on this corpus.
+        self.facts_quote_chars: Dict[str, Any] = empty_quote_stats()
+        #: Characters sent to the model TWICE because consecutive chunks
+        #: overlap, and the total document characters sent, across the
+        #: pass (:func:`duplicated_overlap_chars`, cost-levers spec §4).
+        #: The ratio is this corpus's real input inflation — the spec's
+        #: 14.3% is a ceiling that only long-form prose reaches, and it
+        #: asks for the real figure to be measured before any
+        #: de-duplication work, not after.
+        self.facts_overlap_chars = 0
+        self.facts_document_chars = 0
         #: Evidence entries :func:`_normalize_evidence_doc_ids` rewrote —
         #: a cache-served reply (or, in principle, a persistently
         #: mis-citing model) that named a document OTHER than the one
@@ -2942,6 +3208,10 @@ class _Report:
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
+            "facts_replies_truncated": self.facts_replies_truncated,
+            "facts_quote_chars": dict(self.facts_quote_chars),
+            "facts_overlap_chars": self.facts_overlap_chars,
+            "facts_document_chars": self.facts_document_chars,
             "facts_evidence_doc_id_rewritten": self.facts_evidence_doc_id_rewritten,
             "parse_errors": self.parse_errors,
             "nodes_emitted": self.nodes_emitted,
@@ -3283,6 +3553,7 @@ def _fold_accepted_result(
     report.facts_quotes_repaired += result.repaired
     report.facts_cache_hits += result.cache_hits
     report.facts_evidence_doc_id_rewritten += result.evidence_doc_id_rewritten
+    fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     claim_count = sum(len(f.get("evidence") or []) for f in [*result.nodes, *result.edges])
     shipper.add(
         file_id=work.file_id,
@@ -3495,6 +3766,12 @@ def _plan_documents(
                 continue
 
             chunk_texts, text = _document_text(file_id)
+            # Measured on the FULL chunk set, before either cap below
+            # truncates `text`: the question §4 asks is what share of a
+            # document is duplicated by chunking, not what survived the
+            # prompt budget.
+            report.facts_document_chars += len(text)
+            report.facts_overlap_chars += duplicated_overlap_chars(chunk_texts)
             if not text.strip():
                 report.docs_skipped_no_text += 1
                 docs_state[file_id] = {"status": "skipped-no-text", "at": _now_iso()}
@@ -3582,7 +3859,7 @@ def extract_one(
     if reply is not None:
         cache_hits += 1
     else:
-        reply = extractor.call(work.user_message, subject_id=work.file_id)
+        reply = extractor.call(work.user_message, subject_id=work.file_id, cache_prefix=work.user_message)
         _cache_store(cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix="", reply=reply)
     nodes, edges, parse_errors = parse_streams(reply)
     # See `_normalize_evidence_doc_ids`'s docstring: a cache hit replays a
@@ -3648,7 +3925,15 @@ def extract_one(
         if retry_reply is not None:
             cache_hits += 1
         else:
-            retry_reply = extractor.call(_retry_message(work.user_message, bounded_failures), subject_id=work.file_id)
+            # `cache_prefix` is the BASE user message — `_retry_message`
+            # appends the failing-quote listing to exactly it, so the
+            # prefix is byte-identical to the first call's and the retry's
+            # document text is billed as a cache read (cost-levers §6.1).
+            retry_reply = extractor.call(
+                _retry_message(work.user_message, bounded_failures),
+                subject_id=work.file_id,
+                cache_prefix=work.user_message,
+            )
             _cache_store(
                 cache,
                 sha256=work.sha256,
@@ -4481,6 +4766,15 @@ def run_facts_extraction(
             max_prompt_tokens=resolved_max_prompt_tokens,
         )
 
+    # Explicit param (the test seam, same precedence as `concurrency` below)
+    # wins outright; otherwise the connection's own override wins over the
+    # instance-level default (`resolve_retry_mode`). Resolved BEFORE the
+    # extractor is built because the user-turn cache breakpoint's value
+    # depends on it — a pass that can never retry can never read the
+    # cached prefix (see `resolve_user_turn_cache`).
+    resolved_retry_mode = retry_mode if retry_mode in _VALID_RETRY_MODES else resolve_retry_mode(connection)[0]
+    cache_user_turn, cache_user_turn_source = resolve_user_turn_cache(resolved_retry_mode)
+
     if extractor is None:
         extractor = _Extractor(
             system_prompt=system_prompt,
@@ -4488,6 +4782,7 @@ def run_facts_extraction(
             provider=effective_provider,
             vertex_region=resolved_vertex_region,
             max_prompt_tokens=resolved_max_prompt_tokens,
+            cache_user_turn=cache_user_turn,
         )
     else:
         model = getattr(extractor, "model", model)
@@ -4497,10 +4792,6 @@ def run_facts_extraction(
         workers = max(MIN_CONCURRENCY, min(MAX_CONCURRENCY, int(concurrency)))
         concurrency_source = "caller"
 
-    # Explicit param (the test seam, same precedence as `concurrency` above)
-    # wins outright; otherwise the connection's own override wins over the
-    # instance-level default (`resolve_retry_mode`).
-    resolved_retry_mode = retry_mode if retry_mode in _VALID_RETRY_MODES else resolve_retry_mode(connection)[0]
     llm_cache = _resolve_llm_cache()
 
     report = _Report()
@@ -4757,6 +5048,12 @@ def run_facts_extraction(
     # 0 API tokens for every cache-served reply (see extract_one) — this is
     # what makes a cache hit genuinely free rather than merely un-metered.
     usage["cache_hits"] = report.facts_cache_hits
+    usage["cache_user_turn"] = cache_user_turn
+    usage["cache_user_turn_source"] = cache_user_turn_source
+    # Read once, after the pool has drained — the counter lives on the
+    # extractor because worker threads bump it, and the report is the main
+    # thread's.
+    report.facts_replies_truncated += int(getattr(extractor, "truncated_replies", 0) or 0)
     rendered = report.render(
         model=model,
         prompt_origin=prompt_origin,
@@ -4961,6 +5258,12 @@ def _run_batch_pass(
             )
             cap.set_output_from_anthropic(response)
         _record_usage("sync", getattr(response, "usage", None))
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            report.facts_replies_truncated += 1
+            logger.warning(
+                "facts extraction (batch transport, sync retry): reply cut off at max_tokens; "
+                "the facts after the cut are lost, not merely unparsed"
+            )
         return _reply_text(response)
 
     queue: "deque[str]" = deque()
@@ -5104,6 +5407,17 @@ def _run_batch_pass(
                 from src.observability.llm_tracing import provider_label
 
                 reply_text = _reply_text(message)
+                if getattr(message, "stop_reason", None) == "max_tokens":
+                    # Same silent-truncation hole the sync transport closes
+                    # in `_Extractor.call` (cost-levers spec §3.1) — a
+                    # batch result cut off at max_tokens parses as if it
+                    # were complete too.
+                    report.facts_replies_truncated += 1
+                    logger.warning(
+                        "facts extraction (batch transport): document %s — reply cut off at max_tokens; "
+                        "the facts after the cut are lost, not merely unparsed",
+                        file_id,
+                    )
                 with llm_context(workload="extraction"):
                     record_generation(
                         provider=provider_label(provider),

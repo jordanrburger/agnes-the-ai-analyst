@@ -211,7 +211,7 @@ class StubExtractor:
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         self.seen: list[str] = []
 
-    def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
         self.seen.append(user_message)
         self.usage["calls"] += 1
         self.usage["input_tokens"] += 1000
@@ -684,7 +684,7 @@ def test_one_document_failing_never_costs_the_others_their_results(pg_env):
     }
 
     class Flaky(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             if "doc1" in user_message:
                 self.seen.append(user_message)
                 raise ValueError("model returned nonsense for this one")
@@ -723,7 +723,7 @@ def test_a_permanent_model_error_fails_only_that_document(pg_env):
     from connectors.sharepoint.facts_extraction import FactsDocumentError
 
     class OneDocPermanentlyFails(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             if "doc1" in user_message:
                 self.seen.append(user_message)
                 raise FactsDocumentError(
@@ -1099,7 +1099,7 @@ def test_concurrency_does_not_change_the_outcome(pg_env, workers):
         )
 
     class Scripted(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             self.seen.append(user_message)
             self.usage["calls"] += 1
             self.usage["input_tokens"] += 1000
@@ -1158,7 +1158,7 @@ def test_a_multi_batch_pass_reports_each_batchs_own_spend(pg_env, monkeypatch):
         )
 
     class Scripted(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             self.seen.append(user_message)
             self.usage["calls"] += 1
             self.usage["input_tokens"] += 1000
@@ -1227,7 +1227,7 @@ def test_a_multi_batch_pass_sweeps_orphans_exactly_once(pg_env, monkeypatch):
         )
 
     class Scripted(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             self.seen.append(user_message)
             self.usage["calls"] += 1
             self.usage["input_tokens"] += 1000
@@ -1280,7 +1280,7 @@ def test_an_expired_deadline_stops_between_documents_and_keeps_what_it_paid_for(
         )
 
     class Scripted(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             self.seen.append(user_message)
             self.usage["calls"] += 1
             return reply(user_message)
@@ -1366,7 +1366,7 @@ def test_on_progress_counts_a_failed_document_as_done_too(pg_env):
     }
 
     class Flaky(StubExtractor):
-        def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+        def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
             if "doc1" in user_message:
                 self.seen.append(user_message)
                 raise ValueError("model returned nonsense")
@@ -2002,7 +2002,7 @@ def _reply_for(message: str) -> str:
 
 
 class _ScriptedExtractor(StubExtractor):
-    def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
         self.seen.append(user_message)
         self.usage["calls"] += 1
         return _reply_for(user_message)

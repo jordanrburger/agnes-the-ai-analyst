@@ -34,8 +34,12 @@ from connectors.sharepoint.facts_extraction import (
     _facts_cache_key,
     _facts_llm_cache_enabled,
     _fact_key,
+    _user_turn_cache_enabled,
     _resolve_llm_cache,
     _retry_mode,
+    duplicated_overlap_chars,
+    empty_quote_stats,
+    fold_quote_lengths,
     _normalize_evidence_doc_ids,
     build_system_prompt,
     build_user_message,
@@ -47,6 +51,7 @@ from connectors.sharepoint.facts_extraction import (
     repair_verbatim_failures,
     resolve_concurrency,
     resolve_retry_mode,
+    resolve_user_turn_cache,
     snap_quote_to_source,
     verbatim_failures,
 )
@@ -54,6 +59,7 @@ from connectors.sharepoint.facts_prompt import (
     DEFAULT_EXTRACTION_PROMPT,
     PROMPT_KEY,
     PROMPT_KIND,
+    QUOTE_MAX_CHARS,
     prompt_fingerprint,
     resolve_extraction_prompt,
 )
@@ -78,9 +84,10 @@ class _Usage:
 
 
 class _Response:
-    def __init__(self, text: str, usage: _Usage | None = None) -> None:
+    def __init__(self, text: str, usage: _Usage | None = None, stop_reason: str = "end_turn") -> None:
         self.content = [_Block(text)]
         self.usage = usage or _Usage()
+        self.stop_reason = stop_reason
 
 
 class _Messages:
@@ -122,7 +129,7 @@ class StubExtractor:
         #: the document id through without instrumenting `trace_generation`.
         self.subject_ids_seen: list[str | None] = []
 
-    def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
         if self._delay:
             time.sleep(self._delay)
         with self._lock:
@@ -259,8 +266,17 @@ def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
 
 def test_the_system_prompt_is_sent_once_with_a_cache_breakpoint():
     """The prompt + ontology prefix is identical for every document, so it
-    carries a cache breakpoint — the single largest cost lever this stage
-    has on a corpus pass."""
+    carries a cache breakpoint.
+
+    It is INERT on the default model and this docstring used to claim it
+    was "the single largest cost lever this stage has" — a live
+    187-document pass then measured cache_creation and cache_read tokens of
+    exactly ZERO (cost-levers spec 2026-09-02 §6): the minimum cacheable
+    prefix is 4,096 tokens on the Haiku tier this stage defaults to, and
+    this prefix renders to roughly 1,900-2,450. The breakpoint stays
+    because it costs nothing and starts paying if the prefix grows or the
+    model changes. What the test pins is the request SHAPE, not a saving.
+    """
     client = FakeClient(_Response("NODES\nEDGES\n"))
     extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
     extractor.call("first")
@@ -3299,3 +3315,260 @@ class TestFailedBatchResultsReachTheLedger:
         assert collector.count("record_generation_for_batch_message(") == 1, (
             "an answer whose document vanished must still record its real usage"
         )
+
+
+# ---------------------------------------------------------------------------
+# Output wire format — the model no longer restates `doc_id` on every
+# evidence entry (cost-levers spec 2026-09-02 §3, recommendation #5).
+# ---------------------------------------------------------------------------
+
+
+def test_the_prompt_no_longer_asks_the_model_to_emit_a_doc_id():
+    """~11.6% of this stage's output characters were a `doc_id` the caller
+    already held and overwrote unconditionally on arrival."""
+    assert '"evidence": [{"quote": "..."}]' in DEFAULT_EXTRACTION_PROMPT
+    assert '{"doc_id": "...", "quote": "..."}' not in DEFAULT_EXTRACTION_PROMPT
+    assert "Never write a `doc_id`" in DEFAULT_EXTRACTION_PROMPT
+
+
+def test_an_evidence_entry_with_no_doc_id_is_filled_in_for_free():
+    """The shape the prompt now asks for. The citation still ships — it is
+    injected — and injecting it is not a mis-citation."""
+    node = {"id": "engagement:x", "evidence": [{"quote": "q"}]}
+    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert rewritten == 0
+
+
+def test_an_evidence_entry_naming_another_document_is_still_corrected_and_counted():
+    """The counter keeps its original, narrow meaning: a reply that named
+    the WRONG document (a content-hash cache replay, or a model ignoring
+    rule 2) is corrected before shipping AND stays visible."""
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "some-other-doc", "quote": "q"}]}
+    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert rewritten == 1
+
+
+def test_an_evidence_entry_already_naming_this_document_is_left_alone():
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "doc1", "quote": "q"}]}
+    assert _normalize_evidence_doc_ids([node], [], "doc1") == 0
+
+
+# ---------------------------------------------------------------------------
+# Generation-side quote-length ceiling. There was none: the model emitted
+# quotes of any length, the pass paid output tokens for all of them, and
+# `facts_pg.INLINE_QUOTE_MAX_CHARS` then truncated them for DISPLAY only.
+# ---------------------------------------------------------------------------
+
+
+def test_the_prompt_states_the_quote_length_ceiling():
+    assert f"{QUOTE_MAX_CHARS} characters" in DEFAULT_EXTRACTION_PROMPT
+    assert "SHORTEST span that states the fact" in DEFAULT_EXTRACTION_PROMPT
+
+
+def test_the_quote_ceiling_is_not_enforced_in_process():
+    """Stated to the model, never applied to a reply. Truncating a quote
+    after the fact would keep it verbatim (a prefix of a substring is still
+    a substring) while silently turning a fact-stating quote into a
+    co-occurrence one — exactly what prompt rule 11 exists to prevent."""
+    long_quote = "x" * (QUOTE_MAX_CHARS + 500)
+    work = _work(text=long_quote)
+    extractor = StubExtractor([_stream(_node(long_quote))])
+    result = extract_one(extractor, work)
+    assert result.nodes[0]["evidence"][0]["quote"] == long_quote
+    assert result.dropped == 0
+
+
+def test_the_ceiling_sits_above_the_repos_own_eval_corpus_quotes():
+    """A ceiling on WASTE, not a budget an honest quote should feel. The
+    planted eval corpus's fact-stating quotes top out at 152 characters."""
+    import json
+
+    ground_truth = json.loads(
+        (Path(__file__).parent / "fixtures/eval/planted_corpus_small/ground_truth.json").read_text()
+    )
+    quotes: list[str] = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if key == "quote" and isinstance(value, str):
+                    quotes.append(value)
+                else:
+                    walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(ground_truth)
+    assert quotes, "the fixture should carry planted quotes"
+    assert max(len(q) for q in quotes) < QUOTE_MAX_CHARS
+
+
+# ---------------------------------------------------------------------------
+# Quote-length distribution in the run report — the one input the
+# cost-levers measurement could not get (spec §8).
+# ---------------------------------------------------------------------------
+
+
+def test_fold_quote_lengths_buckets_counts_and_totals():
+    stats = empty_quote_stats()
+    fold_quote_lengths([_node("a" * 30), _node("b" * 200), _node("c" * 500)], stats)
+    assert stats["count"] == 3
+    assert stats["chars"] == 730
+    assert stats["max"] == 500
+    assert stats["buckets"] == {"<=40": 1, "<=240": 1, ">400": 1}
+
+
+def test_fold_quote_lengths_ignores_a_fact_with_no_usable_evidence():
+    stats = empty_quote_stats()
+    fold_quote_lengths([{"id": "x"}, {"id": "y", "evidence": [{"quote": ""}]}], stats)
+    assert stats == empty_quote_stats()
+
+
+def test_the_run_report_carries_the_quote_length_histogram():
+    report = fe._Report()
+    fold_quote_lengths([_node("q" * 50)], report.facts_quote_chars)
+    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
+    assert rendered["facts_quote_chars"]["count"] == 1
+    assert rendered["facts_quote_chars"]["buckets"] == {"<=80": 1}
+
+
+# ---------------------------------------------------------------------------
+# Chunk-overlap inflation, MEASURED (cost-levers spec §4). The spec's 14.3%
+# is a ceiling only long-form prose reaches, and it asks for the real share
+# to be measured before any de-duplication work — not after.
+# ---------------------------------------------------------------------------
+
+
+def test_duplicated_overlap_chars_measures_what_is_sent_twice():
+    first = "A" * 2800 + "TAIL-OVERLAP"
+    second = "TAIL-OVERLAP" + "B" * 2800
+    assert duplicated_overlap_chars([first, second]) == len("TAIL-OVERLAP")
+
+
+def test_duplicated_overlap_chars_is_zero_for_short_non_overlapping_elements():
+    """`_window` returns an element shorter than the target WHOLE, with no
+    overlap at all — a deck or a table of short elements pays nothing."""
+    assert duplicated_overlap_chars(["a short element", "another one", "a third"]) == 0
+
+
+def test_duplicated_overlap_chars_is_zero_for_a_single_chunk():
+    assert duplicated_overlap_chars(["only one"]) == 0
+
+
+def test_duplicated_overlap_chars_never_exceeds_the_configured_overlap():
+    from src.ingest.chunking import _OVERLAP_CHARS
+
+    shared = "Z" * (_OVERLAP_CHARS * 3)
+    assert duplicated_overlap_chars([shared, shared]) == _OVERLAP_CHARS
+
+
+# ---------------------------------------------------------------------------
+# `stop_reason == "max_tokens"` — cost-levers spec §3.1. Not a cost lever;
+# an honesty one. A truncated reply parses as if it were complete.
+# ---------------------------------------------------------------------------
+
+
+def test_a_reply_cut_off_at_max_tokens_is_counted():
+    client = FakeClient(_Response("NODES\nEDGES\n", stop_reason="max_tokens"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("doc")
+    assert extractor.truncated_replies == 1
+
+
+def test_a_complete_reply_is_not_counted_as_truncated():
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("doc")
+    assert extractor.truncated_replies == 0
+
+
+def test_a_truncated_reply_still_ships_the_facts_before_the_cut():
+    """The counter records the loss; it does not change what happens to the
+    facts that did arrive — that would be a silent behaviour change on top
+    of a silent data loss."""
+    reply = _stream(_node("The Northwind rollout began in March.")) + '\n{"id": "engagement:cut-o'
+    client = FakeClient(_Response(reply, stop_reason="max_tokens"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    nodes, _edges, parse_errors = parse_streams(extractor.call("doc"))
+    assert len(nodes) == 1
+    assert parse_errors == 1
+    assert extractor.truncated_replies == 1
+
+
+def test_the_run_report_carries_the_truncated_reply_counter():
+    report = fe._Report()
+    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
+    assert rendered["facts_replies_truncated"] == 0
+
+
+# ---------------------------------------------------------------------------
+# The user-turn cache breakpoint (`extraction.facts.cache_user_turn`) —
+# cost-levers spec §6.1. OFF by default: the 1.25x cache WRITE is paid on
+# every document while the 0.1x read is only collected on a RETRIED one, so
+# below a 27.8% retry rate this is a net loss.
+# ---------------------------------------------------------------------------
+
+
+def test_the_user_turn_cache_is_off_by_default(monkeypatch):
+    _config(monkeypatch, {})
+    assert _user_turn_cache_enabled() is False
+    assert resolve_user_turn_cache("on_gate_fail") == (False, "config")
+
+
+def test_the_user_turn_cache_can_be_turned_on(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert _user_turn_cache_enabled() is True
+    assert resolve_user_turn_cache("on_gate_fail") == (True, "config")
+
+
+def test_the_user_turn_cache_is_forced_off_when_no_retry_can_ever_fire(monkeypatch):
+    """Arithmetic, not policy: with `retry_mode: off` nothing ever re-sends
+    the prefix, so the write is paid on every document and never read."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("off") == (False, "retry_mode_off")
+
+
+def test_the_user_turn_is_a_plain_string_when_the_breakpoint_is_off():
+    """The default request shape is byte-for-byte what it always was."""
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("the document", cache_prefix="the document")
+    assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
+
+
+def test_the_breakpoint_splits_the_retry_at_the_base_user_message():
+    """The retry re-sends the base message byte-identically and appends its
+    failing-quote listing, so the cached prefix is the document itself."""
+    client = FakeClient(_Response("NODES\nEDGES\n"), _Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, cache_user_turn=True)
+    extractor.call("BASE", cache_prefix="BASE")
+    extractor.call("BASE-and-the-failing-quote-listing", cache_prefix="BASE")
+
+    first, second = client.calls
+    assert first["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "BASE", "cache_control": {"type": "ephemeral"}}]}
+    ]
+    assert second["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "BASE", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "-and-the-failing-quote-listing"},
+            ],
+        }
+    ]
+    # The cached prefix block is byte-identical across the two calls — which
+    # is the only thing that makes the second one a cache READ.
+    assert first["messages"][0]["content"][0] == second["messages"][0]["content"][0]
+
+
+def test_the_breakpoint_is_skipped_when_the_prefix_is_not_a_prefix():
+    """Never guessed: a `cache_prefix` the message does not actually start
+    with would split the turn at the wrong place."""
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, cache_user_turn=True)
+    extractor.call("the document", cache_prefix="something else")
+    assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
