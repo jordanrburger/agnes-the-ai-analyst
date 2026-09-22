@@ -27,7 +27,7 @@ reader_client = _fx.reader_client
 
 #: The reader paths whose body is author-controlled HTML. Mirrored by the
 #: ``_content_route`` markers in the router; the last test proves they match.
-CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame"]
+CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
 
 #: Non-content reader responses: Agnes's own chrome and JSON.
 CHROME_ROUTES = [
@@ -56,11 +56,16 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
     assert "allow-same-origin" not in csp
-    # Wave 2: the document may call its OWN host's `/data` routes and
-    # nothing else -- the origin is named, because `'self'` is inert under
-    # `sandbox` (see `content_csp`).
-    assert f"connect-src https://{HOST}" in csp
-    assert "connect-src 'none'" not in csp
+    if path.endswith("/embed"):
+        # The embed is a read-only preview: no data token is injected, so
+        # the document has no channel to open at all.
+        assert "connect-src 'none'" in csp
+    else:
+        # Wave 2: the document may call its OWN host's `/data` routes and
+        # nothing else -- the origin is named, because `'self'` is inert
+        # under `sandbox` (see `content_csp`).
+        assert f"connect-src https://{HOST}" in csp
+        assert "connect-src 'none'" not in csp
     assert "worker-src 'none'" in csp
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
@@ -69,7 +74,12 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     assert response.headers["x-robots-tag"].startswith("noindex")
     assert "camera=()" in response.headers["permissions-policy"]
     assert 'rel="describedby"' in response.headers["link"]
-    if path.endswith("/review/frame"):
+    if path.endswith("/embed"):
+        # The one route the MAIN origin may frame: named exactly, and no
+        # X-Frame-Options, which cannot express an allowlist at all.
+        assert f"frame-ancestors {_fx.MAIN_URL};" in csp + ";"
+        assert "x-frame-options" not in response.headers
+    elif path.endswith("/review/frame"):
         assert "frame-ancestors 'self'" in csp
         # X-Frame-Options must agree, or the middleware's DENY default would
         # make the one embeddable route un-embeddable.
@@ -200,3 +210,107 @@ def test_content_csp_helper_without_origin_is_the_bare_policy():
     assert content_csp(None, frame=True) == FRAME_CSP
     assert "script-src 'self' http://hub.localhost:8010 'unsafe-inline'" in content_csp("http://hub.localhost:8010")
     assert "connect-src http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")
+
+
+# -- the main-origin embed (compare modal, side by side) ----------------------
+
+
+def _frame_ancestors(csp: str) -> str:
+    [directive] = [part.strip() for part in csp.split(";") if part.strip().startswith("frame-ancestors")]
+    return directive
+
+
+def test_embed_is_framable_by_the_main_origin_only(reader_client):
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed")
+    assert response.status_code == 200, response.text
+    csp = response.headers["content-security-policy"]
+    # Exactly the main origin: never `*`, never `'self'` (the reader host
+    # itself), never a scheme-wide source.
+    assert _frame_ancestors(csp) == f"frame-ancestors {_fx.MAIN_URL}"
+    assert "x-frame-options" not in response.headers
+    # The content sandbox is untouched: scripts run in an opaque origin.
+    assert csp.startswith("sandbox allow-scripts")
+    assert "allow-same-origin" not in csp
+    # The private sentinel the security-headers middleware reads never
+    # reaches the browser.
+    assert "x-agnes-frame-allowlist" not in response.headers
+
+
+def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
+    from app.artifacts import reader_auth
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
+    reader_state["publication"].update(data_mode="viewer", share_generation=0)
+    # The same signed-in reader DOES get a data token on the version view...
+    assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
+    body = reader_client.get(f"/p/{SHARE}/v/1/embed").content
+    # ...and none in the embed: no menu, no live-data helper, no token.
+    assert b"reader-menu.js" not in body
+    assert b"agnes-artifact.js" not in body
+    assert b"data-token" not in body
+    # AI hints may stay: an assistant reading the page still learns what it is.
+    assert b"<!-- For AI assistants:" in body
+
+
+def test_embed_does_not_count_as_a_read(reader_client, reader_state, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    reader_client.get(f"/p/{SHARE}/v/1/embed")
+    assert calls == []
+
+
+def test_embed_without_a_public_url_cannot_be_framed_at_all(reader_client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "")
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed")
+    assert response.status_code == 200
+    assert _frame_ancestors(response.headers["content-security-policy"]) == "frame-ancestors 'none'"
+    assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_embed_main_origin_drops_path_and_credentials(reader_client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://user:pw@Agnes.Example.com:8443/some/path")
+    csp = reader_client.get(f"/p/{SHARE}/v/1/embed").headers["content-security-policy"]
+    assert _frame_ancestors(csp) == "frame-ancestors https://agnes.example.com:8443"
+
+
+def test_embed_enforces_proposal_visibility(reader_client, reader_state):
+    from tests.artifacts.reader_fixtures import make_version
+
+    reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
+    assert reader_client.get(f"/p/{SHARE}/v/2/embed").status_code == 404
+
+
+def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_client, reader_state):
+    reader_state["publication"]["visibility"] = "instance"
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed", headers={"accept": "text/html"})
+    assert response.status_code == 401
+    csp = response.headers["content-security-policy"]
+    assert _frame_ancestors(csp) == f"frame-ancestors {_fx.MAIN_URL}"
+    assert "x-frame-options" not in response.headers
+    body = response.text
+    assert 'src="/_static/embed-gate.js"' in body
+    assert f'data-origin="{_fx.MAIN_URL}"' in body
+    assert 'data-reason="sign_in"' in body
+    # No handoff is started from inside a frame: the main origin's handoff
+    # page cannot be framed, so a nonce cookie here would be a dead end.
+    assert "pub_hs" not in (response.headers.get("set-cookie") or "")
+    assert reader_state["service"].closed == []
+
+
+def test_embed_signed_out_json_client_gets_the_ordinary_challenge(reader_client, reader_state):
+    reader_state["publication"]["visibility"] = "instance"
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed", headers={"accept": "application/json"})
+    assert response.status_code == 401
+    assert response.json()["error"] == "authentication_required"
+
+
+def test_every_other_reader_route_still_refuses_the_main_origin(reader_client):
+    for path in ("/p/{s}", "/p/{s}/v/1", "/p/{s}/raw", "/p/{s}/review", "/p/{s}/review/frame"):
+        csp = reader_client.get(path.format(s=SHARE)).headers["content-security-policy"]
+        assert _fx.MAIN_URL not in _frame_ancestors(csp), path
+
+
+def test_embed_gate_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/embed-gate.js")
+    assert response.status_code == 200
+    assert "postMessage" in response.text

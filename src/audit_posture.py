@@ -1795,6 +1795,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
+    # The read-only preview the main origin's compare modal frames: the same
+    # act of reading one version as the route above, so the same posture.
+    "GET /_pub/p/{share_id}/v/{number}/embed": "exempt:noise",
     "GET /_pub/p/{share_id}/source": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",

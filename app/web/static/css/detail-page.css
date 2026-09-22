@@ -2938,3 +2938,18 @@ html[data-theme="paper"] .detail-manage__door {
     text-decoration: none;
 }
 html[data-theme="paper"] .detail-manage__door:hover { text-decoration: underline; }
+
+/* ── Outside paper: keep the rail's glyphs bounded ─────────────────────
+   A paper instance renders the redesigned markup server-side, but a user
+   who picks Dark in the avatar menu flips `data-theme` client-side and
+   every rule above goes inert. The rail's section glyphs are bare
+   `viewBox` SVGs with no intrinsic size, so they then fill the whole
+   column (a 1100px "user" icon above the Owner row). This one rule is the
+   floor for every theme; the full editorial layout stays paper-only. */
+html:not([data-theme="paper"]) .detail-side__title > svg {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+    margin-right: 6px;
+    vertical-align: -2px;
+}

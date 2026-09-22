@@ -437,6 +437,7 @@
           if (tabs[key]) { tabs[key].classList.toggle("is-active", on); tabs[key].setAttribute("aria-selected", String(on)); }
           if (panes[key]) panes[key].hidden = !on;
         });
+        if (name === "side") loadFrames();
       }
       Object.keys(tabs).forEach(function (key) {
         if (tabs[key]) tabs[key].addEventListener("click", function () { setTab(key); });
@@ -485,6 +486,42 @@
         if (!rows) target.appendChild(el("div", "pd-diff__empty", "No differences."));
       }
 
+      // Side by side: two sandboxed frames of the reader host's
+      // `/v/{n}/embed` (the one reader route that names this origin in its
+      // `frame-ancestors`). Loaded only while that tab is showing, so the
+      // Changes tab never pays for two document renders.
+      const frames = { from: $("pd-compare-frame-from"), to: $("pd-compare-frame-to") };
+      const gate = $("pd-compare-gate");
+      const gateText = $("pd-compare-gate-text");
+      let sidePair = null;
+
+      function loadFrames() {
+        if (!sidePair || !readerUrl || !panes.side || panes.side.hidden) return;
+        [["from", sidePair[0]], ["to", sidePair[1]]].forEach(function (p) {
+          const frame = frames[p[0]];
+          if (!frame) return;
+          const src = readerUrl + "/v/" + encodeURIComponent(p[1]) + "/embed";
+          if (frame.getAttribute("src") !== src) frame.setAttribute("src", src);
+        });
+      }
+
+      // A frame without a reader-host session gets the embed gate page,
+      // which posts its reason here. Only a message from one of OUR frames
+      // counts (the frames are sandboxed, so their origin is "null" — the
+      // source window is the identity that can be checked).
+      window.addEventListener("message", function (e) {
+        const fromOurFrame = Object.keys(frames).some(function (k) {
+          return frames[k] && e.source === frames[k].contentWindow;
+        });
+        if (!fromOurFrame || !e.data || e.data.type !== "agnes-artifact-embed-gate" || !gate) return;
+        if (gateText) {
+          gateText.textContent = e.data.reason === "password"
+            ? "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison."
+            : "Open the artifact once to sign in on the reader host, then reopen this comparison.";
+        }
+        gate.hidden = false;
+      });
+
       function setSideLinks(a, b) {
         const pairs = [["pd-compare-side-from", "pd-compare-side-from-title", a], ["pd-compare-side-to", "pd-compare-side-to-title", b]];
         pairs.forEach(function (p) {
@@ -493,8 +530,9 @@
           if (link && readerUrl) link.href = readerUrl + "/v/" + encodeURIComponent(p[2]);
           if (title) title.textContent = "v" + p[2];
         });
-        const visual = $("pd-compare-visual");
-        if (visual && readerUrl) visual.href = readerUrl + "/diff/" + encodeURIComponent(a) + ".." + encodeURIComponent(b) + "?format=visual";
+        sidePair = [a, b];
+        if (gate) gate.hidden = true;
+        loadFrames();
       }
 
       async function load() {

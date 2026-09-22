@@ -649,6 +649,32 @@ def unlock_page(
     )
 
 
+def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
+    """What ``/p/{share_id}/v/{n}/embed`` answers a signed-out browser with.
+
+    Not the sign-in page: that one continues into the main origin's
+    handoff, which refuses to be framed, so inside the compare modal it
+    would end on a browser error. This page instead tells the embedding
+    parent (``/_static/embed-gate.js`` -> ``postMessage`` to exactly
+    ``parent_origin``) that the reader host has no session for this browser,
+    and the modal shows the one-line fix. ``reason`` is ``sign_in`` or
+    ``password``.
+    """
+    text = (
+        "This artifact is password-protected. Open it once to unlock it on the reader host."
+        if reason == "password"
+        else "Open the artifact once to sign in on the reader host."
+    )
+    return _page(
+        "Sign in required",
+        _UNLOCK_CSS,
+        f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
+<script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"
+  data-origin="{html.escape(parent_origin, quote=True)}"></script>""",
+        head_prefix=ai_head_snippet(share_id),
+    )
+
+
 # ---------------------------------------------------------------------------
 # versions
 # ---------------------------------------------------------------------------
@@ -1060,6 +1086,7 @@ __all__ = [
     "ai_hint_comment",
     "design_system_page",
     "design_systems_page",
+    "embed_gate_page",
     "reader_menu_script_tag",
     "review_page",
     "sign_in_page",
