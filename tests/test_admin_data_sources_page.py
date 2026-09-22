@@ -3258,10 +3258,18 @@ console.log(_sourceMenuItems({json.dumps(row)}));
 
     def test_keboola_only_items_are_pruned_for_other_source_types(self):
         """TCRD-347 item 3: Rotate storage token / Semantic-layer token /
-        Make default project are Keboola concepts (a Storage API token, a
-        Metastore master token, a multi-project default) — a Snowflake row
-        must not offer them, the same way the SharePoint branch above prunes
-        its own menu."""
+        Make default project / chat tools are Keboola concepts (a Storage
+        API token, a Metastore master token, a multi-project default, and
+        chat tools derived from a Keboola MCP token per
+        `_chatToolsFactHtml`) — a Snowflake row must not offer any of them,
+        the same way the SharePoint branch above prunes its own menu.
+
+        Chat tools was the one item the first cut missed (Devin review on
+        #2732): its button sat right after the `isKeboola ? ... : ""`
+        ternary instead of inside it, so every non-Keboola row still showed
+        "Turn on chat tools" and could POST
+        /api/admin/source-connections/<id>/chat-tools for a connection with
+        no Keboola token to derive tools from."""
         html = self._run(
             {
                 "id": "sf-conn-1",
@@ -3272,8 +3280,16 @@ console.log(_sourceMenuItems({json.dumps(row)}));
                 "has_chat_tools": False,
             }
         )
-        for item in ("Rotate storage token", "Set token", "Semantic-layer token", "Make default project"):
+        for item in (
+            "Rotate storage token",
+            "Set token",
+            "Semantic-layer token",
+            "Make default project",
+            "Turn on chat tools",
+            "Turn off chat tools",
+        ):
             assert item not in html, f"Keboola-only item {item!r} leaked into the Snowflake menu"
+        assert "toggleChatTools('sf-conn-1'" not in html
         assert "Add tables…" in html
         assert "testConn('sf-conn-1')" in html
         assert "deleteConn('sf-conn-1')" in html

@@ -2345,6 +2345,11 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
     "overridden": "Overridden",
     "archived": "Archived",
     "deleted": "Deleted",
+    # `UNPUBLISHED_SUBMISSION_STATUS` (src/repositories/store_submissions.py) —
+    # a draft held back from review, not yet in the pipeline this map
+    # otherwise describes. Named here so it reads like every other status
+    # instead of falling back to the raw enum (Devin review, #2732).
+    "unpublished": "Unpublished",
 }
 
 

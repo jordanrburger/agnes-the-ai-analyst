@@ -725,3 +725,63 @@ class TestTheCorpusFilePreviewNoteNamesTheTotal:
         idx = js.index("only a preview is listed")
         window = js[idx - 400 : idx]
         assert "items_total" in window
+
+
+class TestMultipleTruncatedCollectionsSumTheirTotals:
+    """Devin review on #2732: the first cut of item 5 read `items_total` from
+    the LAST truncated `corpus_file` block only, overwriting rather than
+    summing — with two truncated collections (A: 340 files, B: 100), the
+    overview note could read "100 total" and the picker "340 total", both
+    wrong for a 440-file reality.
+
+    These tests execute the ACTUAL accumulation line lifted verbatim out of
+    `admin_access.js` (not a reimplementation, which could drift from the
+    real code) against a two-block fixture, proving the sum rather than just
+    the presence of `items_total`."""
+
+    def _accumulator_line(self, anchor: str) -> str:
+        js = access_js()
+        idx = js.index(anchor)
+        window = js[idx : idx + 400]
+        line = next(ln for ln in window.splitlines() if "items_total" in ln and "+" in ln)
+        return line.strip()
+
+    def test_bundle_table_note_sums_across_blocks(self):
+        line = self._accumulator_line("filesTruncated = true")
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = f"""
+let filesTotal = null;
+const blocks = [
+  {{ items_truncated: true, items_total: 340 }},
+  {{ items_truncated: true, items_total: 100 }},
+];
+for (const b of blocks) {{
+  {line}
+}}
+console.log(JSON.stringify(filesTotal));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == 440
+
+    def test_picker_subtitle_sums_across_blocks(self):
+        js = access_js()
+        start = js.index("const truncatedTotal = fileBlocksForTotal.reduce(")
+        end = js.index(");", start) + 2
+        reduce_stmt = js[start:end]
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = f"""
+const fileBlocksForTotal = [
+  {{ items_truncated: true, items_total: 340 }},
+  {{ items_truncated: true, items_total: 100 }},
+];
+{reduce_stmt}
+console.log(JSON.stringify(truncatedTotal));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == 440

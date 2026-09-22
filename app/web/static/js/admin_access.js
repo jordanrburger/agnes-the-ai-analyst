@@ -3333,7 +3333,10 @@
         // can say "12 of 340 files shown" instead of just "not all files".
         if (t.type_key === "corpus_file" && b.items_truncated) {
           filesTruncated = true;
-          if (typeof b.items_total === "number") filesTotal = b.items_total;
+          // Sum across every truncated collection block — a table page
+          // reads "100 total" for the last block alone otherwise, when the
+          // real count across all truncated collections is higher.
+          if (typeof b.items_total === "number") filesTotal = (filesTotal || 0) + b.items_total;
         }
         for (const i of (b.items || [])) {
           const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""} ${i.owner_email || ""} ${b.name || ""} ${t.type_display || ""}`.toLowerCase();
@@ -4986,8 +4989,13 @@
     const fileBlocksForTotal = ((overview.resources || []).find((t) => t.type_key === "corpus_file")?.blocks || []);
     const filesTruncated = fileBlocksForTotal.some((b) => b.items_truncated);
     if (filesTruncated) {
-      const truncatedBlock = fileBlocksForTotal.find((b) => b.items_truncated && typeof b.items_total === "number");
-      const totalNote = truncatedBlock ? ` (${truncatedBlock.items_total} total)` : "";
+      // Sum every truncated block's total rather than picking one — the
+      // same fix as renderBundles' `filesTotal` above (Devin review, #2732).
+      const truncatedTotal = fileBlocksForTotal.reduce(
+        (sum, b) => (b.items_truncated && typeof b.items_total === "number" ? sum + b.items_total : sum),
+        0,
+      );
+      const totalNote = truncatedTotal > 0 ? ` (${truncatedTotal} total)` : "";
       els.sub.textContent += (els.sub.textContent ? " " : "")
         + `Files: only a preview is listed${totalNote} — type 2+ characters to search every file by name.`;
     }

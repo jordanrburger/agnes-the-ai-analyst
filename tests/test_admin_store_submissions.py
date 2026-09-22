@@ -4244,6 +4244,33 @@ class TestStatusColumnUsesAHumanLabel:
         assert ">Review error<" in html
         assert ">review_error<" not in html
 
+    def test_unpublished_reads_unpublished(self, web_client):
+        """Devin review on #2732: a draft held back from review
+        (UNPUBLISHED_SUBMISSION_STATUS) fell through the map's default and
+        printed the raw enum like every other unmapped status would."""
+        _create_user(web_client, "author@x.com")
+        _seed_submissions(
+            [
+                ("author", "author@x.com", "skill", "thing-f", "1.0", "unpublished"),
+            ]
+        )
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Unpublished<" in html
+        assert 'title="unpublished"' in html
+
+    def test_every_valid_status_has_a_label(self):
+        """Devin review (analysis) on #2732: the label map duplicates
+        `VALID_STATUSES` and already drifted once (`unpublished` was
+        missing). Pins the two in sync so a future status added to one and
+        not the other fails here instead of shipping as a raw enum."""
+        from app.web.router import _SUBMISSION_STATUS_LABEL
+        from src.repositories.store_submissions import VALID_STATUSES
+
+        missing = VALID_STATUSES - set(_SUBMISSION_STATUS_LABEL)
+        assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
+
 
 class TestFleaPluginDetailNameGoesThroughStoreDisplayName:
     """TCRD-347 item 15: the plugin detail page's `<title>` and hero heading
@@ -4282,11 +4309,7 @@ class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
         from pathlib import Path
 
         template = (
-            Path(__file__).resolve().parents[1]
-            / "app"
-            / "web"
-            / "templates"
-            / "marketplace_plugin_detail.html"
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
         ).read_text(encoding="utf-8")
         assert "Override (in quarantine banner)" not in template
         assert "admin review queue" in template
