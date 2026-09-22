@@ -897,6 +897,143 @@ class TestTableNameCaseDoesNotBypassThePolicy:
 
 
 # ---------------------------------------------------------------------------
+# 12. `agnes pull` auto-snapshot (#2536, follow-up to #1979).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.journey
+class TestAgnesPullAutoSnapshot:
+    """The design's own end-to-end proof against a real server -- unit-level
+    stubbed-manifest coverage (cost-guard skip path, unpolicied server_only
+    still just skips, etc.) lives in tests/test_pull_auto_snapshot_policy.py.
+
+    Wires `cli.lib.pull`'s three network seams (`api_get`, `api_post_json`,
+    `api_post_arrow_with_headers`) straight to the pilot's own `TestClient`
+    under a given caller's token -- real server-side policy filtering, real
+    `/api/v2/scan` + `/api/v2/scan/estimate`, real manifest, none of it
+    faked. `stream_download` is wired to fail the test outright: ``orders``
+    is `server_only`, so `agnes pull` must never attempt its raw parquet.
+    """
+
+    @staticmethod
+    def _wire_to_pilot(monkeypatch, client, token, *, calls: list | None = None):
+        import io
+
+        import pyarrow as pa
+
+        def _api_get(path, *args, **kwargs):
+            return client.get(path, headers=_auth(token))
+
+        def _api_post_json(path, payload):
+            if calls is not None:
+                calls.append(("estimate", path, payload))
+            r = client.post(path, json=payload, headers=_auth(token))
+            r.raise_for_status()
+            return r.json()
+
+        def _api_post_arrow_with_headers(path, payload):
+            if calls is not None:
+                calls.append(("scan", path, payload))
+            r = client.post(path, json=payload, headers=_auth(token))
+            r.raise_for_status()
+            reader = pa.ipc.open_stream(io.BytesIO(r.content))
+            return reader.read_all(), r.headers
+
+        def _no_download(*args, **kwargs):
+            pytest.fail("orders is server_only -- agnes pull must never download its raw parquet")
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _api_post_json, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _api_post_arrow_with_headers, raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_download, raising=False)
+
+    @staticmethod
+    def _isolate_cli_config(tmp_path, monkeypatch):
+        cfg_dir = tmp_path / "_agnes_cfg"
+        cfg_dir.mkdir()
+        monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+
+    def test_a_plain_pull_fetches_alices_own_filtered_slice(self, pilot, tmp_path, monkeypatch):
+        from cli.lib.pull import run_pull
+
+        self._isolate_cli_config(tmp_path, monkeypatch)
+        workspace = tmp_path / "workspace"
+        self._wire_to_pilot(monkeypatch, pilot["client"], pilot["alice_token"])
+
+        result = run_pull(server_url="http://pilot", token=pilot["alice_token"], workspace=workspace)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert result.errors == []
+
+        import duckdb
+
+        conn = duckdb.connect(str(workspace / "user" / "duckdb" / "analytics.duckdb"))
+        try:
+            # scope local: `SELECT * FROM orders` now just works, and
+            # answers alice's own CZ slice -- the exact server-side answer
+            # `/api/query` gives her, materialized locally.
+            ids = {r[0] for r in conn.execute("SELECT id FROM orders").fetchall()}
+        finally:
+            conn.close()
+        assert ids == CZ_IDS
+
+    def test_a_second_pull_with_nothing_changed_does_not_re_scan(self, pilot, tmp_path, monkeypatch):
+        from cli.lib.pull import run_pull
+
+        self._isolate_cli_config(tmp_path, monkeypatch)
+        workspace = tmp_path / "workspace"
+        calls: list = []
+        self._wire_to_pilot(monkeypatch, pilot["client"], pilot["alice_token"], calls=calls)
+
+        first = run_pull(server_url="http://pilot", token=pilot["alice_token"], workspace=workspace)
+        assert first.access_policy_auto_snapshots == ["orders"]
+        assert len(calls) == 2, f"expected one estimate + one scan call, got {calls}"
+
+        second = run_pull(server_url="http://pilot", token=pilot["alice_token"], workspace=workspace)
+        assert second.access_policy_auto_snapshots == []
+        assert len(calls) == 2, f"a second pull must not re-estimate/re-scan an existing auto-snapshot: {calls}"
+
+    def test_a_group_membership_change_then_pull_marks_the_auto_snapshot_stale(self, pilot, tmp_path, monkeypatch):
+        """Manual-refresh-only cadence: the existing staleness sweep
+        (`_stale_policy_snapshot_names`) still runs on every pull and still
+        blocks a stale auto-snapshot exactly as it would a manual one --
+        this feature only adds a new way to get the FIRST copy, it doesn't
+        touch that mechanism."""
+        from cli.lib.pull import run_pull
+
+        self._isolate_cli_config(tmp_path, monkeypatch)
+        workspace = tmp_path / "workspace"
+        self._wire_to_pilot(monkeypatch, pilot["client"], pilot["alice_token"])
+
+        first = run_pull(server_url="http://pilot", token=pilot["alice_token"], workspace=workspace)
+        assert first.access_policy_auto_snapshots == ["orders"]
+
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        groups = user_groups_repo()
+        extra = groups.get_by_name("Extra") or groups.create(name="Extra", description="t", created_by="test")
+        user_group_members_repo().add_member("u_alice", extra["id"], source="admin", added_by="test")
+
+        second = run_pull(server_url="http://pilot", token=pilot["alice_token"], workspace=workspace)
+        assert "orders" in second.snapshot_views_blocked
+        # Not auto-re-fetched -- the withheld view is left for a manual
+        # `agnes snapshot refresh orders`, exactly like a manual snapshot.
+        assert second.access_policy_auto_snapshots == []
+
+        import duckdb
+
+        conn = duckdb.connect(str(workspace / "user" / "duckdb" / "analytics.duckdb"))
+        try:
+            names = {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+        finally:
+            conn.close()
+        assert "orders" not in names, "a stale auto-snapshot must stop resolving by its bare name"
+        # Not a recall — the parquet stays on disk, same as a manual snapshot.
+        assert (workspace / "user" / "snapshots" / "orders.parquet").exists()
+
+
+# ---------------------------------------------------------------------------
 # 11. Policy-CONTENT admin surfaces are surface-checked (F2, security review).
 # ---------------------------------------------------------------------------
 

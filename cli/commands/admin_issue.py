@@ -1,4 +1,4 @@
-"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve.
+"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, unlink.
 
 Same split as `semantic-model feedback` (any signed-in user files a report)
 vs `admin semantic feedback` (the admin works the queue): `agnes issue …`
@@ -9,8 +9,11 @@ report, across every reporter.
     admin issue show ID          GET  /api/issues/{id}
     admin issue reply ID TEXT    POST /api/issues/{id}/comments
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
+    admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
 
-ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
+ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
+case-insensitive) — every subcommand accepts any of them, because one
+resolver (`IssueReportsPgRepository.get`) serves every surface.
 """
 
 from __future__ import annotations
@@ -19,8 +22,11 @@ import json
 
 import typer
 
+from cli import issue_status_filter
 from cli.client import api_get, api_post
 from cli.error_render import render_error
+from cli.issue_render import fit as _fit
+from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
 admin_issue_app = typer.Typer(help="Issue reports from users: the queue, replies, resolution", no_args_is_help=True)
@@ -53,7 +59,13 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    return issue_id.lstrip("#")
+    """Same normalization as `cli/commands/issue.py::_ref` — see the reasoning
+    there. Strip a typed leading `#`, then percent-encode, because a tracker
+    key's alphabet is the tracker's and an unencoded `?` or `#` in one
+    re-shapes the request instead of naming a report."""
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:
@@ -62,15 +74,12 @@ def _display_ref(ref: str) -> str:
 
 @admin_issue_app.command("list")
 def list_queue(
-    status: str = typer.Option("open", "--status", help="open | resolved | all"),
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(100, "--limit", help="Max rows to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Every issue report, across every reporter (admin only)."""
-    params: dict = {"limit": limit}
-    if status != "all":
-        params["status"] = status
-    resp = api_get(_QUEUE_PATH, params=params)
+    resp = issue_status_filter.get(api_get, _QUEUE_PATH, status, limit)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -83,11 +92,12 @@ def list_queue(
         typer.echo("No issues in the queue.")
         return
 
-    typer.echo(f"{'#':<6}{'KIND':<14}{'STATUS':<10}{'REPORTER':<28}TITLE")
+    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28}TITLE")
     for r in rows:
         reporter = r.get("created_by_email") or r.get("created_by") or ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{r.get('kind', ''):<14}{r.get('status', ''):<10}"
+            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
             f"{reporter:<28}{r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -97,7 +107,7 @@ def list_queue(
 
 @admin_issue_app.command("show")
 def show_issue(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """One issue report and its comments (any reporter — admin sees every report)."""
@@ -109,10 +119,7 @@ def show_issue(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
 
-    typer.echo(
-        f"#{row.get('number')} · {row.get('kind')} · {row.get('status')} · filed {row.get('created_at')} "
-        f"by {row.get('created_by_email') or row.get('created_by')}"
-    )
+    typer.echo(_header_line(row))
     if row.get("body"):
         typer.echo("")
         typer.echo(row["body"])
@@ -120,13 +127,16 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        typer.echo(f"[{c.get('author_kind')}] {c.get('author_email') or c.get('author_id')} {c.get('created_at')}")
+        # `author_display_name` first — a synced comment has no local
+        # identity, so the other two are None and this printed "None".
+        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
+        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
 @admin_issue_app.command("reply")
 def reply(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     text: str = typer.Argument(..., metavar="TEXT", help="Reply text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -144,7 +154,7 @@ def reply(
 
 @admin_issue_app.command("resolve")
 def resolve(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     note: str | None = typer.Option(None, "--note", help="What was done about it — recorded on the report"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -155,6 +165,14 @@ def resolve(
         typer.echo(f"No issue {issue_id!r}.", err=True)
         typer.echo("  Find it: agnes admin issue list", err=True)
         raise typer.Exit(1)
+    # 409 covers two different conflicts and they need different next steps:
+    # somebody already resolved it, or a support tracker owns its status.
+    if resp.status_code == 409:
+        detail = resp.json().get("detail", {})
+        typer.echo(detail.get("message", "Could not resolve it."), err=True)
+        if detail.get("hint"):
+            typer.echo(f"  {detail['hint']}", err=True)
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()
@@ -162,3 +180,52 @@ def resolve(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
+
+
+@admin_issue_app.command("unlink")
+def unlink_external(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    reason: str = typer.Option(..., "--reason", help="Why the link is being cleared — recorded on the audit trail"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Release a report from the external support tracker that owns its status.
+
+    The recovery when a report is stuck: once `external_key` is set, the
+    local Resolve answers `409 externally_managed` everywhere, so a key set
+    wrongly — the sender filed against the wrong report, or the tracker was
+    decommissioned — left the report unresolvable with SQL as the only way
+    out.
+
+    This releases the report rather than severing the link: a tracker that
+    still holds the item re-asserts it on its next push, so an unnecessary
+    unlink undoes itself. `--reason` is required — it is the only thing the
+    audit row can say about why.
+    """
+    ref = _ref(issue_id)
+    resp = api_post(f"{_QUEUE_PATH}/{ref}/unlink-external", json={"reason": reason})
+    if resp.status_code == 404:
+        typer.echo(f"No issue {issue_id!r}.", err=True)
+        typer.echo("  Find it: agnes admin issue list", err=True)
+        raise typer.Exit(1)
+    # 409 here means the opposite of `resolve`'s: nothing was linked, so
+    # nothing was cleared. The hint names the command that does apply.
+    if resp.status_code == 409:
+        detail = resp.json().get("detail", {})
+        typer.echo(detail.get("message", "Nothing to unlink."), err=True)
+        if detail.get("hint"):
+            typer.echo(f"  {detail['hint']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"Unlinked #{row.get('number')} from {row.get('cleared_external_key')}")
+    # An unlink deliberately leaves the status alone, so a report the tracker
+    # had already resolved stays resolved. Naming Resolve there would send the
+    # admin straight into a `409 already_resolved` on the report they just fixed.
+    if row.get("status") == "resolved":
+        typer.echo("  It stays resolved — unlinking does not reopen it.")
+    else:
+        typer.echo(f"  It resolves locally again: agnes admin issue resolve {row.get('number')}")

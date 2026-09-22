@@ -99,10 +99,10 @@
 			# not served by the file_server static path) hits the app with
 			# no credential and 401s. Leave it off.
 		}
-		# Caddy's own /data is occupied by the caddy_data volume, so the
-		# agnes data dir is mounted at /srv (read-only) instead — see the
-		# `data:/srv:ro` line in docker-compose.yml's caddy service. The
-		# root + try_files combo therefore probes /srv/extracts/...
+		# Caddy's own storage occupies /data, so the agnes data dir is
+		# mounted at /srv (read-only) instead — see the `data:/srv:ro`
+		# line in docker-compose.yml's caddy service. The root + try_files
+		# combo therefore probes /srv/extracts/...
 		#
 		# Devin Review caught: `try_files A B C` rewrites the URI to its
 		# LAST entry when no file matches (per Caddy docs). Without an

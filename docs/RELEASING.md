@@ -61,6 +61,216 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 root: there is exactly one writer of the version number and the rename, once
 a day.
 
+**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
+PR carries the `release-cut` label, because two open cuts would fight over the
+same CHANGELOG rename. That guard used to have no way out: a cut is authored
+by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
+and `main` requires an approving review — so an unnoticed cut waits for a
+human click indefinitely and every following cut waits behind it (#2330 sat
+nine days with 137 fragments stacked up). A cut PR is disposable and
+regenerable, so one open longer than **three days** is now closed by the next
+scheduled run, which then cuts fresh on current `main`. Nothing is lost: the
+fragments it carried are still in `changelog.d/` and ride the replacement.
+
+### The build stamps its own version — the cut is not in that path
+
+`pyproject.toml`'s `[project] version` is the product version a human chooses,
+and it moves only when a cut lands. That is the right cadence for release
+notes and the wrong one for software distribution, because **`agnes
+self-upgrade` installs only when the server's wheel is strictly newer than the
+installed one** and is a silent no-op otherwise (`cli/update_check.py`,
+`cli/commands/self_upgrade.py`). While the version sat still, every push kept
+publishing a newer wheel under the *same* version and nobody's CLI moved: one
+unapproved cut (#2330) did exactly that for nine days before anyone noticed.
+
+So `release.yml` appends the CalVer build id it already claims to the package
+version as a PEP 440 **local segment**, right before `uv build` runs
+(`scripts/ci/stamp_build_version.py`, wired through the Dockerfile's
+`AGNES_BUILD_ID`):
+
+```
+0.101.0  +  2026.09.124   ->   0.101.0+2026.09.124
+```
+
+The ordering is what makes this safe, and it is asserted in
+`tests/test_stamp_build_version.py`:
+
+| | |
+|---|---|
+| `0.101.0+2026.9.123 < 0.101.0+2026.9.124` | every push is an upgrade |
+| `0.101.0+2026.9.500 < 0.101.0+2026.10.1` | `N` resets monthly; the month wins |
+| `0.101.0+2026.9.999 < 0.102.0` | a real cut still outranks every build |
+| `0.101.0+2026.9.124 < 0.101.0+2026.9.123` is **false** | a rollback never prompts a downgrade |
+
+A late cut is now a *documentation* delay and nothing more — analysts keep
+getting CLI updates either way.
+
+**Every workflow that publishes an image stamps, from one source of
+monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
+the CLI wheel, so leaving them unstamped would freeze their instances'
+analysts on an old CLI in exactly the way described above, just on another
+channel. All three workflows derive `N` from the same place — the Actions run id,
+`$(date -u +%Y.%m).${GITHUB_RUN_ID}`.
+
+That uniformity is load-bearing, not tidiness. An analyst has one CLI install
+and points it at whichever instance they are working against, so the versions
+different channels advertise must be commensurate. Using `release.yml`'s
+CalVer `N` for the stamp would put a number in the hundreds against a variant's
+timestamp in the billions: a CLI installed from a rich image would outrank
+every later stable build of the same base version and silently stop upgrading
+the moment its owner switched instances.
+`tests/test_stamp_build_version.py::TestOrderingAcrossChannels` pins this.
+The image *tag* still uses the CalVer `N`; only the version stamp uses the
+run id.
+
+**Not the commit timestamp**, which the first version of this used. Commit
+time is author-controlled, has one-second resolution, and is neither unique
+nor monotonic — this repository's own first-parent history contains both
+failure modes: two commits share `1788873905`, and `ebfb8d690` is 237 seconds
+*earlier* than its parent `19fcbabb6`. Either makes a newer build advertise a
+version that is not strictly greater, which is exactly the condition under
+which `agnes self-upgrade` does nothing. Run ids are assigned by GitHub,
+increase repository-wide and are never reused;
+`TestWhyNotTheCommitTimestamp` keeps the reasoning attached to the code.
+
+Each variant also passes the **stamped** value as `AGNES_VERSION`, not the
+bare one. The Dockerfile stamps the wheel from `AGNES_BUILD_ID`, but
+`AGNES_VERSION` is a separate build arg feeding `/api/version` and
+`/cli/install.sh`; a bare value there would disagree with `/cli/latest` and
+with the installed package's own metadata on the same image.
+
+`AGNES_BUILD_ID` is still empty by default, so a plain local `docker build`
+does not stamp and never advertises a CLI version it did not earn.
+
+The package is not published to any index, which is what makes a local segment
+free here — PyPI would reject one.
+
+### What is automatic, and the one step that is not
+
+The release runs itself end to end. Nothing below needs a person once the
+bot credential in *The approval is automatic too* is configured:
+
+| Step | Who |
+|---|---|
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
+| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Merge it | the merge queue, as soon as the approval lands |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+
+`tag-release.yml` used to be dispatch-only, and at this repo's throughput
+nobody ran it: tags, Releases and registry publishes simply did not happen. It
+now also triggers on a push to `main` that touches `pyproject.toml`, and its
+`detect` job proceeds only when that push actually **changed** the version, so
+a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
+explicitly rather than main's HEAD, so a PR merging seconds after the cut
+cannot make it tag the wrong commit. Manual dispatch still works and is the
+repair path.
+
+**Two releases at once.** Firing automatically makes overlap possible where a
+hand-dispatched workflow made it unlikely, so two details exist for it. The
+concurrency group is keyed **per release** (`inputs.tag || github.sha`), never
+workflow-wide: an Actions group holds one running and one pending run and a
+new run *replaces* the pending one, so a single group would let an unrelated
+`pyproject.toml` push evict a queued release, which would then never be tagged
+at all. And the **Latest** badge is settled by a separate `reconcile-latest`
+job that asks *which published release is highest*, not *am I highest* —
+comparing and editing are two operations, so a run asking about itself can
+read the tags, pause while a newer release claims the badge, and resume with a
+stale answer. The global question re-reads immediately before it writes, so it
+cannot go stale; every release is created as not-latest and that job assigns
+the badge.
+
+**The approval is automatic too, once a bot credential exists.**
+`release-cut-approve.yml` approves the cut, and what makes that safe is that
+a cut is a *generated* diff with an exactly known shape — so it is checked
+structurally rather than trusted. It approves only a PR that is open, not a
+draft, labelled `release-cut`, authored by `github-actions[bot]`, on a
+`release-cut/vX.Y.Z` branch in this repository, **and whose content
+`scripts/ci/verify_release_cut.py` confirms is a cut**.
+
+That last check is about content, not paths, and the difference is the whole
+security property. A path allowlist looks sufficient and is not:
+`pyproject.toml` and `uv.lock` have to be on it, because a cut bumps the
+version in them — so a writer who force-pushed the open cut branch could keep
+the PR bot-authored, keep every path allowed, and add a dependency or repoint
+a locked package. The verifier instead asserts what a cut may *do*:
+
+| File | What a cut may change |
+|---|---|
+| `pyproject.toml` | the `[project] version`, strictly upward, plus the re-stamped `released_changelog_sha256`. Nothing else. |
+| `server.json` | `version` only, and it must equal pyproject's new one. |
+| `uv.lock` | this project's own version entry only — no package, hash or URL. |
+| `changelog.d/` | deletions only. |
+| `CHANGELOG.md` | content not asserted here; `released_changelog_sha256` and `tests/test_changelog_integrity.py` already pin it, and the queue runs them on the cut. |
+
+An attacker would have to produce files differing from the base in nothing but
+the version, which is the same thing as not attacking.
+`tests/test_verify_release_cut.py` exercises each attack directly. Approval is not merge: the PR
+still goes through the merge queue, which builds `main` + the PR and runs the
+required checks.
+
+**The approval covers a commit, not a pull request.** `main`'s ruleset has
+`dismiss_stale_reviews_on_push: false`, so a review outlives any push to the
+branch it approved. Polling alone cannot fix that — between an approval and
+the next poll there is a window in which a force-push inherits it. Three
+things close it together:
+
+- the approval is granted through the reviews API with an explicit
+  `commit_id`, so it *records* which commit was verified;
+- every poll compares that commit against the current head and **withdraws**
+  the approval the moment they differ, rather than re-deriving anything;
+- the cut is **queued in the same run that verified it**, and a merge-queue
+  entry is pinned to its commit — so a branch that moves is dropped from the
+  queue instead of riding a check it never had.
+
+That last point is why `daily-cut.yml` deliberately does **not** arm
+auto-merge. Auto-merge is a standing instruction to merge whenever the gates
+pass, and a later force-push inherits it along with the approval.
+
+**Every failure is fatal, on purpose.** A poller that shrugs off a failed
+review lookup, a verifier that could not run, or a failed dismissal leaves a
+live approval on content nothing checked — and does it silently. Each of those
+marks the run red and stops touching that PR. A red scheduled run is a signal;
+an approval nobody verified is not.
+
+**Optional hardening.** None of this stops a writer from force-pushing the cut
+branch in the first place; it only stops the result being approved. A ruleset
+restricting pushes to `release-cut/*` to the Actions app would remove the
+attempt as well as its payoff, and is worth doing if the release ever becomes
+a higher-value target.
+
+It needs a *second* identity, because GitHub refuses to let an account approve
+its own pull request and the cut is authored by the Actions token. That
+identity is the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`. **Until
+that secret exists the workflow does nothing and says so** — it never falls
+back to the Actions token — and the cut needs one human approval as before.
+
+To enable it:
+
+1. Create (or reuse) a machine user in the organization and give it **write**
+   access to this repository. A human's PAT works but ties the release to one
+   person's account; a machine user is the point.
+2. As that user, create a fine-grained PAT scoped to this repository with
+   **Pull requests: read and write**. Nothing else is needed — the token
+   approves, it never pushes.
+3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
+   `devin-bridge` → Environment secrets*, and set that environment's
+   deployment-branch policy to **main only**. The policy is what stops a
+   workflow copy on any other branch from ever reading the token.
+4. `gh workflow run release-cut-approve.yml` to confirm — the log names the
+   identity it approves as.
+
+**Do not point `devin-clean-approves.yml` at this token, or any person's.**
+The two approvers need opposite identities. The bridge approves *humans'* PRs,
+so it must not be a human — `github-actions[bot]`, which it falls back to, is
+exactly right. This workflow approves the *bot's* PR, so it must not be that
+bot. They therefore read different secrets, and sharing one breaks whichever
+it does not suit: setting `DEVIN_BRIDGE_TOKEN` to a person's PAT made the
+bridge approve as that person, which then failed on that person's own PRs with
+"Can not approve your own pull request" — and because the failure was fatal,
+every PR after it in that run went unprocessed too.
+
 ### The three version segments
 
 - **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
@@ -570,7 +780,7 @@ follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `rapid` | every `main` merge, within ~5 min |
-| daily | `daily` | once a day, at 05:00 UTC |
+| daily | `daily` | once a day, at 03:00 UTC |
 
 `:stable` is the older name of the rapid channel and still moves with it on
 every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
@@ -591,15 +801,15 @@ Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
 older name `standard`) or a CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
-plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
-that moment (midnight in New York under EST, 01:00 under EDT). Nothing
-changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:daily` digest once a day. A build
-that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
-build still in its smoke test at 05:00 UTC can be promoted before it is
-rolled back; revert `:daily` as shown below.
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
+at that moment, 03:00 UTC — 05:00 CEST / 04:00 CET. Nothing changes on the VM:
+`agnes-auto-upgrade.sh` keeps its 5-minute tick (self-healing included) and
+sees a new `:daily` digest once a day. A build that `rollback.yml` reverts
+before 03:00 UTC never reaches daily instances. A build still in its smoke test
+at 03:00 UTC can be promoted before it is rolled back; revert `:daily` as shown
+below.
 
-**Promote now** instead of waiting for 05:00 UTC:
+**Promote now** instead of waiting for 03:00 UTC:
 
 ```bash
 gh workflow run promote-daily.yml \
@@ -695,11 +905,43 @@ is published as `infra-vMAJOR.MINOR.PATCH` git tags (separate from app CalVer
 tags). Bump on any module-API change; downstream infra repos pin to the tag in
 their `source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-v1.X.Y"`.
 
-After merging a module change to `main`:
+After merging a module change to `main`, publish the tag with the script —
+never `git tag` by hand:
+
 ```bash
-git tag infra-vX.Y.Z origin/main
-git push origin infra-vX.Y.Z
+scripts/release-infra-module.sh infra-vX.Y.Z          # --dry-run to rehearse
 ```
+
+Or run the **Release infra module** workflow (`workflow_dispatch`), which wraps
+the same script.
+
+The tag it creates points at a commit whose tree holds *only* `infra/modules`,
+so a consumer that adds `&depth=1` fetches ~600 KB instead of cloning the
+repository (measured: 11 s against 148 s). Every module keeps its original path
+inside that tree — `customer-instance` and `cloud-pg` ship together, because
+`cloud-pg`'s README has consumers pin both to the same tag — so a pin without
+`&depth=1` resolves exactly as before. Existing consumers need no change, and
+adopting the flag is per-repo and optional:
+
+```hcl
+source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-vX.Y.Z&depth=1"
+```
+
+The published commit carries its source commit as parent, so `git log infra-vX.Y.Z`
+still shows where the module came from.
+
+Because that tree holds only the module, it carries no `.github/workflows`, and
+GitHub reads a tag push's workflows from the tagged commit — so pushing the tag
+starts no workflow run at all. Propagation is therefore asked for by name:
+`propagate-infra-tag.yml` takes a `workflow_dispatch` with the tag, the workflow
+dispatches it after the push, and the script does the same when `gh` is
+available (otherwise it prints the command).
+
+The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
+PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
+would work for neither half: GitHub starts no workflow run from an event a
+`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
+the secret the workflow refuses and the local script remains the way to publish.
 
 ### Replacing a VM after a startup-script change
 

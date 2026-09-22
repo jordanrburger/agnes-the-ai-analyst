@@ -57,6 +57,27 @@ jobs:
           VERSION="$(grep -m1 '^version' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           SUFFIX="${{ inputs.tag_suffix }}"
           SUFFIX="${SUFFIX:-rich}"
+          # Build id for the CLI version stamp. This workflow has no claimed
+          # CalVer counter (it builds an arbitrary ref on demand), so the
+          # built commit's timestamp stands in for N: monotonic for this
+          # channel, which is all the upgrade check compares. Without it a
+          # variant image's wheel keeps the bare base version and analysts on
+          # a variant instance stop receiving CLI updates entirely — the very
+          # failure this stamp exists to prevent, just on another channel.
+          # Run id, not the commit timestamp: commit time is author-controlled
+          # and this repository's history contains both a duplicate and a
+          # decrease along first-parent, either of which stops the CLI
+          # upgrading. Same source in every publishing workflow so the channels
+          # stay comparable — see release.yml for the full note.
+          BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
+          # AGNES_VERSION must be the STAMPED version, not the bare one. The
+          # Dockerfile stamps the wheel from AGNES_BUILD_ID, but AGNES_VERSION
+          # is a separate build arg and feeds /api/version and /cli/install.sh;
+          # passing the bare value would make those disagree with /cli/latest
+          # and with the installed package's own metadata on this image.
+          STAMPED="$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$VERSION")"
+          echo "stamped_version=${STAMPED}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
@@ -83,11 +104,12 @@ jobs:
         with:
           push: true
           build-args: |
-            AGNES_VERSION=${{ steps.meta.outputs.version }}
+            AGNES_VERSION=${{ steps.meta.outputs.stamped_version }}
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
             AGNES_BUILD_TAG=sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
             EXTRA_EXTRAS=,docling,embeddings
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}

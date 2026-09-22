@@ -44,6 +44,41 @@ def _fmt_duration(s: int | None) -> str:
     return f"{s / 3600:.1f}h"
 
 
+def _fmt_tokens(n: int | None) -> str:
+    if n is None:
+        return "—"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}k"
+    return str(n)
+
+
+def _fmt_cost(v: float | None) -> str:
+    """A dash, never ``$0.00``, when the server sent ``None`` — that means no
+    usage was recorded for the session, which is not a measurement of zero
+    spend (see ``_tokens_and_cost`` in app/api/admin_sessions.py)."""
+    if v is None:
+        return "—"
+    if v == 0:
+        return "$0"
+    if v < 0.01:
+        return f"${v:.4f}"
+    if v < 100:
+        return f"${v:.2f}"
+    return f"${v:,.0f}"
+
+
+def _fmt_outcome(o: dict | None) -> str:
+    """The session-analysis verdict, or a dash when nobody analyzed it —
+    which is a third state, not a quiet success."""
+    if not o:
+        return "—"
+    if o.get("succeeded"):
+        return "ok"
+    return f"FAILED {o['failure_type']}"[:22] if o.get("failure_type") else "FAILED"
+
+
 def _fmt_ts(iso: str | None) -> str:
     if not iso:
         return "—"
@@ -79,6 +114,22 @@ def list_sessions(
         "--model",
         help="Filter by primary model name (e.g. 'claude-sonnet-4-6')",
     ),
+    source: str | None = typer.Option(
+        None,
+        "--source",
+        help="Surface the session came from: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+    ),
+    outcome: str | None = typer.Option(
+        None,
+        "--outcome",
+        help="Session-analysis verdict: 'succeeded', 'failed', or 'unknown' for conversations "
+        "nobody has analyzed. Needs the Postgres app-state backend.",
+    ),
+    category: str | None = typer.Option(
+        None,
+        "--category",
+        help="Analysed task category (see `/admin/session-analysis`). Needs Postgres.",
+    ),
     q: str | None = typer.Option(
         None,
         "--q",
@@ -91,7 +142,11 @@ def list_sessions(
     sort: str = typer.Option(
         "tool_errors:desc",
         "--sort",
-        help="Sort spec: `<col>:<asc|desc>`. Cols: started_at, tool_calls, tool_errors, active_seconds, username, primary_model",
+        help=(
+            "Sort spec: `<col>:<asc|desc>`. Cols: started_at, tool_calls, tool_errors, "
+            "active_seconds, username, primary_model, total_tokens (cost has no sort of "
+            "its own — it is derived from tokens and the model)"
+        ),
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -111,6 +166,12 @@ def list_sessions(
         params["username"] = user
     if model:
         params["model"] = model
+    if source:
+        params["source"] = source
+    if outcome:
+        params["outcome"] = outcome
+    if category:
+        params["category"] = category
     if errors_only:
         params["only_errors"] = "true"
     if q:
@@ -130,21 +191,41 @@ def list_sessions(
         return
 
     # Compact table layout — fits a 120-char terminal.
-    header = f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} {'Model':<28} {'File':<24}"
+    outcomes_on = bool((data.get("outcomes") or {}).get("available"))
+    header = (
+        f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} "
+        + (f"{'Outcome':<22} " if outcomes_on else "")
+        + f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
+    )
     typer.echo(header)
     typer.echo("-" * len(header))
     for r in rows:
         when = _fmt_ts(r.get("started_at"))
         uname = (r.get("username") or "—")[:20]
         active = _fmt_duration(r.get("active_seconds"))
-        # ALL call kinds (native + MCP + subagent), same total the web list shows.
-        tools = str((r.get("tool_calls") or 0) + (r.get("mcp_calls") or 0) + (r.get("subagent_dispatches") or 0))
+        # ALL call kinds, from the server's own derived figure: which
+        # columns add up to that depends on the row's processor version
+        # (see `_CALLS_SUM`), so adding them here counted every MCP and
+        # subagent call twice on any row written since v10.
+        total = r.get("tool_calls_total")
+        tools = str(total if total is not None else (r.get("tool_calls") or 0))
         errs = str(r.get("tool_errors") or 0)
         model_s = (r.get("primary_model") or "—")[:28]
         fname = (r.get("session_file") or "").split("/")[-1][:24]
         # Highlight error rows with a leading `!`
         prefix = "! " if (r.get("tool_errors") or 0) > 0 else "  "
-        typer.echo(f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} {model_s:<28} {fname:<24}")
+        tokens = _fmt_tokens(r.get("total_tokens"))
+        # `priced_as` is None exactly when the price table did not recognize
+        # the session's model and the guardrail default priced it: an upper
+        # bound, marked `~` rather than printed as a measurement.
+        cost = _fmt_cost(r.get("cost_usd"))
+        if r.get("cost_usd") is not None and r.get("priced_as") is None:
+            cost = "~" + cost
+        typer.echo(
+            f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
+            + (f"{_fmt_outcome(r.get('outcome')):<22} " if outcomes_on else "")
+            + f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
+        )
 
     typer.echo("")
     total = data.get("total", 0)
@@ -294,13 +375,28 @@ def kpis(
     since: str = typer.Option("7d", "--since"),
     anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: uploaded|started"),
     user: str | None = typer.Option(None, "--user", "-u"),
+    source: str | None = typer.Option(
+        None,
+        "--source",
+        help="Surface: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+    ),
+    outcome: str | None = typer.Option(
+        None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
+    ),
+    category: str | None = typer.Option(None, "--category", help="Analysed task category. Needs Postgres."),
     errors_only: bool = typer.Option(False, "--errors"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show top-level numbers (sessions, distinct users, error rate)."""
+    """Show top-level numbers (sessions, distinct users, error rate, spend)."""
     params = {"since_minutes": _parse_since(since), "anchor": anchor}
     if user:
         params["username"] = user
+    if source:
+        params["source"] = source
+    if outcome:
+        params["outcome"] = outcome
+    if category:
+        params["category"] = category
     if errors_only:
         params["only_errors"] = "true"
     resp = api_get("/api/admin/sessions/kpis", params=params)
@@ -315,3 +411,43 @@ def kpis(
     typer.echo(f"Tool calls total:   {data.get('tool_calls_total', 0):,}")
     typer.echo(f"Tool errors total:  {data.get('tool_errors_total', 0):,}")
     typer.echo(f"Tool error rate:    {data.get('tool_error_rate', 0) * 100:.2f}%")
+    # Which tools actually failed, inside THIS filter — the rate above says
+    # how much failed, never what.
+    for tool in data.get("failing_tools") or []:
+        typer.echo(
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
+            f"({tool['rate'] * 100:.1f}%)"
+        )
+    typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
+    # `session_coverage` says how much of the window was measured: `none` -> the server
+    # withheld it because no session in the window has usage recorded, and
+    # `partial` -> it is a floor. Printing a bare number for either would
+    # report unknown spend as a bill.
+    coverage = data.get("session_coverage")
+    measured, unmeasured = data.get("measured_sessions", 0), data.get("unmeasured_sessions", 0)
+    if coverage == "none":
+        typer.echo(f"Cost total:         — (0 of {measured + unmeasured} sessions have usage recorded)")
+    elif coverage == "partial":
+        typer.echo(
+            f"Cost total:         ≥ {_fmt_cost(data.get('cost_usd_total'))} "
+            f"({measured} of {measured + unmeasured} sessions measured)"
+        )
+    else:
+        typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
+    if data.get("cost_basis") == "primary_model":
+        typer.echo("                    (each session priced at its primary model's rates)")
+    guessed = data.get("default_priced_sessions") or 0
+    if guessed:
+        typer.echo(
+            f"                    ({guessed} session(s) on an unrecognized model, "
+            "charged at the fallback guardrail rate — an upper bound)"
+        )
+    dur = data.get("duration_seconds") or {}
+    if dur.get("p50") is not None:
+        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
+    if data.get("cache_accounting") == "unknown":
+        # A transcript that never recorded cache tokens is stored as zero, so
+        # every figure above is a floor — say it rather than let the number
+        # read as a bill. `agnes admin usage chat-cost` answers per-turn cache
+        # accounting for chat sessions.
+        typer.echo("                    (cache tokens unrecorded on some sessions — costs are a floor)")

@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "0.101.0"
+version = "1.1.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -101,6 +101,12 @@ dependencies = [
     # and `src/images/`. Pillow was marked test-only when the vision ingest
     # path never imported PIL; it now generates production assets.
     "pillow>=10.0.0",
+    # PEP 440 comparison for `agnes self-upgrade`. The CLI compares the
+    # server's wheel version against its own, and CI stamps a LOCAL segment
+    # onto every published wheel — so this is core, not optional: without it
+    # an isolated `uv tool install` falls back to a hand-rolled comparison
+    # for the one decision that controls whether anyone ever upgrades.
+    "packaging>=23.0",
 ]
 
 [project.optional-dependencies]
@@ -503,4 +509,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "3ad86930f2c3c264fcebfff3790608a59401ba0eb83e10a5c16d3428ef19b687"
+released_changelog_sha256 = "d6cd804c68dd00b005eff0455c04c8ec38e5620cc24770b14b1d92d0bca6ac65"

@@ -207,6 +207,25 @@ class FakeIngestor:
         return True
 
 
+@pytest.fixture(autouse=True)
+def _reset_fake_ingestor():
+    """Clear `FakeIngestor`'s CLASS-level registries before every test here.
+
+    Those registries (see the class docstring) deliberately outlive an
+    individual `_Ingestor` instance, so they also outlive the TEST that
+    filled them. `crawl_env` resets them, but the tests that drive the
+    `_ingest_with_retry` / `_ingest_file_result` helpers directly do not
+    request it — so a `stable_id` some earlier test ingested was still
+    present, and `ingest()` returned `was_new=False` for a first-ever
+    ingest. Under xdist that made the outcome depend on which tests happened
+    to share a worker: `TestIngestTransientRetry::test_a_transient_error_is_
+    retried_then_succeeds` passed in file order and failed on the shard
+    where it landed after `test_a_changed_ctag_re_ingests_the_same_stable_id`.
+    """
+    FakeIngestor.reset()
+    yield
+
+
 class ConvertResult:
     def __init__(self, markdown: str, engine: str = "fake", image_count: int = 0) -> None:
         self.markdown = markdown
@@ -2825,6 +2844,17 @@ class TestConvertProcessPoolRecycling:
             pool.shutdown()
 
 
+def _dumpable() -> int | None:
+    """This process's own ``PR_GET_DUMPABLE`` flag on Linux, ``None`` elsewhere
+    (``prctl`` does not exist off Linux; the tests that use this only assert
+    on it there)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import ctypes
+
+    return int(ctypes.CDLL(None).prctl(3, 0, 0, 0, 0))  # PR_GET_DUMPABLE
+
+
 class TestConvertProcessPoolRetirement:
     """Retiring a slot (recycle, crash recovery, shutdown) must actually END
     the retiree — see `crawler._CHILD_DEFAULT_SIGNALS` for the live finding:
@@ -2928,6 +2958,63 @@ class TestConvertProcessPoolRetirement:
             assert signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL
         finally:
             signal.signal(signal.SIGTERM, previous)
+
+    def test_child_disables_its_own_core_dumps(self):
+        """A conversion child must never leave a core dump — see
+        `crawler._disable_core_dumps` for why: the kernel writes the dump
+        BEFORE the child exits, so the parent sees neither a reply nor EOF
+        until it is done, and a piped `core_pattern` handler (apport — the
+        Ubuntu default, GitHub's hosted runners included) reads the whole
+        core regardless of `ulimit -c`. Checked in a REAL forked child, so
+        the parent's own settings are provably untouched."""
+        import resource
+
+        parent_limit_before = resource.getrlimit(resource.RLIMIT_CORE)
+        parent_dumpable_before = _dumpable()
+        ctx = crawler.multiprocessing.get_context("fork")
+        parent_conn, child_conn = ctx.Pipe(duplex=True)
+
+        def _report(conn):
+            crawler._disable_core_dumps()
+            conn.send((resource.getrlimit(resource.RLIMIT_CORE), _dumpable()))
+
+        proc = ctx.Process(target=_report, args=(child_conn,))
+        proc.start()
+        child_conn.close()
+        assert parent_conn.poll(5), "child never reported"
+        child_limit, child_dumpable = parent_conn.recv()
+        proc.join(5)
+        assert tuple(child_limit) == (0, 0)
+        if sys.platform.startswith("linux"):
+            assert child_dumpable == 0, "PR_SET_DUMPABLE not applied — a piped core_pattern would still dump"
+        # ...while the PARENT keeps what it had (a child must never reach
+        # back and change the forking process's own limits or flags).
+        assert resource.getrlimit(resource.RLIMIT_CORE) == parent_limit_before
+        assert _dumpable() == parent_dumpable_before
+
+    def test_worker_main_installs_the_core_dump_switch_before_the_first_document(self, tmp_path, monkeypatch):
+        """Not just the helper — the REAL child entry point installs it,
+        before it converts anything: the probe below runs inside the pool's
+        worker and reports the worker's own state back through the reply."""
+        import resource
+
+        def _probe(path, mime, **_kw):
+            return ConvertResult(f"{tuple(resource.getrlimit(resource.RLIMIT_CORE))}|{_dumpable()}")
+
+        monkeypatch.setattr(crawler, "convert_to_markdown", _probe)
+        doc = tmp_path / "doc.txt"
+        doc.write_bytes(b"fine")
+        pool = crawler._ConvertProcessPool(1)
+        pool.start()
+        try:
+            outcome = pool.convert(0, doc, "text/plain")
+        finally:
+            pool.shutdown()
+        assert outcome.ok, outcome
+        limit, dumpable = outcome.markdown.split("|")
+        assert limit == "(0, 0)"
+        if sys.platform.startswith("linux"):
+            assert dumpable == "0"
 
 
 class TestConvertProcessPoolItemTimeout:

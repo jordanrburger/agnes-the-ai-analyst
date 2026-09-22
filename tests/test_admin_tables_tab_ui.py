@@ -518,42 +518,146 @@ def test_admin_tables_runs_the_shared_toolbar_engine(seeded_app):
     assert "function syncCatCounts" in js
 
 
-def test_bulk_assign_create_package_opens_the_shared_drawer_not_a_prompt(seeded_app):
-    """ "+ Create new package…" in the bulk-assign Target Data Package dropdown
-    used to run a tiny `promptModal()`-based flow — a single Name field, no
-    description/color/slug, no relation to the styled create form the
-    chip-input's own "+ Create new" tail row already opens. It must now open
-    the SAME shared component (`js/components/package_drawer.js`), and the
-    page must not run a raw `prompt(`/`confirm(`/native `alert(` anywhere in
-    this flow (#1979)."""
+# ── "Add to a data package" — the dialog the Tables lens opens ─────────────
+#
+# Ticking rows already says WHICH tables. The dialog that follows has one
+# question left — which package — and answers "it does not exist yet" with
+# the package's name, nothing more. The old modal re-listed the whole registry
+# to tick again, and "+ Create new package…" opened the full builder drawer
+# (description, status, slug, access matrix, its own table picker) over it.
+
+
+def _add_to_package_block(html):
+    """The dialog's markup — from its overlay to its own end marker."""
+    start = html.index('id="bulkAssignTablesModal"')
+    end = html.index("<!-- /bulkAssignTablesModal -->", start)
+    return html[start:end]
+
+
+def _add_to_package_js(html):
+    """The dialog's script — from its section marker to the end of that <script>."""
+    start = html.index("── Add to a data package")
+    end = html.index("</script>", start)
+    return html[start:end]
+
+
+def test_add_to_package_dialog_takes_the_selection_instead_of_a_second_table_list(seeded_app):
+    """The rows the admin ticked ARE the answer to "which tables". The dialog
+    reads them back; it does not open a second list of every registered table
+    to tick again, and its entry points hand the ids over directly instead of
+    polling for checkboxes to re-tick."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
-    # No native browser dialogs anywhere on the page.
+    block = _add_to_package_block(html)
+    assert 'id="bulk-assign-tables"' in block
+    assert 'id="bulk-assign-list"' not in block
+    assert "Select visible" not in block
+    assert "<select" not in block
+    assert "toggleAllBulkAssign" not in html
+    assert "filterBulkAssignList" not in html
+    assert "openBulkAssignModal(selectedTableIds()" in html
+    assert "openBulkAssignModal([tableId]" in html
+    assert ".bulk-assign-cb[value=" not in html
+
+
+def test_add_to_package_dialog_asks_one_thing_the_package(seeded_app):
+    """One field: a combobox over the existing packages that also takes a new
+    name. No status, slug, description or access — those are the package's
+    own page's business, after it exists."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    block = _add_to_package_block(html)
+    assert 'id="bulk-assign-package"' in block
+    assert 'role="combobox"' in block
+    assert 'id="bulk-assign-options"' in block
+    assert 'role="listbox"' in block
+    assert block.count("<input") == 1
+    for word in ("Status", "Slug", "Description", "Access"):
+        assert word not in block, word
+
+
+def test_add_to_package_creates_a_package_from_the_typed_name_without_the_drawer(seeded_app):
+    """A name that matches no package becomes a "Create “<name>”" row. Picking
+    it creates the package with that name and a derived slug, then adds the
+    tables — no builder drawer over the dialog, no second form, no native
+    prompt. A slug collision answers with a sentence, not a crash."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    js = _add_to_package_js(html)
+    assert "__create__" not in html
+    # Only the chip-input's own "+ Create new" tail still opens the drawer.
+    assert html.count("window.AgnesPackageDrawer.open(") == 1
+    assert "AgnesPackageDrawer" not in js
+    assert "Create \u201c" in js or "Create “" in js
+    assert "fetch('/api/admin/data-packages', {" in js
+    assert "slug:" in js
+    assert "slug_exists" in js
     assert "window.prompt(" not in html
     assert "window.confirm(" not in html
     assert "window.alert(" not in html
-    # The old quick-and-dirty flow is gone...
-    assert "promptModal('Name for the new Data Package:')" not in html
-    assert "_deriveSlug" not in html
-    # ...replaced by the shared drawer, opened with its own onCreated so the
-    # newly-created package lands selected in the dropdown.
-    onchange = html[html.index("sel.onchange = function()") : html.index("if (preselectPkgId")]
-    assert "window.AgnesPackageDrawer.open(" in onchange
-    assert "onCreated: function (pkg)" in onchange
-    assert "sel.value = pkg.id;" in onchange
 
 
-def test_bulk_assign_and_chip_input_share_one_create_component(seeded_app):
-    """Both entry points to "create a package without leaving the page" —
-    the chip-input's tail row and the bulk-assign dropdown's sentinel —
-    delegate to the one component, rather than each carrying its own copy of
-    the create form."""
+def test_add_to_package_skips_tables_the_package_already_carries(seeded_app):
+    """Membership rides the one package list (`include_table_ids=true`) —
+    no per-package fan-out — and a table already in the chosen package is
+    left alone and said so, not re-posted."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
-    assert "js/components/package_drawer.js" in html
-    assert html.count("window.AgnesPackageDrawer.open(") == 2
+    js = _add_to_package_js(html)
+    block = _add_to_package_block(html)
+    assert "include_table_ids=true" in js
+    assert 'id="bulk-assign-note"' in block
+    assert "already in" in js
+
+
+def test_add_to_package_shows_server_truth_after_assigning(seeded_app):
+    """The PACKAGE and REACHES cells are server-rendered (`TABLE_DELIVERY`),
+    so a client-side re-render after an assign kept saying "In no package".
+    A successful assign parks its toast and reloads, so the row says what
+    the server says."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    js = _add_to_package_js(html)
+    assert "agnes_tables_flash" in js
+    assert "sessionStorage.setItem('agnes_tables_flash'" in js
+    assert "sessionStorage.removeItem('agnes_tables_flash')" in js
+
+
+def test_assign_to_prefills_the_package_instead_of_opening_an_empty_dialog(seeded_app):
+    """`/admin/tables?assign_to=<pkg>` (the "0 tables — assign some →" CTA)
+    used to auto-open the modal with the package chosen and nothing ticked.
+    With no table list in the dialog that is an empty question — so the page
+    names the package in a strip, ticking rows is the step, and the dialog
+    opens with that package already chosen."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    js = _add_to_package_js(html)
+    assert 'id="tbl-assign-to-strip"' in html
+    assert "params.get('assign_to')" in js
+    assert "_assignToPkg" in js
+    assert "openBulkAssignModal(pid)" not in html
+
+
+def test_add_to_package_reload_drops_the_pages_one_shot_params(seeded_app):
+    """Every table name on the lens links to `?edit=<id>`, and the page opens
+    that table's editor on load without stripping the param. The reload after
+    an add therefore re-opened the editor of whatever table the admin had last
+    looked at — so the reload drops the page's one-shot params (`edit`,
+    `assign_to`, `edit_package`, `new_package`, `group_by_bucket`) and keeps
+    the filters."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    js = _add_to_package_js(html)
+    for param in ("edit", "assign_to", "edit_package", "new_package", "group_by_bucket"):
+        assert "'" + param + "'" in js, param
+    assert "window.location.reload()" not in js
 
 
 def test_unregister_is_offered_regardless_of_package_membership(seeded_app):

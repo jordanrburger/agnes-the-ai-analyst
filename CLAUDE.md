@@ -101,6 +101,46 @@ default off) gives DuckDB a local view.
 
 Extractors with `query_mode='remote'` tables include a `_remote_attach` table in `extract.duckdb` (`alias`, `extension`, `url`, `token_env`) so the orchestrator can re-ATTACH the external DuckDB extension at query time — installing/loading the extension, fetching the token (via `token_env` lookup, or an extension-specific auth path when `token_env=''`, e.g. BigQuery's GCE metadata server), creating a session-scoped SECRET when required, and ATTACHing the source so views like `kbc."bucket"."table"` resolve. The mechanism is generic — any connector can plug in.
 
+**`table_registry` decides which source may replay it, not the file**
+(`src/remote_attach_gate.py`). The extract directory is derived state and
+outlives its registrations: unregistering every table of a source left the
+`_remote_attach` behind, and rebuild, the legacy read path and the startup
+prewarm all kept authenticating to the customer's warehouse from it — for
+weeks after the UI said "disconnected" (#2587). A row whose `source_type` has
+no registered `query_mode='remote'` table is now skipped with one warning
+naming the orphan. The ATTACH decision is per-**source** (`allows`), because an
+ATTACH is; the master view, `sync_state` row and `view_ownership` claim of each
+`_meta` row are per-**table** (`allows_table`), so a source that loses only ONE
+of its remote tables stops republishing that one — which matters because
+nothing rebuilds a Snowflake/Databricks extract on unregistration the way
+`unregister_table` does a BigQuery one. Both analytics backends apply it. The
+gate fails **closed** on an unreadable registry everywhere except the prewarm
+(which only `INSTALL`s, so it sends nothing) and the ownership reconcile (where
+"unknown" must not release a claim). A refused alias that is ALREADY attached
+is `DETACH`ed — the DuckLake reader holds its attaches for the process's life,
+so declining to re-attach would leave a disconnected source queryable until a
+restart. The per-request cost is paid by caching the registry view for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30), not by skipping the
+check; rebuild/prewarm always read fresh.
+What stops the orphan existing is the connector side: every
+`rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
+nothing-to-build branches rather than returning `skipped` with the file
+untouched. Nothing deletes the extract directory or an existing `sync_state`
+row — this change withholds rather than deletes.
+
+A `sync_state` row an earlier rebuild already wrote is therefore still on
+disk, and telling it apart from a live table's used to be impossible:
+`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
+nothing recording which, so an orphan keyed by a name that equals a live
+table's id resolved onto that table on every reader. `sync_state.key_kind`
+(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
+one resolver that decides the key (`src/sync_state_key.py`) and honoured by
+the one helper every reader resolves through. Postgres-only under the A3
+ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
+backend, keeps the legacy id-first/name-second resolution until its next sync
+stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
+is not manifested and not mirrored.
+
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 
 ### Semantic layer (Apache Ossie documents)
@@ -196,7 +236,10 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 ```bash
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
-uv pip install ".[dev,server]"
+# `extraction` + `session-analysis` are not optional for the test lanes: the
+# image installs them, so without them ~31 tests fail locally with
+# `extraction_dependencies_missing` while CI is green.
+uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
 # image and CI install from the lock and CI's lock-check is blocking.
 uv lock
@@ -204,10 +247,38 @@ uv lock
 # Run FastAPI locally
 uvicorn app.main:app --reload
 
+# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
+# actually cover docs and stop there — they finish in seconds:
+#   python3 scripts/verify_syncmap.py
+#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
+#                    tests/test_ci_docs_only_change.py -q
+# A lane over prose buys nothing CI is not about to compute, and on a shared
+# host it is actively harmful: an over-parallelised lane produces phantom
+# failures that cost more to disprove than the run was worth.
+#
+# What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
+# pull request or merge-queue entry as markdown-only when every changed path is
+# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
+# runs only the `docs-tests` job: the test files whose string literals name the
+# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
+# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
+# markdown file that non-test Python code names (`docs/api-reference.md` is
+# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
+# and every push to `main`. `release.yml` keeps its own, older
+# rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
+
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
 # `connectors/` is always included: every connector keeps its tests beside the
 # code and `tests/` alone silently skips them.
+#
+# ACTIVATE THE VENV — `.venv/bin/pytest` alone is not enough. Some tests shell
+# out to host scripts (e.g. scripts/ops/agnes-compose-file.sh) that ask
+# whichever `python3` is on PATH for PyYAML; without the venv activated that
+# is the system python, which has none, and tests/test_startup_chat_egress_
+# profile.py then fails locally while CI (python3-yaml preinstalled) is green.
+source .venv/bin/activate
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # what your diff touches
 .venv/bin/pytest tests/ connectors/ --lane fast     --tb=short -n auto -q   # 2:57, pre-push gate
 .venv/bin/pytest tests/ connectors/                 --tb=short -n auto -q   # 10:28, rarely needed locally
@@ -440,6 +511,8 @@ Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightl
 
 Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
 
+The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
+
 ## Access control
 
 Two layers, no role hierarchy:
@@ -553,8 +626,9 @@ parquet-rewrite pipeline end-to-end — but it is no longer off-limits.)
 Full recipe, deploy workflows, manual rollback runbook, weekly tag-housekeeping, and CI quirks: [`docs/RELEASING.md`](docs/RELEASING.md). The non-negotiable rules:
 
 - **Changelog discipline.** Every PR that changes user-visible behavior MUST add a CHANGELOG **fragment** in the same PR: one file `changelog.d/<slug>.md` holding `### Added|Changed|Fixed|Removed|Internal` headings and bullets, `**BREAKING**` prefix for breaking changes (format: `changelog.d/README.md`). No follow-ups. Never write the bullet into `CHANGELOG.md` itself — its `## [Unreleased]` is assembled by the daily cut, which folds every fragment in, renames the section and deletes the files; every PR used to edit that one section and it conflicted on every `main` sync (#2295). `tests/test_changelog_integrity.py` validates each fragment and rejects an inline bullet with the fix. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
-- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` that a human reviews and merges — this is what killed the old CHANGELOG-rename race between competing feature PRs. After merge: `gh workflow run tag-release.yml -f tag=vX.Y.Z` (the cut PR's body carries the exact command) tags the merge commit and creates the GitHub Release.
-- **Run the fast lane before every push, not the full suite** — `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q` (2:57, or 1:59 with `AGNES_TEST_MAX_WORKERS=10`), after `--lane impacted` for the tests your diff actually touches. CI runs the full suite on the push; running it locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. `connectors/` is not optional in any lane: every connector keeps its tests beside the code, so `tests/` alone skips them and a connector regression passes a "full" local run and fails in CI. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm with `git stash` they reproduce on a clean branch, note them in the PR body, don't block on them. Full local runs are for merge-magnet changes (`src/db.py`, `tests/conftest.py`, `app/main.py`) and for reproducing a CI failure a lane will not show.
+- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` — this is what killed the old CHANGELOG-rename race between competing feature PRs. It cuts one at a time but not forever: an open cut older than three days is closed by the next run and re-cut on current `main`, because a bot-authored PR can never clear `main`'s approval rule on its own and one unnoticed cut used to freeze every following one (#2330). The cut PR is queued by the approval workflow itself rather than by armed auto-merge (a standing merge instruction a force-push would inherit), and `tag-release.yml` now fires itself when a version bump lands on `main` (its `detect` job proves the version actually changed, so an unrelated `pyproject.toml` edit is a no-op) — tagging `vX.Y.Z`, creating the GitHub Release and publishing `server.json` to the MCP registry without a dispatch. The approval is automated too, by `release-cut-approve.yml`: it approves only a PR whose CONTENT `scripts/ci/verify_release_cut.py` confirms is a cut (the version moves up and nothing else differs), pins the approval to that commit and withdraws it if the head moves — using the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`, since GitHub refuses to let an account approve its own PR. **Without that secret the workflow does nothing and the cut needs one human approval** — that is the only circumstance in which anyone touches the cut PR by hand; the setup is four steps in the doc below. Manual `gh workflow run tag-release.yml -f tag=vX.Y.Z` remains the repair path. See [`docs/RELEASING.md`](docs/RELEASING.md) → *What is automatic, and the one step that is not*.
+- **The CLI version is stamped by the build, not by the cut.** `release.yml` appends the CalVer build id it already claims to `pyproject.toml`'s version as a PEP 440 local segment before `uv build` (`scripts/ci/stamp_build_version.py` → Dockerfile `AGNES_BUILD_ID`), so the wheel at `/cli/latest` is `0.101.0+2026.09.124` and is strictly newer on every push to `main`. This matters because `agnes self-upgrade` is a silent no-op unless the server's version is strictly newer: while the version waited on an unapproved cut, every analyst's `agnes update` did nothing for nine days. A late cut is now only a documentation delay. Every workflow that publishes an image stamps, and all of them derive `N` from ONE source, the Actions run id — a channel-dependent magnitude would make a CLI installed from one channel outrank every later build of another and stop upgrading, and the commit timestamp (the first attempt) is author-controlled and provably non-monotonic in this repo's own history. `AGNES_BUILD_ID` stays empty by default so a plain local `docker build` does not stamp. Ordering guarantees are asserted in `tests/test_stamp_build_version.py`; full rationale in [`docs/RELEASING.md`](docs/RELEASING.md) → *The build stamps its own version*.
+- **Run the fast lane before every push, not the full suite** — `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q` (2:57, or 1:59 with `AGNES_TEST_MAX_WORKERS=10`), after `--lane impacted` for the tests your diff actually touches. CI runs the full suite on the push; running it locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. `connectors/` is not optional in any lane: every connector keeps its tests beside the code, so `tests/` alone skips them and a connector regression passes a "full" local run and fails in CI. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm they reproduce on a clean branch (a detached worktree at `origin/main` — never a bare `git stash`, the stash stack is shared across worktrees), note them in the PR body, don't block on them. Before blaming the diff at all, check the venv is activated: a lane run with `.venv/bin/pytest` but no venv on `PATH` fails a whole file for environment reasons alone. Full local runs are for merge-magnet changes (`src/db.py`, `tests/conftest.py`, `app/main.py`) and for reproducing a CI failure a lane will not show.
 - **Watch the post-merge `release.yml` run.** On `main` pushes a `smoke-test` job pulls the just-built `:stable` image and runs a docker-compose stack; if it fails, the `rollback-on-smoke-fail` job calls the reusable `rollback.yml` workflow which re-points `:stable` and `:rapid` (the rapid delivery channel; `:daily` is promoted separately by `promote-daily.yml`) to the previous known-good build and opens a tracking issue labeled `bug`. Success signal after merge = `smoke-test` green + `rollback-on-smoke-fail` skipped. If the rollback fires, the merge shipped a broken image to GHCR — investigate the tracking issue before any further push (the issue body has the failing image, commit SHA, deprecated tag, and rollback target). Manual rollback / forced target / weekly tag-pruning operator commands are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Specialized agents, skills & commands
@@ -568,7 +642,7 @@ the right tool:
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `--lane fast` → `/agnes-review`. The full suite is CI's job on the push. Fix and re-run each gate until it passes. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, vendor-agnostic, scope discipline). Routes to the `agnes-conventions` playbooks. |
+| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
@@ -627,8 +701,8 @@ closed vocabulary, never left undeclared — enforced by
 `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, and
 `tests/test_audit_read_posture.py`.
 
-### Vendor-agnostic public repo — no customer-specific content
-This repo is the public source-available distribution. **Nothing customer-specific belongs in code, config defaults, comments, docs, commit messages, or PR titles/bodies** — no specific deployments or brands, cloud project IDs, internal hostnames, runbook paths, internal SA emails, or cross-references to private repos. Frame motivations abstractly ("behind a TLS-terminating reverse proxy"); use placeholders in examples (`example.com`, `<your-host>`, `<install-dir>`). Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff and PR body for customer-specific tokens.
+### Customer-specific content stays out of what ships
+The GitHub repository is private, so docs, PRs, commits and planning material may name Keboola's own private repositories (`keboola/agnes-fleet`, the infra repos) and Linear issues. What still matters is what ships: the Docker image is built from this repo and runs on every customer's instance, and the code is licensed source-available (PolyForm Small Business). Everything `.dockerignore` does not exclude reaches every customer — code, comments, config defaults, templates, and root-level files such as `README.md`, `CLAUDE.md` and `CHANGELOG.md` (and therefore every `changelog.d/` fragment). **Nothing that identifies one customer belongs there**: no customer or deployment names or brands, cloud project IDs, internal hostnames, service-account emails, instance slugs, or secrets. Frame motivations abstractly ("behind a TLS-terminating reverse proxy") and use placeholders (`example.com`, `<your-host>`, `<instance>`). `docs/`, `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/` are excluded from the image: they may name internal systems and private repositories, but a specific customer instance is still written `<instance>` and no secret ever appears. Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff of shipped files for customer-specific tokens.
 
 ### Command & search UX standard
 Every user-facing read/find surface (CLI command, MCP tool, web search box)

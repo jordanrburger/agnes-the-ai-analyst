@@ -253,7 +253,7 @@ Table definitions are stored in DuckDB `table_registry` table (not in config fil
 config/instance.yaml
     |  (loaded by config/loader.py)
     |  (${ENV_VAR} references resolved from .env / environment)
-    |  (required fields validated: instance.name, auth.allowed_domain, server.host, server.hostname)
+    |  (recommended fields instance.name, auth.allowed_domain: a missing one is logged, never fatal)
     v
 app/instance_config.py
     |  (get_value() for safe nested access)

@@ -290,6 +290,150 @@ def test_watermark_does_not_advance_when_the_budget_runs_out(monkeypatch):
     assert marks.value is None
 
 
+def test_a_slow_call_is_cut_at_the_tick_budget(monkeypatch):
+    """The remaining budget is too small to support even one round trip, so
+    every call in the page is refused before it starts — same as running out
+    of budget entirely, never a call left to run to the provider's own worst
+    case. The page is held, not lost: a normal-budget tick right after still
+    completes it."""
+    import time as time_mod
+
+    import app.worker.kinds_session_facets as mod
+    import connectors.llm as llm_mod
+    from connectors.llm.exceptions import LLMTimeoutError
+
+    _facets, marks = _enable(monkeypatch, mod, max_concurrent=2)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(4))
+    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", 0.5)
+
+    class SlowExtractor:
+        """Honors whatever timeout_s it is given, capped at 2s — simulating
+        a provider that actually cuts an in-flight call at our deadline,
+        in case a future change ever lets one start under this budget."""
+
+        def extract_json(self, **kwargs):
+            time_mod.sleep(min(kwargs.get("timeout_s") or 2.0, 2.0))
+            raise LLMTimeoutError("provider cut the call")
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: SlowExtractor())
+
+    start = time_mod.monotonic()
+    out = run_session_facets({})
+    elapsed = time_mod.monotonic() - start
+
+    assert elapsed < 1.5, f"tick took {elapsed}s — a doomed call was allowed to run"
+    assert out["budget_exhausted"] is True
+    assert out["processed"] == 0
+    assert marks.value is None, "a cut tick must not advance past unattempted conversations"
+
+    # The next tick has a normal budget and a well-behaved extractor — the
+    # SAME page (the watermark never moved) must now complete cleanly.
+    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", 240)
+
+    class FastExtractor:
+        def extract_json(self, **kwargs):
+            return {
+                "task_summary": "s",
+                "task_label": "l",
+                "task_category": "data-analysis",
+                "outcome_type": "query-result",
+                "task_succeeded": True,
+                "failure_type": "",
+                "failure_detail": "",
+                "improvement_suggestion": "",
+                "conversation_completed": True,
+                "user_acknowledgment": False,
+                "follow_up_question": False,
+                "task_completed": True,
+                "estimated_satisfaction": 4,
+                "user_sentiment": "neutral",
+                "task_success_confidence": 0.8,
+                "explicit_feedback": "",
+            }
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: FastExtractor())
+    out2 = run_session_facets({})
+    assert out2["processed"] == 4
+    assert marks.value is not None
+
+
+def test_no_call_starts_below_the_floor(monkeypatch):
+    """The floor must block BEFORE the extractor is ever touched — not merely
+    produce the same aggregate outcome as if a call had run and failed."""
+    import app.worker.kinds_session_facets as mod
+    import connectors.llm as llm_mod
+
+    _facets, marks = _enable(monkeypatch, mod, max_concurrent=2)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
+    # Below MIN_CALL_TIMEOUT_SECONDS from the very first attempt.
+    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", mod.MIN_CALL_TIMEOUT_SECONDS - 1.0)
+
+    calls: list[dict] = []
+
+    class CountingExtractor:
+        def extract_json(self, **kwargs):
+            calls.append(kwargs)
+            return {}
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: CountingExtractor())
+
+    out = run_session_facets({})
+    assert calls == [], "the extractor must never be invoked below the floor"
+    assert out["processed"] == 0
+    assert out["budget_exhausted"] is True
+    assert marks.value is None
+
+
+def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
+    """Each call gets the REMAINING tick budget, not the whole thing again:
+    recorded timeout_s values must never exceed the budget and must not grow
+    across successive calls on the same tick."""
+    import time as time_mod
+
+    import app.worker.kinds_session_facets as mod
+    import connectors.llm as llm_mod
+
+    budget = 10.0
+    _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
+    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", budget)
+
+    recorded: list[float | None] = []
+
+    class RecordingExtractor:
+        def extract_json(self, **kwargs):
+            recorded.append(kwargs["timeout_s"])
+            time_mod.sleep(0.05)
+            return {
+                "task_summary": "s",
+                "task_label": "l",
+                "task_category": "data-analysis",
+                "outcome_type": "query-result",
+                "task_succeeded": True,
+                "failure_type": "",
+                "failure_detail": "",
+                "improvement_suggestion": "",
+                "conversation_completed": True,
+                "user_acknowledgment": False,
+                "follow_up_question": False,
+                "task_completed": True,
+                "estimated_satisfaction": 4,
+                "user_sentiment": "neutral",
+                "task_success_confidence": 0.8,
+                "explicit_feedback": "",
+            }
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: RecordingExtractor())
+
+    out = run_session_facets({})
+
+    assert out["processed"] == 3
+    assert len(recorded) == 3
+    assert all(t is not None and 0 < t <= budget for t in recorded)
+    assert recorded == sorted(recorded, reverse=True), f"timeout_s grew across attempts: {recorded}"
+    assert marks.value is not None
+
+
 def test_a_page_whose_last_record_has_no_conversation_end_still_advances(monkeypatch):
     """The permanent-stall case. A session with no message rows left (e.g.
     after retention pruning) exports `conversation_end=None`; the old driver
@@ -386,13 +530,13 @@ def test_concurrency_is_bounded_by_the_configured_maximum(monkeypatch):
     lock = threading.Lock()
     real_extract = mod.extract_facets
 
-    def _tracking(record, extractor, *, model):
+    def _tracking(record, extractor, *, model, timeout_s=None):
         nonlocal live, peak
         with lock:
             live += 1
             peak = max(peak, live)
         try:
-            return real_extract(record, extractor, model=model)
+            return real_extract(record, extractor, model=model, timeout_s=timeout_s)
         finally:
             with lock:
                 live -= 1
@@ -536,9 +680,9 @@ def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
     seen: list[str | None] = []
     real_extract = mod.extract_facets
 
-    def _capture(record, extractor, *, model):
+    def _capture(record, extractor, *, model, timeout_s=None):
         seen.append(current_llm_context().job_id)
-        return real_extract(record, extractor, model=model)
+        return real_extract(record, extractor, model=model, timeout_s=timeout_s)
 
     monkeypatch.setattr(mod, "extract_facets", _capture)
 
@@ -574,7 +718,7 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _permanent(record, extractor, *, model):
+    def _permanent(record, extractor, *, model, timeout_s=None):
         raise FacetExtractionError("nope") from LLMRefusalError("refused")
 
     monkeypatch.setattr(mod, "extract_facets", _permanent)
@@ -593,7 +737,7 @@ def test_a_transient_failure_still_holds_the_page(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _transient(record, extractor, *, model):
+    def _transient(record, extractor, *, model, timeout_s=None):
         raise FacetExtractionError("slow down") from LLMRateLimitError("429")
 
     monkeypatch.setattr(mod, "extract_facets", _transient)

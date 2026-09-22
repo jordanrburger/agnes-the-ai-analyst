@@ -58,12 +58,21 @@ from app.instance_config import (
     get_news_enabled,
     get_onboarding_enabled,
     get_privacy_policy_url,
+    get_rail_library_bands_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
     get_theme_css_overrides,
     get_ui_layout,
     get_workspace_dir_name,
     get_workspace_launcher_word,
+)
+from app.library_model import (
+    _AGENT_ADD_TOOLTIP,
+    _AGENT_HAS,
+    _AGENT_HAS_TOOLTIP,
+    _human_size,
+    _library_child_row,
+    _library_type_map,
 )
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
@@ -85,6 +94,7 @@ from src.repositories import (
     recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
+    semantic_source_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -98,6 +108,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -340,6 +351,98 @@ def _issue_reporting_available() -> bool:
         return bool(use_pg())
     except Exception:
         return False
+
+
+def _support_tracker_categorizes() -> bool:
+    """Whether a report's Category column can ever fill on this instance.
+
+    ``issue_reports.external_category`` has exactly one writer: the inbound
+    push at ``POST /api/support/changes``, which needs
+    ``support.push_secret``. With no tracker pushing, every row's category is
+    null for ever and the column would ship permanently blank.
+
+    Deliberately an INSTANCE-WIDE answer rather than a property of the rows
+    on screen: deciding it from the current page would make the column appear
+    and disappear as the reporter changes the status filter — on **Open**,
+    where nothing has been triaged yet, the table would silently lose a
+    column.
+
+    Two ways to be true, because the configuration alone answers the wrong
+    question: it says whether a category can arrive NEXT, not whether one is
+    already stored. An operator who retires the tracker turns the push off,
+    and every category it wrote stays on its rows — hiding the column then
+    would take real, still-true data off the page. So: a tracker can still
+    push, OR something already has one. Read live, same reasoning as
+    ``_issue_reporting_available``.
+    """
+    try:
+        from app import support_config
+
+        if support_config.configured():
+            return True
+    except Exception:
+        # Fall through rather than answering "no": a config read that failed
+        # says nothing about what is already stored on the rows, and the
+        # second question can still be answered.
+        pass
+    try:
+        from src.repositories import issue_reports_repo
+
+        return bool(issue_reports_repo().any_external_category())
+    except Exception:
+        # Unreadable app state is not a reason to render a broken table; the
+        # column is the smaller loss, and the per-row badge in the detail
+        # drawer still shows a category this page could not.
+        return False
+
+
+def _support_mirror_gap() -> list[tuple[str, str]]:
+    """Which ``AGNES_SUPPORT_*`` settings stop this instance mirroring reports
+    outbound, but ONLY while that is actually confusing.
+
+    Empty means either the mirror works or nothing is ambiguous. The
+    ambiguous state — and the only one worth a line on this page — is reports
+    piling up locally on an instance that forwards none of them: an admin
+    reading the queue then sees every row unmirrored and nothing saying why
+    (#2655). An instance nobody has reported anything on is not confusing and
+    gets nothing, which is also what keeps this from nagging an operator who
+    deliberately mirrors nowhere.
+
+    Reports still WAITING to be mirrored, not reports in general
+    (``has_unmirrored``): an instance that mirrored for months and then
+    retired its tracker has a key on every row, and telling that admin
+    "nothing here is mirrored" over a queue full of tracker links is simply
+    false. Reports a configured cutover excludes for ever do not count
+    either, for the same reason — repairing the named variables would not
+    move them.
+
+    Deliberately an INSTANCE-WIDE answer, like ``_support_tracker_categorizes``
+    above, rather than a property of the rows on screen: deciding it from the
+    current page would make the notice appear and vanish as the admin changes
+    the status filter.
+
+    Unreadable config or app state answers "nothing to say" rather than
+    guessing: this is a notice, and a notice nobody can act on is worse than
+    silence. Read live for the same reason the two helpers above are, though
+    not the same mechanism: ``support`` is not an editable /admin/server-config
+    section, but ``instance.yaml`` is re-read when the file changes on disk,
+    so a reload can clear this notice without a restart.
+    """
+    try:
+        from app import support_config
+        from src.repositories import issue_reports_repo
+
+        gap = support_config.outbound_gap()
+        # Short-circuited, so an instance whose mirror works never pays for
+        # the read: the cheap, database-free question is asked first and only
+        # its answer can make the second one matter.
+        #
+        # The cutover goes in because a report older than a configured one is
+        # excluded for ever — naming variables whose repair could not drain
+        # it would be the same misdirection this notice exists to end.
+        return gap if gap and issue_reports_repo().has_unmirrored(cutover_at=support_config.cutover_at()) else []
+    except Exception:
+        return []
 
 
 def _admin_setup_rail() -> object:
@@ -593,8 +696,10 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail; apps live in the Files band, so back opens that section.
-    "data_app": ("/library?section=files", "Library"),
+    # rail. Apps USED to live in the Files band and this pointed there; they
+    # have had their own band since, so back now opens the band the reader
+    # actually came from.
+    "data_app": ("/library?section=data_app", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -1518,7 +1623,7 @@ async def how_it_works_page(
 
     _brand = get_instance_brand()
     static_tools = [
-        {"name": "server_info", "description": f"Check {_brand} connectivity and your account email."},
+        {"name": "server_info", "description": f"Check {_brand} connectivity and whether you are an admin."},
         {"name": "catalog", "description": "List all tables available to you — name, query_mode, row count."},
         {"name": "schema", "description": "Show column names and types for a table."},
         {"name": "describe", "description": "Schema + sample rows for a table in one call."},
@@ -2202,93 +2307,11 @@ async def my_stack_page(user: dict = Depends(get_current_user)):
     return RedirectResponse(url="/library?stack=in_stack", status_code=302)
 
 
-# Artifact type facets for the /artefacts toolbar filter. A single-file
-# artifact filters by its file's kind (so "Images", "Spreadsheets" etc. group
-# naturally); a multi-file artifact is always a "Collection". Keys are stable
-# filter tokens (emitted as data-type); labels are what the dropdown shows.
-_ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
-    "pdf": ("pdf", "PDF"),
-    "doc": ("document", "Document"),
-    "docx": ("document", "Document"),
-    "txt": ("document", "Document"),
-    "md": ("document", "Document"),
-    "rtf": ("document", "Document"),
-    "odt": ("document", "Document"),
-    "csv": ("spreadsheet", "Spreadsheet"),
-    "tsv": ("spreadsheet", "Spreadsheet"),
-    "xls": ("spreadsheet", "Spreadsheet"),
-    "xlsx": ("spreadsheet", "Spreadsheet"),
-    "ods": ("spreadsheet", "Spreadsheet"),
-    "ppt": ("presentation", "Presentation"),
-    "pptx": ("presentation", "Presentation"),
-    "png": ("image", "Image"),
-    "jpg": ("image", "Image"),
-    "jpeg": ("image", "Image"),
-    "gif": ("image", "Image"),
-    "svg": ("image", "Image"),
-    "webp": ("image", "Image"),
-    "heic": ("image", "Image"),
-    "json": ("data", "Data"),
-    "ndjson": ("data", "Data"),
-    "parquet": ("data", "Data"),
-}
-
-
-def _file_ext(first_file: dict | None) -> str:
-    """Lowercased extension for a stored file, from its recorded ``file_type`` or
-    else from its filename. "" when neither carries one."""
-    if not first_file:
-        return ""
-    ext = (first_file.get("file_type") or "").lower().lstrip(".")
-    if not ext:
-        fn = first_file.get("filename") or ""
-        ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
-    return ext
-
-
-def _artefact_type(file_count: int, first_file: dict | None) -> tuple[str, str]:
-    """(filter_key, label) for the type facet. Multi-file → Collection; a lone
-    file → its extension's facet, falling back to a generic File."""
-    if file_count != 1 or not first_file:
-        return ("collection", "Collection")
-    return _ARTEFACT_TYPE_FACETS.get(_file_ext(first_file), ("file", "File"))
-
-
-def _artefact_format(first_file: dict | None) -> str:
-    """The file's FORMAT as the Library's Name cell shows it — "PNG", "SVG",
-    "PDF". This is what a file row prints where every other kind prints a
-    description: for a file, "A private file — searchable by your agents." was
-    boilerplate identical on every row, while the format is the one fact about a
-    file the name may not already carry.
-
-    Deliberately the concrete format, not `_artefact_type`'s facet label: the
-    facet buckets svg/png/heic all as "Image", which the row's own glyph already
-    conveys. "" when there is no extension to read, so the caller can fall back
-    to the description rather than print an empty line. Bounded to a plausible
-    extension (short, alphanumeric) so a dotted filename can't push an arbitrary
-    slice of itself into the cell."""
-    ext = _file_ext(first_file)
-    return ext.upper() if ext and len(ext) <= 8 and ext.isalnum() else ""
-
-
 # ---------------------------------------------------------------------------
 # Library — the caller's own things: artifacts (files/images/documents) and
 # skills. Agents live on /agents. See ``library_page``.
 # ---------------------------------------------------------------------------
 
-#: Store-entity visibility_status -> (visibility_key, label) for a skill row.
-#: A store entity is readable by every authenticated user once approved, so
-#: "approved" IS workspace-wide sharing; anything else is still private to its
-#: owner. Keys match the artefact/agent visibility vocabulary so one filter and
-#: one chip style covers all three kinds (the label vocabulary itself is owned
-#: by ``collection_visibility`` — see its docstring for why "Everyone" and not
-#: "Workspace").
-#:
-#: The two REVIEW states carry their own word rather than the scope word, and
-#: that is the point: "In review" and "Archived" are the most actionable things
-#: this slot ever says, and they are only true of a store entity. They are also
-#: why the slot must never be overwritten with an editability phrase like
-#: "Shared with you" — see ``_library_row_base`` callers below.
 #: What the ITEM is doing, for the review queue's "Item state" column
 #: (TCRD-276). Deliberately NOT `_SKILL_VISIBILITY`: that map answers a
 #: member's "who can see this?" on their own Library row, where "Everyone" is
@@ -2304,152 +2327,44 @@ _QUEUE_ITEM_STATE: dict[str, str] = {
     "archived": "Archived",
 }
 
-_SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
-    "approved": ("workspace", "Everyone"),
-    "pending": ("private", "In review"),
-    # 'hidden' is now the state the builder writes for "Private" access.
-    "hidden": ("private", "Private"),
-    "archived": ("private", "Archived"),
-}
 
-
-#: Tooltips for a membership the caller cannot drop. Two kinds of row reach
-#: these — an auto-membership grant (data package / memory domain / recipe,
-#: where the grant IS the membership) and the subset of plugin rows the
-#: uninstall API refuses (``is_system`` or required-tier). Module constants
-#: rather than literals at each site because they are the same sentence
-#: making the same promise, and ``tests/test_web_library.py`` asserts them
-#: verbatim so the shipped copy cannot drift from the spec.
-_LOCKED_STACK_TOOLTIP = "Required by your admin — your agents get this automatically, and you cannot remove it."
-_GRANTED_STACK_TOOLTIP = (
-    "Granted to your group by your admin — your agents can already use it, and only an admin can change that."
-)
-
-#: The Access column asks ONE question — *can my agent use this* — and the
-#: three kinds answer it differently, which is the honest shape of the
-#: product rather than an inconsistency to paper over: a capability is the
-#: caller's to add, granted data is the admin's to give. The old copy named
-#: the MECHANISM instead ("Install", "Add to stack", "In stack"), which said
-#: what the server does and left the reader to infer what they get. Named
-#: once, because this column has already collected four spellings of one
-#: state and every extra literal is how a fifth arrives.
-_AGENT_ADD = vocabulary.ADD
-_AGENT_REMOVE = vocabulary.REMOVE
-# The resting states drop the possessive the ACTION keeps ("Add to my
-# agents"): the action is a sentence about you, the state is a fact about the
-# row, and repeating "your agents" on every line both clipped the 142px cell
-# and said nothing the lede above the list has not already said.
-_AGENT_HAS = vocabulary.HAS
-_AGENT_CAN_QUERY = vocabulary.CAN_QUERY
-_AGENT_ADD_TOOLTIP = vocabulary.ADD_TOOLTIP
-_AGENT_HAS_TOOLTIP = vocabulary.HAS_TOOLTIP
-
-
-def _library_row_base(
+def _library_entry_tab(
     *,
-    item_id: str,
-    kind: str,
-    title: str,
-    description: str,
-    href: str,
-    glyph: str,
-    type_key: str,
-    type_label: str,
-    origin: str,
-    origin_label: str,
-    added_iso: str | None,
-    owner_label: str,
-    ownership: str,
-    visibility: str,
-    visibility_label: str,
-    meta_text: str,
-    share_type: str | None,
-    extra_search: str = "",
-    requirement: str = "optional",
-    tags: list | None = None,
-    owner_key: str | None = None,
-) -> dict:
-    """Assemble one Library row.
+    requested_tab: str | None,
+    requested_section: str | None,
+    scope: str,
+    section_tab: dict[str, str],
+    available_by_tab: dict[str, int],
+    default: str,
+) -> str:
+    """Which Library tab opens, in precedence order.
 
-    Every kind (artifact / skill / agent) funnels through this so the table,
-    the grid projection and the toolbar facets read the same field names
-    regardless of which registry the item came from.
+    1. ``?tab=`` — the caller said so explicitly, and nothing outranks that.
+    2. ``?section=`` — a detail page's back link (``router._detail_back``)
+       must land on the tab that HOLDS that section, or "back" goes to a page
+       where the reader's row is filtered out.
+    3. ``?scope=available`` — the Marketplace entry. Its filter is "not added
+       yet", so a tab holding nothing addable cannot answer it. When the
+       default tab has no addable rows and the other one does, open there.
+    4. Otherwise the default.
 
-    ``share_type`` is the ``resource_grants`` resource type the Share dialog
-    should PUT to, or ``None`` for a kind that isn't grant-shareable (skills —
-    see ``app/services/library_sharing.py``).
+    Rule 3 exists because the product's front door opened on Knowledge while
+    every addable plugin sat in Capabilities, so a fully-stocked instance
+    greeted the reader with "Nothing matches these filters". It is deliberately
+    the narrowest possible rescue: it fires only for the acquisition entry,
+    only when the tab it would have picked is empty *of addable rows*, and
+    only when the other tab is not — so it can never override a real choice or
+    move a reader whose tab has something to show.
     """
-    return {
-        "id": item_id,
-        "kind": kind,
-        # Stack state. "in_stack" = the default agent can already use this;
-        # "available" = the caller can reach it but it isn't in their Stack.
-        # EVERY row that can be filtered carries one of the two — a row with no
-        # state would be silently dropped by the "In stack only" toggle while its
-        # own pill claimed membership. The row renders the state as the
-        # presence/absence of the "In stack" badge, so the filter never hides
-        # anything for an invisible reason.
-        "stack_state": "",
-        "stack_title": "",
-        # What the pill READS on the row, kept separate from ``stack_state`` so
-        # the wording can differ from the filtered value. Empty → the template
-        # falls back to "In stack".
-        "stack_pill": "",
-        # The VERB, per kind. One label ("Add to stack") used to sit on every
-        # row while the click posted to four different endpoints meaning four
-        # different things — install a skill, install a plugin, ask for a local
-        # copy of granted data, pin a collection. A control has to name what it
-        # does, so each kind supplies its own three words: the action, the
-        # resting state once done, and the undo. Blank falls back to the old
-        # stack vocabulary, which is still right for a collection.
-        "stack_action": "",
-        "stack_undo": "",
-        # Membership the caller cannot drop — any group grant, whichever tier.
-        # It reads the SAME "In stack" as any other member (it is one) and is
-        # marked by a LOCK plus a tooltip naming who *can* remove it. The tier
-        # is an attribute of the membership, not a different state, and the
-        # separate Optional/Required facet is where the tier is filterable.
-        # Driving the lock off this flag rather than off the pill's text keeps
-        # the wording and the affordance independent; driving the FLAG off
-        # droppability rather than off the tier is what keeps a non-removable
-        # row from wearing the removable row's rest state.
-        "stack_locked": False,
-        # What Add/Remove writes to, and which of the two the caller may do.
-        # Artifacts and store entities have different membership APIs, so the row
-        # carries its own endpoint rather than the template guessing from `kind`.
-        "stack_endpoint": "",
-        "stack_addable": False,
-        "stack_removable": False,
-        "title": title,
-        "description": description,
-        "href": href,
-        "glyph": glyph,
-        "type_key": type_key,
-        "type_label": type_label,
-        "origin": origin,
-        "origin_label": origin_label,
-        "added_iso": added_iso,
-        "owner_label": owner_label,
-        "ownership": ownership,
-        "visibility": visibility,
-        "visibility_label": visibility_label,
-        "meta_text": meta_text,
-        "share_type": share_type,
-        "shareable": share_type is not None,
-        # Facet fields. ``requirement`` is the grant tier an admin set, shown
-        # in the vocabulary every admin surface speaks: "required" (the API
-        # enum) reads **Automatic** — in members' stacks without an add —
-        # and everything else reads **Optional**. ``tags`` reuses
-        # whatever the source registry already carries (data-package tags,
-        # store-entity category) — no generic tagging table exists, so kinds
-        # without tags simply never match a Tags filter. ``owner_key`` is the
-        # stable value the Owner facet groups on (the label is what's shown).
-        "requirement": requirement,
-        "requirement_label": "Automatic" if requirement == "required" else "Optional",
-        "tags": tags or [],
-        "owner_key": owner_key or "",
-        "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
-    }
+    if requested_tab in available_by_tab:
+        return requested_tab  # type: ignore[return-value]
+    if requested_section in section_tab:
+        return section_tab[requested_section]  # type: ignore[index]
+    if scope == "available" and not available_by_tab.get(default, 0):
+        for key, n in available_by_tab.items():
+            if key != default and n:
+                return key
+    return default
 
 
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
@@ -2477,30 +2392,6 @@ def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[d
     if rows is None:
         rows = readable_semantic_model_rows(user, conn, surface=surface)
     return bool(rows)
-
-
-def _library_type_map(user: dict) -> list[dict]:
-    """Node types with caller-scoped counts for the Knowledge tab's head.
-
-    Fails soft on every axis, because this is a decoration on a page that
-    must render without it: the `facts` feature can be off, the app-state
-    backend can be DuckDB (the facts repo is PG-only under the A3 ratchet),
-    and the graph can simply be empty. Any of those renders the Library
-    exactly as it does today, with no type map — never a 500 on the
-    caller's main inventory page.
-    """
-    try:
-        from app.instance_config import feature_enabled
-
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
-            return []
-        from src.repositories import facts_repo
-
-        counts = facts_repo().count_visible_facts_by_type(user)
-    except Exception:
-        logger.debug("library: type map unavailable", exc_info=True)
-        return []
-    return [{"type": t, "count": n} for t, n in counts.items()]
 
 
 #: The four entity types the Library's filter menu slices rows by, each
@@ -2591,98 +2482,6 @@ def _has_connected_tools(user) -> bool:
     except Exception as e:
         logger.warning("/library: could not read access tokens: %s", e)
         return False
-
-
-def _library_child_row(
-    f: dict,
-    col: dict,
-    *,
-    origin: str,
-    owner_label: str,
-    ownership: str,
-    owner_key: str,
-    visibility: str,
-    stack_state: str,
-    stack_title: str,
-    stack_pill: str,
-) -> dict:
-    """One FILE row nested under its collection's folder row in the Library.
-
-    Extracted from ``library_page``'s own loop because a second caller needs
-    the identical dict: ``library_matching_file_rows`` renders the files a
-    live Library search matched but the folder's peek did not include
-    (#2141 item 2), and it renders them through the SAME ``library_row``
-    macro. Two builders would have meant two answers to "what does a file row
-    say about its sharing", which is not a question this page may answer
-    twice.
-
-    The collection-level facts (`origin`, owner, stack membership) are passed
-    in rather than re-derived: they belong to the FOLDER, and a file inside it
-    inherits them — Stack membership in particular is per collection, so a
-    file claiming an independent state would be wrong, not merely redundant.
-    ``visibility`` is the exception and is the file's OWN (per-file sharing is
-    real and independent of the folder's).
-    """
-    from app.resource_types import ResourceType
-    from app.services.artefact_access import VISIBILITY_LABELS
-
-    ftype_key, ftype_label = _artefact_type(1, f)
-    fsize = f.get("size_bytes")
-    slug = col.get("slug") or ""
-    created = f.get("created_at")
-    child = _library_row_base(
-        item_id=f["id"],
-        kind="artifact",
-        title=f.get("filename") or "Untitled file",
-        description="",
-        # Per-file detail page (files inside a folder had none). `?from=library`
-        # is what tells that page the reader arrived from THIS list, so its
-        # back arrow returns here (with the folder reopened) instead of to the
-        # collection page they have never seen — see the crumb block in
-        # library_file_detail.html.
-        href=f"/library/{slug}/f/{f['id']}?from=library",
-        glyph="doc",
-        type_key="files",
-        type_label=ftype_label,
-        origin=origin,
-        origin_label="Generated" if origin == "generated" else "Uploaded",
-        added_iso=(created.isoformat() if created is not None else None),
-        owner_label=owner_label,
-        ownership=ownership,
-        # A file's own sharing is independent of its folder's.
-        visibility=visibility,
-        visibility_label="",
-        meta_text=_human_size(fsize) if fsize else "",
-        share_type=ResourceType.CORPUS_FILE.value,
-        owner_key=owner_key,
-    )
-    child["file_kind"] = ftype_key
-    # A file inside a folder is titled by its FILENAME and carries no
-    # description at all, so before this its second line was blank. It gets
-    # the same format line as a loose file — the nested rows are files too,
-    # and the retired Type column is where their format used to show.
-    child["file_format"] = _artefact_format(f)
-    child["format_keys"] = [child["file_format"]] if child["file_format"] else []
-    # Whether the extraction pass actually got text out of this file. Only
-    # surfaced when it is NOT `indexed`: a healthy file saying "indexed" on
-    # every row is noise, but a file nobody can search is worth knowing about
-    # without opening the collection page to find it.
-    child["ingest_label"] = _ingest_label(f)
-    child["file_id"] = f["id"]
-    child["file_name"] = f.get("filename") or ""
-    child["slug"] = slug
-    child["is_folder"] = False
-    # Stack membership is per collection, so a file inherits its folder's
-    # state rather than claiming an independent one.
-    child["stack_state"] = stack_state
-    child["stack_title"] = stack_title
-    child["stack_pill"] = stack_pill
-    child["parent_id"] = col["id"]
-    # Same vocabulary as every other row — read off the shared map rather than
-    # restated here, which is how this slot came to hold a fourth spelling of
-    # the same three states.
-    child["visibility_label"] = VISIBILITY_LABELS.get(child["visibility"], VISIBILITY_LABELS["private"])
-    return child
 
 
 #: How many files a Library folder row reveals when it is expanded inline.
@@ -2789,1291 +2588,40 @@ async def library_page(
     Source facets, sort, and the table ⇄ grid switch) is client-side over
     those rows.
     """
-
-    from app.resource_types import ResourceType
-    from app.services.artefact_access import (
-        build_artefact_access_context,
-        collection_visibility,
-    )
+    from app.auth_context import CREDENTIAL_SESSION, build_auth_context
+    from app.library_model import _SECTION_LABELS, _SECTION_TAB, _TAB_KNOWLEDGE, LibraryQuery, build_library_model
     from app.services.journey import mark_journey
 
-    uid = user.get("id") or ""
-    ct = ResourceType.COLLECTION.value
-    # Artefacts get admin god-mode (see the handler docstring); the
-    # grant-backed kinds below do not, so this is read ONCE here and reused
-    # everywhere the artefacts section needs it — never re-derived per row.
-    caller_is_admin = is_user_admin(uid, conn)
+    auth = build_auth_context(user, request=request, conn=conn)
 
-    # ── What could not be read ────────────────────────────────────────────
-    # Every content block below is wrapped so one broken source cannot take the
-    # page down — the right instinct, wrongly finished: a band that raised is
-    # simply ABSENT, and every count on the page is derived from what survived,
-    # so a library whose data packages failed to load looks exactly like a
-    # library that has none. Bad enough and it renders "Your library is empty"
-    # to someone whose library is not. Recorded here so the page can say so.
-    #
-    # Only CONTENT losses are recorded. A failed fact count, grant lookup or
-    # item count degrades a detail on rows that are still there; a notice for
-    # those would cry wolf and teach people to ignore the one that matters.
-    _load_errors: list[str] = []
+    # The onboarding step is literally "Explore your Library" — so looking at
+    # it completes it. It used to need a click on the checklist row instead,
+    # which made the row a box to tick rather than a thing to do: someone who
+    # had spent ten minutes in here still had it listed as outstanding.
+    # Best-effort and swallowed (see app/services/journey.py) — a bookkeeping
+    # write must never fail a page render. Gated on an actual interactive
+    # session: `build_library_model` is shared with a read-only CLI listing
+    # and an API poll (Task 2), neither of which is "looking at the page".
+    if auth.credential == CREDENTIAL_SESSION:
+        mark_journey(auth.account_id, explored_stack=True)
 
-    #: What a lost content group is CALLED to the person reading the page —
-    #: the internal type name means nothing to them.
-    _ETYPE_LABELS = {"skill": "skills", "plugin": "plugins", "agent": "agent templates"}
-    _RT_LABELS = {"data_package": "data packages", "memory_domain": "memory"}
+    model = build_library_model(auth, LibraryQuery(), conn)
 
-    def _lost(label: str, exc: Exception) -> None:
-        logger.warning("/library: could not resolve %s: %s", label, exc)
-        if label not in _load_errors:
-            _load_errors.append(label)
+    # Everything below is page-only chrome (facets, age buckets, ownership
+    # tallies, query-param presets) derived from the model's rows — the
+    # actual row-gathering, grouping into `library_sections` / `library_tabs`
+    # and the "is there anything grantable at all" empty-state aggregate all
+    # live in `build_library_model` now (see its own docstring and the
+    # comment beside `library_grantable_exists` there for the full rationale
+    # this used to carry inline here).
+    items = model["library_items"]
+    library_sections = model["library_sections"]
+    library_tabs = model["library_tabs"]
+    library_definitions = model["library_definitions"]
+    library_grantable_exists = model["library_grantable_exists"]
+    _load_errors = model["load_errors"]
 
-    # The onboarding step is literally "Explore your Library" — so looking at it
-    # completes it. It used to need a click on the checklist row instead, which
-    # made the row a box to tick rather than a thing to do: someone who had spent
-    # ten minutes in here still had it listed as outstanding. Best-effort and
-    # swallowed (see app/services/journey.py) — a bookkeeping write must never
-    # fail a page render.
-    mark_journey(uid, explored_stack=True)
-
-    access_ctx = build_artefact_access_context(uid)
-    granted_to_me = access_ctx.granted_to_me
-    shared_ids = access_ctx.shared_ids
-    owner_name = access_ctx.owner_name
-
-    # Per-file sharing state, tallied in ONE pass. A file inside a folder is
-    # independently shareable, so each needs its own private/shared/workspace
-    # verdict — resolving that with a visibility_for() call per row would
-    # re-read every resource_grants row once per file.
-    cft = ResourceType.CORPUS_FILE.value
-    from src.grant_scopes import EVERYONE_TARGET_ID, carrier_group_id, reaches_everyone
-
-    try:
-        _carrier = carrier_group_id()
-    except Exception:
-        _carrier = None
-    # An everyone-scoped grant is recorded under the SENTINEL, not under its
-    # carrier group — same collapse `library_sharing.current_share_group_ids`
-    # makes, so `file_visibility` below is one set-membership test.
-    file_shared_groups: dict = {}
-    try:
-        for g in resource_grants_repo().list_all(resource_type=cft):
-            key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
-            file_shared_groups.setdefault(g["resource_id"], set()).add(key)
-    except Exception as e:
-        logger.warning("/library: could not resolve per-file grants: %s", e)
-
-    def file_visibility(file_id: str) -> str:
-        groups = file_shared_groups.get(file_id)
-        if not groups:
-            return "private"
-        if EVERYONE_TARGET_ID in groups:
-            return "workspace"
-        return "shared"
-
-    # Artifacts already in the caller's Stack — drives the "Add to stack" vs
-    # quiet "In stack" badge on artifact rows.
-    try:
-        in_stack_ids = set(user_stack_subscriptions_repo().list_for_user(uid, ct))
-    except Exception as e:
-        logger.warning("/library: could not resolve stack membership: %s", e)
-        in_stack_ids = set()
-
-    items: list = []
-
-    # ── Artifacts (file_corpora) ──────────────────────────────────────────
-    # Resolving the repos and listing the collections sits INSIDE the guard
-    # below, not above it: outside, a backend that cannot answer took the whole
-    # page down with a 500, which is the one outcome this block's try/except
-    # exists to prevent. The guard only ever protected the loop, so it covered
-    # every failure except the one most likely to happen.
-    fc_repo = None
-    cf_repo = None
-    # Resolved ONCE, not per collection: the flag/backend check is the same
-    # for every row, and a fresh count query per row is only worth paying
-    # when the surface is actually on (spec §13.2 "Library" — "N files ·
-    # M facts").
-    facts_repo_ = _facts_repo_if_available()
-    _all_cols: list = []
-    try:
-        fc_repo = file_corpora_repo()
-        cf_repo = corpus_files_repo()
-        # Every collection up to `_LIBRARY_COLLECTIONS_FETCH_CAP`, in ONE
-        # flat query — round 4 of the 2026-09-03 incident removed the
-        # render cap that used to apply here (see that constant's
-        # docstring). The owned-or-granted filter below decides what
-        # actually renders; nothing here narrows the fetch by visibility,
-        # so there is nothing left that could turn the caller's OWN visible
-        # count into a truncated, misleading one.
-        _all_cols = fc_repo.list(limit=_LIBRARY_COLLECTIONS_FETCH_CAP)
-    except Exception as e:
-        _lost("files and collections", e)
-    # One batch call for every card, not one call per card: each singular
-    # count re-resolved the caller's readable-collection set (a grants query
-    # plus a full owned-collections scan), so the page cost grew with the
-    # number of collections the caller can see. The batch resolves that set
-    # once — visibility still decided inside the repo, never here.
-    _fact_counts: dict = {}
-    if facts_repo_ is not None:
-        # Admin god-mode widens this to EVERY collection (not just owned or
-        # granted) so an admin-visible-only card's "N facts" is the real
-        # count, never a silent 0 from a set the card-visibility filter below
-        # no longer matches.
-        _visible_ids = [
-            c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
-        ]
-        try:
-            if caller_is_admin:
-                # `count_visible_facts_for_collections` is a Python-level batch
-                # over an exact, per-caller visibility CTE — but that CTE is
-                # still ONE STATEMENT PER COLLECTION (its own docstring says
-                # so), and on an admin Library that sees every collection
-                # (390 here) that alone cost minutes (incident, 2026-09-03).
-                # `approximate_counts_for_collections` is a single flat
-                # `GROUP BY corpus_id` and is scoped, by its own contract, to
-                # exactly this caller shape — `_readable_ids(caller) is None`
-                # — which `caller_is_admin` stands in for without importing the
-                # repo's private RBAC resolver here.
-                approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
-                _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
-            else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(user, _visible_ids)
-        except Exception as e:
-            logger.warning("/library: fact counts failed: %s", e)
-    # `file_count` per collection, in ONE query — replaces the per-collection
-    # `list_for_corpus` fetch every card used to pay to learn its own count.
-    # The only per-collection file read the index still does is the single
-    # bounded `limit=1` fetch below, for the one-file "this card IS the file"
-    # case — a folder's own rows are never listed here at all now, however
-    # small (round 2 of the incident fix — see `_LIBRARY_FOLDER_PEEK`).
-    _file_counts: dict = {}
-    if cf_repo is not None:
-        try:
-            _file_counts = cf_repo.count_by_corpus()
-        except Exception as e:
-            logger.warning("/library: file counts failed: %s", e)
-    # What each collection is ABOUT — the values its entity facets slice on.
-    # Two bounded batch calls beside the counts above (round 3 of the
-    # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
-    # has no cap of its own, so tallying it across every rendered row built
-    # an 18 MB facet MENU and cost seconds even for a caller whose own visible
-    # set was small — the unbounded CANDIDATE SCAN, not the output size, was
-    # the expensive part). `facet_top_values_for_collections` picks the menu's
-    # own vocabulary — top `_LIBRARY_ENTITY_FACET_LIMIT` per type by document
-    # count, bounded IN SQL. `facet_membership_for_collections` then asks,
-    # for exactly those (already small) values, which of THIS page's rows
-    # carry one — a row only needs to declare membership in a value the menu
-    # can actually offer, so this is naturally as bounded as the menu is.
     _entity_facets = _entity_facet_spec()
-    _entity_values: dict = {}
-    _entity_top: dict = {}
-    if facts_repo_ is not None and _entity_facets:
-        try:
-            _entity_top = facts_repo_.facet_top_values_for_collections(
-                _visible_ids,
-                types=[t for t, _k, _lbl in _entity_facets],
-                limit_per_type=_LIBRARY_ENTITY_FACET_LIMIT,
-            )
-            _menu_fact_ids = [v["fact_id"] for vals in _entity_top.values() for v in vals]
-            if _menu_fact_ids:
-                _entity_values = facts_repo_.facet_membership_for_collections(_visible_ids, _menu_fact_ids)
-        except Exception as e:
-            # Fails soft exactly as the type map does: the facets are a
-            # refinement on a page whose job is the inventory, so a graph
-            # that cannot answer costs the menu four categories, not the page.
-            logger.warning("/library: entity facets failed: %s", e)
-    try:
-        for col in _all_cols:
-            owned = col.get("created_by") == uid
-            granted = col["id"] in granted_to_me
-            # Admin god-mode (see the handler docstring): a caller who is
-            # neither the owner nor granted access still sees the row when
-            # they are an admin. `admin_only` marks exactly that case, so the
-            # ownership tag and card meta below can label it rather than
-            # silently reading as an ordinary grant.
-            admin_only = False
-            if not owned and not granted:
-                if not caller_is_admin:
-                    continue  # not yours and not shared with you -> invisible here
-                admin_only = True
-            # `file_count` is the batched, exact count from `_file_counts` —
-            # never `len(files)`. `files` is fetched — one bounded row,
-            # `limit=1` — ONLY for the one-file case, to get that file's own
-            # filename/type/size (the card reads as "this IS the file", not
-            # "a folder holding one file"). A folder's rows are never listed
-            # at index-render time regardless of its size: its peek is
-            # fetched lazily on first expand (`GET /library/{slug}/peek`).
-            file_count = _file_counts.get(col["id"], 0)
-            files: list = []
-            first_file = None
-            if file_count == 1:
-                try:
-                    files = cf_repo.list_for_corpus(col["id"], limit=1)
-                except Exception:
-                    files = []
-                if files:
-                    f0 = files[0]
-                    first_file = {
-                        "filename": f0.get("filename"),
-                        "file_type": f0.get("file_type"),
-                        "size_bytes": f0.get("size_bytes"),
-                    }
-            fact_count = _fact_counts.get(col["id"], 0)
-            c = _catalog_card_upload(
-                {
-                    "id": col["id"],
-                    "name": col.get("name") or col.get("slug"),
-                    "description": col.get("description") or "",
-                    "slug": col.get("slug"),
-                    "file_count": file_count,
-                    "first_file": first_file,
-                    "fact_count": fact_count,
-                }
-            )
-            if admin_only:
-                # A user in this same Library would not see this card at
-                # all — say so on the card itself, not just in an audit log
-                # somewhere else, so the admin can tell admin-only visibility
-                # apart from an ordinary grant at a glance.
-                _not_shared_note = "Not shared with you"
-                c["meta_text"] = f"{c['meta_text']} · {_not_shared_note}" if c.get("meta_text") else _not_shared_note
-            shared = col["id"] in shared_ids
-            if admin_only:
-                ownership = "admin_visible"
-                owner_label = owner_name.get(col.get("created_by"), "Someone")
-            elif not owned:
-                ownership = "shared_with_me"
-                owner_label = owner_name.get(col.get("created_by"), "Someone")
-            elif shared:
-                ownership = "shared_by_me"
-                owner_label = "You"
-            else:
-                ownership = "mine"
-                owner_label = "You"
-            visibility, visibility_label = collection_visibility(access_ctx, col["id"])
-            file_type_key, file_type_label = _artefact_type(file_count, first_file)
-            origin = col.get("origin") or "uploaded"
-            created = col.get("created_at")
-            is_folder = file_count != 1
-            # What this row can be FOUND by, beyond its own name/description
-            # (`_library_row_base` folds those into `c.search` unconditionally
-            # — see there). A one-file card additionally carries that file's
-            # own filename, since the card reads as the file, not a folder
-            # holding one. A multi-file folder carries nothing further here —
-            # `files` is never fetched for it at index-render time (round 2 of
-            # the incident fix, `_LIBRARY_FOLDER_PEEK`) — so searching by a
-            # filename INSIDE a folder now means opening it, same as searching
-            # by anything else on its detail page.
-            fname = first_file.get("filename") if first_file else ""
-            row = _library_row_base(
-                item_id=col["id"],
-                kind="artifact",
-                title=c.get("title") or "",
-                description=c.get("description") or "",
-                href=f"/library/{col.get('slug')}",
-                # A collection sits beside loose files in the Files table, so it
-                # wears a FOLDER glyph there — the container it actually is, and
-                # the shape that reads as "you can drop a file on me". Its own
-                # detail page keeps the two-sheet 'library' hero glyph.
-                glyph="folder" if is_folder else (c.get("glyph") or "doc"),
-                # Files and folders share ONE section; the per-row Type label
-                # still names the real thing (Image / PDF / Collection / …) so
-                # the merge doesn't cost the reader any information.
-                type_key="files",
-                type_label=file_type_label,
-                origin=origin,
-                origin_label="Generated" if origin == "generated" else "Uploaded",
-                added_iso=created.isoformat() if created is not None else None,
-                owner_label=owner_label,
-                ownership=ownership,
-                visibility=visibility,
-                visibility_label=visibility_label,
-                meta_text=c.get("meta_text") or "",
-                share_type=ct,
-                extra_search=fname or "",
-                owner_key="me" if owned else (col.get("created_by") or ""),
-            )
-            # What this collection is ABOUT, from the fact graph — the values
-            # its entity facets slice on. Empty lists, not absent keys:
-            # `_present_multi` and the row template both iterate these
-            # unconditionally, and a collection the graph says nothing about
-            # is the common case. Set on `row` (what reaches `items`), never on
-            # the intermediate card `c` — `_library_row_base` builds a fresh
-            # dict, so a key left on `c` is silently dropped.
-            _ent = _entity_values.get(col["id"]) or {}
-            for _ftype, _fkey, _flabel in _entity_facets:
-                row[f"entity_{_fkey}"] = [_entity_facet_token(v) for v in (_ent.get(_ftype) or [])]
-            # Artefact-only affordances: Stack membership + file-count sort key.
-            row["in_stack"] = col["id"] in in_stack_ids
-            row["stack_state"] = "in_stack" if row["in_stack"] else "available"
-            row["stack_title"] = _AGENT_HAS_TOOLTIP if row["in_stack"] else _AGENT_ADD_TOOLTIP
-            # An artifact is the one kind whose membership IS the caller's to
-            # set (no admin grant tier exists for a personal upload), so its
-            # pill is a real toggle and the template supplies the button copy.
-            # This value is what the *child* rows fall back to — a file inside
-            # a folder shows its folder's state as a plain badge.
-            row["stack_pill"] = _AGENT_HAS
-            row["stack_action"] = _AGENT_ADD
-            row["stack_undo"] = _AGENT_REMOVE
-            # Membership here is a `user_stack_subscriptions` row, and it is the
-            # caller's to add or drop either way. Children deliberately inherit
-            # neither flag: Stack membership is per collection, so a file inside a
-            # folder is added by adding its folder.
-            row["stack_endpoint"] = f"/api/stack/artefacts/{col['id']}"
-            row["stack_addable"] = not row["in_stack"]
-            row["stack_removable"] = bool(row["in_stack"])
-            row["file_count"] = file_count
-            # Folder vs loose file. A folder is a drop target and expands to its
-            # children; a loose file is draggable INTO a folder. Both keep their
-            # own detail page and their own sharing.
-            row["is_folder"] = is_folder
-            row["file_kind"] = file_type_key
-            # What a LOOSE FILE's row prints on its second line, in place of the
-            # description every file shared word for word. A collection prints its
-            # file count there instead, so it needs none.
-            row["file_format"] = "" if is_folder else _artefact_format(first_file)
-            row["ingest_label"] = "" if is_folder else _ingest_label(first_file)
-            # `file_format` is what the row PRINTS (a folder prints its file
-            # count instead, so it has none). `format_keys` is what the row can
-            # be FILTERED by — for a one-file card, that one file's own format.
-            # A folder offers no format facet at the index any more: it would
-            # need every file's format, and `files` is never fetched for a
-            # folder here (round 2 of the incident fix). The format facet
-            # still works over a folder's OWN contents on its detail page.
-            row["format_keys"] = [row["file_format"]] if row["file_format"] else []
-            # A loose file's ROW id is its collection id (a single-file artifact
-            # IS its collection), but moving it needs the corpus_files id — so
-            # carry that separately rather than making the drag guess.
-            row["file_id"] = files[0]["id"] if (not is_folder and files) else ""
-            # The slug + the file's own name are what a client-side move needs to
-            # rebuild the moved row (its per-file URL is /library/{slug}/f/{id},
-            # and as a child it is titled by its FILENAME, not the artifact name)
-            # without a round-trip to re-render the page.
-            row["slug"] = col.get("slug") or ""
-            row["file_name"] = fname or ""
-            # The collection's OWN description, undefaulted. A collection row shows
-            # its file COUNT where the description would go, so the real thing has
-            # to travel separately for the client-side 1-file transition to restore
-            # it (the file default differs from the collection default).
-            row["own_description"] = col.get("description") or ""
-            # A folder's children are NEVER rendered here, however small —
-            # `GET /library/{slug}/peek` fetches them, lazily, the first time
-            # the reader expands the row (round 2 of the incident fix). This
-            # is pure arithmetic on the already-batched `file_count`, no
-            # per-collection query: what the peek WOULD leave out, so the
-            # "Browse all N files" row (`folder_more_row`) can render up
-            # front — 0 means a click reveals the whole folder and no such
-            # row is needed.
-            row["children"] = []
-            row["children_hidden"] = max(0, file_count - _LIBRARY_FOLDER_PEEK) if is_folder else 0
-            items.append(row)
-    except Exception as e:
-        _lost("files and collections", e)
-
-    # ── Store entities the caller may see: SKILLS and PLUGINS ─────────────
-    # The Library is the single source of truth for what a user can reach, so it
-    # lists the store the same way the store itself decides visibility — the rule
-    # /api/marketplace browse already uses: entries whose review state is
-    # ``approved`` (readable by every authenticated user, i.e. shared with
-    # everyone) UNION the caller's own entries whatever state they are in. The
-    # repo's ``include_owner_id`` knob is exactly that union, and it already
-    # excludes the owner's archived rows.
-    #
-    # Deliberately NOT swept: pending or hidden entries belonging to someone
-    # else. An admin may be *able* to read those, but they are submissions in
-    # review, not things shared with anyone — moderation lives at /admin/store.
-    # AGENTS are also not swept: they keep their own surface at /agents. An agent
-    # the caller INSTALLED still lists (further down), as it always has.
-    #
-    # Visibility and Stack membership stay two separate properties: visibility is
-    # who can DISCOVER the entity (above), while an install row is what makes the
-    # default agent actually USE it. So authoring an entity does not put it in
-    # your Stack, and "Add to stack" / "Remove from stack" on these rows write
-    # POST / DELETE /api/store/entities/{id}/install.
-    installed_store: dict = {}
-    try:
-        for inst in user_store_installs_repo().list_for_user(uid):
-            installed_store[inst["id"]] = inst
-    except Exception as e:
-        _lost("skills, plugins and agent templates", e)
-
-    # Agent templates were missing from this tuple, so a published one appeared
-    # in no listing at all — while the error label three lines up, the type
-    # label map, and the builder's own "Open in Library" success action all
-    # said otherwise. The author followed their own success banner to a page
-    # that did not contain their work.
-    for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
-        try:
-            _entities, _total = store_entities_repo().list(
-                type=_etype,
-                visibility_status=["approved"],
-                include_owner_id=uid,
-                limit=1000,
-            )
-        except Exception as e:
-            _lost(_ETYPE_LABELS.get(_etype, _etype + "s"), e)
-            continue
-        for s in _entities:
-            status = s.get("visibility_status") or "pending"
-            if status == "archived":
-                continue  # soft-deleted; hidden from every listing
-            owned = (s.get("owner_user_id") or "") == uid
-            version = s.get("version") or ""
-            meta_bits = [b for b in (s.get("category") or "", f"v{version}" if version else "") if b]
-            created = s.get("created_at")
-            if owned:
-                # The caller's own entry reports its real store state, which is
-                # the honest answer for an unpublished one ("In review",
-                # "Private") as well as a published one ("Everyone").
-                #
-                # These rows are read-only in the Library (there is no
-                # access-change endpoint for a store entity yet — see the TODO
-                # on the badge in library.html), and they are exactly why
-                # "cannot change" must NOT be labelled "Shared with you": this
-                # entry is the caller's OWN, so that phrase would be false, and
-                # it would erase "In review" — the one state whose whole value
-                # is being visible at a glance.
-                visibility, visibility_label = _SKILL_VISIBILITY.get(status, ("private", "Private"))
-                owner_label, owner_key = "You", "me"
-                ownership = "shared_by_me" if visibility == "workspace" else "mine"
-                origin, origin_label = "built", "Built here"
-            else:
-                # Someone else's approved entry: shared with everyone here.
-                # The label says the SCOPE ("Everyone"), not how the caller came
-                # by it: an approved store entity is readable by every
-                # authenticated user, so "Shared with you" would understate it —
-                # it implies somebody picked this caller. The scope is known
-                # here, so the more specific true thing wins.
-                visibility, visibility_label = "workspace", "Everyone"
-                owner_label = owner_name.get(s.get("owner_user_id"), "Someone")
-                owner_key = s.get("owner_user_id") or ""
-                ownership = "shared_with_me"
-                origin, origin_label = "shared", "Shared with everyone"
-            # v104: an organization-published item speaks for the instance, so
-            # the Owner column names the organization rather than whoever
-            # uploaded the bundle — including for the uploader themselves, since
-            # publisher is a property of the item, not of who is looking.
-            #
-            # Deliberately NO Publisher facet on this page: the Ownership segment
-            # (mine / shared with me / shared by me) already asks "whose is
-            # this", and two controls for one question is what the marketplace
-            # shelves got wrong. The Library gets the trust LABEL only.
-            _publisher_kind = s.get("publisher_kind") or "user"
-            if _publisher_kind == "organization":
-                owner_label = "Your organization"
-            items.append(
-                _library_row_base(
-                    item_id=s["id"],
-                    kind=_etype,
-                    title=s.get("name") or "",
-                    description=s.get("description") or "",
-                    href=f"/marketplace/flea/{s['id']}?from=library",
-                    glyph={"plugin": "plugins", "agent": "agent_template"}.get(_etype, "doc"),
-                    type_key=_etype,
-                    type_label=_type_label,
-                    origin=origin,
-                    origin_label=origin_label,
-                    added_iso=created.isoformat() if created is not None else None,
-                    owner_label=owner_label,
-                    ownership=ownership,
-                    visibility=visibility,
-                    visibility_label=visibility_label,
-                    meta_text=" · ".join(meta_bits),
-                    # The author's OWN item, so the badge is a control. It used
-                    # to be inert here on the grounds that a grant on a store
-                    # entity was read by nothing — true then, false now: a
-                    # granted group can find, open and install a private item.
-                    # An entity already published to everyone has nothing left
-                    # to grant, so only a private one is shareable.
-                    share_type=(
-                        ResourceType.STORE_ENTITY.value if (s.get("visibility_status") or "") != "approved" else None
-                    ),
-                    tags=[s["category"]] if s.get("category") else [],
-                    owner_key=owner_key,
-                )
-            )
-            items[-1]["publisher_kind"] = _publisher_kind
-            _is_verified = (s.get("verification_state") or "none") == "verified"
-            items[-1]["verified"] = _is_verified
-            # Explicit trust level for the 3-state chip: 'org' for organization
-            # publishers, 'verified' for community items the instance has
-            # reviewed, 'unverified' for everything else. The unverified branch
-            # renders only when the opt-in flag is set (see template).
-            if _publisher_kind == "organization":
-                items[-1]["trust_level"] = "org"
-            elif _is_verified:
-                items[-1]["trust_level"] = "verified"
-            else:
-                items[-1]["trust_level"] = "unverified"
-            # Stack membership: the install row, addable and removable by the
-            # caller either way — including on their own entity.
-            _inst = installed_store.get(s["id"])
-            items[-1]["stack_endpoint"] = f"/api/store/entities/{s['id']}/install"
-            # The endpoint is ``/install`` and a store entity was never a stack
-            # member (``/api/stack`` takes only data_package and memory_domain),
-            # so the row says what the click actually does.
-            items[-1]["stack_action"] = _AGENT_ADD
-            items[-1]["stack_undo"] = _AGENT_REMOVE
-            if _inst:
-                items[-1]["stack_state"] = "in_stack"
-                items[-1]["stack_pill"] = _AGENT_HAS
-                items[-1]["stack_removable"] = True
-                items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
-            else:
-                items[-1]["stack_state"] = "available"
-                items[-1]["stack_addable"] = True
-                # An author looking at their own unadded skill needs the extra
-                # fact that authoring it did not add it; everyone else needs
-                # only the general one.
-                items[-1]["stack_title"] = (
-                    "You wrote this, but your agents cannot use it until you add it." if owned else _AGENT_ADD_TOOLTIP
-                )
-
-    # ── Everything else the caller has ACCESS to ──────────────────────────
-    # Beyond their own files/skills, the Library also lists what has been
-    # SHARED WITH them: governed data packages, memory domains, recipes and
-    # curated marketplace plugins granted to one of their groups, plus the
-    # community-store items they have installed. None of these are theirs to
-    # re-share, so they carry no Share action (``share_type=None``) — the grant
-    # is an admin's to change. Their "Source" facet says where they came from.
-    #
-    # Deliberately NOT included: the whole public community store. An approved
-    # store entity is readable by every authenticated user, so listing all of
-    # them would make every user's Library a copy of /marketplace rather than
-    # "the things I have". Installed items are the honest subset.
-    # The kinds StackResolver does not serve (plugins, recipes) resolve through
-    # `app.services.library_grants` — the one definition the admin Simulate
-    # lens's Library preview reads too, so the preview OF this page and this
-    # page cannot answer the same question differently.
-    from app.services.library_grants import granted_plugins, granted_recipes
-    from app.services.stack_resolver import StackResolver
-
-    resolver = StackResolver()
-
-    def _granted_ids(rt: str) -> set:
-        try:
-            return set(resource_grants_repo().list_resource_ids_for_user(uid, rt))
-        except Exception as e:
-            logger.warning("/library: could not resolve %s grants: %s", rt, e)
-            return set()
-
-    # Why the caller has a granted row, cached per resource type. The row
-    # already said WHAT it is and that an admin put it there; the one thing a
-    # member could not learn anywhere in the product was through WHICH of
-    # their groups — which is also the only part they can act on, because it
-    # is what they ask their admin to change.
-    _via_cache: dict[str, dict[str, list[str]]] = {}
-
-    def _granted_via(rt: str) -> dict[str, list[str]]:
-        if rt not in _via_cache:
-            try:
-                _via_cache[rt] = resolver.granting_groups(uid, ResourceType(rt))
-            except Exception as e:
-                logger.warning("/library: could not resolve %s grant groups: %s", rt, e)
-                _via_cache[rt] = {}
-        return _via_cache[rt]
-
-    #: Row type key -> RBAC resource type, where the two vocabularies differ.
-    #: A row's `type_key` is the Library's own word: it drives `data-kind` in
-    #: the DOM and the toolbar facet, so it cannot simply be renamed to match.
-    #: For plugins the row says "plugin" while the grant is stored as
-    #: "marketplace_plugin", and passing the row's word straight into
-    #: `ResourceType()` raised `'plugin' is not a valid ResourceType` on EVERY
-    #: render — swallowed by `_granted_via`, so the only visible effect was
-    #: that plugin rows silently lost the "because you are in X" clause, the
-    #: one part of the tooltip a member can actually act on. Found by running
-    #: the page rather than by reading it: the warning is in the log of every
-    #: single Library render.
-    _GRANT_TYPE_FOR_ROW = {"plugin": ResourceType.MARKETPLACE_PLUGIN.value}
-
-    def _because_of(type_key: str, item_id: str) -> str:
-        """The trailing clause naming the caller's granting groups.
-
-        Appended to the membership tooltip rather than replacing it, because
-        the existing sentence answers "can I remove this" and this answers a
-        different question. Capped at three names — past that the list stops
-        being a fact a person holds in their head and the count is the more
-        useful shape.
-        """
-        names = _granted_via(_GRANT_TYPE_FOR_ROW.get(type_key, type_key)).get(item_id) or []
-        if not names:
-            return ""
-        if len(names) == 1:
-            return f" You have it because you are in {names[0]}."
-        if len(names) <= 3:
-            return " You have it because you are in " + ", ".join(names[:-1]) + f" and {names[-1]}."
-        return f" You have it through {len(names)} of your groups, including {names[0]} and {names[1]}."
-
-    def _add_shared_row(
-        *,
-        item_id,
-        title,
-        description,
-        href,
-        glyph,
-        type_key,
-        type_label,
-        origin,
-        origin_label,
-        added,
-        meta_text,
-        owner_label,
-        requirement="optional",
-        tags=None,
-        owner_key=None,
-        in_stack=True,
-        droppable=False,
-    ) -> None:
-        """Append one access-granted row (never owner-shareable).
-
-        ``droppable``: the membership is the caller's own subscription, which
-        only exists under CLASSIC membership — there, subscribing is what makes
-        a granted resource queryable, so the control is real and the caller may
-        undo it. Under auto-membership (the default) the grant IS the
-        membership and callers leave this False."""
-        items.append(
-            _library_row_base(
-                item_id=item_id,
-                kind=type_key,
-                title=title or "",
-                description=description or "",
-                href=href,
-                glyph=glyph,
-                type_key=type_key,
-                type_label=type_label,
-                origin=origin,
-                origin_label=origin_label,
-                added_iso=added.isoformat() if added is not None else None,
-                owner_label=owner_label,
-                ownership="shared_with_me",
-                visibility="shared",
-                visibility_label="Shared with you",
-                meta_text=meta_text,
-                share_type=None,
-                requirement=requirement,
-                tags=tags,
-                owner_key=owner_key or "workspace",
-            )
-        )
-        # What this column can offer depends on which membership mode the
-        # instance runs, because the two modes disagree about what a
-        # subscription DOES.
-        #
-        # Auto-membership (the default since Wave 0): the grant already put the
-        # resource in reach — StackResolver.stack returns required ∪ available
-        # regardless of any subscription — so there is nothing here for the
-        # caller to add. The only thing a subscription still decides is whether
-        # `agnes pull` writes a local copy, which changes how fast THEIR
-        # queries run and nothing about what their agents can do; that is a
-        # workspace question and it lives on the package's own page
-        # (/catalog/p/<slug>, sourced from `entry.materialized`) and in
-        # `agnes stack add`. An "Add to my agents" control here would claim to
-        # grant access the admin's grant already gave.
-        #
-        # Classic membership: subscribing is exactly what makes the resource
-        # queryable (membership drives get_accessible_tables), so the control
-        # is real, the verb is true, and a self-subscription is the caller's to
-        # drop — rendering it as a locked admin mandate is what Devin Review
-        # #1199 was about.
-        if in_stack and droppable:
-            import json as _json
-
-            items[-1]["stack_state"] = "in_stack"
-            items[-1]["stack_pill"] = _AGENT_CAN_QUERY
-            items[-1]["stack_action"] = _AGENT_ADD
-            items[-1]["stack_undo"] = _AGENT_REMOVE
-            items[-1]["stack_removable"] = True
-            # Remove is a path-param DELETE; re-add (after a remove, without a
-            # reload) POSTs the generic subscribe endpoint with a body — the
-            # row carries both so the click handler can cycle.
-            items[-1]["stack_endpoint"] = "/api/stack/subscribe"
-            items[-1]["stack_body"] = _json.dumps({"resource_type": type_key, "resource_id": item_id})
-            items[-1]["stack_remove_endpoint"] = f"/api/stack/subscription/{type_key}/{item_id}"
-            items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
-        elif in_stack:
-            items[-1]["stack_state"] = "in_stack"
-            # ONE pill for both grant tiers, because the caller can do exactly
-            # the same thing with either: query it, and not remove it. The
-            # tiers differ only in WHY, which is what the tooltip is for — two
-            # pills promising two different things about removal is what made
-            # a single state read as two. The tier stays legible in the tooltip
-            # and in the Access facet.
-            items[-1]["stack_pill"] = _AGENT_CAN_QUERY
-            items[-1]["stack_locked"] = True
-            _why = _because_of(type_key, item_id)
-            if requirement == "required":
-                items[-1]["stack_title"] = _LOCKED_STACK_TOOLTIP + _why
-            else:
-                items[-1]["stack_title"] = _GRANTED_STACK_TOOLTIP + _why
-        else:
-            # Classic non-member: a real Add control, not a dead pill (Devin
-            # Review on #1199, round 4). The generic subscribe endpoint takes
-            # a JSON body, so the row carries it (`data-stack-body`) for the
-            # shared click handler. The post-add state is the REMOVABLE
-            # member above (the handler switches on data-stack-remove-endpoint),
-            # matching what a reload would render — the old locked-after
-            # contract claimed an admin mandate the caller had just created
-            # themselves.
-            import json as _json
-
-            items[-1]["stack_state"] = "available"
-            items[-1]["stack_addable"] = True
-            items[-1]["stack_action"] = _AGENT_ADD
-            items[-1]["stack_undo"] = _AGENT_REMOVE
-            items[-1]["stack_endpoint"] = "/api/stack/subscribe"
-            items[-1]["stack_body"] = _json.dumps({"resource_type": type_key, "resource_id": item_id})
-            items[-1]["stack_remove_endpoint"] = f"/api/stack/subscription/{type_key}/{item_id}"
-            items[-1]["stack_title"] = _AGENT_ADD_TOOLTIP
-
-    # Governed data packages + memory domains — StackResolver.browse() is
-    # exactly "required ∪ available for my groups" for these two types.
-    # Both drill-downs are slug-keyed (/catalog/p/{slug}, /memory/d/{slug}),
-    # so map id -> slug: a Library row is ONE package / ONE memory domain and
-    # must open that item, not the generic listing page.
-    try:
-        pkg_slugs = {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
-    except Exception:
-        pkg_slugs = {}
-    try:
-        dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
-    except Exception:
-        dom_slugs = {}
-    # Per-domain item/required counts — the same numbers the standalone
-    # /corporate-memory cards carry (that page 302s here under rail, so the
-    # band inherits its duties). One grouped COUNT query, not a per-domain
-    # item load: pulling every knowledge item's full body to display two
-    # numbers made the Library's render cost scale with the knowledge base
-    # (Devin review on this PR). ``None`` means the counts are UNKNOWN (the
-    # read failed) — the rows below then render without counts and, crucially,
-    # without the empty-domain hiding rule, because "we could not count" must
-    # not read as "there is nothing here" and silently drop granted knowledge.
-    dom_counts: dict[str, tuple[int, int]] | None
-    try:
-        dom_counts = memory_domains_repo().count_items_by_domain()
-    except Exception as e:
-        logger.warning("/library: could not count memory-domain items: %s", e)
-        dom_counts = None
-    # Only classic membership has a subscription to drop; see _add_shared_row.
-    from app.instance_config import get_stack_auto_membership
-
-    _auto_membership = get_stack_auto_membership()
-    for rt, type_key, type_label, glyph in (
-        (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
-        (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
-    ):
-        try:
-            for e in resolver.browse(uid, rt):
-                if type_key == "data_package":
-                    slug = pkg_slugs.get(e.id)
-                    href = f"/catalog/p/{slug}" if slug else "/catalog"
-                    row_meta = e.category or ""
-                else:
-                    slug = dom_slugs.get(e.id)
-                    # ?source=library so the drill-down's back link returns
-                    # HERE instead of to the memory listing the caller never
-                    # visited (also feeds the memory_domain.view event).
-                    href = f"/memory/d/{slug}?source=library" if slug else f"/corporate-memory#{e.id}"
-                    if dom_counts is None:
-                        # Counts unknown — render the row WITHOUT them rather
-                        # than treating the failure as emptiness and hiding
-                        # knowledge the caller is granted.
-                        row_meta = e.category or ""
-                    else:
-                        n_items, n_required = dom_counts.get(e.id, (0, 0))
-                        # A domain with KNOWN-zero content has nothing to opt
-                        # into — same rule as the standalone page
-                        # (_has_content): hidden unless the mandate itself is
-                        # required. Admins manage empty placeholders at
-                        # /admin/corporate-memory#domains.
-                        if n_items == 0 and e.requirement != "required":
-                            continue
-                        row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"
-                        if n_required:
-                            row_meta += f" · {n_required} required"
-                _add_shared_row(
-                    item_id=e.id,
-                    title=e.name,
-                    description=e.description,
-                    href=href,
-                    glyph=glyph,
-                    type_key=type_key,
-                    type_label=type_label,
-                    origin="granted",
-                    origin_label="Shared with you",
-                    added=None,
-                    meta_text=row_meta,
-                    owner_label=e.owner_name or "Your workspace",
-                    # StackResolver's non-required tier is "available";
-                    # collapse it into "optional" so the facet has exactly two
-                    # values rather than a duplicate pair.
-                    requirement=("required" if e.requirement == "required" else "optional"),
-                    tags=list(e.tags or []),
-                    # Mode-resolved membership: auto → always True (rendering
-                    # unchanged); classic → required ∪ subscribed only.
-                    in_stack=e.in_stack,
-                    droppable=(not _auto_membership and e.in_stack and e.requirement != "required"),
-                )
-        except Exception as e:
-            _lost(_RT_LABELS.get(rt.value, rt.value), e)
-
-    # Recipes — granted, resolved off `granted_recipes` (no _fetch_entries
-    # support for this type in StackResolver, so the grant rows are the
-    # projection; the shared helper is what keeps the Simulate preview of this
-    # band reading the same rows as the band).
-    try:
-        for g in granted_recipes(uid):
-            _add_shared_row(
-                item_id=g.id,
-                title=g.name,
-                description=g.description,
-                href=g.href,
-                glyph="doc",
-                type_key="recipe",
-                type_label="Recipe",
-                origin="granted",
-                origin_label="Shared with you",
-                added=g.row.get("created_at"),
-                meta_text="",
-                owner_label="Your workspace",
-            )
-    except Exception as e:
-        _lost("recipes", e)
-
-    # Curated marketplace plugins.
-    #
-    # The grant's resource_id is the canonical "<marketplace_id>/<plugin_name>"
-    # path — the SAME key `require_resource_access(MARKETPLACE_PLUGIN,
-    # "{marketplace_id}/{plugin_name}")` gates the API with. Matching it (and
-    # dropping admin-disabled rows, which are instance-wide "does not exist"
-    # for every user-facing surface, grants notwithstanding) lives in
-    # `granted_plugins`; this loop renders what it returns.
-    #
-    # Plugins are the one granted kind whose membership is NOT automatic, so
-    # they override the stack fields `_add_shared_row` sets: for a plugin the
-    # grant is only ELIGIBILITY. Model B (v28+) has `resolve_user_marketplace`
-    # serve `subscriptions ∪ required-tier grants`, so a plugin granted at the
-    # `available` tier and never subscribed is genuinely absent from the
-    # caller's served set — its skills and commands are NOT loaded in their
-    # Claude Code. Treating the grant as membership (as this once did) made the
-    # Library claim a locked "In stack" for every eligible plugin: it
-    # contradicted both the /marketplace card and the agent's own
-    # `marketplace_search`, and — because the row rendered locked — it removed
-    # the only affordance that could have fixed the state. `granted_plugins`
-    # derives `in_stack` from `_curated_stack_sets`, the same helper
-    # `GET /api/marketplace/items` computes its `installed` flag from, which is
-    # what keeps those surfaces from drifting again.
-    try:
-        from app.api.store import ORGANIZATION_PUBLISHER_LABEL
-
-        for g in granted_plugins(uid):
-            pl = g.row
-            mid, pname = pl.get("marketplace_id"), pl.get("name")
-            _add_shared_row(
-                item_id=g.id,
-                title=g.name,
-                description=g.description,
-                href=g.href,
-                glyph="plugins",
-                type_key="plugin",
-                type_label="Plugin",
-                origin="granted",
-                origin_label="Shared with you",
-                added=None,
-                meta_text=pl.get("category") or "",
-                # A curated plugin is served off an admin-registered
-                # marketplace: the organization stands behind it, exactly as
-                # `/api/marketplace/items` reports it (`publisher_kind=
-                # "organization"`, `publisher_name=ORGANIZATION_PUBLISHER_LABEL`).
-                # The Library used to call the same item "Your workspace" and
-                # emit no trust marker, so the one class of item that IS
-                # organization-published was the one class showing no
-                # Organization marker — the two surfaces contradicted each
-                # other on the same row.
-                owner_label=ORGANIZATION_PUBLISHER_LABEL,
-                # The tier is real for plugins too, so the Optional/Required
-                # facet slices them the way it slices data packages.
-                requirement=("required" if g.requirement == "required" else "optional"),
-            )
-            row = items[-1]
-            # Same three fields the store-entity rows carry, so the trust
-            # marker macro reads one vocabulary across every Library row.
-            # A curated plugin has no per-item verification state — the
-            # organization publishing it outranks verification anyway (see
-            # `level_for()` in macros/_trustmark.html).
-            row["publisher_kind"] = "organization"
-            row["verified"] = False
-            row["trust_level"] = "org"
-            # Same endpoint both ways: POST subscribes, DELETE unsubscribes
-            # (`curated_install` / `curated_uninstall`). The Library's toggle
-            # is kind-agnostic — it POSTs/DELETEs whatever the row names.
-            row["stack_endpoint"] = f"/api/marketplace/curated/{mid}/{pname}/install"
-            # Droppable unless an audience the caller is in holds it at
-            # the required tier — which now covers the case a separate
-            # `is_system` check used to catch, because "automatic for
-            # everyone" is a required grant at `scope='everyone'`. That is
-            # precisely the case `curated_uninstall` answers 409 to, so the
-            # lock promises exactly what the API enforces.
-            locked = g.requirement == "required"
-            # Same verb as a store entity, and for the same reason.
-            row["stack_action"] = _AGENT_ADD
-            row["stack_undo"] = _AGENT_REMOVE
-            if g.in_stack:
-                row["stack_state"] = "in_stack"
-                row["stack_pill"] = _AGENT_HAS
-                row["stack_locked"] = locked
-                row["stack_removable"] = not locked
-                # `_add_shared_row` already composed a tooltip ending in the
-                # "because you are in X" clause; these two lines REPLACE it,
-                # so the clause has to be re-appended or a plugin row is the
-                # one granted kind that never says why the caller has it —
-                # the exact question the clause exists to answer, and the
-                # only part of the row a member can act on.
-                _why = _because_of("plugin", g.id)
-                row["stack_title"] = (_LOCKED_STACK_TOOLTIP if locked else _AGENT_HAS_TOOLTIP) + _why
-            else:
-                row["stack_state"] = "available"
-                row["stack_pill"] = ""
-                row["stack_locked"] = False
-                row["stack_addable"] = True
-                row["stack_title"] = _AGENT_ADD_TOOLTIP
-    except Exception as e:
-        _lost("plugins from your organization", e)
-
-    # Installed AGENT TEMPLATES the sweep did not already list.
-    #
-    # The sweep covers approved entities and the caller's own, of all three
-    # types. This pass exists for the remainder: an entity the caller
-    # installed that the sweep will not show them — someone else's item that
-    # has since been archived, or one shared with them rather than published.
-    # It used to be "agents are never swept", and when they joined the sweep
-    # this loop started listing an installed one a second time. Skipping what
-    # is already on the page is the durable form of that rule: it stays right
-    # whichever types the sweep covers next.
-    _listed_ids = {row.get("id") for row in items}
-    try:
-        for inst in installed_store.values():
-            if (inst.get("type") or "").lower() != "agent":
-                continue
-            if inst["id"] in _listed_ids:
-                continue
-            _add_shared_row(
-                item_id=inst["id"],
-                title=inst.get("name"),
-                description=inst.get("description"),
-                href=f"/marketplace/flea/{inst['id']}?from=library",
-                glyph="agent_template",
-                type_key="agent",
-                # "Agent" was the row's tag while the section above it said
-                # "Agent templates" and /agents held something else entirely
-                # (#1956 item 3). The two are different things: a template is
-                # a portable role DEFINITION, an agent is a running one with
-                # its own scope, budget and address. The `/agents` picker
-                # already spells this out for the same entity; the Library
-                # never got the fix.
-                type_label="Agent template",
-                origin="installed",
-                origin_label="From the marketplace",
-                added=inst.get("installed_at") or inst.get("created_at"),
-                meta_text=inst.get("category") or "",
-                owner_label=inst.get("owner_display_name") or inst.get("owner_username") or "Someone",
-                tags=[inst["category"]] if inst.get("category") else [],
-                owner_key=inst.get("owner_user_id") or "",
-            )
-            # Installing a store item IS its Stack membership, and the caller may
-            # undo it — the same install endpoint, removed.
-            items[-1]["stack_state"] = "in_stack"
-            items[-1]["stack_pill"] = _AGENT_HAS
-            items[-1]["stack_action"] = _AGENT_ADD
-            items[-1]["stack_undo"] = _AGENT_REMOVE
-            items[-1]["stack_removable"] = True
-            items[-1]["stack_endpoint"] = f"/api/store/entities/{inst['id']}/install"
-            items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
-    except Exception as e:
-        _lost("agent templates", e)
-
-    # ── Hosted data apps ───────────────────────────────────────────────
-    # Same visibility set as the /apps page (data_apps_list_page): the
-    # caller's own apps plus apps granted to their groups, minus drafts and
-    # `linked_hidden` rows. No stack membership — data-app access is
-    # grant-driven, not stack-driven — and no lifecycle actions here; the
-    # detail page owns start/stop/logs. The rows group into the FILES band
-    # (_SECTION_OF below) — apps sit among the caller's artifacts — and under
-    # the rail chrome they are the ONLY way to the apps inventory (/apps 302s
-    # to that section — see data_apps_list_page), so removing them strands
-    # the surface.
-    if _data_apps_nav_enabled():
-        from app.api.data_apps import _serialize as _da_serialize
-        from src.repositories import data_apps_repo
-
-        try:
-            _da_cfg = get_data_apps_config()
-            _da_users = users_repo()
-            # Grant-scoped (OWNERSHIP ∪ explicit grant), deliberately NOT the
-            # API's ``_can_view`` (and not ``can_access`` either — both
-            # short-circuit on Admin): this page's contract (docstring above)
-            # is no admin god-mode, an admin's Library lists what THEY have,
-            # not every user's private app. The instance-wide inventory stays
-            # on the API/CLI list and the admin surfaces (Devin review on
-            # this PR). Grants on this type are keyed by SLUG (see
-            # ``_can_view``), fetched ONCE like the recipe/plugin siblings —
-            # same shape PR #1272 lands on main, so the two branches keep one
-            # definition of "what an admin sees in the Library".
-            _app_grants = _granted_ids(ResourceType.DATA_APP.value)
-            # ALL grants on the type (any group), slug-keyed — one query, the
-            # `file_shared_groups` idiom above. An owned row's Sharing badge
-            # must reflect the grants that actually exist on it; hardcoding
-            # "Private" showed an already-shared app as unshared right next
-            # to the control that shares it (Devin Review on PR #1272's
-            # follow-ups).
-            _app_shared_groups: dict = {}
-            try:
-                for g in resource_grants_repo().list_all(resource_type=ResourceType.DATA_APP.value):
-                    _key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
-                    _app_shared_groups.setdefault(g["resource_id"], set()).add(_key)
-            except Exception as e:
-                logger.warning("/library: could not resolve data-app grants: %s", e)
-
-            def _app_visibility(slug: str) -> tuple:
-                groups = _app_shared_groups.get(slug)
-                if not groups:
-                    return "private", "Private"
-                if EVERYONE_TARGET_ID in groups:
-                    return "workspace", "Everyone"
-                return "shared", "Specific groups"
-
-            # ``limit=100000`` like every sibling listing in this function:
-            # the repo defaults to 1000 newest-first, and that cap applies
-            # BEFORE the ownership/grant filter — older apps would drop off
-            # their owner's Library silently.
-            for da in data_apps_repo().list(include_drafts=False, limit=100000):
-                _da_mine = da["owner_user_id"] == uid
-                if da.get("state") == "linked_hidden" or not (_da_mine or da["slug"] in _app_grants):
-                    continue
-                _da = _da_serialize(da, _da_cfg)
-                _da_owner = _da_users.get_by_id(da["owner_user_id"]) or {}
-                _da_meta = " · ".join(
-                    b for b in (_da.get("state") or "", "linked" if _da.get("kind") == "linked" else "") if b
-                )
-                if _da_mine:
-                    _da_vis, _da_vis_label = _app_visibility(da["slug"])
-                else:
-                    _da_vis, _da_vis_label = "shared", "Shared with you"
-                _da_created = da.get("created_at")
-                items.append(
-                    _library_row_base(
-                        # `kind` only surfaces as the row's inert `data-kind`
-                        # attribute today (no CSS/JS reads it — the band
-                        # accent rides the SECTION's kind), but say what the
-                        # row is: the sibling app block on main said
-                        # "data_app", and a future consumer keying on
-                        # data-kind must not find apps filed as "library"
-                        # (Devin review on PR #1278).
-                        item_id=da["slug"],
-                        kind="data_app",
-                        title=da.get("name") or da["slug"],
-                        description=_da.get("effective_description") or "",
-                        href=f"/apps/detail/{da['slug']}",
-                        glyph="app",
-                        type_key="data_app",
-                        type_label="Data app",
-                        origin="built" if _da_mine else "granted",
-                        origin_label="Built here" if _da_mine else "Shared with you",
-                        added_iso=_da_created.isoformat() if hasattr(_da_created, "isoformat") else None,
-                        # The owner's EMAIL on a grantee's row — deliberate,
-                        # though sibling granted kinds say "Your workspace".
-                        # Every other surface a granted viewer reaches already
-                        # names the owner: /apps renders owner_email in its
-                        # Owner column and /apps/detail/<slug> (this row's
-                        # href, both chromes) shows the same field, all behind
-                        # the same `_can_view` visibility this row mirrors. An
-                        # app grant is an act by a person — hiding the email
-                        # only here would have the Library disagree with the
-                        # page it links to (Devin review on PR #1278).
-                        owner_label="You" if _da_mine else (_da_owner.get("email") or da["owner_user_id"]),
-                        ownership=(
-                            "shared_by_me"
-                            if (_da_mine and _da_vis != "private")
-                            else ("mine" if _da_mine else "shared_with_me")
-                        ),
-                        visibility=_da_vis,
-                        visibility_label=_da_vis_label,
-                        meta_text=_da_meta,
-                        # Data apps ARE grant-shareable (`ResourceType.DATA_APP`
-                        # is a real `resource_grants` type and the proxy's
-                        # `_can_view` honours it), so an owner's row carries the
-                        # same Share control every other owner-held kind does,
-                        # wired to the slug-keyed grant (Devin Review on PR
-                        # #1272's follow-ups). Grantee rows render the read-only
-                        # badge — the template keys that on `ownership`, and the
-                        # sharing API enforces owner-or-admin regardless.
-                        share_type=ResourceType.DATA_APP.value,
-                        requirement="optional",
-                        tags=[],
-                        owner_key="me" if _da_mine else (da["owner_user_id"] or "workspace"),
-                    )
-                )
-        except Exception as e:
-            _lost("apps", e)
-
-    # ── The semantic layer — a STRIP above the inventory, not a section ───
-    # Three placements, and each move was the page learning what the object
-    # is. A footer aside below an unbounded list (unreachable — after every
-    # row is where a reader stops looking), then a named SECTION whose band
-    # carried the two flat projections as links, and now a strip standing
-    # between the type map and the toolbar.
-    #
-    # What the section got right survives here: a METRIC or a glossary term
-    # is not a row — it is the organization's agreed vocabulary, which nobody
-    # owns, shares, installs or drops, so as a row it had to neuter all four
-    # of the table's columns at once (Owner / Sharing / Stack / Actions).
-    #
-    # What it got wrong is that the MODEL is not a peer of the rows either.
-    # A Data Package is data you can reach; a semantic model is a statement
-    # ABOUT that data and is useless without it — a dependent layer, not a
-    # sibling entry in the same inventory. The table's own affordances say so:
-    # Filter, sort and "Agents use it" are inventory controls, and none of the
-    # three means anything applied to three documents. So the whole layer
-    # leaves the table and becomes one destination above it, with the models,
-    # the metrics and the glossary as the three tabs of `/semantic-layer` —
-    # which is where a reader can act on all three at their own altitude.
-    #
-    # Stated in place rather than hidden behind the click: the counts ride the
-    # strip's own sentence, so a caller who never opens it still leaves
-    # knowing the vocabulary exists and roughly how much of it is defined.
-    #
-    # The counts are computed here — RBAC-filtered on the metric side by the
-    # same `_first_inaccessible_table` predicate those tabs apply, so the
-    # strip never advertises definitions the caller cannot open; the glossary
-    # is deliberately ungated (business vocabulary, not data), so its count is
-    # instance-wide.
-    library_definitions: dict = {}
-    try:
-        from app.api.metrics import _first_inaccessible_table
-
-        # No `conn` argument: /library takes no raw ``Depends(_get_db)``
-        # connection, and passing one would be the backend-split bug class on a
-        # Postgres instance. The default path reads through the repo factory.
-        # One boundary per read, not one around all three. The comment below
-        # claimed the model read already had its own guard; it did not — a
-        # single `try` wrapped every read, so one failing table removed the
-        # whole Definitions row and the reader was told a populated semantic
-        # layer does not exist (Devin Review on #2069). A count that cannot be
-        # read now degrades to "none of those", and the row still states the
-        # two that could.
-        _visible_metrics: list = []
-        _glossary_count = 0
-        _has_readable_model = False
-        _model_count = 0
-
-        try:
-            from src.rbac import get_accessible_tables
-
-            _accessible = get_accessible_tables(user)
-            _allowed = None if _accessible is None else set(_accessible)
-            _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
-        except Exception as e:  # noqa: BLE001 — one lost count, not the row
-            logger.warning("/library: could not count visible metrics: %s", e)
-        # Through the shared helper, not a second inline
-        # `glossary_repo().list(limit=500)`: this strip and the
-        # `/semantic-layer` tab strip show the SAME number to the same caller
-        # one click apart, and two call sites are two chances for that pair to
-        # drift. Only the count is wanted here — the strip states how much
-        # vocabulary exists and links out; the terms themselves are read and
-        # searched on the page that owns them.
-        try:
-            _glossary_count = _glossary_terms_count()
-        except Exception as e:  # noqa: BLE001 — one lost count, not the row
-            logger.warning("/library: could not count glossary terms: %s", e)
-
-        # Whether to offer the "Browse the semantic layer" link below — a
-        # readable-model check scoped to what THIS caller can reach, the same
-        # `_can_read_model` gate the /semantic-layer browse pages apply. It
-        # answers "does this caller have a semantic model to browse at all", so
-        # a caller who can read nothing is not pointed at an empty page. A
-        # model with no metrics/glossary projected yet (or a purely native,
-        # browse-only model) still counts — gating on the flat projection's
-        # counts would hide the one thing this UI exists to browse. Read in
-        # its own guard (see above) so a semantic_models failure leaves the
-        # metric and glossary counts intact instead of suppressing the strip
-        # entirely.
-        #
-        # The models are no longer ROWS on this page — the whole layer is one
-        # destination now (see the note above), and `/semantic-layer`'s Models
-        # tab is where a model is listed, with its object counts, dialects and
-        # validation status. What survives here is the single question this
-        # page still has to answer: does this caller have a readable document
-        # at all, which decides where the strip's one link should land —
-        # and HOW MANY, which the strip states beside the other two counts.
-        #
-        # The sweep was already paid for by that gate; only its length was
-        # thrown away, and with it the one word on this page that says the
-        # documents exist. Under the rail this strip is the ONLY entrance to
-        # `/semantic-layer` (`_app_rail.html`), so a reader whose instance
-        # holds two models and no mention of them cannot learn they are there.
-        # Dropping the model ROWS was right; dropping the object from the
-        # page's vocabulary was not (#2200).
-        #
-        # Counted per SLUG, not per row, to match the cards the Models tab
-        # renders: a slug is unique only per `(source, source_ref)`, and that
-        # page dedupes to the newest readable row per slug (Devin #1398), so
-        # counting rows here would state a number the destination contradicts
-        # one click later.
-        #
-        # One sweep for both answers — `_readable_semantic_model_rows`'s own
-        # docstring is explicit that a page paying for `_can_read_model`
-        # twice is the #1707 bug.
-        try:
-            _model_rows = readable_semantic_model_rows(user, conn, surface="/library")
-            _has_readable_model = _has_readable_semantic_model(user, conn, surface="/library", rows=_model_rows)
-            _model_count = len({str(r.get("slug") or "") for r in _model_rows})
-        except Exception as e:  # noqa: BLE001 — one lost count, not the row
-            logger.warning("/library: could not resolve a readable semantic model: %s", e)
-
-        if _visible_metrics or _glossary_count or _has_readable_model:
-            library_definitions = {
-                # First in the sentence, because it is the thing that CONTAINS
-                # the other two: a metric and a glossary term are declared by a
-                # document, and naming the document last would read as a third
-                # flat registry beside them.
-                "model_count": _model_count,
-                "metric_count": len(_visible_metrics),
-                "glossary_count": _glossary_count,
-                # The sentence says "N glossary terms"; N saturates at the
-                # read limit, so say so rather than stating a cap as a total.
-                "glossary_count_label": _glossary_count_label(_glossary_count),
-                # Where the strip's ONE link lands. The strip offers a single
-                # call to action by design — two competing links beside a
-                # sentence is the band this replaced — so the target has to
-                # carry what the two links used to say between them.
-                #
-                # Always the Metrics tab, for every caller. The fork this
-                # replaced sent a reader who could read a document to the bare
-                # `/semantic-layer` (its Models tab) and everyone else to the
-                # metrics — written before this card's own copy became "21
-                # metrics, 12 glossary terms". Against that sentence the Models
-                # tab shows NEITHER of the two things just counted: the reader
-                # clicks a promise about words and numbers and arrives at a list
-                # of documents. The tab strip carries them on to the models in
-                # one click, which is the right way round.
-                # ...with one exception the paragraph above did not consider:
-                # an instance that HAS a semantic layer but no metrics in it.
-                # Sending that reader to the metrics tab lands them on the one
-                # empty list on the page, having just been told the layer holds
-                # 40 glossary terms (Devin Review on #2069). Pick the first tab
-                # that actually holds something, in the order the card counts
-                # them; metrics stay the default whenever they exist.
-                "browse_href": (
-                    "/semantic-layer?tab=all_metrics"
-                    if _visible_metrics
-                    else "/semantic-layer?tab=all_glossary"
-                    if _glossary_count
-                    else "/semantic-layer"
-                ),
-            }
-    except Exception as e:
-        logger.warning("/library: could not resolve the semantic layer: %s", e)
-
-    # Default order = recently added first (undated rows sort last).
-    items.sort(key=lambda c: c.get("added_iso") or "", reverse=True)
 
     # ── Facets ────────────────────────────────────────────────────────────
     # Only values actually present are offered, so the Filter menu never shows
@@ -4112,7 +2660,13 @@ async def library_page(
     # is what the toggle leaves standing, locked admin-required memberships
     # included: a locked membership IS a membership (its tier is filterable on
     # its own Optional/Required category).
-    library_in_stack_count = sum(1 for c in items if c.get("stack_state") == "in_stack")
+    # Read from the model's own `counts.in_stack` rather than re-deriving it
+    # here (task-13 final-review M-1): `app/library_model.py`'s
+    # `counts["in_stack"]` is already this exact tally (the spec's "Agents
+    # use it" number) — a second, page-local computation of the same figure
+    # is a second source of truth for one number the toolbar and the API
+    # both show.
+    library_in_stack_count = model["counts"]["in_stack"]
     # What the Filter menu's "Not in stack yet" toggle can act on — strictly
     # the rows whose Add control would do something (stack_state 'available');
     # rows with no stack membership at all (files, apps) are neither in nor
@@ -4196,201 +2750,7 @@ async def library_page(
     # actually change the page — something is in the Stack, and something isn't.
     library_stack_toggle = 0 < library_in_stack_count < len(items)
 
-    # ── Grouping: one collapsible section per type ─────────────────────────
-    # Section order is deliberate, and reads outward from what an agent is built
-    # on: the governed DATA first, then the capabilities that act on it
-    # (plugins, then the skills they bundle, then the agents and recipes made
-    # from both), then the caller's own files, and curated Memory last. The
-    # sections render folded, so this order is what the caller actually reads on
-    # arrival — a list of what the Library holds — which is why the shared,
-    # organization-wide inventory leads and personal uploads sit below it.
-    # Unlisted types fall to the end, alphabetically.
-    _SECTION_ORDER = [
-        "data_package",
-        "plugin",
-        "skill",
-        "agent",
-        "recipe",
-        # Loose files + collections-as-folders.
-        "files",
-        # Apps read AFTER the caller's own files — the same reading order they
-        # had as a trailing block inside the Artifacts band, now carried by the
-        # section order instead of by row order within one band.
-        "data_app",
-        "memory_domain",
-    ]
-    #: Which TAB a section belongs to. The Library answers two questions that
-    #: a single flat list served badly: "what does this organization know"
-    #: (documents, governed data, memory, recipes, and the apps built on that
-    #: data — everything you read, query or open) and "what can my agent do"
-    #: (the three kinds that actually change an agent's behaviour). Anything
-    #: unlisted falls to Knowledge, which is the browse half.
-    _TAB_KNOWLEDGE = "knowledge"
-    _TAB_CAPABILITIES = "capabilities"
-    _SECTION_TAB = {
-        "data_package": _TAB_KNOWLEDGE,
-        "data_app": _TAB_KNOWLEDGE,
-        "recipe": _TAB_KNOWLEDGE,
-        "files": _TAB_KNOWLEDGE,
-        "memory_domain": _TAB_KNOWLEDGE,
-        "plugin": _TAB_CAPABILITIES,
-        "skill": _TAB_CAPABILITIES,
-        "agent": _TAB_CAPABILITIES,
-    }
-    #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
-    #: have their own band now: an app is not an artifact the caller uploaded,
-    #: and the Files hint had to claim it was one. Their rows keep
-    #: ``type_key="data_app"`` either way, so the Type facet and the row label
-    #: are unaffected.
-    grouped: dict = {}
-    for c in items:
-        # The tab rides the ROW, not just the section: the filter engine's
-        # segmented control reads it off `data-tab` (see library.html), which
-        # is what makes tab switching share one code path with search, the
-        # facets and the empty-section hiding instead of growing a second one.
-        c["tab"] = _SECTION_TAB.get(c["type_key"], _TAB_KNOWLEDGE)
-        grouped.setdefault(c["type_key"], []).append(c)
-
-    def _section_rank(type_key: str) -> tuple:
-        try:
-            return (0, _SECTION_ORDER.index(type_key), "")
-        except ValueError:
-            return (1, 0, type_key)
-
-    # Section headings name the CATEGORY, so they're plural regardless of how
-    # many rows are in them ("Skills", not "Skill"). Spelled out rather than
-    # suffixing "s" because several are irregular (PDFs, Memory, Data files).
-    _SECTION_LABELS = {
-        # Documents, images and every other format share one section, with
-        # collections nested inside it as folders — and hosted data apps as a
-        # trailing block (_SECTION_OF): everything the caller or their agent
-        # made, hence the umbrella name.
-        "files": "Artifacts",
-        "skill": "Skills",
-        "plugin": "Plugins",
-        "agent": "Agent templates",
-        "recipe": "Recipes",
-        "data_package": "Data packages",
-        # The name this surface carries everywhere — the /semantic-layer page's
-        # own title, the nav label, this section (#1844). "Definitions" was the
-        # footer aside's name and is retired with it: it named the CONTENTS
-        # (metrics, terms) while the section holds the documents those are
-        # projected from.
-        "data_app": "Apps",
-        "memory_domain": "Memory",
-    }
-    #: One line per group, in the header beside the label — the same slot My
-    #: Stack uses to say why a group exists ("Optional resources you added.").
-    #: Now that the groups are bands inside ONE list rather than separate
-    #: tables, the label alone no longer has a heading's worth of space around
-    #: it to explain itself. Kept to a short clause; a group with no hint simply
-    #: renders none.
-    _SECTION_HINTS = {
-        "files": "Files you upload and the outputs your agent generates.",
-        "skill": "Skills built here.",
-        "plugin": "Bundles of skills and commands.",
-        # NOT "assistants": these are definitions, and the thing they define
-        # is not running. Says both jobs, because installing one does both —
-        # every agent gains the specialist, and you can start an agent of your
-        # own from it (the row's second action).
-        "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
-        "recipe": "Prepared analyses you can run.",
-        "data_package": "Governed data you can query.",
-        "data_app": "Hosted apps running next to your data.",
-        "memory_domain": "Curated organizational knowledge.",
-    }
-    #: Marker for a kind that will land INSIDE an existing section rather than
-    #: getting its own. Rendered by `group_toggle`, so the table and the grid
-    #: pick it up from one place.
-    #: "<kind> coming soon" badges, keyed by the section the kind will ship
-    #: INTO. Empty because the one entry it carried — "Data apps coming soon",
-    #: on the Files band — has shipped: apps now list inside that band,
-    #: and leaving the badge would have the same page list your apps and tell
-    #: you they do not exist yet (Devin Review on this PR). The mechanism stays
-    #: for the next kind; the badge is meant to delete itself when the kind
-    #: lands, which is what this is.
-    _SECTION_SOON: dict[str, str] = {}
-    _SECTION_SOON_TIP: dict[str, str] = {}
-    #: Each section wears the SAME accent its members' detail pages wear, so a
-    #: type is recognizable by colour before the label is read. Values are the
-    #: `--ds-kind-*` vocabulary the detail hero resolves through
-    #: (macros/_detail.html sets `--kind: var(--ds-kind-{kind})`), paired with
-    #: that kind's canonical glyph for the section heading.
-    _SECTION_KINDS = {
-        "files": ("library", "library"),
-        "skill": ("skill", "skill"),
-        "plugin": ("plugin", "plugins"),
-        # Colour stays the agent hue; the GLYPH is the template's own — the
-        # band lists role definitions, not the running agents /agents holds.
-        "agent": ("agent", "agent_template"),
-        "recipe": ("recipe", "recipes"),
-        "data_package": ("data", "data"),
-        "data_app": ("app", "app"),
-        "memory_domain": ("memory", "memory"),
-    }
-
-    def _section_rows(key: str, rows: list) -> list:
-        """Row order inside one section.
-
-        Files is the only mixed section: collections (folders) and loose files
-        share it, so the folders come FIRST as their own block — the reader sees
-        the containers before the loose contents, and the drop targets are all
-        in one place. Everything else keeps the global recency order.
-
-        Data apps had a third block here while they lived inside this band;
-        they have their own section now, so folders-then-loose is the whole
-        rule.
-        """
-        if key != "files":
-            return rows
-        folders = [r for r in rows if r.get("is_folder")]
-        loose = [r for r in rows if not r.get("is_folder")]
-        return folders + loose
-
-    library_sections = []
-    for key, rows in sorted(grouped.items(), key=lambda kv: _section_rank(kv[0])):
-        kind, glyph = _SECTION_KINDS.get(key, ("library", "doc"))
-        library_sections.append(
-            {
-                "key": key,
-                "tab": _SECTION_TAB.get(key, _TAB_KNOWLEDGE),
-                "label": _SECTION_LABELS.get(key) or (rows[0]["type_label"] + "s"),
-                "hint": _SECTION_HINTS.get(key, ""),
-                "soon": _SECTION_SOON.get(key, ""),
-                "soon_tip": _SECTION_SOON_TIP.get(key, ""),
-                "rows": _section_rows(key, rows),
-                "kind": kind,
-                "glyph": glyph,
-                # One link across to the OTHER half of the story: the band
-                # explains what a template IS, and this is the one thing you do
-                # with it that does not happen here. It opens the builder's
-                # template picker directly, so the label is literally true
-                # rather than a signpost to a page you then have to work out.
-                #
-                # Band-level, not per row. A row already carries the act that
-                # belongs to it — adding the template to your agents — and a
-                # second link beside that one competed with it for a fixed
-                # 170px column while offering something true of every row in
-                # the band equally.
-                "band_link": (
-                    {"href": "/agents?from_template=1", "label": "Start from a template"} if key == "agent" else None
-                ),
-                # Top-level entries only — a folder counts once, not once per
-                # file inside it (its own count rides the folder row).
-                "count": len(rows),
-            }
-        )
-
-    #: The tab bar itself — one entry per tab, in reading order, each with the
-    #: number of top-level rows behind it (a folder counts once, matching the
-    #: section counts). A tab with nothing in it still renders: the pair is the
-    #: page's structure, and hiding one would make the remaining tab look like
-    #: a stray control. The labels are the two questions the page answers.
-    _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities")]
-    _tab_counts: dict[str, int] = {_TAB_KNOWLEDGE: 0, _TAB_CAPABILITIES: 0}
-    for _sec in library_sections:
-        _tab_counts[_sec["tab"]] = _tab_counts.get(_sec["tab"], 0) + _sec["count"]
-    library_tabs = [{"key": k, "label": lbl, "count": _tab_counts.get(k, 0)} for k, lbl in _TAB_LABELS]
+    _tab_counts = {t["key"]: t["count"] for t in library_tabs}
 
     # Which tab opens. `?tab=` is the explicit form; a detail page's back link
     # arrives as `?section=<type_key>` instead (router._detail_back) and must
@@ -4399,60 +2759,30 @@ async def library_page(
     # so what reaches the page's JS is never caller text.
     _requested_tab = request.query_params.get("tab")
     _requested_section = request.query_params.get("section")
-    if _requested_tab in _tab_counts:
-        library_active_tab = _requested_tab
-    elif _requested_section in _SECTION_TAB:
-        library_active_tab = _SECTION_TAB[_requested_section]
-    else:
-        library_active_tab = _TAB_KNOWLEDGE
-
-    # WHICH emptiness, when there is nothing to list. The grant-backed kinds
-    # this branch is about (data packages, memory, recipes, plugins) stay
-    # grant-scoped and deliberately NOT admin god-mode even for an admin
-    # (see the handler docstring — artefacts are the one exception), so a
-    # fully stocked workspace still renders nothing here for a caller no admin
-    # has granted anything to. The page had ONE empty state for both cases and
-    # it said "your library is empty — upload a file", i.e. it framed the
-    # surface as purely self-authored; an admin who had just connected a source
-    # and registered a marketplace read that as the product being broken. Same
-    # class of mistake `library_load_errors` exists to prevent one branch away:
-    # "empty" is a claim about the world, and the page may only make it when it
-    # knows the world is.
-    #
-    # Computed ONLY when the empty state can actually render — the template
-    # branches on `library_sections`, so a stocked Library pays nothing. Even
-    # then it is close to free: the package map and the domain item counts were
-    # already read above for the rows, and plugins come from a grouped COUNT,
-    # never a body read. Deliberately not exhaustive across every grantable
-    # kind — these are the three the copy names, and a miss only falls back to
-    # the copy the page shipped before, which is the safe direction. It is
-    # coarse the other way too: a package still in `draft` counts, so an
-    # instance whose only content is unpublished says "nothing shared with you
-    # yet". That reading is the useful one for both readers — an admin's next
-    # move really is publish-and-grant, and it is not a fresh instance.
-    #
-    # Memory counts on ITEMS, not on domains: every instance ships six empty
-    # starter domains, and an empty domain is hidden from the band even when
-    # granted (see `dom_counts` above), so counting domains would make the
-    # genuinely-empty state unreachable and the split meaningless. `dom_counts`
-    # has no entry for a domain with nothing in it, and is None when the count
-    # could not be read — both fall to False, which is the conservative side.
-    #
-    # What this discloses is an AGGREGATE — that the workspace holds grantable
-    # content at all — never a name, a count, or any kind's inventory. Naming a
-    # specific resource to a caller with no grant is the disclosure
-    # docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md
-    # rules out, and an aggregate stays on the right side of that line.
-    library_grantable_exists = False
-    if not library_sections:
-        library_grantable_exists = bool(pkg_slugs) or bool(dom_counts)
-        if not library_grantable_exists:
-            try:
-                from src.repositories import marketplace_plugins_repo
-
-                library_grantable_exists = bool(marketplace_plugins_repo().count_by_marketplace())
-            except Exception as e:  # noqa: BLE001 - a copy decision must never take the page down
-                logger.debug("/library: plugin existence check unavailable: %s", e)
+    #: The entry filter, validated against the two legal values so what
+    #: reaches the page's JS is one of ours and never caller text. Read here
+    #: rather than only in the context call below, because the tab choice
+    #: needs it too (see :func:`_library_entry_tab`).
+    _library_scope = request.query_params.get("scope") or ""
+    if _library_scope not in ("mine", "available"):
+        _library_scope = ""
+    #: Addable rows per tab — what the Marketplace entry's "not added yet"
+    #: filter can actually act on, which is NOT the same as the tab's
+    #: inventory: a tab can hold fifty rows and none of them addable.
+    _avail_by_tab: dict[str, int] = dict.fromkeys(_tab_counts, 0)
+    for _row in items:
+        if _row.get("stack_state") == "available":
+            _t = _SECTION_TAB.get(_row.get("type_key") or "")
+            if _t in _avail_by_tab:
+                _avail_by_tab[_t] += 1
+    library_active_tab = _library_entry_tab(
+        requested_tab=_requested_tab,
+        requested_section=_requested_section,
+        scope=_library_scope,
+        section_tab=_SECTION_TAB,
+        available_by_tab=_avail_by_tab,
+        default=_TAB_KNOWLEDGE,
+    )
 
     from app.instance_config import feature_enabled
 
@@ -4526,9 +2856,14 @@ async def library_page(
         # Validated against the two legal values, so what reaches the page's
         # JS is one of ours and never caller text; anything else falls back
         # to `all`, which is what the Library opens on.
-        library_scope=(
-            request.query_params.get("scope") if request.query_params.get("scope") in ("mine", "available") else ""
-        ),
+        library_scope=_library_scope,
+        #: What the named entry the reader came through is CALLED, so the page
+        #: can confirm the arrival. Resolved here from `_SECTION_LABELS` — the
+        #: same map the bands themselves are labelled from — rather than a
+        #: second copy in the template, so the eyebrow and the band it points
+        #: at can never disagree about a section's name. Empty for an
+        #: unrecognised value, so caller text never reaches the page.
+        library_section_label=_SECTION_LABELS.get(_requested_section or "", ""),
         # Default OFF (upgrade parity): an unverified Store item is marked by
         # the absence of a marker unless the instance opts into the positive
         # trust vocabulary. Must stay in step with the FEATURE_FLAGS registry
@@ -4945,8 +3280,14 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # touched by this feature. RBAC tier matches the rest of the read surface in
 # app/api/semantic_models.py: any authenticated user, filtered through
 # `_can_read_model` (a Data Package grant or a direct `semantic_model` grant
-# — never admin-only). Editing is a later increment; nothing on any of the
-# three pages below offers a write affordance.
+# — never admin-only). These three pages still render the stored document
+# read-only, with no INLINE editor anywhere on them — but the model detail
+# page does now offer a real write affordance: the F3 "detach & override"
+# escape hatch (commit 52d52e772), a `Detach to edit` button available to an
+# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# from its source's provenance and hands it to the manual editor rather than
+# editing in place, which is why the list and object-detail pages below
+# still carry none of it.
 # ---------------------------------------------------------------------------
 
 _SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
@@ -5105,6 +3446,7 @@ def _can_author_semantic_model(user: dict, conn: duckdb.DuckDBPyConnection) -> b
 async def semantic_layer_list(
     request: Request,
     tab: str = Query("models"),
+    source_ref: str | None = Query(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5146,13 +3488,91 @@ async def semantic_layer_list(
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
+    #: Unfiltered — every registry below (the flat metric/glossary tabs, and
+    #: the Model facet's labels) needs the FULL declaring-model index
+    #: regardless of `source_ref`, since a metric or term declared by a model
+    #: from a different source still has to attribute and link correctly even
+    #: while the Models tab itself is narrowed (Devin #2534: filtering this
+    #: set fed a half-populated index to `DeclaringModels`, so a metric from
+    #: the OTHER source silently lost its model link and read as "Defined
+    #: directly").
     newest_by_slug = newest_rows_by_slug(readable_rows)
 
+    # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
+    # source — the admin's `/admin/semantic-sources` "N models" link, which
+    # otherwise lands on every source's models with no way to tell them apart.
+    # Applied strictly on top of the RBAC-filtered rows above: it can only
+    # narrow what the caller could already read, never widen it. An unknown
+    # or empty-provenance value simply matches nothing, rendering the page's
+    # existing empty state rather than erroring.
+    #
+    # Filtered BEFORE the slug dedupe, not after (Devin #2534): a slug is
+    # unique only per (source, source_ref), so two different sources can own
+    # a same-slug model. Deduping first and filtering second would let a
+    # NEWER row from another source win the slug and then get discarded by
+    # the filter, silently hiding the requested source's own (older) row even
+    # though its own count on `/admin/semantic-sources` says it owns one.
+    source_ref_filter = (source_ref or "").strip() or None
+    #: Looked up once, reused below for both the fallback match and the
+    #: banner's display name — a source whose id happens to equal the
+    #: filter value, which is the common (non-legacy) case.
+    src_row = None
+    if source_ref_filter:
+        try:
+            src_row = semantic_source_repo().get(source_ref_filter)
+        except Exception:
+            src_row = None
+
+    if source_ref_filter:
+        # Ownership is the FULL `(source, source_ref)` pair
+        # (`counts_by_provenance`) — `source_ref` alone is not a safe filter
+        # key once `source_ref_filter` names a CONFIGURED source, because a
+        # different provenance label can legitimately reuse the same ref (a
+        # migrated legacy source's own resolved ref, in particular, is
+        # whatever `config.provenance.source_ref` claims — a Keboola
+        # connection id, say — which nothing stops a different adapter from
+        # also using). When `source_ref_filter` resolves to a configured
+        # source, match its FULL resolved pair; only fall back to a bare
+        # `source_ref` match when it does not name one at all — the
+        # `TestSourceRefFilter` cases that filter directly by a model's own
+        # stored `source_ref`, with no `semantic_sources` row behind it
+        # (Devin review, #2534: a ref-only match here also mishandled a
+        # legacy source's own resolved `None` source_ref, which no request
+        # can name directly as a query value — the pair match folds that
+        # case in too, since `resolve_provenance` returns it verbatim).
+        pair = None
+        if src_row:
+            try:
+                from src.semantic.transports import resolve_provenance
+
+                pair = resolve_provenance(src_row)
+            except (ValueError, KeyError):
+                pair = None
+        if pair is not None:
+            label, ref = pair
+            filtered_rows = [
+                row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
+            ]
+        else:
+            filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
+        models_by_slug = newest_rows_by_slug(filtered_rows)
+    else:
+        models_by_slug = newest_by_slug
+
+    #: The banner's display name — the source's own name when `source_ref`
+    #: still names a configured source, the raw value otherwise (the legacy
+    #: `config.provenance` override case, where `source_ref` is not a source
+    #: id at all).
+    source_ref_name = source_ref_filter
+    if source_ref_filter and src_row and src_row.get("name"):
+        source_ref_name = str(src_row["name"])
+
     models = []
-    for row in newest_by_slug.values():
+    for row in models_by_slug.values():
         model = model_of(row)
         models.append(
             {
+                "id": row.get("id"),
                 "slug": row["slug"],
                 "name": row.get("name") or model.get("name") or row["slug"],
                 "description": row.get("description") or model.get("description"),
@@ -5482,6 +3902,8 @@ async def semantic_layer_list(
         glossary_count=glossary_count,
         glossary_count_label=_glossary_count_label(glossary_count),
         can_author_model=_can_author_semantic_model(user, conn),
+        source_ref_filter=source_ref_filter,
+        source_ref_name=source_ref_name,
     )
     return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
 
@@ -5698,11 +4120,17 @@ async def semantic_layer_detail(
         # accepts as either an id or a slug; a slug-only request on a
         # duplicate-slug model can mutate the newest same-slug row instead
         # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar; the broader "every cross-link on this
-        # page loses the pin" finding from the same review is the pre-
-        # existing "needs a unique-per-row URL" gap already tracked on
-        # `_readable_model_by_slug`, not fixed here.
+        # closes that for the toolbar.
         resolved_model_id=row.get("id"),
+        # The RAW query param, for every other in-page link (object rows,
+        # cross-links, the filter form, the filter chip's clear link). Devin
+        # review on #2534 closed the broader "every cross-link on this page
+        # loses the pin" finding this comment used to defer: additive only
+        # — a page reached without a pin keeps building plain links, since
+        # there is nothing to preserve — never invented from
+        # `resolved_model_id`, which is always set and would otherwise pin
+        # EVERY link even where the slug already identifies one row.
+        model_id=model_id,
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
@@ -5725,6 +4153,7 @@ async def semantic_layer_object(
     slug: str,
     object_id: str,
     request: Request,
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5741,6 +4170,15 @@ async def semantic_layer_object(
     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
     ``name`` (``term`` for glossary),
     case-insensitively matched.
+
+    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
+    accepts, via the same ``_readable_model_for_link`` resolver. That page's
+    own object links now carry it forward whenever the row they resolved
+    was not simply "the newest for this slug" — without it, a model reached
+    by pinning an OLDER same-slug row (two sources sharing a slug, one
+    narrowed via `source_ref`) would have every one of its object links
+    silently resolve back to the NEWEST row instead, opening a different
+    source's document or 404ing.
     """
     from app.web.semantic_layer_view import (
         OBJECT_TYPE_LABELS,
@@ -5755,7 +4193,7 @@ async def semantic_layer_object(
         source_label,
     )
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5811,6 +4249,15 @@ async def semantic_layer_object(
         object_type=object_type,
         object_type_label=OBJECT_TYPE_LABELS[object_type],
         back_tab=OBJECT_TYPE_TAB[object_type],
+        # The RAW `model_id` query param this route itself resolved through
+        # — same reasoning as the level-2 page's own `model_id` context key:
+        # additive only, threaded into this page's own links (the back link,
+        # "see the model", a relationship's dataset links, the provenance
+        # rail's Model link) so a reader who arrived pinned does not lose it
+        # one hop further in. Never invented from the resolved row's own id,
+        # which is always set and would otherwise pin every link even where
+        # the slug already identifies one row (Devin review, #2534).
+        model_id=model_id,
         obj=obj,
         object_name=obj.get("name") or obj.get("term") or object_name,
         fields=dataset_field_rows(obj) if object_type == "dataset" else None,
@@ -5904,7 +4351,9 @@ async def catalog_package_detail(
     tables = []
     for tr in table_rows:
         full = table_repo.get(tr["id"]) or {}
-        st = sync_states.get(tr["id"]) or {}
+        # #2606: through the shared resolver, so an orphan keyed by the NAME
+        # of an unregistered table is not reported as this table's state.
+        st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
         size = st.get("file_size_bytes") or 0
         tables.append(
             {
@@ -6010,7 +4459,9 @@ async def library_file_detail(
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
     ctx = _build_context(
         request,
@@ -6481,8 +4932,11 @@ def library_detail(
     # collection_source_managed on POST .../files) — tell the reader up
     # front instead of rendering a drop zone that can only fail.
     from app.api.collections import source_managing_connection
+    from src.collection_sources import collection_source
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
 
     # SharePoint permissions captured as METADATA (TCRD-296 gap #79) — "in
     # SharePoint, this folder is visible to: <names>", admin-only (Agnes's
@@ -6559,6 +5013,13 @@ def library_detail(
         can_manage=is_admin or owner_id == user["id"],
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
+        # The same descriptor the API and the agent see (`source` on
+        # /api/collections) — built from EVERY connection feeding this
+        # collection, not just the managing one `managing` names: a site
+        # split's siblings share one collection, and a page built from the
+        # first sibling alone would drop the others' folders and disagree
+        # with the API and the Library index (Devin Review on #2577).
+        collection_source=collection_source(col["id"]) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
@@ -6766,7 +5227,9 @@ async def catalog_table_detail(
     # columns for one table (app/web/catalog_view.py).
     columns = table_columns(conn, user, table_id, table)
 
-    last_sync_state = sync_state_repo().get_table_state(table_id) or {}
+    # #2606: same rule as the citation panel — the row this page shows must
+    # be one whose own provenance admits it belongs to this table.
+    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
 
     def _fmt_bytes(n):
         if n is None or n <= 0:
@@ -6836,37 +5299,6 @@ async def catalog_recipe_detail(
         related_tables=related_tables,
     )
     return templates.TemplateResponse(request, "catalog_recipe_detail.html", ctx)
-
-
-# What a file's extraction state is CALLED on a Library row. `indexed` is
-# deliberately absent: a healthy file is the overwhelming majority, and a row
-# that says "indexed" on every line spends the slot on the one value that
-# carries no information. Absence means fine; a label means look.
-_INGEST_LABELS = {
-    "pending": "Not indexed yet",
-    "processing": "Indexing",
-    "needs_review": "Needs review",
-    "rejected": "Not indexed",
-}
-
-
-def _ingest_label(f: dict | None) -> str:
-    """The row-level note for a file whose text your agents cannot search yet."""
-    if not f:
-        return ""
-    return _INGEST_LABELS.get(f.get("processing_status") or "", "")
-
-
-def _human_size(n: int) -> str:
-    """Format bytes as a short human string. Mirrors the format used on
-    the marketplace card meta line."""
-    if not n:
-        return "0 B"
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024:
-            return f"{n:.1f} {unit}".replace(".0 ", " ")
-        n /= 1024
-    return f"{n:.1f} PB"
 
 
 def _memory_domain_entry_dict(
@@ -7158,10 +5590,15 @@ async def memory_domain_detail(
             -((r.get("created_at") or 0).timestamp() if hasattr(r.get("created_at") or 0, "timestamp") else 0),
         )
     )
-
     # Tag user with is_admin flag for template-side admin affordances.
     user_render = dict(user)
     user_render["is_admin"] = is_user_admin(user["id"], conn)
+
+    # Follow-up prompts (spec 2026-09-16 §2.2) — one bulk read, `[]` per item
+    # on a DuckDB-backed instance; a mined row's evidence counts only for admins.
+    from app.api.memory import _attach_follow_ups
+
+    _attach_follow_ups(items, include_evidence=bool(user_render["is_admin"]))
 
     ctx = _build_context(
         request,
@@ -7388,6 +5825,12 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
+        # Marketplace / Data Packages / Memory rail rows — off by default:
+        # the three sections are Library bands, not separate destinations,
+        # and were rendering unconditionally for every signed-in caller.
+        # Set here (not only in _build_context) so a _chrome_ctx-only page
+        # agrees with every other rail render.
+        "rail_library_bands": get_rail_library_bands_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).
@@ -7495,7 +5938,11 @@ async def data_apps_list_page(
             for r in data_apps_repo().list(include_drafts=False, limit=100000)
         )
         if _visible_any:
-            return RedirectResponse(url="/library?section=files", status_code=302)
+            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
+            # lived in Files before that split. Pointing here at Files sent an
+            # Apps caller to a section that is not theirs — invisible while
+            # the page named nothing, and wrong the moment it names the entry.
+            return RedirectResponse(url="/library?section=data_app", status_code=302)
 
     cfg = get_data_apps_config()
     apps: list[dict] = []
@@ -7612,7 +6059,11 @@ async def me_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "me_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7667,17 +6118,27 @@ async def admin_issues_page(
     reporting design, pulled forward on its own (see ``/me/issues`` above and
     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
 
-    Same static-shell shape as ``/me/issues``: list, filter, detail, reply
-    and resolve all run against the EXISTING JSON API (``GET
-    /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
-    /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
-    ``issue_pages.js`` in its admin mode — no new REST surface. Same
-    Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
-    home rather than rendering a queue that would 501 on load.
+    Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
+    resolve and clearing a report's external-tracker link all run against the
+    EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
+    ``POST /api/issues/{id}/comments``, ``POST
+    /api/admin/issues/{id}/resolve``, ``POST
+    /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
+    admin mode — no new REST surface. Same Postgres-only gate as
+    ``/me/issues``: a DuckDB-backed instance redirects home rather than
+    rendering a queue that would 501 on load.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "admin_issues.html",
+        {
+            **_chrome_ctx(request, user),
+            "support_tracker_categorizes": _support_tracker_categorizes(),
+            "support_mirror_gap": _support_mirror_gap(),
+        },
+    )
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)
@@ -9544,7 +8005,7 @@ async def admin_package_detail(
             # is a member they cannot remove.
             tables.append({"id": tid, "name": tid, "missing": True, "mode": _mode_words(None)})
             continue
-        st = states.get(tid) or {}
+        st = sync_state_row_for_registry_row(row, states) or {}  # #2606
         last = _aware(st.get("last_sync"))
         if last is not None and (newest_sync is None or last > newest_sync):
             newest_sync = last
@@ -9789,12 +8250,22 @@ def _table_delivery() -> dict[str, dict]:
 
     # Freshness for EVERY table, packaged or not — a row's sync state is not a
     # function of whether anyone receives it.
+    #
+    # Driven from the REGISTRY, not from sync_state (#2606). Keying `out` off
+    # the raw `sync_state.table_id` treated that string as a registry id, so
+    # an orphan keyed by a bare table name minted a delivery row under it —
+    # and when that name equalled a live table's id, overwrote the real
+    # table's freshness with the orphan's. Every other key in this map comes
+    # from the registry; this one now does too, and each table's row is the
+    # one its own provenance admits.
     try:
-        for s in sync_state_repo().get_all_states():
-            ts = s.get("last_sync")
+        states = {st["table_id"]: st for st in sync_state_repo().get_all_states()}
+        for treg in table_registry_repo().list_all():
+            st = sync_state_row_for_registry_row(treg, states)
+            ts = (st or {}).get("last_sync")
             if ts is None:
                 continue
-            row = out.setdefault(s["table_id"], {"packages": [], "people": 0, "last_sync": None})
+            row = out.setdefault(treg["id"], {"packages": [], "people": 0, "last_sync": None})
             row["last_sync"] = int(ts.timestamp() * 1000)
     except Exception as e:  # noqa: BLE001 — no freshness is a missing sort key, not a 500
         logger.warning("table delivery: could not read sync state: %s", e)
@@ -10617,6 +9088,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     corpus_status_counts: dict[str, dict[str, int]] = {}
     collection_grants_by_id: dict[str, set] = {}
     group_names_by_id: dict[str, str] = {}
+    latest_crawl_by_connection: dict[str, dict] = {}
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -10635,6 +9107,20 @@ def _source_inventory(user: dict | None = None) -> dict:
             group_names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
         except Exception as e:
             logger.warning("data-sources pipelines: group names unavailable: %s", e)
+        try:
+            # Issue #2595 — every SharePoint connection's newest top-level
+            # run in ONE indexed `DISTINCT ON` (never one round trip per
+            # card), so the card can say "last run 6 min ago" at render
+            # time instead of waiting on, and depending entirely on, the
+            # live status poll. PG-only (A3): a DuckDB-backed instance
+            # leaves this empty and every card's `last_crawl` stays `None`.
+            from src.repositories import extraction_runs_repo
+
+            latest_crawl_by_connection = extraction_runs_repo().list_latest_for_connections(
+                [str(c["id"]) for c in sharepoint_conns]
+            )
+        except Exception as e:
+            logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -10671,7 +9157,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         errors = 0
         latest = None
         for t in own:
-            st = states.get(t["id"]) or {}
+            st = sync_state_row_for_registry_row(t, states) or {}  # #2606
             if (st.get("status") or "") not in ("", "ok", "skipped"):
                 errors += 1
             ts = st.get("last_sync")
@@ -10749,6 +9235,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 corpus_status_counts=corpus_status_counts,
                 collection_grants_by_id=collection_grants_by_id,
                 group_names_by_id=group_names_by_id,
+                latest_crawl_by_connection=latest_crawl_by_connection,
             )
 
         # ── Feeds: packages holding this source's tables → groups granted →
@@ -10857,6 +9344,42 @@ def _enrich_sharepoint_rejection_rows(rows: list[dict], doc_labels: dict[str, di
     return enriched
 
 
+def _crawl_liveness_status(run: dict) -> str:
+    """This run's status as the card may honestly CLAIM it, not as the row
+    happens to store it.
+
+    A worker killed outright finalizes nothing, so a row can sit at
+    ``running`` forever. `GET …/extraction/status` already refuses to repeat
+    that (``app/api/admin_extraction.py::_derived_outcome``) — but the source
+    card's own poll is gated on `document.visibilityState`, so a background
+    tab never reaches that endpoint and would keep rendering "Running" for a
+    crawl that died in the night. That is the same defect as issue #2595 with
+    its sign flipped, and it belongs to the server-rendered path too.
+
+    Deliberately the CHECKPOINT-AGE half of `_derived_outcome` only, reusing
+    its threshold (``_stall_after_s``) rather than a second copy of the
+    number. The other half asks the ``jobs`` table whether the owning job
+    failed, and that is one query PER CONNECTION on a page fold whose whole
+    cost contract is "one batched read" (this function's own history: a
+    per-scope loop here once took the app down). So: a quiet row is reported
+    ``stalled``, which is true and cheap; a row whose JOB failed while its
+    checkpoint is still fresh keeps reading ``running`` until the first poll
+    lands, which is a window of seconds on a visible tab and the narrower,
+    shorter-lived of the two claims. `_derived_outcome` remains the whole
+    rule; this is its cheap, strictly-weaker prefix, and it never contradicts
+    it — every status it returns is one that endpoint would also return.
+    """
+    stored = str(run.get("status") or "running")
+    if stored != "running":
+        return stored
+    from app.api.admin_extraction import _age_s, _stall_after_s
+
+    stale_s = _age_s(run.get("checkpoint_at"))
+    if stale_s is not None and stale_s > _stall_after_s():
+        return "stalled"
+    return "running"
+
+
 def _sharepoint_pipeline_cell(
     conn: dict,
     user: dict | None,
@@ -10864,6 +9387,7 @@ def _sharepoint_pipeline_cell(
     corpus_status_counts: dict[str, dict[str, int]] | None = None,
     collection_grants_by_id: dict[str, set] | None = None,
     group_names_by_id: dict[str, str] | None = None,
+    latest_crawl_by_connection: dict[str, dict] | None = None,
 ) -> dict:
     """The file-source pipeline strip + card rows for a SharePoint connection
     (spec §13.2 "Source card"): crawl → text extraction + scan transcription
@@ -10871,15 +9395,19 @@ def _sharepoint_pipeline_cell(
     above), the static schedule line, the certificate row (origin + set-date,
     never the value), the identity-matching row, and the LAST persisted
     ingest run's error badges — each carrying its itemized detail for the
-    admin's filtered drawer.
+    admin's filtered drawer — and `last_crawl`, the newest top-level
+    `extraction_runs` row (issue #2595; not to be confused with `last_run`
+    below, which is the newest FACTS-INGEST run report and a different
+    table entirely).
 
-    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id` are
-    optional PRECOMPUTED batched reads: `_source_inventory` builds each ONCE
-    across every SharePoint connection on the page (rather than once per
-    connection, per scope) and passes them down. Omitting any (any direct/
-    isolated call, e.g. a unit test) falls back to computing it for just this
-    connection — the same answer, at the one-connection cost this function
-    used to pay for every connection on the page. `group_names_by_id` (id →
+    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id`/
+    `latest_crawl_by_connection` are optional PRECOMPUTED batched reads:
+    `_source_inventory` builds each ONCE across every SharePoint connection
+    on the page (rather than once per connection, per scope) and passes them
+    down. Omitting any (any direct/isolated call, e.g. a unit test) falls
+    back to computing it for just this connection — the same answer, at the
+    one-connection cost this function used to pay for every connection on
+    the page. `group_names_by_id` (id →
     name, `user_groups_repo().list_all()`) is what lets `identity.
     group_names` name the matched groups without a second round-trip once
     the card is expanded (source-card redesign §8 — the head's `Shared
@@ -10957,6 +9485,50 @@ def _sharepoint_pipeline_cell(
             logger.warning("sharepoint pipeline cell: could not list corpus files: %s", e)
     cell["crawl"] = {"documents": documents}
     cell["extract"] = extracted
+
+    # ── last_crawl: the newest TOP-LEVEL `extraction_runs` row for this
+    # connection, or `None` when it has genuinely never run (issue #2595).
+    #
+    # Server-rendered on purpose. The card's state chip used to learn "has
+    # this ever run" ONLY from the live `…/extraction/status` poll, and its
+    # one healthy rung required `next_run_at` as well — which is `null`
+    # whenever the instance-wide sweep (`extraction.schedule`, shipped
+    # EMPTY) is unconfigured or this connection's own cadence is `off`. On a
+    # stock instance that rung was unreachable, so a connection with a
+    # finished crawl behind it read "Never run" forever: reported against an
+    # instance with 292k files indexed and an 805k-fact graph built out of
+    # them, which is the opposite of an empty state and invites a needless
+    # full re-crawl. The chip now reads this at first paint and the head's
+    # `Last run` tile prints its checkpoint; the poll still overrides both
+    # the moment it lands, being newer and richer.
+    #
+    # Batched by `_source_inventory` across every SharePoint connection on
+    # the page (`list_latest_for_connections`, one indexed `DISTINCT ON`)
+    # and passed in; a direct/isolated call (a unit test) falls back to the
+    # same method scoped to this connection alone. PG-only (A3 ratchet —
+    # `extraction_runs` has no DuckDB sibling), so a DuckDB-backed instance
+    # degrades to `None` here exactly like every other sub-block, never a
+    # 500 for the whole page.
+    cell["last_crawl"] = None
+    try:
+        by_connection = latest_crawl_by_connection
+        if by_connection is None:
+            from src.repositories import extraction_runs_repo
+
+            by_connection = extraction_runs_repo().list_latest_for_connections([str(conn["id"])])
+        run = by_connection.get(str(conn["id"]))
+        if run:
+            cell["last_crawl"] = {
+                "id": run.get("id"),
+                "status": _crawl_liveness_status(run),
+                "stored_status": run.get("status"),
+                "started_at": run.get("started_at"),
+                "finished_at": run.get("finished_at"),
+                "checkpoint_at": run.get("checkpoint_at"),
+                "files_done": run.get("files_done"),
+            }
+    except Exception as e:  # noqa: BLE001 — a status cell degrades, never a 500
+        logger.debug("sharepoint pipeline cell: last crawl unavailable for %s: %s", conn.get("id"), e)
 
     # ── facts / graph: NOT computed here (perf follow-up, 2026-09-03 live
     # finding). `count_visible_facts_for_collections`/`count_visible_edges_
@@ -13033,7 +11605,15 @@ async def profile_page(
         user=user,
         memberships=memberships,
         is_admin=is_user_admin(user["id"], conn),
-        elevation_paused=elevation_paused(),
+        # Subject-scoped, not the bare no-argument form (task-13 brief parked
+        # item, aligning with `app.auth_context.build_auth_context`'s own
+        # `elevation_paused(uid)` call): this page always renders the
+        # request's OWN caller (`user` here, never another admin being
+        # viewed), so the subject-scoped and request-scoped answers coincide
+        # today — but naming the subject explicitly is what keeps this
+        # correct if that ever stops being true, per `elevation_paused`'s own
+        # docstring ("the pause is a person pausing THEIR OWN god-mode").
+        elevation_paused=elevation_paused(user["id"]),
         user_record=user_record_safe,
         claims=_decoded_claims(raw_token),
         token_fingerprint=_token_fingerprint(raw_token),
@@ -13783,6 +12363,22 @@ async def chat_page(
         # forced preview showed "it knows nothing about your company" above four
         # suggestions that all need data — a combination no real instance can be
         # in. No repo read is bypassed and nothing is written.
+        #
+        # NOTE (review round 1, M2): this override only reaches the template
+        # context — `chat_capabilities` embedded in chat.html for the
+        # capability PANEL. The suggestion CARDS below it no longer read
+        # that embedded blob; chat_dashboard.js fetches
+        # GET /api/chat/suggestions, which computes its own fresh snapshot
+        # server-side (`_chat_capability_snapshot` above, called again
+        # inside the route) with no knowledge of `?dev_preview=empty`. So on
+        # an instance that genuinely has data, this preview mode still
+        # shows the real (non-empty) suggestion cards under the forced
+        # "knows nothing about your company" heading — a combination this
+        # override exists to prevent, now only half-prevented. Dev/admin-only
+        # surface; not plumbed through because doing so would mean the
+        # first non-debug consumer of `/api/chat/suggestions` (a future
+        # desktop client, an MCP tool) carrying a dev-preview parameter it
+        # has no use for.
         ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "tables_total": 0, "tables_by_source": {}}
         # The same coherence for the reach line: an instance with nothing
         # registered has no packages to be degraded, so the forced render must
@@ -14194,34 +12790,15 @@ def _chat_metric_questions(m: dict) -> list[str]:
 def _chat_queryable_tables(*, user: dict, conn: duckdb.DuckDBPyConnection | None) -> set[str] | None:
     """Table ids this caller can actually QUERY, readiness included.
 
-    Two things a data-package grant does not tell you: whether the reader has
-    the package in their effective stack (a classic-membership grant is only
-    "available" until they subscribe), and whether the source behind it can
-    authenticate. `get_accessible_tables` answers the first, the connection
-    readiness map the second, and every suggestion on this page owes both —
-    the promise is a question that can be completed right now, not one the
-    reader is merely entitled to ask.
-
-    ``None`` means "could not tell", and gates nothing: an empty row is the
-    right answer to a broken read, but only when the read actually said so.
+    See ``app.services.chat_reach.queryable_tables`` — the rule moved there
+    so the memory follow-up chip under a chat answer (spec 2026-09-16 §2.3)
+    applies the same reach gate as this landing: the promise is a question
+    that can be completed right now, not one the reader is merely entitled
+    to ask. ``None`` means "could not tell", and gates nothing.
     """
-    try:
-        from app.services.admin_dashboard import readable_connection_ids
-        from src.rbac import get_accessible_tables
-        from src.repositories import table_registry_repo
+    from app.services.chat_reach import queryable_tables
 
-        accessible = get_accessible_tables(user, conn)
-        rows = table_registry_repo().list_all() or []
-        readable = readable_connection_ids()
-        ids = {r["id"] for r in rows} if accessible is None else set(accessible)
-        unreadable = {
-            r["id"] for r in rows
-            if (r.get("connection_id") or "") and r["connection_id"] not in readable
-        }
-        return ids - unreadable
-    except Exception:
-        logger.exception("chat empty state: queryable-table lookup failed")
-        return None
+    return queryable_tables(user=user, conn=conn)
 
 
 def _chat_agent_metric_starters(
@@ -14268,9 +12845,7 @@ def _chat_agent_metric_starters(
             if questions:
                 pools.append((_chat_metric_rank(m), index, name, questions))
         pools.sort(key=lambda item: (item[0], item[1]))
-        return _chat_round_robin(
-            [(n, qs) for _rank, _i, n, qs in pools], tools, kind="metric_value"
-        )
+        return _chat_round_robin([(n, qs) for _rank, _i, n, qs in pools], tools, kind="metric_value")
     except Exception:
         # An empty row, not a broken page — the same posture the plain chat's
         # own metric fallback takes.
@@ -14549,7 +13124,8 @@ def _chat_default_starters(
 
             _members = _dpr().list_member_ids_bulk()
             usable = [
-                p for p in usable
+                p
+                for p in usable
                 # An empty package has no tables to be outside the stack; it is
                 # already excluded by `ready`, and treating "no tables" as "not
                 # queryable" here would be the same fact reported twice.
@@ -15039,9 +13615,7 @@ def _chat_agent_reach(
                 and (obj.get("id") not in _allowed)
                 # …unless a DISTINCT granter put it in scope, whose authority
                 # the runtime honours rather than the owner's.
-                and not _granted_by_another(
-                    row.get("id"), item_id, str(row.get("owner_user_id") or ""), kind=kind
-                )
+                and not _granted_by_another(row.get("id"), item_id, str(row.get("owner_user_id") or ""), kind=kind)
             ):
                 # WHY it is out of the agent's reach decides the sentence: a
                 # grant the reader has lost too, or one they still hold in a

@@ -82,7 +82,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "0.101.0"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
@@ -96,6 +96,7 @@ dependencies = [
     { name = "mcp" },
     { name = "numpy" },
     { name = "openai" },
+    { name = "packaging" },
     { name = "pillow" },
     { name = "pyarrow" },
     { name = "pyjwt" },
@@ -250,6 +251,7 @@ requires-dist = [
     { name = "openai", specifier = ">=1.30.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'server'", specifier = ">=1.27.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'server'", specifier = ">=1.27.0" },
+    { name = "packaging", specifier = ">=23.0" },
     { name = "pandas", marker = "extra == 'server'", specifier = ">=2.0.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "pixeltable-pgserver", marker = "extra == 'dev'", specifier = ">=0.5.1" },

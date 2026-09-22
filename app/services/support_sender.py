@@ -1,0 +1,1037 @@
+"""Outbound half of the support mirror: file a report, send a reply.
+
+The counterpart to ``app/api/support.py``, which receives. This module puts
+this instance's issue reports onto a configured external tracker; that one
+applies the tracker's changes back.
+
+Vendor-neutral throughout (``CONTRIBUTING.md`` -> "Vendor-agnostic public
+repo"): a configured endpoint and a shared secret, never a named product.
+Every field on the wire is ``issue``/``comment``/``external_*`` for the same
+reason — the comment-id field was renamed on the tracker side specifically so
+this file would not have to say a vendor's name to read it.
+
+**Two layers, deliberately.** ``post_file`` / ``post_comment`` do HTTP and
+nothing else — no database, no marking — which is what makes their failure
+classification testable on its own. ``deliver_report`` / ``deliver_comment``
+read the row, call them, and record the outcome. Both callers use the second
+layer: the write paths schedule it as a ``BackgroundTasks`` job so delivery is
+not gated on a worker tick, and the ``support-sync`` worker calls exactly the
+same function for whatever the immediate attempt did not finish. One code
+path, two triggers — a worker that re-implemented the send would drift from
+it.
+
+**There is no queue table. The absence of a delivery marker IS the queue**, so
+what this module records is the whole retry mechanism:
+
+* Success -> ``external_key`` / ``external_comment_id``. The row leaves the
+  queue, and the local Resolve is refused from here because the tracker now
+  owns the report's status (``app/api/issues.py``).
+* A PERMANENT failure -> ``external_error``. The row leaves the queue too, and
+  only a human puts it back.
+* Anything else -> nothing is written. The row stays in the queue and the next
+  tick tries again.
+
+Re-sending is safe because the receiving side keys idempotency on the Agnes
+id: a crash between a successful call and recording its result re-sends and
+gets a replay with the same identifiers, not a duplicate on the tracker.
+
+**Classification is asymmetric because the two mistakes do not cost the
+same.** Marking a transient failure permanent strands a report that nothing
+will ever retry; failing to mark a permanent one costs one wasted request per
+tick. So ``external_error`` is reserved for answers that cannot succeed on a
+retry, and an auth failure is explicitly NOT one of them — see
+``_classify``.
+"""
+
+from __future__ import annotations
+
+import atexit
+import base64
+import logging
+import os
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from threading import Lock
+from typing import Any
+from uuid import uuid4
+
+import httpx
+
+from app import support_config
+from src.models.issue_reports import ATTACHMENT_ID_RE
+
+logger = logging.getLogger(__name__)
+
+#: The contract this instance speaks outbound. Matches the receiver's own
+#: ``CONTRACT_VERSION``; they are the two directions of one agreement.
+CONTRACT_VERSION = 1
+
+#: Bounded so a hung tracker cannot pin a worker thread or a background task.
+#: Generous enough for the file call, which creates a ticket and may upload an
+#: attachment on the far side.
+_TIMEOUT_SECONDS = 30.0
+
+#: How long a report that expects a screenshot is held back from the queue.
+#: The upload is a separate request the client makes right after its 201, so
+#: this is generous for a slow link and still bounded — past it the report is
+#: filed WITHOUT the attachment, because a report support never sees is worse
+#: than one whose screenshot is missing.
+_SCREENSHOT_GIVE_UP_SECONDS = 900
+
+#: Backoff after a transient failure. The first retry is quick because most
+#: transient failures are brief; the cap stops a permanently-unreachable
+#: tracker from being retried every tick for ever. Neither number is a
+#: delivery guarantee — the schedule only decides who goes FIRST.
+_BACKOFF_BASE_SECONDS = 60
+_BACKOFF_MAX_SECONDS = 6 * 3600
+
+#: **There is no status fallback, and that is the point.** A report leaves the
+#: queue permanently only when the tracker EXPLICITLY said so — its error
+#: contract carries ``{"ok": false, "error": <code>, "retryable": <bool>}`` on
+#: every refusal it authors, so a 4xx with no such body is evidence the peer
+#: is not the tracker at all: a mistyped ``AGNES_SUPPORT_INTAKE_URL`` hitting
+#: somebody's web server, a WAF, a proxy. Reading a status table there would
+#: stamp ``external_error`` on the entire backlog on the first tick after a
+#: typo — the identical blast radius this module refuses to accept for a bad
+#: secret, arriving through the URL instead.
+#:
+#: Cost of the other direction: a genuinely malformed payload the tracker
+#: rejects without a body is retried for ever, logged each time. This note
+#: used to call that "one wasted request", which was true per tick and wrong
+#: at scale — the window is ordered with a LIMIT, so before
+#: ``next_attempt_at`` existed enough such reports held the head of the queue
+#: and nothing behind them was ever attempted. The backoff is what keeps the
+#: cost proportional to the mistake: a report nobody can deliver is retried
+#: ever more rarely instead of crowding out the ones that would succeed.
+
+
+@dataclass(frozen=True)
+class SendResult:
+    """What one send attempt means for the row that triggered it.
+
+    An id -> record it. ``permanent_error`` set -> record that and stop
+    retrying. Neither -> write nothing and let the queue hold the row.
+
+    ``ok`` is DERIVED rather than stored: success means "we hold an
+    identifier to record", and the two cannot disagree. A separate boolean
+    made ``SendResult(external_id=None)`` expressible, which reads as
+    delivered and records nothing -- the one shape that loses a report
+    silently.
+    """
+
+    external_id: str | None = None
+    permanent_error: str | None = None
+    #: Whether a request was actually made. ``False`` means this module
+    #: declined to send at all — no tracker configured, or a URL it refused —
+    #: which is NOT a failure of the row and must not count as an attempt.
+    #: Backing off on it would make an unconfigured instance accumulate
+    #: retry delay on reports it is never going to send, and a
+    #: misconfigured one push its whole backlog into the future while the
+    #: operator fixes a typo. Defaults to ``True`` so anything that reached
+    #: the wire, including every test stub, counts.
+    attempted: bool = True
+
+    @property
+    def ok(self) -> bool:
+        return self.external_id is not None
+
+
+_client_lock = Lock()
+_shared_client: httpx.Client | None = None
+
+
+def _client() -> httpx.Client:
+    """One process-wide, SSRF-guarded client.
+
+    Built through ``src/net/ssrf_safe_client.build_client`` rather than a bare
+    ``httpx.post``, so this destination gets the same DNS-rebinding-safe,
+    redirect-revalidating transport as every other outbound fetch instead of
+    a per-module egress posture.
+
+    Shared because ``httpx.post`` builds a throwaway client per call and the
+    dominant cost is loading the CA bundle — measured at ~12 ms here, which a
+    worker tick draining up to 150 sends would pay 150 times, alongside 150
+    fresh TLS handshakes to one host. Same pattern as
+    ``src/marketplace_asset_mirror.py``.
+
+    **``https_only=True``, matching the only other credential-carrying egress
+    in this codebase** (``connectors/mcp/oauth_client.py``: "must never
+    downgrade to cleartext, even mid-redirect-chain"). Every request this
+    client makes carries a >=32-character bearer secret, and the flag rejects
+    a plain ``http://`` scheme on the initial request AND on every redirect
+    hop — which is the half ``_refuse_cleartext`` below cannot check, because
+    a redirect target is not the configured URL.
+    """
+    global _shared_client
+    with _client_lock:
+        if _shared_client is None:
+            from src.net.ssrf_safe_client import build_client
+
+            _shared_client = build_client(timeout=_TIMEOUT_SECONDS, https_only=True)
+        return _shared_client
+
+
+def close_client() -> None:
+    """Close the pooled client and clear the slot. Safe to call twice.
+
+    Registered with :mod:`atexit`, the same lifecycle ``cli/client.py``'s
+    shared client has. Without it the connection pool is only ever released by
+    the process dying, which is fine for a server and not fine for a test
+    suite that builds and discards app lifespans: each one strands a pool of
+    open sockets.
+    """
+    global _shared_client
+    with _client_lock:
+        if _shared_client is not None:
+            try:
+                _shared_client.close()
+            except Exception:  # shutdown must not raise
+                logger.debug("closing the support client failed; the process is going away anyway", exc_info=True)
+            _shared_client = None
+
+
+atexit.register(close_client)
+
+
+def _redact(url: str) -> str:
+    """``scheme://host`` only, via the one implementation of that rule.
+
+    An intake URL can carry a token in its PATH — a hosted web trigger does
+    exactly that — so the path is as sensitive as the bearer token and must
+    never reach a log. Imported rather than re-derived: this is a
+    security-relevant rule, and a second copy is a second thing to keep
+    correct.
+    """
+    from services.telegram_bot.sender import _redact_url
+
+    return _redact_url(url)
+
+
+def _iso(value: datetime | None) -> str | None:
+    """An ISO-8601 timestamp WITH an offset, or ``None``.
+
+    Narrow on purpose. These come from ``timestamptz`` columns and are always
+    aware; the earlier string passthrough and ``str()`` fallback could each
+    emit a value with NO offset, which is exactly what this function promises
+    never to do and what the receiving side refuses. Anything else now raises
+    rather than sending an ambiguous instant.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        # Named, and a TypeError rather than the AttributeError a bare
+        # `.tzinfo` would raise: this runs inside a batch drain, so the
+        # message is what tells whoever reads the log which field was wrong.
+        raise TypeError(f"expected a datetime for the outbound payload, got {type(value).__name__}")
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+
+
+def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
+    """Turn a non-2xx answer into a retry decision.
+
+    **Only an explicit ``retryable: false`` is permanent.** The tracker states
+    its intent on every refusal it authors, so inferring from the status
+    number would both second-guess a peer that already answered and mistake a
+    stranger's 404 for the tracker's. See ``_PERMANENT_*`` note above.
+
+    **An auth failure is retried even if the tracker calls it permanent.** It
+    marks ``unauthorized`` non-retryable, reasonably from where it sits: the
+    secret it was handed does not resolve. From here the blast radius decides
+    — a wrong or not-yet-registered secret rejects EVERY report on the
+    instance, so honoring that flag would walk the whole queue stamping
+    ``external_error``, and the operator who then fixed the secret would be
+    left with a silent backlog. The tracker's own file makes exactly this
+    argument about a stale permission set; it simply does not apply it to its
+    own 401.
+    """
+    if status in (401, 403):
+        logger.error(
+            "support %s rejected with %s — check AGNES_SUPPORT_INTAKE_SECRET (host %s). "
+            "Left in the queue on purpose: this is instance configuration, not the report.",
+            op,
+            status,
+            _redact(url),
+        )
+        return SendResult()
+
+    retryable = body.get("retryable") if isinstance(body, dict) else None
+    if retryable is False:
+        code = body.get("error") if isinstance(body, dict) else None
+        detail = f"{status} {code}" if code else str(status)
+        logger.warning("support %s refused permanently: %s (host %s)", op, detail, _redact(url))
+        return SendResult(permanent_error=f"{detail} from support intake")
+    if retryable is None and 400 <= status < 500:
+        # A 4xx carrying no contract body: most likely not the tracker.
+        logger.error(
+            "support %s got %s with no tracker error body (host %s) — is AGNES_SUPPORT_INTAKE_URL right? "
+            "Retrying rather than stranding the report.",
+            op,
+            status,
+            _redact(url),
+        )
+        return SendResult()
+    logger.warning("support %s failed with %s; will retry (host %s)", op, status, _redact(url))
+    return SendResult()
+
+
+def _refuse_cleartext(url: str, *, op: str) -> bool:
+    """Whether this URL may carry the bearer secret. ``False`` = do not send.
+
+    The client is built ``https_only=True``, so a cleartext URL would be
+    refused by the transport anyway — but it would surface as the generic
+    "could not reach the tracker" of :func:`_post`'s transport handler, which
+    is exactly the wrong thing to tell an operator whose problem is a typo in
+    a scheme. This says what is wrong and names the variable to fix.
+
+    **Retryable, and nothing is stamped.** The fix is a configuration change,
+    after which the queued reports must still go — stamping ``external_error``
+    would strand the whole backlog behind a typo, the same blast radius
+    ``_classify`` refuses to accept for a bad secret.
+    """
+    if support_config.intake_url_is_usable(url):
+        # The predicate lives in `support_config` so that `outbound_gap`,
+        # which REPORTS why nothing is sent, and this, which declines to send,
+        # cannot disagree about what a usable URL is.
+        return True
+    logger.error(
+        "support %s refused: AGNES_SUPPORT_INTAKE_URL is not https (scheme %r). "
+        "The intake secret would go out in cleartext, so nothing was sent. "
+        "Nothing is stamped — fix the URL and the queue drains on the next tick.",
+        op,
+        url.split("://", 1)[0] if "://" in url else "<none>",
+    )
+    return False
+
+
+def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
+    """POST one operation: the response body, or the failure to report.
+
+    A union rather than a ``(body, failure)`` pair -- the pair encoded
+    "exactly one of these is None" in a shape no type checker narrows, so
+    both callers had to assert it back.
+
+    The secret rides the ``Authorization`` header, never the URL: a query
+    string lands in every access log between here and the tracker
+    (``CONTRIBUTING.md`` -> security invariants).
+    """
+    url, secret = support_config.intake_url(), support_config.intake_secret()
+    if not url or not secret:
+        # Not an error: an instance that configures no tracker simply does
+        # not mirror. Silent by design — logging per report would fill the
+        # log of every instance that has never turned this on.
+        return SendResult(attempted=False)
+    if not _refuse_cleartext(url, op=op):
+        return SendResult(attempted=False)
+
+    # NOT gated on AGNES_REMOTE_ATTACH_HOST_ALLOWLIST, deliberately, though
+    # `conversation-export` does exactly that for its own endpoint. That list
+    # authorizes shipping WAREHOUSE credentials into a DuckDB ATTACH, and
+    # `src/orchestrator_security.py` is explicit that consumer classes must
+    # not share membership by accident — it gave semantic-git sources their
+    # own list rather than reuse this one. Borrowing it here would mean an
+    # operator has to authorize the support tracker's host for warehouse
+    # credential egress to turn support on, and that every instance which has
+    # pinned the list (the whole point of the control) silently stops
+    # mirroring. If this destination needs an allowlist it needs its own;
+    # DNS-rebinding and redirect safety already come from the client above.
+    try:
+        resp = _client().post(
+            url,
+            json=payload,
+            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+        )
+    except Exception:  # noqa: BLE001 - every transport failure is retryable
+        logger.warning("support %s could not reach the tracker (host %s); will retry", op, _redact(url))
+        return SendResult()
+
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001 - an answer that is not JSON carries no intent
+        body = None
+
+    if not (200 <= resp.status_code < 300):
+        return _classify(resp.status_code, body, url, op)
+    if not isinstance(body, dict):
+        # A success that is not a JSON object is not a delivery: a proxy's
+        # HTML "OK" page would otherwise be read as a filed report.
+        logger.warning("support %s got a non-object success (host %s); will retry", op, _redact(url))
+        return SendResult()
+    return body
+
+
+def _delivered_id(answer: dict[str, Any] | SendResult, field: str, *, op: str, ref: str) -> SendResult:
+    """Read the identifier a successful send must carry, or refuse.
+
+    An answer with no identifier is NOT a delivery. For a comment that id is
+    the echo guard, so recording success without it means the next inbound
+    push re-imports the comment and the reporter sees their own words twice;
+    for a report it means the row leaves the queue unfiled for ever.
+
+    Retryable rather than permanent: the likeliest cause is a tracker
+    deployment still emitting the field under an older name, which a redeploy
+    fixes — see the support-intake TODO, "Deploy ordering between the two
+    repos".
+    """
+    if isinstance(answer, SendResult):
+        return answer
+    value = str(answer.get(field) or "").strip()
+    if not value:
+        logger.warning("support %s returned no %s for %s; will retry", op, field, ref)
+        return SendResult()
+    return SendResult(external_id=value)
+
+
+def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
+    """The reporter's screenshot, if one was attached and still on disk.
+
+    The path comes from ``app/api/issues.py::_screenshot_dir``, which owns
+    both the on-disk layout and its containment check — re-deriving it here
+    would encode the layout twice and fail silently the day it moves.
+
+    Best effort by design: a missing or unreadable file must not stop the
+    report reaching support. The local cap (3 MiB, ``app/api/issues.py``) is
+    already below the tracker's own limit, so no size check is duplicated
+    here — the upload side cannot produce one too large for the far side.
+    """
+    if not row.get("screenshot_path"):
+        return None
+    try:
+        from app.api.issues import _screenshot_dir
+
+        path = _screenshot_dir(str(row["id"])) / "screenshot.png"
+        return path.read_bytes() if path.is_file() else None
+    except Exception:  # noqa: BLE001 - a screenshot is never worth failing the send
+        logger.warning("could not read screenshot for issue %s; filing without it", row.get("id"))
+        return None
+
+
+def post_file(row: dict[str, Any]) -> SendResult:
+    """File one report on the tracker. Returns its key on success."""
+    context = dict(row.get("context_json") or {})
+    if row.get("page_url"):
+        context["page_url"] = row["page_url"]
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "file",
+        "issue": {
+            "id": row["id"],
+            "number": row.get("number"),
+            "title": row.get("title"),
+            "body": row.get("body"),
+            # No `kind`. The receiver never mapped it to anything — there is no
+            # kind-to-request-type mapping — and all it did was head the
+            # ticket's context blob with `kind: <value>`, which with the picker
+            # gone would have read `kind: bug` above every feature request. The
+            # classification that counts is the one triage applies there, and it
+            # comes back as `external_category` (#2637). No CONTRACT_VERSION
+            # bump: the field was always read with an optional-string reader, so
+            # its absence has always been a supported shape, and the receiver
+            # now accepts-and-ignores the key the way it does
+            # `reporter.display_name`.
+            "source_surface": row.get("source_surface"),
+            "created_at": _iso(row.get("created_at")),
+        },
+        # Can be null on a CLI or MCP report, which means the tracker raises
+        # no customer account and sends no mail. Never substitute another
+        # address: the alternative is mailing somebody else's ticket to them.
+        "reporter": {"email": row.get("created_by_email")},
+        "context": context,
+    }
+    shot = _screenshot_bytes(row)
+    if shot:
+        payload["attachment"] = {
+            "filename": "screenshot.png",
+            "content_type": "image/png",
+            "data_base64": base64.b64encode(shot).decode("ascii"),
+        }
+
+    return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
+
+
+def post_comment(comment: dict[str, Any]) -> SendResult:
+    """Send one reporter comment. Returns the tracker's comment id."""
+    payload = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "comment",
+        "issue_id": comment["issue_id"],
+        "comment": {
+            "id": comment["id"],
+            "body": comment.get("body"),
+            "created_at": _iso(comment.get("created_at")),
+        },
+    }
+    return _delivered_id(_post(payload, op="comment"), "external_comment_id", op="comment", ref=comment["id"])
+
+
+# ---------------------------------------------------------------------------
+# Delivery: read, send, record. The layer both triggers share.
+# ---------------------------------------------------------------------------
+
+
+def _repo() -> Any:
+    from src.repositories import issue_reports_repo
+
+    return issue_reports_repo()
+
+
+def _guarded(what: str, ref: str, fn: Any) -> bool:
+    """Run one delivery, absorbing an unexpected failure.
+
+    Both callers drain batches — the write path a background task, the worker
+    a loop — so an exception from ONE row must not take the rest of the tick
+    with it. Deliberately not a bare pass: the traceback is logged, and the
+    row keeps its markers, so it is retried next tick rather than silently
+    dropped.
+    """
+    try:
+        return bool(fn())
+    except Exception:
+        logger.exception("support %s failed unexpectedly for %s; leaving it queued", what, ref)
+        return False
+
+
+def _deliver_report(issue_id: str) -> bool:
+    """File one report if it still needs filing. Safe to call twice.
+
+    Every precondition is re-checked HERE rather than trusted from the
+    caller, because the two callers see different-aged facts: the write
+    path's background task runs after its response and may be beaten to the
+    row by a worker tick, and the worker's own queue read is a moment old by
+    the time it gets here.
+
+    **These checks NARROW the race; they do not close it.** This is
+    check-then-act — two callers can both pass the read and both POST — and
+    what actually prevents a duplicate ticket is the receiving side keying
+    idempotency on the Agnes id, which answers the second call with a replay.
+    Closing it here would take a guarded claim (one ``UPDATE … WHERE
+    external_key IS NULL … RETURNING``, the way ``resolve()`` settles its own
+    race) and a column to claim into. Worth doing if far-side idempotency
+    ever weakens; not worth a migration while it holds.
+
+    The ``cutover_at`` check is repeated here even though
+    ``list_pending_reports`` already applies it. The write path does not go
+    through that query at all, so this is the only thing standing between a
+    misconfigured instance and mailing every historical reporter — and it is
+    cheap.
+    """
+    repo = _repo()
+    row = repo.get(issue_id)
+    if row is None:
+        return False
+    if row.get("external_key"):
+        return True  # already filed; nothing to do and nothing to re-send
+    if row.get("external_error"):
+        return False  # out of the queue until a human clears it
+    if row.get("status") == "resolved":
+        # Same exclusion `list_pending_reports` applies, repeated here
+        # because this function is the one both triggers share. Filing a
+        # report already closed locally raises a ticket for it, MAILS the
+        # reporter about it, and hands the tracker ownership of its status —
+        # so the next inbound snapshot reopens what Agnes shows resolved.
+        # Reachable on the write path today: the screenshot wait holds this
+        # task for up to 20 s, which is room enough for an admin to resolve.
+        return False
+    cutover = support_config.cutover_at()
+    # Past every row-state precondition, and not a row a CONFIGURED cutover
+    # excludes for ever: this report would go if the configuration let it.
+    # Only then is the unconfigured mirror what stands in its way, and only
+    # then does naming the missing variables point at a repair that would
+    # move THIS report.
+    #
+    # `cutover_excludes` rather than the inline test the line below uses, and
+    # they deliberately answer differently on `cutover is None`: that one
+    # decides whether to SEND, this one decides whether to explain why
+    # nothing is being sent. Shared with `/admin/issues` because writing the
+    # rule twice is how the two surfaces came to disagree in the first place.
+    if not support_config.cutover_excludes(row["created_at"], cutover):
+        support_config.warn_outbound_unconfigured()
+    # `created_at` is NOT NULL, so this reads the column directly rather than
+    # guarding it. The guard it replaces defaulted a missing value to SEND,
+    # which is the one outcome the cutover exists to prevent.
+    if cutover is None or row["created_at"] < cutover:
+        return False
+    if _screenshot_still_coming(row):
+        # Re-checked HERE, not only in the queue, for the same reason every
+        # other precondition is: this is the function BOTH triggers call, and
+        # the write path never goes through `list_pending_reports` at all. A
+        # tick that read the row a moment ago is also working from older facts
+        # than this.
+        logger.info(
+            "issue %s: waiting for the screenshot its client announced; not filing yet",
+            row["id"],
+        )
+        return False
+
+    result = post_file(row)
+    if result.ok and result.external_id:
+        # The status was checked above, but `post_file` can run for 30
+        # seconds and `resolve()` is free to win during it — so the link is
+        # recorded CONDITIONALLY and the answer is read. Without that the
+        # tracker took ownership of a report an admin had just closed, and
+        # its next snapshot reopened it.
+        if not repo.mark_external_filed(issue_id, external_key=result.external_id):
+            # The ticket exists on the tracker and Agnes will not point at
+            # it. That is the better of the two outcomes — the alternative
+            # reopens a closed report — but it is not free, so it is said
+            # plainly rather than logged as a debug line.
+            logger.warning(
+                "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
+                "will not link it. Close %s there — nothing will retry it.",
+                issue_id,
+                result.external_id,
+                result.external_id,
+            )
+            return False
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="issue.external_filed",
+            resource=issue_id,
+            params={"external_key": result.external_id},
+        )
+        return True
+    if result.permanent_error:
+        # Guarded, and the answer is read: a concurrent sender may already
+        # have been handed a key. A row carrying BOTH is filed (so the local
+        # Resolve is refused) AND errored (so its thread leaves the comment
+        # queue), which strands every later reply from that reporter.
+        if not repo.mark_external_error(issue_id, error=result.permanent_error):
+            logger.warning(
+                "support refused issue %s permanently (%s), but it had already been filed — "
+                "keeping the filing and discarding the refusal.",
+                issue_id,
+                result.permanent_error,
+            )
+        return False
+    # Transient. **Record the attempt and stand down for a while.** Writing
+    # nothing was the original design — the absence of a marker is the queue —
+    # but it also meant a report nobody can deliver kept its place at the head
+    # of an ordered, LIMITed window for ever, and newer reports behind it were
+    # never attempted at all. The row still has no delivery marker and is
+    # still queued; it just stops being first.
+    if not result.attempted:
+        # Nothing was sent, so nothing failed. Backing off here would make an
+        # unconfigured instance schedule delay onto reports it will never
+        # send, and a mistyped URL push the whole backlog hours out while the
+        # operator is fixing it.
+        return False
+    attempts = repo.record_failed_send(
+        issue_id,
+        base_seconds=_BACKOFF_BASE_SECONDS,
+        max_seconds=_BACKOFF_MAX_SECONDS,
+    )
+    logger.info("support file for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    return False
+
+
+def _screenshot_still_coming(row: dict[str, Any]) -> bool:
+    """Whether this report is waiting for an attachment that may yet arrive.
+
+    True only while all three hold: the client SAID one is coming, none has
+    landed, and the deadline has not passed. Filing in that window costs the
+    report its screenshot permanently — the attachment rides the file
+    operation, and recording ``external_key`` takes the row out of the queue
+    for good — so this defers instead.
+
+    **Bounded, because the alternative failure is worse.** A capture that
+    crashes, or a client that closes the tab, would otherwise leave the report
+    deferred for ever and support would never see it at all. Past the deadline
+    it files without the attachment.
+    """
+    if not row.get("screenshot_expected") or row.get("screenshot_path"):
+        return False
+    created = row.get("created_at")
+    if not isinstance(created, datetime):
+        # Unreadable timestamp: do not hold the report hostage to it.
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - created).total_seconds() < _SCREENSHOT_GIVE_UP_SECONDS
+
+
+def _deliver_comment(comment: dict[str, Any]) -> bool:
+    """Send one reporter comment if it still needs sending.
+
+    Takes the row rather than an id: both callers already hold one (the write
+    path from ``add_comment``, the worker from its queue read), and a
+    dedicated single-comment read would exist only to serve this.
+
+    **Refuses to send before its issue is filed.** The tracker resolves the
+    ticket from the Agnes issue id, so a comment that arrives first has
+    nowhere to land and comes back 404 — which this module classifies as
+    permanent, stranding a comment whose only problem was arriving early.
+    """
+    if comment.get("external_comment_id"):
+        return True  # already sent
+    if comment.get("external_error"):
+        return False  # stranded until a human clears it
+    if comment.get("author_kind") != "reporter":
+        # Attribution on the wire is built from the reporter, so sending an
+        # admin's reply here would put their words under the reporter's
+        # name. Widening this needs an author on the contract first.
+        return False
+    repo = _repo()
+    issue = repo.get(str(comment["issue_id"]))
+    if issue is None or not issue.get("external_key"):
+        return False
+
+    # **Never overtake an older unsent comment on the same issue.**
+    # The queue orders a thread by time precisely because nothing reorders a
+    # tracker thread after the fact — but the write path schedules each
+    # comment as its own background task, so two follow-ups posted seconds
+    # apart race, and whichever POST wins is the order support reads.
+    # Deferring puts them back in order: the worker drains a thread
+    # oldest-first in one pass.
+    oldest = repo.oldest_pending_comment_id(str(comment["issue_id"]))
+    if oldest is not None and str(oldest) != str(comment["id"]):
+        logger.info(
+            "comment %s waits for an older unsent comment on the same issue; leaving it to the retry worker",
+            comment["id"],
+        )
+        return False
+
+    result = post_comment(comment)
+    if not result.ok and not result.permanent_error and result.attempted:
+        # Transient. Back the THREAD off, for the same reason a report backs
+        # off: the comment window is ordered with a LIMIT, so threads whose
+        # oldest reply keeps failing would fill every tick and a newer
+        # thread's reply would never be attempted. The per-issue cap does not
+        # cover this — it bounds one issue's share, not how many issues.
+        #
+        # Ordering is untouched: this decides WHEN the thread is offered, and
+        # `oldest_pending_comment_id` still refuses to let anything overtake
+        # this comment meanwhile.
+        attempts = repo.record_failed_comment_send(
+            str(comment["id"]),
+            base_seconds=_BACKOFF_BASE_SECONDS,
+            max_seconds=_BACKOFF_MAX_SECONDS,
+        )
+        logger.info(
+            "support comment %s failed transiently (attempt %d); the thread backs off",
+            comment["id"],
+            attempts,
+        )
+        return False
+    if result.ok and result.external_id:
+        # **No audit row here, unlike the report path, and that asymmetry is
+        # deliberate.** `issue.external_filed` records an AUTHORITY change —
+        # the tracker now owns that report's status and the local Resolve is
+        # refused from then on. Sending a comment transfers nothing and
+        # refuses nothing; it copies text the reporter wrote and can already
+        # read. The durable record that it went is the column written on the
+        # next line, not an event. Logging one per comment would add the
+        # feature's highest-volume write to the audit trail while recording
+        # no decision anybody made.
+        repo.mark_comment_external(str(comment["id"]), external_comment_id=result.external_id)
+        return True
+    if result.permanent_error:
+        repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error)
+    return False
+
+
+def deliver_report(issue_id: str) -> bool:
+    """:func:`_deliver_report`, with the batch boundary."""
+    return _guarded("file", issue_id, lambda: _deliver_report(issue_id))
+
+
+def deliver_comment(comment: dict[str, Any]) -> bool:
+    """:func:`_deliver_comment`, with the batch boundary."""
+    return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment))
+
+
+# ---------------------------------------------------------------------------
+# Attachments: fetch the bytes a synced comment named, once, and store them.
+# ---------------------------------------------------------------------------
+
+#: How many files one pass will fetch. Each is a request carrying a whole file
+#: in a JSON envelope, so this is deliberately smaller than the comment batch
+#: beside it. The WORKER raises it -- its per-row deadline is what protects a
+#: tick, not the count -- while the request path keeps it small.
+_ATTACHMENT_BATCH = 10
+
+#: Held for the length of one drain, and never waited on.
+#:
+#: Selecting from the queue does not claim (see
+#: ``list_pending_attachments``), so two drains running together pick the same
+#: rows and download the same files twice. One push task plus one worker tick
+#: was the accepted case; a sweep pushing several batches in quick succession
+#: schedules several drains, and each one also occupies a worker thread for as
+#: long as the tracker takes. A non-blocking lock collapses that to one: a
+#: second drain returns immediately and the rows it would have taken are still
+#: pending for the next pass, which is exactly what the queue is for.
+_ATTACHMENT_DRAIN_LOCK = Lock()
+
+
+def _store_attachment_bytes(issue_id: str, external_attachment_id: str, data: bytes) -> str:
+    """Write one file and return the path to record. Publishes atomically.
+
+    The atomic rename is the same discipline ``put_screenshot`` applies and
+    for the same reason: the serve route may be streaming this path while a
+    retry writes it, and a direct overwrite exposes half a file to whoever is
+    reading. ``os.replace`` makes a reader see the whole old file or the whole
+    new one.
+
+    The file is named by the tracker's id rather than by the reporter-visible
+    filename. Two files on one report can share a name, and the name is the
+    one part of this that an outsider chooses.
+    """
+    from app.api.issues import attachment_dir, attachment_rel_path
+
+    target = attachment_dir(issue_id)
+    target.mkdir(parents=True, exist_ok=True)
+    final = target / external_attachment_id
+    tmp = target / f".{external_attachment_id}.{uuid4().hex}.part"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+    return attachment_rel_path(issue_id, external_attachment_id)
+
+
+#: The largest file this instance will hold.
+#:
+#: **Not a mirror of the tracker's own ceiling**, which is the tracker's to
+#: enforce and may change without this side hearing about it -- the same
+#: cross-repo coupling `app/api/support.py` refuses for the size field.
+#:
+#: Checked THREE times, because the declared size is a number the tracker
+#: supplied about a file an outsider uploaded and a peer that lies about it
+#: would otherwise walk straight past the check:
+#:
+#: 1. against the ref's declared `size_bytes`, before the request is made at
+#:    all, so an obviously-too-large file costs nothing;
+#: 2. against the encoded string that came back, before it is decoded, which
+#:    is what stops a lying peer's payload being copied a second time;
+#: 3. against the decoded bytes, before they are written to disk.
+#:
+#: **What is still NOT bounded is the first read.** `_post` is shared with the
+#: file and comment operations and is not streaming, so `resp.json()` has
+#: already pulled the whole body into memory by the time any of this runs.
+#: Bounding that means teaching `_post` to stream for one operation; the
+#: threat model does not pay for it today, since the URL is operator
+#: configuration behind the SSRF-safe client rather than anything a caller
+#: chooses. Written down rather than implied, because an earlier version of
+#: this comment claimed a memory bound that only the declared size enforced.
+#:
+#: Comfortably above the tracker's measured 3.5 MB response cap, so in
+#: ordinary operation nothing reaches it; it is the guard for a peer that is
+#: misconfigured, proxied or not the tracker at all.
+_MAX_FETCH_BYTES = 16 * 1024 * 1024
+
+#: What `_MAX_FETCH_BYTES` looks like still base64-encoded: four thirds,
+#: rounded up to a multiple of four.
+_MAX_FETCH_ENCODED_CHARS = ((_MAX_FETCH_BYTES + 2) // 3) * 4
+
+
+def _fetch_attachment(row: dict[str, Any]) -> bool:
+    """Fetch one file's bytes and record where they landed.
+
+    Returns whether the bytes are now stored. Every other outcome leaves the
+    row fetchable or stamps it, exactly as the report and comment paths do:
+
+    * A permanent refusal -> ``fetch_error``. The tracker has said this file
+      will never be handed over — it is past the response ceiling it enforces,
+      or it is gone — and retrying cannot change that.
+    * Anything else -> a backoff, and the row stays in the queue.
+
+    **Safe to call twice.** The tracker's fetch operation reads; it writes
+    nothing and holds no state, so a crash between a successful response and
+    the row being marked costs one repeated download and nothing else.
+    """
+    attachment_id = str(row["id"])
+    external_id = str(row["external_attachment_id"])
+    repo = _repo()
+
+    # Validated before the request rather than after it, so a malformed id
+    # never reaches the path builder even if the response is what fails.
+    def _backoff() -> int:
+        """Push this row into the future. One call site for one decision."""
+        return repo.record_failed_attachment_fetch(
+            attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+
+    if not ATTACHMENT_ID_RE.match(external_id):
+        logger.error(
+            "support attachment %s has an id this instance will not put on disk; stamping it rather "
+            "than retrying a value that cannot become valid",
+            attachment_id,
+        )
+        repo.mark_attachment_error(attachment_id, error="unusable attachment id from support intake")
+        return False
+
+    # Declared size, checked BEFORE the request. The response is read whole
+    # into memory and then decoded into a second copy, so a ref declaring a
+    # size this instance will not hold is refused rather than attempted.
+    declared = int(row.get("size_bytes") or 0)
+    if declared > _MAX_FETCH_BYTES:
+        logger.warning(
+            "support attachment %s declares %d bytes, over the %d this instance will fetch; "
+            "stamping it so the thread names the file instead",
+            attachment_id,
+            declared,
+            _MAX_FETCH_BYTES,
+        )
+        repo.mark_attachment_error(
+            attachment_id, error=f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit"
+        )
+        return False
+
+    answer = _post(
+        {
+            "contract_version": CONTRACT_VERSION,
+            "op": "attachment_get",
+            "issue_id": row["issue_id"],
+            "attachment_id": external_id,
+        },
+        op="attachment_get",
+    )
+    if isinstance(answer, SendResult):
+        if answer.permanent_error:
+            # Reported to the reporter as a file that could not be fetched,
+            # which is the honest answer and the one the page renders. The
+            # ref stays, so the thread still says a file existed.
+            repo.mark_attachment_error(attachment_id, error=answer.permanent_error)
+            return False
+        if not answer.attempted:
+            # Nothing left this instance -- the configuration went away
+            # between the queue's gate and this row. Counting it would push a
+            # whole backlog into the future, exponentially, for a typo the
+            # operator is in the middle of fixing. Same guard `_deliver_report`
+            # and `_deliver_comment` apply, and for the same reason.
+            return False
+        logger.info("support attachment %s failed transiently (attempt %d); backing off", attachment_id, _backoff())
+        return False
+
+    # **A 200 that carries no usable bytes is not a delivery**, and the two
+    # ways that happens get one branch because they get one answer. Neither is
+    # stamped: both are far more likely a proxy in the middle than the tracker
+    # answering without the one field the operation exists for, and stamping
+    # would strand a file over a one-off corruption.
+    encoded = answer.get("data_base64")
+    # Before the decode, so a peer that under-declared its size cannot make
+    # this process hold a second copy of whatever it actually sent.
+    if isinstance(encoded, str) and len(encoded) > _MAX_FETCH_ENCODED_CHARS:
+        logger.warning(
+            "support attachment %s came back as %d encoded characters against a declared %d bytes; "
+            "stamping it rather than holding it",
+            attachment_id,
+            len(encoded),
+            declared,
+        )
+        repo.mark_attachment_error(attachment_id, error=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
+        return False
+
+    # **Every string is decoded, including the empty one.** `""` is the valid
+    # base64 encoding of an empty file, and `_size` accepts a declared zero, so
+    # a truthiness test here would classify a legitimately empty attachment as
+    # corruption and back it off for ever. A missing or non-string value is
+    # still refused.
+    data = None
+    if isinstance(encoded, str):
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            data = None
+    if data is None:
+        logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
+        _backoff()
+        return False
+
+    # **Empty is only believable when the file was declared empty.** Accepting
+    # every empty payload is what the fix above would otherwise have bought:
+    # a real screenshot answered with `""` would be stored as a zero-byte file
+    # and marked delivered, erasing it with nothing left to retry. The
+    # declared size is the only thing that can tell the two apart, so a
+    # nonempty file that came back empty is a bad answer like any other and
+    # backs off rather than being believed.
+    if declared > 0 and not data:
+        logger.warning(
+            "support attachment %s declares %d bytes but came back empty; will retry",
+            attachment_id,
+            declared,
+        )
+        _backoff()
+        return False
+
+    # The last of the three checks, against what will actually be written.
+    # Reachable only if the encoded length passed and the decode still came
+    # out larger than expected, which no honest encoder produces.
+    if len(data) > _MAX_FETCH_BYTES:
+        logger.warning(
+            "support attachment %s decoded to %d bytes, over the %d limit; stamping it",
+            attachment_id,
+            len(data),
+            _MAX_FETCH_BYTES,
+        )
+        repo.mark_attachment_error(attachment_id, error=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
+        return False
+
+    stored_path = _store_attachment_bytes(str(row["issue_id"]), external_id, data)
+    repo.mark_attachment_stored(attachment_id, stored_path=stored_path)
+    logger.info("support attachment %s stored (%d bytes)", attachment_id, len(data))
+    return True
+
+
+def fetch_attachment(row: dict[str, Any]) -> bool:
+    """:func:`_fetch_attachment`, with the batch boundary."""
+    return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
+
+
+def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
+    """Fetch whatever files are due, and return how many landed.
+
+    Both triggers call this, the same way both call :func:`deliver_report`:
+    the receiver schedules it as a background task the moment a push adds
+    refs, so a reporter watching the thread does not wait for a worker tick,
+    and the ``support-sync`` worker calls it for whatever that attempt did
+    not finish.
+
+    **Gated on the outbound credentials**, because the fetch rides them. An
+    instance that receives pushes but sends nothing has no way to ask for the
+    bytes, and its thread shows the filenames without the pictures — which is
+    why the refs are stored regardless of whether the fetch can run.
+    """
+    if not support_config.outbound_can_reach_tracker():
+        return 0
+    # Never waited on: a drain already running will take these rows, and a
+    # second thread blocking here would be the pile-up this exists to stop.
+    if not _ATTACHMENT_DRAIN_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        try:
+            rows = _repo().list_pending_attachments(limit=limit)
+        except Exception:
+            logger.exception("support attachment queue could not be read; nothing fetched this pass")
+            return 0
+
+        fetched = 0
+        for position, row in enumerate(rows):
+            # **Checked per row, and against the time a fetch actually takes.**
+            # Each one is a whole file against `_TIMEOUT_SECONDS`, so a plain
+            # `>= deadline` test would start a fetch with a millisecond left
+            # and overrun by the full timeout -- and the tick budget exists
+            # precisely so one tick finishes before the next is due. Leaving
+            # room for the worst case is what makes the budget honest.
+            #
+            # **Never before the first row, though**, or a short retry interval
+            # strands every attachment for ever. The worker gives a tick
+            # `retry_interval * 0.6`, and `retry_interval_seconds` accepts any
+            # positive value, so an interval of 50 s or less produces a budget
+            # smaller than the margin: the test would be true on entry, every
+            # tick would break before fetching anything, and the queue would
+            # never drain. Guaranteeing one attempt costs at most one
+            # timeout's overrun, and `_ATTACHMENT_DRAIN_LOCK` is what keeps
+            # that from compounding -- a tick that overlaps the previous one's
+            # drain returns immediately rather than fetching in parallel.
+            if position and deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
+                logger.info("support attachment fetch stopped at its deadline; the rest stays queued")
+                break
+            if fetch_attachment(row):
+                fetched += 1
+        return fetched
+    finally:
+        _ATTACHMENT_DRAIN_LOCK.release()

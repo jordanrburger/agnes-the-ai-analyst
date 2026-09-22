@@ -123,8 +123,8 @@ agnes admin config apply <file> --confirm-danger
 ```
 
 The overlay merge **replaces** the `auth` section rather than merging into it,
-so the YAML must carry the whole section — `allowed_domain`,
-`webapp_secret_key` and the rest — not just `providers`. Run `--dry-run` first:
+so the YAML must carry the whole section — `allowed_domain`, the `keboola` /
+`microsoft` blocks and the rest — not just `providers`. Run `--dry-run` first:
 it prints exactly which keys would be nulled.
 
 `agnes admin sso status` shows the live state (config, secret presence, vault

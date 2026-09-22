@@ -27,6 +27,8 @@
   .badge--required { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); }
   .badge--status   { background: var(--ds-surface-sunken); color: var(--ds-text-secondary); }
   .memory-item__content { font-size: 14px; line-height: 1.6; color: var(--ds-text-primary); white-space: pre-wrap; }
+  .memory-item__follow-ups { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--ds-text-secondary); }
+  .memory-item__follow-ups small { margin-left: 6px; color: var(--ds-text-muted); }
   .memory-item__footer {
     display: flex; align-items: center; gap: 16px; margin-top: 12px; padding-top: 10px;
     border-top: 1px solid var(--ds-border-light); font-size: 12px; color: var(--ds-text-secondary);
@@ -128,6 +130,13 @@
     </div>
 
     <div class="memory-item__content">{{ it.content }}</div>
+    {% if it.follow_ups %}
+    {# Follow-up prompts the chat may offer as a memory chip under an answer
+       that cites one of the refs (spec 2026-09-16 §2.2). Read-only here. #}
+    <ul class="memory-item__follow-ups">
+      {% for fu in it.follow_ups %}<li>{{ fu.text }}{% if fu.applies_to %} <small>{{ fu.applies_to | join(', ') }}</small>{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
 
     <div class="memory-item__footer">
       <span class="memory-item__votes"

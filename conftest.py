@@ -23,12 +23,12 @@ Two deliberate choices:
   entry in ``.test_durations``, and it is the one test you most want the gate
   to run. The lane therefore fails *open*, never silently skipping new work.
 * **The budget is a recorded-time threshold, not a wall-clock one.**
-  ``.test_durations`` is regenerated on CI hardware under ``-n auto``
-  (``.github/workflows/update-test-durations.yml``), so its absolute numbers
-  drift with runner contention. ``tests/test_lane_selection.py`` pins the
-  lane's total recorded cost against a budget, so a regeneration that shifts
-  the scale fails loudly instead of quietly turning the fast lane into the
-  slow one.
+  ``.test_durations`` is regenerated on CI hardware under ``-n logical``
+  (``.github/workflows/update-test-durations.yml``, matching the worker count
+  the CI shards use), so its absolute numbers drift with runner contention.
+  ``tests/test_test_lanes.py`` pins the lane's total recorded cost against a
+  budget, so a regeneration that shifts the scale fails loudly instead of
+  quietly turning the fast lane into the slow one.
 
 ``--lane impacted`` answers the other half: of the tests that exist, which ones
 could *this diff* have broken? The selection lives in

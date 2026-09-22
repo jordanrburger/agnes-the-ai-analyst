@@ -102,6 +102,59 @@ def test_ask_allow_roundtrip(tmp_path):
     asyncio.run(_run())
 
 
+def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped(tmp_path):
+    """Devin review round 3: the request frame is what makes the card
+    answerable, so the future must exist BEFORE it is published — `resolve()`
+    drops a decision whose id it does not know yet, and the tool call then
+    parks until the gate's own timeout even though the user answered at once.
+
+    The emitter here answers the request synchronously, from inside `_emit`:
+    the exact instant the frame is published, which is the earliest an answer
+    can possibly come back. Deterministic — no sleeps, no scheduling luck.
+    """
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(lambda f: None, _write_hook(tmp_path), timeout_seconds=5)
+
+        answered: list[bool] = []
+
+        def _emit_and_answer_at_once(frame: dict) -> None:
+            emitted.append(frame)
+            if frame["type"] == "approval_request":
+                answered.append(gate.resolve(frame["request_id"], "allow"))
+
+        gate._emit = _emit_and_answer_at_once
+        out = await gate.check(_bash("askme now"), None, {})
+
+        assert answered == [True], "the gate did not know its own request id when the answer arrived"
+        assert _decision_of(out) == "allow"
+        resolved = [f for f in emitted if f["type"] == "approval_resolved"]
+        assert resolved and resolved[0]["decision"] == "allow"
+
+    asyncio.run(_run())
+
+
+def test_a_request_whose_emit_fails_leaves_nothing_pending(tmp_path):
+    """Registering before emitting must not leak: a frame that never reaches
+    anyone would otherwise keep `awaiting_approval()` true forever, and the
+    turn watchdog reads that as "a human is deciding"."""
+
+    async def _run():
+        gate = ApprovalGate(lambda f: None, _write_hook(tmp_path), timeout_seconds=5)
+
+        def _broken_emit(frame: dict) -> None:
+            raise RuntimeError("stdout is gone")
+
+        gate._emit = _broken_emit
+        # `check` fail-closes on an internal error rather than propagating it,
+        # so the assertion that matters is the registry, not the exception.
+        await gate.check(_bash("askme now"), None, {})
+        assert gate.awaiting_approval() is False
+
+    asyncio.run(_run())
+
+
 def test_allow_session_dedupes_same_command_only(tmp_path):
     async def _run():
         emitted: list[dict] = []

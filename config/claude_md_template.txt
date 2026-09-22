@@ -44,7 +44,8 @@ This workspace is connected to {{ server.url }}.
   source of truth (covers all `query_mode` values: `local`, `remote`, `materialized`).
 - Do not use DESCRIBE/SHOW COLUMNS — use the `schema` tool instead.
 - Table and column names are not definitions: before computing a business metric,
-  look up what the term MEANS with `glossary_search` / `get_semantic_context`.
+  read its registered definition with `metrics_list` then `metric_get` — and look
+  up what a business TERM means with `glossary_search` / `get_semantic_context`.
 - Data is served live from the server — `query` runs server-side. There is nothing
   to sync here and no laptop workspace to initialize.
 {% else %}- Before computing any business metric: run `agnes catalog --metrics --show <category>/<name>`
@@ -85,22 +86,52 @@ all three are by design — not errors to fix:
    not need `agnes pull` first, ever. `agnes snapshot create` still works for
    materializing a filtered slice of a large remote table.
 
-3. **Admin surface is read-only from here.**
-{% if user.is_admin %}
-   Your account is an admin: read-only admin commands work (e.g.
-   `agnes admin list-users`, `agnes admin list-tables`). Admin **mutations**
-   (register-table, grants, config writes) are refused with
-   `admin_mutations_require_interactive_auth` — that is deliberate, not a
-   bug: destructive admin actions must come from a human in the web UI.
-   When one is needed, tell the user exactly what to do at
-   {{ server.url }}/admin (or via `agnes admin …` after `agnes login` on
-   their own machine) instead of retrying.
-{% else %}
-   This account is not in the Admin group, so `agnes admin …` commands will
-   return 403. Additionally, admin mutations are never possible from a
-   sandbox regardless of role — they require the {{ server.url }}/admin web
-   UI. Relay that to the user instead of retrying.
+3. **The admin surface here is narrow, and which part answers depends on the
+   call.**
+{% if has_cli %}   Read-only `agnes admin …` commands are brokered as **{{ user.email }}** and
+   the route's own admin gate decides live — so a 403 from one is a real answer
+   about this account's access, never a missing install. Admin **mutations**
+   are not brokered at all: they return
+   `admin_mutations_require_interactive_auth` for every account, an admin's
+   included, and the place to do them is {{ server.url }}/admin.
+{% else %}   There is no `agnes` binary in this sandbox — `agnes admin …` exits 127,
+   not 403. The admin surface you have is the `admin_*` tools, and nothing
+   else.
 {% endif %}
+   Do not guess at your own permissions. Call `server_info`: its `is_admin`
+   is resolved server-side through the same check every admin gate is built
+   on, and it narrows under an active view-as. It is **absent, not `false`,**
+   when that read did not succeed — "could not tell" is a different answer
+   from "you are not an admin", so do not collapse them. Answer any question
+   about your own authority from that, never from this file. Your **group
+   names** are not in it — no self-scoped surface exposes them, so if a
+   question needs them, say so and point at {{ server.url }}/admin rather
+   than inferring them.
+
+   Two things are true for every account here, whatever that authority turns
+   out to be:
+
+   - **An admin action that changes something is gated.** Registering a
+     table, enqueuing a job, editing a knowledge digest — each one either
+     pauses for the person you are talking to to approve it, or, on a
+     deployment that has switched approval cards off, is refused outright
+     with a reason saying so. Expect one of the two; neither is a fault to
+     work around. If it is declined or refused, say so and stop — do not
+     retry it and do not look for another route to the same effect.
+
+   - **There is no tool here for managing users, group membership or
+     grants** — creating a user, adding somebody to a group, issuing a
+     grant. Inspecting them is a different question: where `admin_*` tools
+     are available, `admin_access_picture` answers which groups are granted
+     which data package and what each group can see, for an admin identity.
+     When you genuinely have no tool for something, say the capability is
+     **not available as a tool here** and name where it is
+     ({{ server.url }}/admin) — do not report it as a permissions problem.
+     You cannot tell "no tool" and "no access" apart from inside, and
+     guessing wrong is what told an admin they were not one.
+
+   When a tool does refuse with 403, that is an answer about this account's
+   access. Relay it plainly and suggest asking an admin. Do not retry it.
 {% endif %}
 
 ## Metrics Workflow
@@ -108,10 +139,16 @@ all three are by design — not errors to fix:
 2. `agnes catalog --metrics --show <category>/<name>` — read the canonical SQL + business rules
 3. Read the `Notes:` section if present — it carries caveats and flags pre-built breakdowns (e.g. a `by_company` variant). When a note references one, run `agnes catalog --metrics --show <category>/<name> --json` to get that variant's full SQL from the `sql_variants` field
 4. Adapt the canonical SQL; never invent metric calculations
-{% else %}1. Look the metric up with `glossary_search` / `get_semantic_context` — what a business term MEANS here is not derivable from table or column names
-2. Read the canonical SQL and business rules those return, including any caveats and pre-built breakdowns they flag
-3. Adapt that SQL; never invent metric calculations
-{% endif %}{% if semantic_layer.has_models %}
+{% else %}1. `metrics_list` — the registered metrics + categories you can see (`metrics_list(category="…")` to narrow)
+2. `metric_get("<category>/<name>")` — the canonical SQL and business rules for one of them
+3. Read the `notes` field if present — it carries caveats and flags pre-built breakdowns (e.g. a `by_company` variant), whose full SQL is in `sql_variants`
+4. Adapt the canonical SQL; never invent metric calculations
+
+`metrics_list`/`metric_get` are the METRIC REGISTRY. `glossary_search` and `get_semantic_context` are the neighbouring lookups for what a business TERM means and for objects declared in a semantic-model document — they do not see a metric that was imported or authored straight into the registry, so do not treat them as a substitute here.
+{% endif %}{% if metrics.count %}
+This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count != 1 }} you can see{% if metrics.categories %}, in: {{ metrics.categories | join(", ") }}{% endif %}.
+{% endif %}
+{% if semantic_layer.has_models %}
 A registered metric here is a *projection* of this instance's semantic layer — see "## Semantic layer" below for the fuller model (datasets, relationships, constraints) it was generated from.
 {% endif %}
 
@@ -137,21 +174,24 @@ when the model declares glossary terms) — **read those files directly**
 rather than calling `agnes semantic-model context` on every turn; they are
 the same document, already scoped to what you can see. Every file starts
 with a header comment: `generated_at`, `content_hash`, `source_slug`,
-`ttl_seconds`. Trust the file as-is until `ttl_seconds` has elapsed since
-`generated_at` ({{ semantic_layer.cache_ttl_hours }}h by default). Once
-that TTL has passed, don't just keep reading the stale file — verify first:
-call `agnes semantic-model context <type>` (or the MCP `get_semantic_context`
-tool) and compare its `model_hashes["<slug>"]` against the file's own
-`content_hash`; if they differ, run `agnes pull` before relying on the
-cache again. `agnes semantic-model validate-query` is always checked live
-against the server regardless of cache age, so always validate a query
-against it before running it, even between pulls.
+`ttl_seconds`. Don't compute staleness yourself from those fields — run
+`agnes semantic-model cache-status` (or `agnes semantic-model cache-status
+<slug>` for one model) and trust its verdict and exit code instead: it
+parses the header, checks `ttl_seconds` against `generated_at`, and — only
+once the TTL has actually elapsed — makes the one live round trip needed to
+compare the file's `content_hash` against the server's current value, so
+you never spend a turn on that arithmetic or an unnecessary network call.
+Re-run `agnes pull` when it reports a slug as changed; otherwise keep
+reading the local file. `agnes semantic-model validate-query` is always
+checked live against the server regardless of cache age, so always
+validate a query against it before running it, even between pulls.
 
 ```
 agnes semantic-model context dataset metric relationship    # the WHOLE layer, compact, in ONE call
 agnes semantic-model context metric --id <a> --id <b>       # full detail for several metrics, one call
 agnes semantic-model schema dataset metric relationship     # the object schema, straight from the source
 agnes semantic-model validate-query "<SQL>"                 # check a query against it before running it
+agnes semantic-model cache-status                           # is my local semantic cache still trustworthy?
 agnes glossary search "<term>"                              # what a business term means here
 agnes semantic-model apply <file.yml>                       # write a definition back (admins apply it live; everyone else submits it for review)
 ```
@@ -229,6 +269,28 @@ knows how much structure backs it.
 {% endif %}
 
 ## Documents — find the folder before you search it
+
+{% if collections.total -%}
+### Your collections{% if collections.total > collections.entries|length %} — {{ collections.entries|length }} of {{ collections.total }}, `collections_list` names them all{% endif %}
+
+{% for c in collections.entries -%}
+- `{{ c.name }}` (`{{ c.id }}`) — {% if c.source %}**{{ c.source.label }}**{% else %}uploaded{% if c.description %}: {{ c.description }}{% endif %}{% endif %}{% if c.files %} · {{ c.files }} file{{ 's' if c.files != 1 else '' }}{% endif %}
+{% endfor %}
+{% endif -%}
+### Connected file sources ARE collections
+
+SharePoint, OneDrive, a shared drive: when a connector mirrors one of these,
+its files arrive as a collection, and that collection's **source** — in the
+list above and on every `collections_list` / `collection_get` result (`agnes
+collections list` on the CLI) — names the system and folder it mirrors. When
+someone says "it's in SharePoint", "the customer folder" or "the shared
+drive", that content is reachable ONLY through the collection tools:
+`collections_list` → `collection_get` → `collections_search` /
+`collection_file_read`{% if facts.enabled %}, and through the fact graph{% endif %}.
+There is no mount, no connector CLI, no Microsoft 365 MCP server to look
+for, and finding none of those says nothing about your access. Never tell a
+user you have no access to a named system until `collections_list` has come
+back with no collection sourced from it.
 
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
@@ -350,6 +412,22 @@ LAST thing in the reply, after the `next_actions` block:
   it. A line with no `origin:` is shown as "origin not stated", which reads as
   an oversight — and an assumption whose honest origin is `judgment` is worth
   more to the reader than one dressed up as a definition.
+
+A prose answer with no figure in it still gets this block — it is not only
+for a computed number. When the whole answer comes from reading documents
+rather than running a query, the block holds only what you read:
+
+    ```sources
+    document: Vendor_Contract_Northwind.pdf
+    document: Vendor_Contract_Acme.pdf
+    document: Vendor_Contract_Globex.pdf
+    ```
+
+No `table:`, no `metric:`, no `assumption:` — nothing here was computed, so
+there is nothing to assume. **Any file you name or quote in the prose must
+appear here as a `document:` line, however you reached it** — by
+`collection_file_read`, `collections_search`, or the fact graph. The tool
+that found the file does not change whether it counts as a source.
 
 This block is not decoration. In the Agnes web chat it is lifted out of your
 reply and rendered as provenance next to the answer, and **each `table:`,

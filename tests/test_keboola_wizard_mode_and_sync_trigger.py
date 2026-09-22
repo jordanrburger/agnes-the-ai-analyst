@@ -32,15 +32,30 @@ def _picker_row(tpl: str) -> str:
 
 def test_keboola_mode_select_offers_local_alongside_materialized_and_remote():
     """The per-row select must offer all three query_modes Keboola supports
-    end-to-end: materialized (default), remote (live), and local (direct
-    extract via the Storage API — no server-scheduled copy, incremental
-    support). Pre-fix it offered only materialized/remote."""
+    end-to-end: materialized, remote (live), and local (direct extract via
+    the Storage API — no server-scheduled copy, incremental support). Pre-fix
+    it offered only materialized/remote.
+
+    Which of the three a row STARTS on is the renderer's `defaultMode`
+    argument (default `_DEFAULT_TABLE_MODE`) — asserted by running the
+    renderer in `tests/test_add_data_wizard_defaults.py`, not by the
+    `selected` marker, which no longer sits in the source at all."""
     tpl = _template_text()
     picker_row = _picker_row(tpl)
     assert "data-kb-mode" in picker_row
-    assert '<option value="materialized" selected>' in picker_row
-    assert '<option value="remote">' in picker_row
-    assert '<option value="local">' in picker_row
+    assert "_MODE_OPTIONS.map(" in picker_row
+    modes = tpl[tpl.index("const _MODE_OPTIONS = [") : tpl.index("];", tpl.index("const _MODE_OPTIONS = ["))]
+    for value in ("materialized", "local", "remote"):
+        assert f'value: "{value}"' in modes
+
+
+def test_the_native_select_and_its_branded_twin_share_one_option_list():
+    """The paper theme hides the native select and drives the `.ds-dropdown`
+    button, which writes its `data-value` back onto the select — a value the
+    select never had would be silently dropped. One list, both controls."""
+    tpl = _template_text()
+    picker_row = _picker_row(tpl)
+    assert picker_row.count("_MODE_OPTIONS") == 2
 
 
 def test_shared_sync_trigger_helper_posts_to_the_trigger_endpoint():

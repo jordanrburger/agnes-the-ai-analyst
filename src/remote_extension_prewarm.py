@@ -27,6 +27,7 @@ from typing import Any
 
 from src.duckdb_conn import _open_duckdb
 from src.orchestrator_security import get_allowed_extensions, is_builtin_extension
+from src.remote_attach_gate import RemoteAttachGate
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +52,21 @@ def prewarm_remote_attach_extensions(extracts_dir: Path) -> dict[str, list[str]]
     report, never an exception: this runs in the startup path and a remote
     source that cannot be prepared must not stop the process from serving the
     local ones.
+
+    Registry-gated since issue #2587: an extract whose source has no registered
+    ``query_mode='remote'`` table is an orphan, and preparing an extension for
+    an attach that must never happen is at best wasted work. Unlike the two
+    paths that actually ATTACH, this one fails OPEN when ``table_registry`` is
+    unreadable — ``INSTALL`` sends no credential anywhere, and a registry blip
+    at boot must not leave every remote row answering ``Catalog "<alias>" does
+    not exist`` for the life of the process. See :mod:`src.remote_attach_gate`.
     """
     result: dict[str, list[str]] = {"installed": [], "refused": [], "failed": []}
     if not extracts_dir.exists():
         return result
 
     allowed_community = get_allowed_extensions()["community"]
+    gate = RemoteAttachGate(context="prewarm", deny_when_registry_unreadable=False)
     seen: set[str] = set()
 
     for ext_dir in sorted(p for p in extracts_dir.iterdir() if p.is_dir()):
@@ -81,6 +91,11 @@ def prewarm_remote_attach_extensions(extracts_dir: Path) -> dict[str, list[str]]
                 ro.close()
             except Exception:  # noqa: BLE001
                 pass
+
+        # The gate reads `table_registry` lazily, so this costs nothing until
+        # an extract actually carries a `_remote_attach` row.
+        if rows and not gate.allows(ext_dir.name):
+            continue
 
         for (extension,) in rows:
             name = (extension or "").strip()

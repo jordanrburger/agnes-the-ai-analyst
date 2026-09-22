@@ -40,7 +40,7 @@ Most knobs resolve in this order — **first non-empty wins**:
 > non-empty value — see [Infra patterns](#infra-patterns-and-knob-reachability).)
 
 A few structural knobs (lists/objects that don't round-trip through env vars —
-`datasets`, `theme`, `custom_scripts`, …) are **YAML-only**; their rows show
+`theme`, `custom_scripts`, …) are **YAML-only**; their rows show
 `—` in the env column.
 
 ### A separate tier: the Initial Workspace Template
@@ -72,7 +72,7 @@ by design (they're bootstrap secrets, not admin-owned presentation choices).
 A separate, THIRD path exists for knobs that are UI-owned but still need a
 day-1 value from Terraform: the **first-boot instance.yaml seed** (see
 [Config ownership map](#config-ownership-map) below). `home_route`, `theme`,
-`experience`, `studio_enabled` and (D1 residual, 2026-08) `data_source.type`
+`studio_enabled` and (D1 residual, 2026-08) `data_source.type`
 are the canonical examples — the module writes them into
 `/data/state/instance.yaml` the very first time a VM boots and never again,
 so `/admin/server-config` is the sole owner from day 2 onward. This is
@@ -124,7 +124,7 @@ change stick" has one place to check. Four owner shapes:
 | `instance.theme` (UI palette) | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` → Branding & UI (after day 1); `prod_instance.theme` / `dev_instances[].theme` (day-1 seed only) | `AGNES_INSTANCE_THEME` env (if hand-set) > `instance.yaml` > default |
 | `instance.home_route` | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` (after day 1); `var.home_route` (day-1 seed only, module-wide) | `AGNES_HOME_ROUTE` env (if hand-set) > `instance.yaml` > default |
 | `studio.enabled` | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` (after day 1); `var.studio_enabled` (day-1 seed only, module-wide — defaults to `false` now, and seeds only when explicitly `true`, since the app default flipped) | `AGNES_STUDIO_ENABLED` env (if hand-set) > `instance.yaml` > default |
-| `instance.experience` | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` (after day 1); `prod_instance.experience` / `dev_instances[].experience` (day-1 seed only) | `AGNES_INSTANCE_EXPERIENCE` env (if hand-set) > `instance.yaml` > default |
+| `instance.experience` | nobody — retired and inert | nothing to change: the value is fixed at `redesign`. A key or env var left over from before is ignored (a value other than `redesign` also logs a one-time startup warning); the Terraform module no longer accepts the field (a leftover `experience` in a caller's object is dropped by Terraform's type conversion) | n/a |
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
@@ -147,7 +147,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
-| Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness` | `get_instance_name()` |
+| Stable per-instance identifier (`generated_for.instance_id` in `GET /api/library`) — an explicit value wins when set; otherwise a persisted id under `${STATE_DIR}/.instance_id`, generated once and reused forever | `AGNES_INSTANCE_ID` | `instance.id` | persisted, auto-generated | `get_instance_id()` |
+| Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |
 | The organization's own privacy policy URL. When set, the public, unauthenticated `/privacy` route redirects there instead of rendering the built-in page — Agnes is self-hosted, so the operator running the instance is the data controller, not the vendor | `AGNES_PRIVACY_POLICY_URL` | `instance.privacy_policy_url` | unset (built-in page renders) | `get_privacy_policy_url()` |
@@ -156,10 +157,11 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Inline `<svg>` logo for the header brand slot | `AGNES_INSTANCE_LOGO_SVG` | `instance.logo_svg` | `""` (text brand) | `get_instance_logo_svg()` |
 | Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px) | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
 | Favicon href (`<link rel="icon">`). A `data:` URI or absolute URL is used as-is; anything else is resolved as a static asset under `app/web/static/` (same cache-busting `static_url()` every other asset gets) | `AGNES_INSTANCE_FAVICON` | `instance.favicon` | `img/agnes-orb.png` (resolved via `static_url()`) | `get_instance_favicon()` |
-| Experience preset — retired as a choice (Wave 0, 2026-08): `redesign` is the only valid value and the default; the old `classic` value (or any other unrecognised string) falls back to `redesign`, with a one-time startup warning naming the ignored setting. Historically flipped the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings still win | `AGNES_INSTANCE_EXPERIENCE` | `instance.experience` | `redesign` | `get_experience()` |
+| Experience preset — retired (Wave 0, 2026-08) and no longer offered anywhere: the resolver returns `redesign` unconditionally, the switch-registry entry and the `/admin/server-config` field are gone, and a configured key/env is ignored (a value other than `redesign` also logs a one-time startup warning). Still supplies the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings win | `AGNES_INSTANCE_EXPERIENCE` (ignored) | `instance.experience` (ignored) | `redesign` (always) | `get_experience()` |
 | UI theme/palette (`blue`/`navy`/`dark`/`auto`/`paper`) — still a live, independent axis; an explicit choice always wins | `AGNES_INSTANCE_THEME` | `instance.theme` | `paper` (explicit `blue`/`navy`/`dark`/`auto` still wins) | `get_instance_theme()` |
-| Chrome layout — retired (Wave 0, 2026-08): the rail chrome (fixed left sidebar) is the only chrome; `topnav` no longer exists. A configured value is tolerated but inert — ignored with a one-time startup warning | `AGNES_UI_LAYOUT` (ignored) | `instance.ui_layout` (ignored) | `rail` (always) | `get_ui_layout()` |
+| Chrome layout — retired (Wave 0, 2026-08): the rail chrome (fixed left sidebar) is the only chrome; `topnav` no longer exists. A configured value is tolerated but inert — ignored (a value other than `rail` also logs a one-time startup warning) | `AGNES_UI_LAYOUT` (ignored) | `instance.ui_layout` (ignored) | `rail` (always) | `get_ui_layout()` |
 | Nav-chrome variant (`rail`/`topbar`) — a separate, live axis from the retired `ui_layout` above; setting this never reopens `ui_layout`. An unrecognised value falls back to the default | `AGNES_NAV_STYLE` | `instance.nav_style` | `rail` | `get_nav_style()` |
+| Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
@@ -188,7 +190,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
 | Operator-authored Support HTML on `/home` | `AGNES_INSTANCE_SUPPORT` | `instance.support` | `""` (hidden) | `get_instance_support()` |
 | Operator-authored preamble injected at the TOP of the `agnes init` install prompt (above `Set up the … CLI`). Empty/unset emits zero lines (default prompt byte-identical). `{instance_brand}` and the other server-side placeholders are substituted, but it must NOT contain a literal `{server_url}` (resolves at click time, not in the preamble) and must NOT reference `{token}` at all (no longer a prompt placeholder — the token is handed off by the install guide's login-token step into `~/.agnes/token`). | `AGNES_INSTANCE_CUSTOM_PREAMBLE` | `instance.custom_preamble` | `""` (no extra lines) | `get_instance_custom_preamble()` |
-| Admin contact address for user-side "email admin" prompts | `AGNES_INSTANCE_ADMIN_EMAIL` | `instance.admin_email` | `""` | `get_instance_admin_email()` |
 | Infrastructure/provisioning repo URL (used by operator plugin to name the concrete infra repo for this instance; empty = vendor-neutral OSS default) | `AGNES_INFRA_REPO_URL` | `instance.infra_repo_url` | `""` (unset) | `get_infra_repo_url()` |
 | Refresh-cadence string shown in the welcome prompt | — | `instance.sync_interval` | `1 hour` | `get_sync_interval()` |
 
@@ -196,8 +197,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
-| Shared Google Workspace CLI OAuth client (id/secret/project/insecure-transport) | `AGNES_GWS_CLIENT_ID`, `AGNES_GWS_CLIENT_SECRET`, `AGNES_GWS_PROJECT_ID` (legacy — ignored by the bundled `connector-gws` seed; forces a per-analyst `serviceUsageConsumer` IAM grant when consumed), `AGNES_GWS_OAUTHLIB_INSECURE_TRANSPORT` | `instance.gws.{client_id,client_secret,project_id,oauthlib_insecure_transport}` | unset / `1` | `get_gws_oauth_credentials()` |
-| Atlassian Cloud site URL baked into the connector prompt | `AGNES_ATLASSIAN_BASE_URL` | `instance.atlassian.base_url` | `""` (ask user) | `get_atlassian_base_url()` |
+| Shared Google Workspace CLI OAuth client (id/secret/project) | `AGNES_GWS_CLIENT_ID`, `AGNES_GWS_CLIENT_SECRET`, `AGNES_GWS_PROJECT_ID` (legacy — ignored by the bundled `connector-gws` seed; forces a per-analyst `serviceUsageConsumer` IAM grant when consumed) | `instance.gws.{client_id,client_secret,project_id}` | unset | `get_gws_oauth_credentials()` |
 
 ### Data source, auth & structural sections
 
@@ -212,7 +212,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Dataset registry | — | `datasets` | `{}` | `get_datasets()` |
 | Corporate Memory block | — | `corporate_memory` | `{}` | `get_corporate_memory_config()` |
 | Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
@@ -386,16 +385,15 @@ before the human clicks.
 
 ```yaml
 email:
-  from_address: "noreply@acme.com"
-  smtp_host: "${SMTP_HOST}"
-  smtp_port: 587
-  smtp_user: "${SMTP_USER}"
-  smtp_password: "${SMTP_PASSWORD}"
+  from_address: "noreply@acme.com"   # the only key read from YAML
 ```
 
-Used for magic link authentication. Without SMTP configured, magic links are
-shown directly in the browser (development mode). Compatible with any SMTP relay
-(Gmail, Mailgun, SendGrid SMTP, etc.).
+Used for magic link authentication. The relay itself is env-only —
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`; there
+are no `email.smtp_*` YAML keys (the send path reads the environment
+directly). Without SMTP configured, magic links are shown directly in the
+browser (development mode). Compatible with any SMTP relay (Gmail, Mailgun,
+SendGrid SMTP, etc.).
 
 SMTP is the **only** mail transport. Providers with an HTTP API are used
 through their SMTP relay — e.g. for SendGrid set `SMTP_HOST=smtp.sendgrid.net`
@@ -409,9 +407,11 @@ transport. The sender address comes from `SMTP_FROM` (the legacy
 
 ```yaml
 server:
-  host: "10.0.0.1"              # Server IP
-  hostname: "data.acme.com"     # Server DNS name
+  public_url: "https://data.acme.com"   # absolute base URL for request-less surfaces
+  hostname: "data.acme.com"             # only the Telegram bot reads this (static file, at import)
 ```
+
+`server.host` was dropped: nothing read it.
 
 ### Data Source
 
@@ -420,44 +420,13 @@ data_source:
   type: "keboola"               # keboola, bigquery, local (get_data_source_type)
 ```
 
-### Users
+### Users, groups, datasets and catalog
 
-```yaml
-users:
-  admin@acme.com:
-    display_name: "John Doe"
-    km_admin: true              # Corporate Memory admin (optional)
-```
-
-### Datasets
-
-```yaml
-datasets:
-  jira:
-    label: "Jira Tickets"
-    description: "Support tickets"
-    size_hint: "~50 MB"
-    requires: null
-  jira_attachments:
-    label: "Jira Attachments"
-    description: "File attachments"
-    size_hint: "~500 MB+"
-    requires: "jira"
-```
-
-### Catalog
-
-```yaml
-catalog:
-  categories:
-    sales:
-      label: "Sales"
-      icon: "sales"
-    hr:
-      label: "HR"
-      icon: "hr"
-  order: ["sales", "hr"]
-```
+There are no `users`, `groups`, `datasets` or `catalog` sections. Accounts and
+group membership live in the database (`users`, `user_groups`,
+`user_group_members` — see [`RBAC.md`](RBAC.md)), and the table catalog is
+`table_registry` (`/admin/tables`). The YAML keys were removed once nothing
+read them any more.
 
 ---
 
@@ -563,6 +532,9 @@ Three URL variables with distinct jobs:
 
 ## Related docs
 
+- [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) —
+  the map around this reference: every configuration layer, how a value is
+  decided, where env vars and secrets come from, and where layers disagree.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — analyst
   workspace payload + init prompt (the IWT tier).
 - [`seed-repo-contract.md`](seed-repo-contract.md) — seed-repo layout +

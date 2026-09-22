@@ -384,6 +384,40 @@ intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it, so "required" was inert on the surface most users are on.
 
+### Chat uploads
+
+`POST /api/chat/uploads` writes what the user attaches — the composer's
+paperclip, a drag-and-drop, a pasted screenshot — into `uploads/` in their
+per-user workspace, and the composer then names the file in the message it
+sends (*"[Attached file: uploads/<name> …]"*). Making that path true inside
+the sandbox is the provider's job.
+
+| Provider | How |
+|---|---|
+| `docker` | `uploads` is in `WORKSPACE_LINK_ENTRIES` (`app/chat/workdir.py`), so the session dir symlinks the LIVE workspace directory and a file pasted mid-session is simply there |
+| `kai-agent` | two channels, because this provider mounts nothing: the workspace tarball carries `uploads/` whenever the engine starts a fresh agent process, and a turn's own `file` message parts reach a sandbox that is already running (`app/chat/sandbox_uploads.py`) |
+
+Both engine channels are bounded, by different things: the tarball by the
+engine's 100 MiB payload cap (Agnes budgets uploads well under it,
+newest-first), a turn by the engine's 1 MiB API body limit after base64
+inflation — so roughly a pasted screenshot or a small CSV, not a 20 MiB deck.
+A large file attached to a RUNNING conversation therefore reaches the sandbox
+only when the engine next starts a fresh agent process; rather than let the
+agent be asked for a path it does not have, that turn carries a line naming
+the file as undelivered, so it can say so and point at a new conversation.
+That line needs evidence, not a guess — the engine alone decides whether a
+turn materializes a payload or reconnects to a process that already read one,
+and a pre-warm can do it before Agnes holds a handle for the chat at all — so
+the side that builds the payload records what it carried (coordination KV,
+shared across api and gateway roles) and the turn reads it back. With no
+record, nothing is claimed undeliverable.
+Co-drive sessions deliver no uploads on either provider — they link no
+personal workspace, and the owner's files are not the co-drivers' to read.
+
+Before #2589 the engine provider had neither channel: the upload succeeded,
+the toast was reassuring, and the agent truthfully reported that `uploads/`
+did not exist — which reads as a model denying its own attachments.
+
 ## Security model
 
 Single-tenant: all users in one Agnes instance trust each other. FS /
@@ -486,7 +520,12 @@ reply or type "continue" and it picks up from there*. Both stop channels
 can fail — an SDK control request, an HTTP POST — and both swallow that
 failure so a recovery path cannot be killed by it; the notice does not
 swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
-claiming a turn stopped while it is still running. Asking the model
+claiming a turn stopped while it is still running. The frame carries
+`resumable` — the runner's own claim that the stop LANDED — so the two
+notices are told apart structurally rather than by matching the sentence:
+the web client turns a resumable one into a **Continue** button that sends
+the word for the reader, where Slack, Telegram and any older client keep
+the sentence's own typed instruction. Asking the model
 nicely to stop is not the same as stopping it, which is the lesson the
 kai-agent engine wrote down after its own write-approval loop (AI-3432):
 a prompt-only "don't retry" nudge did not reliably hold. The old
@@ -1193,6 +1232,7 @@ agent loop and the sandbox live.
 | Egress control | the engine's own sandbox policy | `docker_egress_mode: open / none / allowlist` |
 | Host prerequisites | engine sidecar + `KAI_HOST_JWT_SECRET` | Docker daemon + apps-runner sidecar + operator-built image |
 | Marketplace delivery | flattened project components | real Claude Code plugins |
+| Chat uploads (paperclip / paste) | workspace tarball on every fresh agent process + the turn's own file parts for anything pasted mid-conversation (1 MiB/turn) | symlinked at the live workspace dir — there the moment it lands, any size |
 | Session files ("Files" button) | proxied from the engine's sandbox file browser (degrades honestly on an engine without the routes) | host session dir |
 | Multi-gateway | single-gateway only | single-gateway only |
 
@@ -1319,9 +1359,14 @@ older image resolved `mcp` 2.x through `claude-agent-sdk`'s floor-only
 requirement, the `agnes` stdio MCP server the runner registers failed to
 import, and the agent ran with no Agnes foundation or passthrough tools at
 all. The runner now writes a `mcp server 'agnes' did not connect` line to
-the sandbox log when that happens. After upgrading Agnes, rebuild the image —
+the sandbox log when that happens. Since contract `5` the image also carries
+`jq`: the workspace `CLAUDE.md` tells the agent to read one catalog row with
+`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`, and on an
+older image that pipe dies with `jq: command not found` — the turn carries on
+down a worse discovery path, with that one line in the transcript as the only
+trace (#2691). After upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `4`:
+— and confirm the contract label reads `5`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size

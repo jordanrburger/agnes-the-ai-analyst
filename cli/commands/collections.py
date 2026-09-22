@@ -36,9 +36,19 @@ collections_app = typer.Typer(help="Manage file collections (upload corpora)")
 # ---------------------------------------------------------------------------
 
 
+def _source_label(col: dict) -> str:
+    """The connected system a collection mirrors, as the server labels it
+    (``source.label`` — "SharePoint · Corp · Shared Documents/00_Customers"),
+    or "uploaded" for a collection people add files to by hand. Shown on
+    every list/show line so an analyst (and an agent reading the output)
+    can tell a SharePoint mirror from an upload without opening it."""
+    source = col.get("source") or {}
+    return source.get("label") or "uploaded"
+
+
 def _fmt_collection(col: dict) -> str:
     desc = col.get("description") or ""
-    return f"{col['id']:20s}  {col.get('slug', ''):20s}  {col['name']}  {desc}"
+    return f"{col['id']:20s}  {col.get('slug', ''):20s}  {_source_label(col):32s}  {col['name']}  {desc}"
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +169,7 @@ def list_collections(
     if not items:
         typer.echo("No collections found.")
         return
-    typer.echo(f"{'ID':20s}  {'SLUG':20s}  NAME")
+    typer.echo(f"{'ID':20s}  {'SLUG':20s}  {'SOURCE':32s}  NAME")
     for col in items:
         typer.echo(_fmt_collection(col))
 
@@ -285,6 +295,7 @@ def show_collection(
     typer.echo(f"Name:        {detail['name']}")
     if detail.get("description"):
         typer.echo(f"Description: {detail['description']}")
+    typer.echo(f"Source:      {_source_label(detail)}")
     typer.echo(f"Created by:  {detail.get('created_by', '')}")
 
     typer.echo(f"\nFiles ({total}):")

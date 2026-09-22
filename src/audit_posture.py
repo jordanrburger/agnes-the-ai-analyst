@@ -339,6 +339,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
+    "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
+    "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
     # -- app.api.agent_webhooks ------------------------------------------------
     "DELETE /api/v1/agents/{slug}/webhooks/{webhook_id}": "agent.webhook.delete",
     "POST /api/v1/agents/{slug}/webhooks": "agent.webhook.create",
@@ -377,6 +379,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/status/ticket": "chat.status.ticket",
@@ -509,6 +512,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
     "PUT /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.update",
+    # -- app.api.library ---------------------------------------------------
+    "DELETE /api/library/{kind}/{item_id:path}/membership": "library.membership_removed",
+    "POST /api/library/{kind}/{item_id:path}/membership": "library.membership_added",
     # -- app.api.marketplace ---------------------------------------------------
     "DELETE /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.uninstall",
     "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.install",
@@ -786,6 +792,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
+    # -- app.api.support -------------------------------------------------------
+    "POST /api/support/changes": "issue.external_changes_applied",
 }
 
 
@@ -1032,6 +1041,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
     "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
+    # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
+    # aggregate like chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/next-actions": "usage.next_actions",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -1118,8 +1130,16 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    # A self-service read of the caller's OWN session's measured cost
+    # (TEAG-28) -- ownership-gated in the handler the same way as the
+    # messages/files reads right below, so it carries the same exemption.
+    "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
+    # UI affordance over the caller's own turn, no sensitive content.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
+    "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
@@ -1244,6 +1264,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/knowledge/digests": "exempt:ui_support",
     "GET /api/knowledge/digests/{digest_id}/content": "knowledge.digest_download",
     "GET /api/knowledge/search": "knowledge.search",
+    # -- app.api.library --
+    # Same posture as `GET /library` above: the same rows, over REST, for
+    # the same authorization context (spec 2026-09-15 desktop-web IA
+    # parity §2.3) — no content beyond what the page already renders to
+    # this caller.
+    "GET /api/library": "exempt:ui_support",
+    # Same posture — one Library row plus its kind's detail model, for the
+    # same authorization context; no content beyond what `/library`'s own
+    # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
+    "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",
@@ -1278,6 +1308,7 @@ READ_POSTURE: dict[str, str] = {
     # prompt on /home — a served discovery document, like /.well-known/*.
     "GET /llms.txt": "exempt:static",
     # -- app.api.me --
+    "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
@@ -1620,6 +1651,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1812,6 +1844,12 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
+    # items through the repository factory and writes no `log_safe` row of
+    # its own -- the generic `job.run` row `dispatch_job` writes is the only
+    # one, so there is nothing more specific to name (same reasoning as
+    # `corporate-memory` and `session-facets` above).
+    "next-action-mining": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1827,6 +1865,9 @@ JOB_POSTURE: dict[str, str] = {
     # across these three transports), so `job.run` remains the correct
     # declaration here.
     "sharepoint-acl-sync": "job.run",
+    # Like sharepoint-acl-sync above: the generic row, but the handler also
+    # writes its own `issue.external_filed` per successful send.
+    "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
@@ -1863,6 +1904,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
+    "metrics_list": "exempt:ui_support",
+    "metric_get": "exempt:ui_support",
     "semantic_model_search": "exempt:ui_support",
     "semantic_model_get": "exempt:ui_support",
     "validate_semantic_query": "semantic_model.validate_query",
@@ -1909,6 +1952,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
+    # suggestions, GET /api/me and the Library routes -- same posture as the
+    # route each one forwards to.
+    "chat_suggestions": "exempt:ui_support",
+    "whoami": "exempt:self",
+    "library_list": "exempt:ui_support",
+    "library_show": "exempt:ui_support",
+    "library_add": "library.membership_added",
+    "library_remove": "library.membership_removed",
     "stack_browse": "exempt:self",
     "stack_subscribe": "stack.subscribe",
     "stack_unsubscribe": "stack.unsubscribe",
@@ -2007,6 +2059,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # it gets its own cataloged action rather than piggybacking on
     # `data_app.set_description`.
     "data_app_set_data_identity": "data_app.data_identity_changed",
+    # Which data package(s) a linked app declares it's built on (issue #2554)
+    # — an access-relevant claim, so cataloged rather than exempted.
+    "data_app_set_data_package_ids": "data_app.set_data_package_ids",
     # App-owned tables (data-apps write-back path, task C).
     "data_app_tables_list": "exempt:ui_support",
     "data_app_table_declare": "data_app.table_declare",
@@ -2029,6 +2084,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
+    "issue_unlink_external": "issue.external_unlinked",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

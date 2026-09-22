@@ -337,8 +337,15 @@
     // Pinned rows go to the Pinned section; everything else to the dated feed.
     // Without that section's list they fall back to the head of the feed, which
     // is the pre-sections behavior (the server already sorts pinned-first).
-    const pinned = pinnedList ? sessions.filter((s) => s.pinned) : [];
-    const dated = pinnedList ? sessions.filter((s) => !s.pinned) : sessions;
+    // Only conversations with a message in them. An empty session (a "+ New
+    // chat" nobody typed into yet) has nothing to return to, and drawing it
+    // made an "Untitled chat" row appear, linger as a ghost after a reload and
+    // vanish when the server's empty-session sweep caught up. Same rule as
+    // chat.js's `_showsInRail`; `undefined` (a server that does not project
+    // the count) keeps the row.
+    const shown = sessions.filter((s) => s.message_count !== 0);
+    const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
+    const dated = pinnedList ? shown.filter((s) => !s.pinned) : shown;
     if (pinnedList) {
       pinnedList.innerHTML = "";
       for (const s of pinned) pinnedList.appendChild(makeRow(s));
@@ -347,7 +354,7 @@
     // of this list IS the most recent work — no grouping, no headers, and the
     // rest is one click away in /chats (see RAIL_RECENT_LIMIT above).
     for (const s of dated.slice(0, RAIL_RECENT_LIMIT)) list.appendChild(makeRow(s));
-    if (emptyEl) emptyEl.hidden = sessions.length > 0;
+    if (emptyEl) emptyEl.hidden = shown.length > 0;
     // Reveal/hide each section for what it now holds, and re-apply its state.
     railSectionsSync();
   }

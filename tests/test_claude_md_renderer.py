@@ -989,6 +989,16 @@ def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
     assert "`agnes auth whoami` reports" not in sandbox_section
     metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
     assert "`agnes catalog --metrics`" not in metrics
+    # ...and the replacement must name the tools that actually read the
+    # METRIC REGISTRY. This branch used to send the agent to
+    # `glossary_search`/`get_semantic_context` alone, which resolve against
+    # Ossie documents and therefore cannot see a metric imported or authored
+    # straight into `metric_definitions` — the agent was told to look a metric
+    # up somewhere it could not be found.
+    assert "`metrics_list`" in metrics
+    assert "`metric_get(" in metrics
+    # The neighbours are still named, now as neighbours rather than as the
+    # answer, so the agent knows which question each one settles.
     assert "glossary_search" in metrics
 
 
@@ -1018,3 +1028,128 @@ def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
             conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, now=pinned
         )
         assert ctx == no_flag
+
+
+# ---------------------------------------------------------------------------
+# Documents — the caller's collections and the system each one mirrors
+# ---------------------------------------------------------------------------
+
+
+def _seed_collection(name: str, *, slug: str | None = None, description: str | None = None) -> str:
+    """Owned by SOMEONE ELSE: `accessible_collection_ids` unions the caller's
+    own uploads in, so a collection created by `_user()`'s id would reach a
+    non-admin through ownership and defeat the RBAC assertion below."""
+    from src.repositories import file_corpora_repo
+
+    return file_corpora_repo().create(
+        name=name, slug=slug or name.lower().replace("_", "-"), description=description, created_by="someone-else"
+    )
+
+
+def _make_admin(conn) -> None:
+    """Admin is a DB fact (membership of the seeded `Admin` group), not the
+    `is_admin` flag on the user dict — same as the table tests above."""
+    _make_user(conn, user_id="u1", email="alice@example.com")
+    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name='Admin'").fetchone()[0]
+    _add_member(conn, user_id="u1", group_id=admin_gid)
+
+
+def _seed_sharepoint_mirror(
+    collection_id: str, *, connection_id="conn-sp", name="Corp SharePoint", path="Shared Documents/00_Customers"
+):
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id=connection_id,
+        name=name,
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "s1", "display_path": path, "collection_id": collection_id}]},
+    )
+
+
+class TestDocumentsCollectionsInventory:
+    """TEAG-21: an agent asked for "the SOW in SharePoint" hunted for a mount
+    and a connector CLI and told the user it had no SharePoint access, while
+    the mirror sat in a collection called `00_Customers` that nothing in its
+    context tied to the word "SharePoint". The prompt now puts the two in one
+    line, before the first tool call, and states the rule that connected file
+    sources are reachable only through collections."""
+
+    def test_context_carries_the_collections_key(self, conn):
+        _make_admin(conn)
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert set(ctx["collections"]) == {"entries", "total"}
+        assert ctx["collections"] == {"entries": [], "total": 0}
+
+    def test_sourced_collection_is_named_with_its_system(self, conn):
+        _make_admin(conn)
+        cid = _seed_collection("00_Customers")
+        _seed_sharepoint_mirror(cid)
+        _seed_collection("Team notes", description="Meeting notes")
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        items = {c["name"]: c for c in ctx["collections"]["entries"]}
+        assert ctx["collections"]["total"] == 2
+        assert items["00_Customers"]["source"]["type"] == "sharepoint"
+        assert (
+            items["00_Customers"]["source"]["label"] == "SharePoint · Corp SharePoint · Shared Documents/00_Customers"
+        )
+        assert items["Team notes"]["source"] is None
+        # Mirrors first — they are the ones that answer "is it in SharePoint?".
+        assert [c["name"] for c in ctx["collections"]["entries"]] == ["00_Customers", "Team notes"]
+
+        out = compute_default_claude_md(conn, user=_user(is_admin=True), server_url="https://example.com")
+        docs = _collapse_ws(_section(out, "## Documents — find the folder before you search it"))
+        assert "### Your collections" in docs
+        assert f"`00_Customers` (`{cid}`) — **SharePoint · Corp SharePoint · Shared Documents/00_Customers**" in docs
+        assert "`Team notes`" in docs and "uploaded: Meeting notes" in docs
+
+    def test_rule_is_stated_even_with_no_collections(self, conn):
+        out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
+        docs = _collapse_ws(_section(out, "## Documents — find the folder before you search it"))
+        assert "### Your collections" not in docs
+        assert "### Connected file sources ARE collections" in docs
+        assert "no mount, no connector CLI, no Microsoft 365 MCP server" in docs
+        assert "Never tell a user you have no access to a named system until `collections_list`" in docs
+
+    def test_inventory_is_rbac_filtered(self, conn):
+        """A non-admin with no grant sees no inventory — the prompt must never
+        name a collection the caller's own tools would then refuse."""
+        cid = _seed_collection("00_Customers")
+        _seed_sharepoint_mirror(cid)
+        ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
+        assert ctx["collections"] == {"entries": [], "total": 0}
+        out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
+        # The template's own folder EXAMPLE says `00_Customers/Acme/`, so the
+        # assertion is on the inventory bullet, which alone carries the id.
+        assert "### Your collections" not in out
+        assert f"(`{cid}`)" not in out
+
+    def test_inventory_is_capped_and_says_so(self, conn):
+        from src.claude_md import PROMPT_COLLECTIONS_LIMIT
+
+        _make_admin(conn)
+        for i in range(PROMPT_COLLECTIONS_LIMIT + 2):
+            _seed_collection(f"Bucket {i:02d}", slug=f"bucket-{i:02d}")
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert len(ctx["collections"]["entries"]) == PROMPT_COLLECTIONS_LIMIT
+        assert ctx["collections"]["total"] == PROMPT_COLLECTIONS_LIMIT + 2
+        out = compute_default_claude_md(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert f"{PROMPT_COLLECTIONS_LIMIT} of {PROMPT_COLLECTIONS_LIMIT + 2}, `collections_list` names them all" in out
+
+    def test_fact_graph_route_is_gated_on_the_switch(self, conn, monkeypatch):
+        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        off = _collapse_ws(
+            _section(
+                compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
+                "## Documents — find the folder before you search it",
+            )
+        )
+        assert "and through the fact graph" not in off
+        monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+        on = _collapse_ws(
+            _section(
+                compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
+                "## Documents — find the folder before you search it",
+            )
+        )
+        assert "and through the fact graph" in on

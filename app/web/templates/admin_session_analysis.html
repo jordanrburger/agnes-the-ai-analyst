@@ -108,6 +108,8 @@
 .sa-chip.bad{ background:var(--ds-accent-danger-bg); color:var(--ds-accent-danger-ink); border-color:var(--ds-accent-danger-line); }
 .sa-chip.warn{ background:var(--ds-accent-warn-bg); color:var(--ds-accent-warn-ink); border-color:var(--ds-accent-warn-line); }
 
+.sa-linklike{ background:none; border:0; padding:0; color:var(--ds-primary);
+  font:inherit; cursor:pointer; text-decoration:underline; }
 .sa-detail{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
   position:sticky; top:12px; max-height:calc(100vh - 40px); overflow:auto; }
 .sa-detail h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border);
@@ -491,6 +493,7 @@
     el.querySelectorAll('.sa-cat-row').forEach((row) => {
       const go = () => {
         $('f-category').value = row.dataset.category;
+        unpinThread();
         convState.offset = 0;
         showView('conversations');
         loadConversations();
@@ -532,12 +535,40 @@
 
   // -- conversations ------------------------------------------------------
 
-  const convState = { offset: 0, limit: 20, rows: [], total: 0 };
+  const convState = {
+    // A facet's identity is (source, thread_id), never the id alone — the two
+    // corpora mint ids independently and may collide. The pin carries both.
+    pinnedThread: null, pinnedSource: null, offset: 0, limit: 20, rows: [], total: 0 };
 
   // The toolbar's window governs EVERY view. Omitting it here put a list of
   // all history beside overview and audit numbers scoped to the window, so
   // the same page disagreed with itself about what it was showing.
+  // Every control that asks a broader question releases the pin — a toolbar
+  // that silently kept answering about one conversation would look broken.
+  function unpinThread() {
+    if (!convState.pinnedThread) return;
+    convState.pinnedThread = null;
+    convState.pinnedSource = null;
+    convState.offset = 0;
+    history.replaceState(null, '', location.pathname);
+  }
+
   function convFilters() {
+    // A deep link pins ONE conversation, and pins it ALONE: the ordinary
+    // windowed first page may not contain it at all (older than the window,
+    // or three pages down), which leaves the reader comparing an open detail
+    // to a list that excludes it. The window goes too — the link carries no
+    // window, and a conversation older than the toolbar's would come back
+    // empty for the same reason.
+    if (convState.pinnedThread) {
+      const pinned = new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+      // WITH its corpus: a chat id and an analyst id may be the same string,
+      // and the endpoint orders by conversation start, so an id-only request
+      // can hand back the OTHER corpus's conversation — the list would then
+      // show a different row from the detail the link just opened.
+      if (convState.pinnedSource) pinned.set('source', convState.pinnedSource);
+      return pinned;
+    }
     const p = new URLSearchParams({
       days: state.days,
       limit: String(convState.limit),
@@ -596,8 +627,14 @@
 
   function renderConversations() {
     const el = $('sa-convs');
-    $('sa-conv-count').textContent = convState.total
-      ? `${convState.total.toLocaleString()} conversation(s) match` : '';
+    $('sa-conv-count').innerHTML = convState.pinnedThread
+      ? 'One conversation, opened from a link — '
+        + '<button type="button" class="sa-linklike" id="sa-unpin">show the whole window</button>'
+      : (convState.total ? `${convState.total.toLocaleString()} conversation(s) match` : '');
+    const unpin = $('sa-unpin');
+    if (unpin) {
+      unpin.addEventListener('click', () => { unpinThread(); loadConversations(); });
+    }
     if (!convState.rows.length) {
       el.innerHTML = `<div class="sa-panel"><div class="sa-empty">No conversations match these filters</div></div>`;
       $('sa-detail').hidden = true;
@@ -646,6 +683,41 @@
   // Every stored facet, grouped. The page previously showed none of these —
   // the aggregate said WHAT the categories were, never why any one
   // conversation landed where it did.
+  // `?thread=<id>&source=<corpus>` opens one conversation directly — what the
+  // sessions browser links to when an operator clicks a verdict there and
+  // wants the rest of the facets behind it. The page keeps no other URL
+  // state, so this reads the parameter once at load and does nothing after.
+  async function openDeepLinkedThread() {
+    const p = new URLSearchParams(location.search);
+    const thread = p.get('thread');
+    if (!thread) return;
+    const q = new URLSearchParams({ thread_id: thread, limit: '1' });
+    const src = p.get('source');
+    if (src === 'chat' || src === 'analyst') q.set('source', src);
+    try {
+      const resp = await fetch('/api/admin/session-analysis/facets?' + q.toString(), { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const row = (d.rows || [])[0];
+      if (!row) return;
+      // The detail aside lives INSIDE the conversations panel, which is
+      // hidden on load — rendering into it while Overview is showing puts
+      // the answer somewhere nobody can see. Switch first, fill the list,
+      // and only then open the row, so nothing arrives later and closes it.
+      showView('conversations', { autoLoad: false });
+      convState.pinnedThread = thread;
+      // `row.source` is what the fetch actually resolved to, which beats the
+      // URL's own `source`: a link without one still pins the right corpus.
+      convState.pinnedSource = row.source || (src === 'chat' || src === 'analyst' ? src : null);
+      await loadConversations();
+      renderDetail(row);
+      $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      // A dead link is not worth breaking the page for; the aggregate above
+      // is still the answer to every other question on it.
+    }
+  }
+
   function renderDetail(r) {
     const d = $('sa-detail');
     d.hidden = false;
@@ -686,7 +758,12 @@
         ['started', fmtTs(r.conversation_start)], ['ended', fmtTs(r.conversation_end)],
         ['extracted', fmtTs(r.extracted_at)],
       ])) +
-      sec('Identity', `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>`);
+      sec('Identity',
+        `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>` +
+        // The transcript itself. `q` matches session_id, which is what a
+        // thread id IS on both corpora — so a fork or resume that shares the
+        // id lands on every file it produced rather than a guessed one.
+        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`);
   }
 
   // -- audit --------------------------------------------------------------
@@ -814,11 +891,16 @@
 
   // -- views --------------------------------------------------------------
 
-  function showView(name) {
+  function showView(name, opts) {
     for (const v of ['overview', 'conversations', 'audit']) {
       $('view-' + v).hidden = (v !== name);
       $('tab-' + v).setAttribute('aria-selected', String(v === name));
     }
+    // `autoLoad: false` is for the deep link, which loads the list itself and
+    // then opens one conversation: `loadConversations` hides the detail aside
+    // when its response lands, so an un-awaited load here would close the very
+    // thing the link was for.
+    if (opts && opts.autoLoad === false) return;
     if (name === 'conversations' && !convState.rows.length) loadConversations();
     if (name === 'audit') loadAudit();
   }
@@ -837,7 +919,7 @@
     if (!resp.ok) return;
     const st = await resp.json();
     $('m-state').textContent    = st.enabled ? 'On' : 'Off';
-    $('m-interval').textContent = st.interval_minutes ? st.interval_minutes + ' min' : '—';
+    $('m-interval').textContent = st.interval_label || (st.interval_minutes ? st.interval_minutes + ' min' : '—');
     $('m-corpora').textContent  = (st.corpora || []).join(' + ') || '—';
     $('m-model').textContent    = st.model || '—';
     $('m-cap').textContent      = st.max_conversations_per_run
@@ -883,6 +965,7 @@
   // window change shows the previous window's conversations beside the new
   // window's totals.
   function reloadAll() {
+    unpinThread();
     convState.offset = 0;
     convState.rows = [];
     auditState.offset = 0;
@@ -901,17 +984,23 @@
   bind('sa-days-native', 'days');
   bind('sa-source-native', 'source');
 
+  // One shot at load: a verdict linked from the sessions browser opens with
+  // its facets already on screen.
+  openDeepLinkedThread();
+
   document.querySelectorAll('.sa-view-tab').forEach((t) =>
     t.addEventListener('click', () => showView(t.dataset.view)));
 
   ['f-category', 'f-succeeded', 'f-sentiment', 'f-failure', 'f-flagged'].forEach((id) =>
-    $(id).addEventListener('change', () => { convState.offset = 0; loadConversations(); }));
+    $(id).addEventListener('change', () => { unpinThread(); convState.offset = 0; loadConversations(); }));
 
   $('sa-prev').addEventListener('click', () => {
+    unpinThread();
     convState.offset = Math.max(0, convState.offset - convState.limit);
     loadConversations();
   });
   $('sa-next').addEventListener('click', () => {
+    unpinThread();
     convState.offset += convState.limit;
     loadConversations();
   });

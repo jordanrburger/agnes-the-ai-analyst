@@ -1,3 +1,0 @@
-### Added
-- **Live status icons on conversation rows.** Every row in the rail shows what its session is doing — a pulsing dot while an answer streams, an amber dot when the agent is waiting for your approval or an answer, a green tick for a reply that finished while you were away and a red dot for a failed turn (cleared when you open it). The tab title counts conversations waiting on you.
-- **Browser notifications, opt-in.** Enable them from **Profile → Notifications → This browser** (or when Agnes offers it mid-run) and any conversation that needs your input or finishes while you are not looking at it raises a desktop notification; clicking it opens that conversation.

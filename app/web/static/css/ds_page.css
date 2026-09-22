@@ -791,13 +791,17 @@
     border-top: 1px solid var(--border-light, var(--ds-border-light));
     background: var(--ds-surface-dim);
   }
-  /* Five tiles (source-card redesign §2.1 head: Indexed / Not indexed /
-     Facts / Shared with / Spent) — `.ds-src__tiles` marks the SAME grid the
-     four-cell strip already used. */
+  /* Six tiles (source-card redesign §2.1 head: Indexed / Last run / Not
+     indexed / Facts / Shared with / Spent) — `.ds-src__tiles` marks the SAME
+     grid the four-cell strip already used. `Last run` joined the head in
+     issue #2595: every other source card's strip carries its own freshness
+     cell ("Sync ✓ 6 min ago") and a file source had none. */
+  .ds-pipe--6 { grid-template-columns: repeat(6, 1fr); }
   .ds-pipe--5 { grid-template-columns: repeat(5, 1fr); }
   .ds-pipe--4 { grid-template-columns: repeat(4, 1fr); }
   .ds-pipe--3 { grid-template-columns: repeat(3, 1fr); }
-  @media (max-width: 700px) { .ds-pipe--5, .ds-pipe--4, .ds-pipe--3 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 1100px) { .ds-pipe--6 { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 700px) { .ds-pipe--6, .ds-pipe--5, .ds-pipe--4, .ds-pipe--3 { grid-template-columns: 1fr 1fr; } }
   .ds-pipe__cell {
     padding: 9px 16px;
     border-right: 1px solid var(--border-light, var(--ds-border-light));
@@ -964,6 +968,17 @@
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
     border-bottom-color: var(--ds-accent-warn-line);
   }
+  /* Same holding tray before any package exists — the board's opening state,
+     which is "not sorted yet", not a warning about a decision (#2572). */
+  .ds-btray.unpacked { border-style: dashed; }
+  .ds-btray.unpacked .ds-btray-hd { color: var(--ds-text-secondary); }
+  /* A package that cannot be created until it is named: the field carries
+     the refusal, so the disabled primary is never unexplained. */
+  .ds-tray-name.is-unnamed {
+    outline: 1.5px dashed var(--ds-accent-warn-line);
+    background: var(--ds-accent-warn-bg);
+  }
+  .ds-tray-name.is-unnamed::placeholder { color: var(--ds-accent-warn-ink); opacity: 0.85; }
   .ds-movebar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; gap: 8px; align-items: center; flex-wrap: wrap;

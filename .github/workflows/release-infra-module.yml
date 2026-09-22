@@ -1,0 +1,100 @@
+name: Release infra module
+
+# Publish infra/modules/customer-instance as an infra-v* tag, so a consumer
+# that pins it with &depth=1 fetches the module alone instead of cloning the
+# whole repository. Wraps scripts/release-infra-module.sh — the script stays
+# runnable locally, and this only supplies a runner and a push credential.
+#
+# Needs INFRA_TAG_PUSH_TOKEN (a fine-grained PAT or GitHub App token with
+# Contents:write AND Actions:write on this repo) rather than GITHUB_TOKEN:
+# GitHub starts no workflow run from an event a GITHUB_TOKEN created, which
+# covers both the tag push and the dispatch below. Without the secret this
+# refuses and points at the local script, which needs nothing.
+#
+# The published tree holds only the module, so it carries no .github/workflows
+# and the tag push therefore fires nothing by itself (verified: the same tag on
+# a main commit does fire). Propagation is dispatched by name instead.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. infra-v1.16.0)"
+        type: string
+        required: true
+      source:
+        description: "Commit to take the module tree from. Must be on main. Defaults to main's HEAD."
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "Build and report the commit without pushing the tag"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-infra-module-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the reachability guard needs main's history
+          persist-credentials: false
+
+      - name: Guard — push credential
+        env:
+          TOKEN_SET: ${{ secrets.INFRA_TAG_PUSH_TOKEN != '' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ] || [ "$TOKEN_SET" = "true" ]; then
+            exit 0
+          fi
+          echo "::error::INFRA_TAG_PUSH_TOKEN is not set. Either add it (fine-grained PAT with Contents:write on this repo) or publish from a clone: scripts/release-infra-module.sh ${{ inputs.tag }}"
+          exit 1
+
+      - name: Authenticate git
+        env:
+          TOKEN: ${{ secrets.INFRA_TAG_PUSH_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          git config --global credential.helper store
+          # printf is a shell builtin, so the token never reaches a process argv.
+          {
+            printf 'https://x-access-token:'
+            printf '%s' "$TOKEN"
+            printf '@github.com\n'
+          } > "$HOME/.git-credentials"
+
+      - name: Publish module tag
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE: ${{ inputs.source }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=("$TAG")
+          if [ -n "$SOURCE" ]; then args+=("$SOURCE"); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=("--dry-run"); fi
+          ./scripts/release-infra-module.sh "${args[@]}" | tee "$RUNNER_TEMP/published.txt"
+          {
+            echo '```'
+            cat "$RUNNER_TEMP/published.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch tag propagation
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_TAG_PUSH_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run propagate-infra-tag.yml -f "tag=$TAG"

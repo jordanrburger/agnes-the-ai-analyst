@@ -328,13 +328,47 @@ fi
 DATA_DEV="/dev/disk/by-id/google-data"
 DATA_MNT="/data"
 if [ -b "$DATA_DEV" ]; then
-    if ! blkid "$DATA_DEV" | grep -q ext4; then
-        mkfs.ext4 -F "$DATA_DEV"
+# --- data-disk-mount begin (extracted + executed by tests/test_startup_data_disk_mount.py) ---
+    # This disk carries the instance's whole state and this script runs on
+    # every boot, so the decision fails closed: a bare ext4 is mounted, a
+    # device nothing is recognised on is formatted, and anything else — a
+    # foreign filesystem, a partition table, colliding signatures, a probe
+    # that could not run — stops the boot. `-p` probes the device itself, so
+    # there is no cache to go stale and an ambiguous disk exits 8 instead of
+    # passing for an empty one. Enforced by
+    # tests/test_startup_data_disk_mount.py.
+    DATA_PROBE_RC=0
+    DATA_TAGS="$(blkid -p -o value -s TYPE -s PTTYPE "$DATA_DEV")" || DATA_PROBE_RC=$?
+    # blkid exits 2 both for "nothing recognised here" and, per blkid(8), when
+    # "it is impossible to gather any information about the device" — a disk
+    # failing every read answers exactly like a blank one. Reading a megabyte
+    # of it is what tells the two apart before anything gets erased.
+    if [ "$DATA_PROBE_RC" -eq 2 ] && dd if="$DATA_DEV" of=/dev/null bs=1M count=1 status=none; then
+        mkfs.ext4 "$DATA_DEV"
+    elif [ "$DATA_TAGS" != "ext4" ]; then
+        echo "ERROR: $DATA_DEV is not a readable bare ext4 — blkid exit $DATA_PROBE_RC, tags: $(echo $DATA_TAGS) — refusing to touch it" >&2
+        exit 1
     fi
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
+    # Reconcile the filesystem with the device on every boot. Raising
+    # `data_disk_gb` is an in-place resize: the device grows while the VM
+    # keeps running, and nothing else ever grows the ext4 on it — the mkfs
+    # above only fires on a disk carrying no filesystem yet, so a replaced VM
+    # inherits the old size too, and the extra capacity stays invisible to
+    # plan, apply and the health check alike. Idempotent (a no-op exiting 0
+    # when the sizes already agree) and online, so a mounted /data with
+    # containers writing to it grows without an outage.
+    #
+    # Not fatal, deliberately: the script runs under `set -euo pipefail`, so a
+    # bare call would cost the VM its whole boot over a filesystem that is
+    # merely smaller than its device — the state every boot before this line
+    # left it in anyway. Loud in the log, and the boot continues. Enforced by
+    # tests/test_startup_data_disk_mount.py.
+    resize2fs "$DATA_DEV" || echo "ERROR: resize2fs failed on $DATA_DEV — /data stays at its current size"
+# --- data-disk-mount end ---
     grep -qF "$DATA_DEV" /etc/fstab || echo "$DATA_DEV $DATA_MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
-    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads"
+    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads" "$DATA_MNT/caddy"
     # Match Dockerfile USER agnes (uid:gid 999:999). A freshly-attached PD is
     # root-owned by default; without this chown the non-root container cannot
     # write to /data/state/system.duckdb and every authed request 500s after
@@ -356,10 +390,19 @@ if [ -b "$DATA_DEV" ]; then
     # everything EXCEPT those dirs, then re-asserting uid 70 on them below,
     # keeps both app and DB ownership correct across reboots and also
     # self-heals disks damaged by the old blanket chown.
+    #
+    # The caddy exclusion matches by NAME, and uid 999 owns $DATA_MNT, so it
+    # may rename entries there — a renamed /data/caddy is swept like any other
+    # directory. This assumes the uid the application runs as is not hostile.
     find "$DATA_MNT" -mindepth 1 -maxdepth 1 \
-        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres ! -name caddy \
         -exec chown -R 999:999 {} +
     chown 999:999 "$DATA_MNT"
+    # /data/caddy holds the Let's Encrypt private keys, and the app container
+    # runs as uid 999 with the host /data bind-mounted — hence the exclusion
+    # above and root-only ownership here.
+    chown -R 0:0 "$DATA_MNT/caddy"
+    chmod 700 "$DATA_MNT/caddy"
 fi
 
 # Initial instance.yaml::database = {backend: "side_car"} so a fresh
@@ -385,8 +428,8 @@ YAML
     # Vendor-neutral per-instance branding (logo_svg / brand / subtitle /
     # copyright / favicon / theme colours / custom_scripts) PLUS — since D1,
     # 2026-08 — the presentation knobs that used to be always-wins `.env`
-    # lines: `instance.theme` (palette name), `instance.experience`,
-    # `instance.home_route`, `studio.enabled` and — D1 residual —
+    # lines: `instance.theme` (palette name), `instance.home_route`,
+    # `studio.enabled` and — D1 residual —
     # `data_source.type` (the connector type: keboola/bigquery/local). All
     # of it comes from the Terraform variables, pre-rendered to a base64'd
     # top-level `instance:` + `theme:` + `studio:` + `data_source:` YAML
@@ -502,6 +545,21 @@ case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
         || echo "WARN: gcloud auth configure-docker $IMAGE_HOST failed — the image pull will likely fail below" >&2 ;;
 esac
+%{ if caddy_image != "" || postgres_image != "" ~}
+# Pinned caddy_image / postgres_image: the same best-effort registry auth,
+# keyed on each reference's own host. Compose pulls them in section 5 and on
+# every agnes-auto-upgrade tick, both as root, so the helper carries over.
+# --- third-party-image-registry-auth begin (extracted + executed by tests/test_third_party_image_pins.py) ---
+for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
+    [ -n "$PINNED_IMAGE" ] || continue
+    PINNED_IMAGE_HOST="$${PINNED_IMAGE%%/*}"
+    case "$PINNED_IMAGE_HOST" in
+        *-docker.pkg.dev) gcloud auth configure-docker "$PINNED_IMAGE_HOST" --quiet \
+            || echo "WARN: gcloud auth configure-docker $PINNED_IMAGE_HOST failed — the $PINNED_IMAGE pull will likely fail" >&2 ;;
+    esac
+done
+# --- third-party-image-registry-auth end ---
+%{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
 trap "docker rm '$EXTRACT_CONTAINER' >/dev/null 2>&1 || true" EXIT
@@ -1479,7 +1537,7 @@ services:
       dispatcher-pg:
         condition: service_healthy
   dispatcher-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: dispatcher
@@ -1924,7 +1982,7 @@ services:
       kai-agent-pg:
         condition: service_healthy
   kai-agent-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: kai
@@ -1959,6 +2017,12 @@ $AGNES_INTERNAL_URL_LINE
 DATA_DIR=$DATA_MNT
 KEBOOLA_STORAGE_TOKEN=$KEBOOLA_TOKEN
 KEBOOLA_STACK_URL=$KEBOOLA_STACK_URL
+%{ if config_endpoint_locks != "" ~}
+AGNES_CONFIG_ENDPOINT_LOCKS="${config_endpoint_locks}"
+%{ endif ~}
+%{ if llm_base_url_host_allowlist != "" ~}
+AGNES_LLM_BASE_URL_HOST_ALLOWLIST="${llm_base_url_host_allowlist}"
+%{ endif ~}
 SEED_ADMIN_EMAIL=$SEED_ADMIN_EMAIL
 SEED_ADMIN_PASSWORD=$SEED_ADMIN_PASSWORD
 SCHEDULER_API_TOKEN=$SCHEDULER_API_TOKEN
@@ -1975,6 +2039,12 @@ AGNES_OTEL_CAPTURE_CONTENT=${otlp_capture_content}
 DOMAIN=$DOMAIN
 AGNES_TAG=$EFFECTIVE_AGNES_TAG
 AGNES_IMAGE_REPO=$IMAGE_REPO
+%{ if caddy_image != "" ~}
+AGNES_CADDY_IMAGE=${caddy_image}
+%{ endif ~}
+%{ if postgres_image != "" ~}
+AGNES_POSTGRES_IMAGE=${postgres_image}
+%{ endif ~}
 AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT
 AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT
 AGNES_APP_CPUS=${app_cpus}

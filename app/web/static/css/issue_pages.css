@@ -10,7 +10,7 @@
  * `.data-table-wrap` / `.empty-state` / `.badge` from style-custom.css,
  * `.ds-drawer` from drawer.css) don't already cover — the toolbar gap, the
  * title cell, and the detail drawer's own sections (context, screenshot,
- * comment thread, resolve box).
+ * external-tracker panel, comment thread, resolve box).
  *
  * Every value below is a `--ds-*` / `--space-*` / `--text-*` token, so the
  * page follows whatever theme is active with no per-theme rule here.
@@ -135,6 +135,26 @@
   border-radius: var(--radius-lg);
 }
 
+/* ── External tracker panel (admin queue only) ──────────────────────── */
+
+.iss-external-state {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--ds-text-primary);
+}
+/* The tracker's own refusal, shown verbatim — monospaced and wrapped like
+   any other machine-authored string on these pages. */
+.iss-external-error {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+  border-radius: var(--radius-lg);
+  font-family: var(--ds-font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
 .iss-resolved-banner {
   margin: 0 0 var(--space-4);
   padding: var(--space-3) var(--space-4);
@@ -144,14 +164,18 @@
   font-size: var(--text-sm);
 }
 
-.iss-resolve {
+/* The drawer's two action panels — Resolve and External tracker — are one
+   box style, declared once so they cannot drift apart. */
+.iss-resolve,
+.iss-external {
   margin: 0 0 var(--space-5);
   padding: var(--space-4);
   background: var(--ds-surface-dim);
   border: 1px solid var(--ds-border-light);
   border-radius: var(--radius-lg);
 }
-.iss-resolve .iss-section-title {
+.iss-resolve .iss-section-title,
+.iss-external .iss-section-title {
   margin-bottom: var(--space-2);
 }
 
@@ -196,4 +220,262 @@
 .iss-reply {
   padding-top: var(--space-3);
   border-top: 1px solid var(--ds-border-light);
+}
+
+/* ── Rendered markdown inside a comment body ────────────────────────────
+ *
+ * js/issue_markdown.js builds these nodes with createElement — this sheet
+ * only has to make them look like the rest of the drawer.
+ *
+ * `.iss-comment-body` keeps its `white-space: pre-wrap` above, and that rule
+ * is load-bearing rather than leftover: a soft line break inside a paragraph
+ * is rendered as a newline CHARACTER, not a <br>, so removing it would
+ * collapse every wrapped line in the thread. It is also what keeps the
+ * degraded path honest — if issue_markdown.js fails to load, issue_pages.js
+ * falls back to plain textContent and the thread reads exactly as it did
+ * before markdown existed.
+ */
+.iss-md p {
+  margin: 0 0 var(--space-2);
+}
+.iss-md > :last-child {
+  margin-bottom: 0;
+}
+
+.iss-md ul,
+.iss-md ol {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+}
+.iss-md li + li {
+  margin-top: 2px;
+}
+.iss-md li > ul,
+.iss-md li > ol {
+  margin: 2px 0 0;
+}
+
+.iss-md a {
+  color: var(--ds-primary);
+}
+
+.iss-md code {
+  font-family: var(--ds-font-mono);
+  font-size: 0.92em;
+  background: var(--ds-surface-sunken);
+  border: 1px solid var(--ds-border-light);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.iss-md pre {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--ds-surface-sunken);
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--radius-lg);
+  /* A bare <pre> is `white-space: pre`, which in a drawer this narrow means
+     a clipped line rather than a wrapped one. */
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.iss-md pre code {
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+/* Heading — ONE visual step, whatever level the tracker's author picked.
+   The body is `--text-sm`, so a heading is the next size up and semibold,
+   and that is the whole difference between `#` and `######`. Six scales
+   inside a comment card would put page-scale type in a drawer. */
+.iss-md h4 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.35;
+  color: var(--ds-text-primary);
+}
+.iss-md > h4:first-child {
+  margin-top: 0;
+}
+
+/* Blockquote — a rule down the side, not a box. A panel from the tracker
+   arrives as one of these (led by a bold label), and a box inside a comment
+   card reads as a second card. */
+.iss-md blockquote {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+}
+.iss-md blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* The same rule the chat thread draws (chat.css's `.msg-body hr`) — one
+   markdown construct should not pick a different weight per surface. */
+.iss-md hr {
+  margin: var(--space-3) 0;
+  border: 0;
+  border-top: 1px solid var(--ds-border);
+}
+
+.iss-md del {
+  color: var(--ds-text-muted);
+}
+
+/* Task list. The glyph is a <span>, never a checkbox — see issue_markdown.js
+   — so the only thing CSS has to do is take the bullet off the rows that
+   carry one and give the mark some air. Per ITEM and not per list: GFM lets
+   an ordinary bullet sit among the boxes, and that row keeps its bullet. */
+.iss-md li.iss-task {
+  list-style: none;
+}
+.iss-md .iss-task-mark {
+  margin-right: var(--space-2);
+  color: var(--ds-text-secondary);
+}
+
+/* An attachment that came with a support comment. Bounded rather than
+   sized: a screenshot from a 4K display is several times the drawer's width,
+   and `max-width: 100%` is what keeps it from forcing the whole comment card
+   to scroll sideways. `height: auto` alongside it so the aspect ratio
+   survives the clamp.
+
+   The fallback is what a reader sees when the bytes are not there — not
+   fetched yet, or a file too large for the tracker to hand over. It reads as
+   the muted aside it is, not as a broken image. */
+.iss-md .iss-attachment {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-light);
+}
+.iss-md .iss-attachment-missing {
+  color: var(--ds-text-muted);
+  font-style: italic;
+}
+
+/* Table. The look, the scrollbar and the edge fade are all the canonical
+   `.ds-table --dense` inside `.data-table-wrap` (style-custom.css), which
+   issue_markdown.js puts on directly — the same pair chat.js gives a
+   markdown-emitted table, so one table reads the same way in both places.
+   What is left here is the two things that ARE local: the margin, and
+   opting cells out of the `pre-wrap` they inherit from `.iss-comment-body`,
+   which would otherwise keep every stray space a cell was padded with. */
+.iss-md-table-wrap {
+  margin: 0 0 var(--space-2);
+}
+.iss-md th,
+.iss-md td {
+  white-space: normal;
+  vertical-align: top;
+}
+/* A quote sets secondary text, and a header inside one should still read as
+   a header. */
+.iss-md th {
+  color: var(--ds-text-primary);
+
+/* ── The reply box's editor (js/issue_editor.js) ────────────────────────
+ *
+ * Present only once the vendored CodeMirror bundle has loaded. Until then —
+ * and forever, if it 404s — the plain textarea below is what is on screen,
+ * which is why nothing here hides the textarea: issue_editor.js does that
+ * itself, at the moment it has something to put in its place.
+ */
+.iss-editor {
+  margin-bottom: var(--space-2);
+}
+
+.iss-editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: var(--space-1);
+}
+
+/* The buttons themselves are `.btn .btn-ghost .btn--icon .btn-sm`, the
+   canonical ghost icon button from style-custom.css — issue_editor.js puts
+   those classes on. All that is left here is the glyph size: `.ds-icon` is
+   1em, and `.btn-sm`'s type would draw it smaller than the 28px square
+   around it wants. */
+.iss-editor-btn .ds-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* The counter sits at the far end of the toolbar and only speaks up when
+   the cap bites — a keystroke the editor silently refused reads as a broken
+   box, so this is what the refusal is spent on. */
+.iss-editor-count {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.iss-editor-count.is-full {
+  color: var(--ds-accent-danger-ink);
+  font-weight: var(--font-semibold);
+}
+
+/* CodeMirror's own chrome, dressed as one of this page's fields. The
+   selectors are the library's (`.cm-*`), so they are listed here rather
+   than left to a theme object in JS — a `--ds-*` token belongs in a
+   stylesheet where the theme switch can see it. */
+.iss-editor .cm-editor {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-lg);
+  background: var(--ds-surface);
+  font-family: var(--ds-font);
+  font-size: var(--text-sm);
+  color: var(--ds-text-primary);
+}
+.iss-editor .cm-editor.cm-focused {
+  outline: var(--ds-focus-outline);
+  outline-offset: -1px;
+}
+.iss-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.5;
+  max-height: 320px;
+}
+.iss-editor .cm-content {
+  padding: var(--space-2) var(--space-3);
+  caret-color: var(--ds-text-primary);
+}
+.iss-editor .cm-line {
+  padding: 0;
+}
+.iss-editor .cm-placeholder {
+  color: var(--ds-text-muted);
+}
+.iss-editor .cm-selectionBackground,
+.iss-editor .cm-content ::selection {
+  background: var(--ds-surface-sunken);
+}
+
+/* The one live region on the editor, off screen: the counter beside it is
+   rewritten on every keystroke, so announcing from THAT would read
+   "1 / 8000", "2 / 8000", "3 / 8000" … aloud continuously. This is written
+   only when the cap actually refuses something. */
+.iss-editor-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The textarea underneath carries `rows="3"`, and CodeMirror sizes to its
+   content — so without a floor the reply box visibly collapsed to one line
+   the moment the bundle landed, reflowing the drawer under the reader. */
+.iss-editor .cm-content {
+  min-height: 4.5em;
 }

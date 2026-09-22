@@ -121,10 +121,10 @@ connection for an operator reading the file.
 What the extraction path actually reads is narrower, so do not assume the YAML
 block is the source of truth for credentials. `KeboolaClient.__init__`
 ([`client.py`](client.py)) resolves the token through
-`datasource_secret("KEBOOLA_STORAGE_TOKEN")` — the vault/env secret, not
-`data_source.keboola.storage_token` — and the stack URL from the
+`datasource_secret("KEBOOLA_STORAGE_TOKEN")` — the vault/env secret; there
+is no YAML key for the token itself — and the stack URL from the
 `KEBOOLA_STACK_URL` environment variable, raising if the token is unset.
-`project_id` is not read anywhere on this path. The `__main__` block also
+The `__main__` block also
 reads top-level `keboola.url` / `keboola.token_env` as a fallback when the env
 vars are unset. (The `auth.keboola.*` keys are for Keboola OAuth sign-in, not
 this extractor.)

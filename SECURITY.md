@@ -359,6 +359,16 @@ Agnes secures what it controls; the rest is yours.
   admin credential.
 - **Set `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`** if you run connectors that attach
   to remote hosts with a stored token.
+- **Set `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`** if you run `ai.provider:
+  openai_compat`. The resolved `ai.api_key` is sent to `ai.base_url` as a bearer
+  token, and both are admin-editable; the allowlist is default-closed, so an
+  instance on the shipped `ai.provider: anthropic` needs nothing.
+- **Pin your credential endpoints with `AGNES_CONFIG_ENDPOINT_LOCKS`.** The
+  Keboola stack/OAuth URLs and the Databricks workspace host are where a
+  server-held credential is sent, and they are editable in the admin config
+  editor. Where the value is fixed by the deployment, pin it
+  (`<dotted.key.path>=<value>`, comma-separated) — the pinned value is what the
+  runtime uses and the field becomes read-only.
 - **Pin marketplace refs** for repositories outside your control.
 - **Encrypt the disk** hosting `DATA_DIR` and your database, and decide
   deliberately whether analysts may hold plaintext parquet on laptops.

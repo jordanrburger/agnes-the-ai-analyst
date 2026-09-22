@@ -12,6 +12,14 @@ rail and topbar presentations (no ``nav_style`` branch — a per-item
 conditional would be a second navigation model, exactly what this design
 avoids), each with its own icon, and with query-string-aware active state so
 a Library section deep link lights its own row and never Library's.
+
+The three rows themselves later moved behind the ``rail_library_bands``
+switch (default OFF — a production fix: they were rendering unconditionally
+for every signed-in caller on every instance). This file still pins the
+rows' OWN behavior when an instance turns them on, so the autouse fixture
+below flips the switch for every test here; the off-by-default posture (the
+Library row absorbing all four "on" states, no row ids in the markup at
+all) is covered separately by ``tests/test_rail_library_bands_flag.py``.
 """
 
 from __future__ import annotations
@@ -27,6 +35,15 @@ ITEMS = (
 )
 
 LIBRARY_ID = "nav-artefacts"
+
+
+@pytest.fixture(autouse=True)
+def _rail_library_bands_on(monkeypatch):
+    """This whole file exercises the three rows as rendered content, so it
+    needs the switch that gates them ON (`app/switches.py::rail_library_bands`,
+    default off) — autouse so every test class here gets it regardless of
+    whether it also requests `monkeypatch` itself for `AGNES_NAV_STYLE`."""
+    monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
 
 
 def _auth(token: str) -> dict[str, str]:

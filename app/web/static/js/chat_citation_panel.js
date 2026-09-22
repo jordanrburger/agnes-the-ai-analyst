@@ -310,6 +310,17 @@ function paint(seq, claim, res) {
 
   if (res.status === "missing") u.body.appendChild(stateBlock(missingTitle(claim.kind), res.detail || ""));
 
+  // Several accessible files answer to the same name (`document` only) — a
+  // wrong guess would be worse than no link, but a full list is neither: it
+  // is exactly what the reader needs to pick the one the answer meant, and
+  // it is scoped by the caller's own access the same way a single match is
+  // (#2591). Rendered right under the state block that explains why there is
+  // no single door, same placement `missing`'s near-misses would use.
+  if (res.status === "ambiguous") {
+    u.body.appendChild(stateBlock(ambiguousTitle(claim.kind), res.detail || ""));
+    if ((res.candidates || []).length) u.body.appendChild(candidateList(res.candidates));
+  }
+
   if (res.summary) u.body.appendChild(el("p", "cloud-chat-cite-desc", res.summary));
 
   // A note on something that RESOLVED — no columns profiled yet, a file still
@@ -318,7 +329,13 @@ function paint(seq, claim, res) {
   // it ("Heads up") made a missing column list read like something had gone
   // wrong. It sits under the description because it qualifies the thing, and
   // you have to know what the thing is first.
-  if (res.status !== "missing" && res.detail) u.body.appendChild(el("p", "cloud-chat-cite-note", res.detail));
+  //
+  // `missing` and `ambiguous` both already said `detail` inside their own
+  // state block above — repeating it here would print the same sentence
+  // twice.
+  if (res.status !== "missing" && res.status !== "ambiguous" && res.detail) {
+    u.body.appendChild(el("p", "cloud-chat-cite-note", res.detail));
+  }
 
   if ((res.facts || []).length) {
     const dl = el("dl", "cloud-chat-cite-meta");
@@ -400,6 +417,15 @@ function missingTitle(kind) {
   return "No file matches this citation";
 }
 
+//: `document` is the only kind that resolves ambiguous today, but the title
+//: stays keyed on `kind` rather than hardcoded — the same shape `missingTitle`
+//: already uses — so a second kind could grow this outcome later without the
+//: client inventing a new convention for it.
+function ambiguousTitle(kind) {
+  if (kind === "document") return "More than one file matches this citation";
+  return "More than one match";
+}
+
 /** What the cross-reference row is called depends on why it is there: a
  *  missing term's neighbours are leads, not references. */
 function refsLabel(res) {
@@ -425,6 +451,29 @@ function columnList(columns) {
     // page that lists it says so; a panel that quietly dropped the badge
     // would be the friendlier of two answers and the wrong one.
     if (c.masked) li.appendChild(el("span", "cloud-chat-cite-col-masked", "masked"));
+    ul.appendChild(li);
+  });
+  return ul;
+}
+
+/** The ambiguous branch's list of accessible files sharing a name — real
+ *  navigational links (unlike `refButton`'s buttons, which re-open THIS
+ *  panel on another claim), one per candidate the server matched. New tab,
+ *  same reason the foot's `res.href` door is: picking one to check must not
+ *  cost the reader the conversation they came from, which is the whole
+ *  problem this panel exists to solve. The session id travels the same way,
+ *  never as a URL the server did not build. */
+function candidateList(candidates) {
+  const ul = el("ul", "cloud-chat-cite-candidates");
+  candidates.forEach((c) => {
+    const li = el("li");
+    const a = el("a", "cloud-chat-cite-candidate", c.title);
+    a.href = withReturn(c.url);
+    a.target = "_blank";
+    a.rel = "noopener";
+    li.appendChild(a);
+    const meta = [c.collection, c.path].filter(Boolean).join(" — ");
+    if (meta) li.appendChild(el("span", "cloud-chat-cite-candidate-meta", meta));
     ul.appendChild(li);
   });
   return ul;

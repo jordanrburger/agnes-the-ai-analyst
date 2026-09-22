@@ -550,7 +550,7 @@ Anyone with push access to the `main` branch controls:
 - All scripts in `/usr/local/bin/`
 - All sudoers files in `/etc/sudoers.d/`
 - All systemd service files
-- The `.env` file containing secrets (WEBAPP_SECRET_KEY, GOOGLE_CLIENT_SECRET, JWT secret, Telegram bot token)
+- The `.env` file containing secrets (SESSION_SECRET, JWT_SECRET_KEY, GOOGLE_CLIENT_SECRET, Telegram bot token)
 - Python code running as www-data (webapp) and deploy (bot, gateway)
 
 #### Recommendations

@@ -909,7 +909,11 @@ def test_errors_and_cancels_reach_the_transcript():
     js = _read(CHAT_JS)
     sw = js[js.index("switch (frame.type)") : js.index("function applySessionRename")]
     assert sw.count("renderSystemNote(") >= 3, "confirmation_required, error, cancelled"
-    body = js[js.index("function renderSystemNote") : js.index("function renderSystemNote") + 800]
+    # The WHOLE function, not a fixed byte window: the claim is about how the
+    # note gets its text, and a slice long enough to reach `textContent` today
+    # stops reaching it the moment a comment above it grows.
+    start = js.index("function renderSystemNote")
+    body = js[start : js.index("\n}", start)]
     assert "textContent" in body and ".innerHTML" not in body
 
 

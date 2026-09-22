@@ -74,9 +74,11 @@ Experience menu):
      branch.
    - **Auto-sync schedule** — optional nightly cadence (see below); leave
      blank for manual-only sync.
-   - **GitHub PAT** — required only for private repos. Stored at
-     `${DATA_DIR}/state/.env_overlay` (chmod 600), never in the YAML
-     overlay or DuckDB.
+   - **GitHub PAT** — required only for private repos. Stored server-side
+     through the same helper as marketplace PATs — vaulted in
+     `system_secrets` when `AGNES_VAULT_KEY` is set, otherwise
+     `${DATA_DIR}/state/.env_overlay` (chmod 600) — never in the YAML
+     overlay, and never as the secret itself in the DB.
 3. Click **Save**.
 4. Click **Sync now** to clone the repo into
    `${DATA_DIR}/initial-workspace/`. The modal shows the commit SHA and
@@ -458,8 +460,9 @@ For private repos:
    never prefilled — leaving it blank keeps the existing PAT).
 4. Click **Save**, then **Sync now** to verify auth works.
 
-The old PAT is overwritten in `.env_overlay`. The DB never held the
-secret; only the env-var name.
+The old PAT is overwritten in whichever backend the vault key selects
+(`system_secrets` when keyed, `.env_overlay` when not). The DB never held
+the secret itself; only the env-var name.
 
 ## `--force` semantics
 

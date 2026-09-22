@@ -20,6 +20,16 @@ name: Tag release
 # creating the tag here queues no duplicate build. keboola-deploy.yml
 # reacts to infra tags only, not vX.Y.Z.
 
+#
+# It also fires ITSELF when a release cut lands on main. Dispatching it by
+# hand was the last manual step in the release, and at this repo's throughput
+# nobody was going to run it: the tag, the GitHub Release and the MCP-registry
+# publish simply did not happen. The `push` trigger below watches
+# pyproject.toml and the `detect` job runs the rest only when that push
+# actually CHANGED the version — i.e. only on a cut. It tags `github.sha`
+# explicitly rather than main's HEAD, so a PR merging in the seconds after the
+# cut cannot make it tag the wrong commit.
+
 on:
   workflow_dispatch:
     inputs:
@@ -32,13 +42,80 @@ on:
         type: string
         required: false
         default: ""
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
 
 permissions:
   contents: write # create the tag ref + the Release
 
 jobs:
+  # What to tag, and whether to tag at all. A dispatch says so explicitly; a
+  # push has to prove the version moved in THIS commit, because pyproject.toml
+  # changes for plenty of reasons that are not a release (a dependency bump, a
+  # tool table edit).
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.pick.outputs.run }}
+      tag: ${{ steps.pick.outputs.tag }}
+      target: ${{ steps.pick.outputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # this commit and its first parent, to diff the version
+
+      - name: Decide what to tag
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$IN_TAG" >> "$GITHUB_OUTPUT"
+            echo "target=$IN_TARGET" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          read_version() { git show "$1:pyproject.toml" 2>/dev/null | awk -F\" '/^version = /{print $2; exit}'; }
+          NOW=$(read_version HEAD)
+          PREV=$(read_version HEAD^ || true)
+          if [ -z "$NOW" ]; then
+            echo "::error::could not read version from pyproject.toml at HEAD"; exit 1
+          fi
+          if [ "$NOW" = "$PREV" ]; then
+            echo "version unchanged ($NOW) — this push is not a release cut; nothing to tag."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "version moved ${PREV:-<none>} -> ${NOW}; tagging v${NOW} at ${GITHUB_SHA}"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "tag=v${NOW}" >> "$GITHUB_OUTPUT"
+          echo "target=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
   tag-and-release:
     runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    # Keyed on the VERSION, which is why this lives on the job and not on the
+    # workflow: `needs` is unavailable at workflow level, so a workflow-level
+    # group had to key on `github.sha` for a push and `inputs.tag` for a
+    # dispatch — two different groups for the SAME release, letting a repair
+    # dispatch and the automatic run create one release at once and one of
+    # them fail. Keyed here, they share a group and serialize.
+    #
+    # Still never one group for everything: an Actions group holds one running
+    # and one pending run and a new run REPLACES the pending one, so a shared
+    # group would let an unrelated pyproject.toml push evict a queued release,
+    # which would then never be tagged at all. Different versions, different
+    # groups, no eviction.
+    concurrency:
+      group: tag-release-${{ needs.detect.outputs.tag }}
+      cancel-in-progress: false
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
     steps:
@@ -50,8 +127,8 @@ jobs:
       - name: Validate inputs against main
         id: validate
         env:
-          TAG: ${{ inputs.tag }}
-          TARGET: ${{ inputs.target }}
+          TAG: ${{ needs.detect.outputs.tag }}
+          TARGET: ${{ needs.detect.outputs.target }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like vX.Y.Z, got '$TAG'"; exit 1; }
@@ -99,7 +176,7 @@ jobs:
 
       - name: Extract CHANGELOG section for the Release body
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.detect.outputs.tag }}
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
@@ -126,17 +203,24 @@ jobs:
       - name: Create tag + GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.detect.outputs.tag }}
           SHA: ${{ steps.validate.outputs.sha }}
         run: |
           set -euo pipefail
           # "Latest" must follow version order, not dispatch order: gh's
           # make_latest default would let a backfilled older version steal
-          # the Latest badge from the real newest release. (sort -V | tail
-          # is safe under pipefail — tail reads its whole input, no
-          # early-exit SIGPIPE.)
-          HIGHEST=$(printf '%s\n' "$TAG" $(git tag -l 'v[0-9]*') | sort -V | tail -1)
-          if [ "$HIGHEST" = "$TAG" ]; then LATEST_FLAG="--latest=true"; else LATEST_FLAG="--latest=false"; fi
+          # the Latest badge from the real newest release.
+          #
+          # It is decided AFTER this run's tag exists, never before. Deciding
+          # first and passing the answer to `gh release create` is not atomic
+          # with it: two runs for different versions can both look before
+          # either tag exists, both conclude they are highest, and whichever
+          # publishes second wins — so an older release takes the badge. By
+          # creating every release as not-latest and assigning the badge in a
+          # second pass, every interleaving converges, because by then the
+          # run's own tag is visible to everyone and a higher version always
+          # overrides a lower one.
+          LATEST_FLAG="--latest=false"
           # Three states, three actions. `gh release view` also succeeds for
           # DRAFTS — and GitHub demotes a published release to a draft when
           # its tag is deleted, which is exactly the docs/RELEASING.md
@@ -194,6 +278,63 @@ jobs:
             exit 1
           fi
           echo "post-check: $TAG verified at $SHA"
+
+          # The Latest badge is NOT decided here — see the reconcile-latest
+          # job below. Every release is created as not-latest, and a
+          # separate, serialized job assigns the badge afterwards.
+
+  # Whoever holds the Latest badge is decided ONCE, by a job that asks a
+  # question with a single right answer — "which released tag is highest?" —
+  # rather than each run asking "am I highest?".
+  #
+  # The difference matters because comparing and editing are two operations.
+  # A run could read the tags, pause, watch a newer release publish and claim
+  # the badge, then resume and take it back with a stale answer. Asking the
+  # global question removes the staleness: this job re-reads immediately
+  # before it writes, and whatever it finds is the truth at that moment.
+  #
+  # `concurrency` serializes it across every release, and eviction of a
+  # pending run is harmless here (unlike on the release itself): the run that
+  # evicts it performs the same reconciliation, so the last one to execute
+  # still leaves the badge on the highest release.
+  reconcile-latest:
+    needs: tag-and-release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tag-release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write # `gh release edit`
+    steps:
+      - name: Put the Latest badge on the highest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Read the releases themselves, not local tags: a tag without a
+          # published release cannot hold the badge, and drafts must not.
+          #
+          # FULLY paginated, not capped. A fixed window is a silent wrong
+          # answer the moment the repository outgrows it, and this one already
+          # has: there are 625 published vX.Y.Z releases, so a `--limit 200`
+          # asked about a third of them and would simply not see a higher
+          # version outside the window. `--paginate` costs a handful of
+          # requests and cannot be outgrown.
+          #
+          # (sort -V | tail is safe under pipefail — tail reads all input.)
+          HIGHEST=$(gh api "repos/$REPO/releases" --paginate \
+                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name' \
+                    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ -z "$HIGHEST" ]; then
+            echo "no published vX.Y.Z release to mark latest"; exit 0
+          fi
+          CURRENT=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
+          if [ "$CURRENT" = "$HIGHEST" ]; then
+            echo "latest is already $HIGHEST — nothing to do"; exit 0
+          fi
+          gh release edit "$HIGHEST" --repo "$REPO" --latest=true >/dev/null
+          echo "latest: moved from ${CURRENT:-<none>} to $HIGHEST"
 
   publish-mcp-registry:
     needs: tag-and-release

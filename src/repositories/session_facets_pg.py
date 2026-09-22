@@ -13,6 +13,7 @@ make this page the slowest one in the admin area.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -611,6 +612,51 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [{"tool": r.tool, "calls": int(r.calls or 0)} for r in conn.execute(stmt)]
 
+    #: The verdict fields the sessions browser shows beside a session. A
+    #: narrow projection on purpose: the listing renders a chip and a
+    #: tooltip, and the full facet set is one click away on
+    #: `/admin/session-analysis`.
+    _OUTCOME_COLUMNS = (
+        "task_succeeded",
+        "outcome_type",
+        "failure_type",
+        "task_category",
+        "task_success_confidence",
+        "success_signal_source",
+        "task_label",
+    )
+
+    def outcomes_for(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """Verdicts for specific conversations, keyed ``(source, thread_id)``.
+
+        Batched because the caller has a page of sessions and one query per
+        row would make the listing's cost scale with its page size. Absent
+        keys are simply missing from the result: a conversation nobody has
+        analysed has no verdict, which is not the same as a failed one.
+        """
+        wanted = [(str(src), str(tid)) for src, tid in keys if src and tid]
+        if not wanted:
+            return {}
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.source, table.c.thread_id, *(table.c[c] for c in self._OUTCOME_COLUMNS)).where(
+            sa.tuple_(table.c.source, table.c.thread_id).in_(wanted)
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return {
+            (r["source"], r["thread_id"]): {
+                "succeeded": bool(r["task_succeeded"]),
+                "outcome_type": r["outcome_type"],
+                "failure_type": r["failure_type"],
+                "category": r["task_category"],
+                "confidence": r["task_success_confidence"],
+                "decided_by": r["success_signal_source"],
+                "label": r["task_label"],
+                "source": r["source"],
+            }
+            for r in rows
+        }
+
     def _facet_filters(
         self,
         *,
@@ -621,6 +667,7 @@ class SessionFacetsPgRepository:
         failure_type: str | None,
         since: datetime | None,
         flag: str | None,
+        thread_id: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -629,6 +676,8 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         terms: list[Any] = []
+        if thread_id:
+            terms.append(table.c.thread_id == thread_id)
         if source:
             terms.append(table.c.source == source)
         if category == self.UNCLASSIFIED:
@@ -672,6 +721,7 @@ class SessionFacetsPgRepository:
         failure_type: str | None = None,
         since: datetime | None = None,
         flag: str | None = None,
+        thread_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -693,6 +743,7 @@ class SessionFacetsPgRepository:
             failure_type=failure_type,
             since=since,
             flag=flag,
+            thread_id=thread_id,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -722,6 +773,7 @@ class SessionFacetsPgRepository:
         failure_type: str | None = None,
         since: datetime | None = None,
         flag: str | None = None,
+        thread_id: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -733,6 +785,7 @@ class SessionFacetsPgRepository:
             failure_type=failure_type,
             since=since,
             flag=flag,
+            thread_id=thread_id,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

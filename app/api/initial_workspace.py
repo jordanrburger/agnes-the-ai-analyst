@@ -39,6 +39,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.secrets import persist_overlay_token
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
     TemplateValidationError,
     build_zip,
@@ -946,7 +947,7 @@ async def analyst_zip(
         # tooling that parses `{"detail": "..."}` doesn't silently break.
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(url="/login?next=/api/initial-workspace.zip", status_code=302)
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
 
     section = _read_section()
     if not section.get("url"):

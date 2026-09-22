@@ -35,16 +35,53 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
+from src.scheduler import format_duration_minutes
+from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-analysis"])
 
-#: Rough per-conversation token shape, used only for the backfill estimate:
-#: a bounded transcript plus the context block in, a 16-field JSON object out.
-_EST_INPUT_TOKENS = 2000
-_EST_OUTPUT_TOKENS = 400
+#: Per-conversation token shape, used only for the backfill estimate: a
+#: bounded transcript plus the context block in, a 16-field JSON object out.
+#:
+#: Both values err HIGH on purpose. `src/llm_pricing.py`'s posture is that a
+#: guardrail which must guess should guess in the direction that stops sooner,
+#: and an operator sizing a backfill should find the bill at or under the
+#: quote. The previous 2000/400 was set before anything had run and
+#: under-quoted a real backlog by ~10% ($0.00441 actual against $0.004
+#: quoted) — wrong in the direction that matters.
+#:
+#: Output is a TRUE bound: `MAX_RESPONSE_TOKENS` is the cap the extractor
+#: passes to the model, so no single response can be priced short. Taken from
+#: that constant rather than restated, so the two cannot drift apart.
+#:
+#: Input is EMPIRICAL and deliberately above the measured ceiling, not a
+#: proven bound — `MAX_TRANSCRIPT_CHARS` caps characters, and chars-to-tokens
+#: has no fixed ratio, so token-dense content can sit higher than anything
+#: observed. What makes it safe to size against is that the char cap means
+#: input SATURATES rather than trailing off: measured over real Claude Code
+#: transcripts (2026-09-16, claude-haiku-4-5) it ran 2889 mean against a 2943
+#: max, with short conversations around 1236. Re-measure rather than re-guess
+#: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
+_EST_INPUT_TOKENS = 3000
+_EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+
+
+def _use_pg() -> bool:
+    """Resolve the active app-state backend.
+
+    Function-local import, matching `app/startup_guards.py` and every other
+    `use_pg` call site in this codebase. `tests/db_pg` flips backends with
+    `importlib.reload(src.repositories)`, and while that reload re-executes
+    in the same module dict — so even a stale alias would still read current
+    globals — resolving the name per call keeps this module off that
+    reasoning entirely.
+    """
+    from src.repositories import use_pg
+
+    return use_pg()
 
 
 def _since(days: int) -> datetime:
@@ -130,6 +167,7 @@ def _resolved_model(cfg: dict | None) -> str:
     # table deliberately charges at the most expensive tier.
     return pinned or "unknown"
 
+
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
     return session_facets_repo()
@@ -176,6 +214,12 @@ def facets(
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
     days: int | None = Query(default=None, ge=1, le=365, description="Only conversations started within N days."),
+    thread_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="One conversation by id — what the sessions browser deep-links to when an "
+        "operator clicks a verdict there and wants the rest of the facets.",
+    ),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
@@ -201,6 +245,7 @@ def facets(
         "failure_type": failure_type,
         "since": since,
         "flag": flag,
+        "thread_id": thread_id,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -268,10 +313,15 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    interval_minutes = (cfg or {}).get("interval_minutes")
     return {
         "enabled": cfg is not None,
         "corpora": list((cfg or {}).get("corpora") or []),
-        "interval_minutes": (cfg or {}).get("interval_minutes"),
+        "interval_minutes": interval_minutes,
+        # The same words the operator typed into `session_analysis.interval`,
+        # formatted here rather than in the page's JS so the duration
+        # vocabulary has exactly one home (src/scheduler.py).
+        "interval_label": format_duration_minutes(interval_minutes) if interval_minutes else None,
         "max_conversations_per_run": (cfg or {}).get("max_conversations_per_run"),
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),
@@ -368,6 +418,14 @@ def run_now(
     if corpus in ("both", "chat"):
         if "chat" not in cfg["corpora"]:
             skipped.append({"corpus": "chat", "reason": "not in session_analysis.corpora"})
+        elif not _use_pg():
+            # `jobs` is a pre-A3 DuckDB/PG pair, so `enqueue` SUCCEEDS on a
+            # DuckDB instance and the job is only refused later, by the
+            # handler, with the same reason. Enqueuing anyway would report
+            # `started: ["chat"]` for work that cannot happen — a claim this
+            # endpoint should never make. Checked up front instead of relying
+            # on a `RequiresPostgresBackend` that this repo will not raise.
+            skipped.append({"corpus": "chat", "reason": "requires the Postgres app-state backend"})
         else:
             from src.repositories import jobs_repo
             from src.repository_errors import RequiresPostgresBackend
@@ -376,9 +434,8 @@ def run_now(
                 jobs_repo().enqueue(kind="session-facets", payload={}, idempotency_key="session-facets")
                 started.append("chat")
             except RequiresPostgresBackend:
-                # A DuckDB app-state instance cannot run this feature at all.
-                # Report it rather than 501-ing the whole call: the analyst
-                # half above may still have done useful work.
+                # Kept as a belt-and-braces guard: a future PG-only jobs repo
+                # would raise here rather than be caught by the check above.
                 skipped.append({"corpus": "chat", "reason": "requires the Postgres app-state backend"})
 
     return {"started": started, "detail": skipped}

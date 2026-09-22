@@ -4743,6 +4743,10 @@ a.news-cta:hover { background: #0056A3; }
     color: inherit;
 }
 .info-panel-accent__body { font-size: var(--text-sm); line-height: 1.55; }
+/* The body is usually prose; a list in it indents to the panel's own rhythm
+   rather than the 40px UA default. */
+.info-panel-accent__body ul,
+.info-panel-accent__body ol { margin: 8px 0 0 0; padding-left: 20px; }
 .info-panel-accent--info {
     background: var(--ds-accent-info-bg);
     color: var(--ds-accent-info-ink);
@@ -5023,6 +5027,33 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    keeps. Layout a particular head needs (a flex row for a badge beside
    the name, `overflow-wrap` for a name that can be one long token)
    stays page-local: it is that page's anatomy, not the type scale. */
+/* ── The page eyebrow ─────────────────────────────────────────────────
+   The line ABOVE a page title, naming the named entry the reader came
+   through when the title itself cannot say it.
+
+   /library is the case it exists for: Marketplace, Data Packages and
+   Memory are three nav rows into one page, and `?section=` selects a tab
+   without filtering within it — so the h1 must keep saying "Library"
+   (heading it "Data packages" over a list that also holds Files and
+   Memory would claim a narrowing that never happened), while the reader
+   still needs some confirmation that the name they clicked and the page
+   they got are the same place. That confirmation is this line.
+
+   Same name/scale discipline as `.page-title` and `.page-lede` below:
+   one rule, opted into by name. Sized under the lede and set in the
+   secondary ink rather than the accent — it orients, it does not
+   announce, and an accent here would out-shout the title it introduces. */
+.page-eyebrow,
+.page-header--plain .page-header__eyebrow {
+    margin: 0 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--ds-text-secondary);
+}
+
 .page-title,
 .page-header--plain .page-header__title {
     margin: 0;
@@ -5061,7 +5092,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-muted);
     max-width: 68ch;
 }
-.page-header--plain .page-header__eyebrow { color: var(--ds-text-muted); }
 .page-header--plain a {
     color: var(--ds-primary-dark);
     text-decoration: underline;
@@ -6254,6 +6284,12 @@ details.section-card > summary {
 }
 .notice__icon svg { display: block; width: 100%; height: 100%; }
 .notice__msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* An action inside the note: the one control that resolves what the note
+   says, for the cases where the sentence would otherwise ask the reader to
+   type it. Seated on the FIRST line (`flex-start`, not centred) so a message
+   that wraps to two lines does not drag the button down past the glyph it
+   answers to. Styling is the global `.btn` — this rule only places it. */
+.notice__action { flex-shrink: 0; align-self: flex-start; }
 /* Dismiss: present, never louder than the message beside it. `.toast-x` is
    the same control under its established name (app.js sets it, and
    tests/test_web_studio.py pins it) — one rule, two hooks, rather than the
@@ -6634,6 +6670,25 @@ details.section-card > summary {
     height: var(--cld-mark-size);
     width: auto;
     max-width: calc(var(--cld-mark-size) * 1.6);
+}
+
+/* ---- A lockup with no monogram: the derived initial ----
+   `.rail-logo-mono`'s recipe (rail.css) at hero scale — same tokens, same
+   proportion of glyph to tile, so an instance's initial reads as one mark
+   whether it is 28px in the collapsed rail or 76px here. Square, unlike
+   `.cld-brand-mark` above: a derived initial has no natural aspect ratio to
+   preserve by sizing on height alone. */
+.cld-brand-mono {
+    display: grid;
+    place-items: center;
+    width: var(--cld-mark-size);
+    height: var(--cld-mark-size);
+    border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface-dim);
+    color: var(--ds-text-primary);
+    font-size: calc(var(--cld-mark-size) * 0.5);
+    font-weight: 700;
+    line-height: 1;
 }
 
 /* ---- The description ----

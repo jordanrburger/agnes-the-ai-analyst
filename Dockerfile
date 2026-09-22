@@ -34,6 +34,14 @@ ARG AGNES_TAG=unknown
 # (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
 # is the only build identity that survives into a running container.
 ARG AGNES_BUILD_TAG=unknown
+# The bare CalVer build id (`YYYY.MM.N`) of this build, used to stamp the
+# package version so `agnes self-upgrade` sees every push to `main` as newer.
+# Every workflow that PUBLISHES an image passes one (release.yml, and the
+# variants image-rich.yml / keboola-deploy.yml, which would otherwise freeze
+# their instances' analysts on an old CLI). Empty = do not stamp, which is
+# what a plain local `docker build` wants: it must not advertise a CLI
+# version it did not earn. See scripts/ci/stamp_build_version.py.
+ARG AGNES_BUILD_ID=""
 ENV AGNES_VERSION=${AGNES_VERSION}
 ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
@@ -133,6 +141,18 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
               /opt/agnes-host/Caddyfile \
               /opt/agnes-host/scripts/ops/agnes-compose-file.sh \
               /opt/agnes-host/static/maintenance.html
+
+# Stamp the build id onto the package version BEFORE building the wheel, so
+# the wheel `/cli/latest` advertises is strictly newer on every push to `main`.
+# Without this the version moves only when a human approves the daily
+# release-cut PR, and one that sat unapproved for nine days (#2330) silently
+# froze every analyst's `agnes update` — a no-op whenever installed == latest.
+# Left in place for the rest of the image on purpose: `uv export --frozen`
+# below is unaffected by the project's own version, so the server's installed
+# metadata ends up agreeing with the wheel it serves.
+RUN if [ -n "$AGNES_BUILD_ID" ]; then \
+      python3 scripts/ci/stamp_build_version.py --build-id "$AGNES_BUILD_ID"; \
+    fi
 
 # Build wheel artifact (served at /cli/download)
 RUN uv build --wheel --out-dir /app/dist

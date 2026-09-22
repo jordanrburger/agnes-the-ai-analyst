@@ -850,10 +850,10 @@ class TestTheFocalMarkOnAWhiteLabelledInstance:
     The rail has honoured `instance.logo_svg` for a while; the hero did not,
     so an operator who had replaced the nav logo with their own still met
     Agnes's orb at 76px in the middle of the page. These pin the three
-    outcomes, including the one that deliberately does NOT use their config:
-    a lockup with no mark keeps the orb rather than falling through to the
-    rail's derived initial, which is a letter in a box and reads as a missing
-    asset at hero size.
+    outcomes, including the one that mirrors the rail's own fallback: a
+    lockup with no mark renders the same derived initial the rail's
+    collapsed strip already shows for that case (`.rail-logo-mono` in
+    `_app_rail.html` / `rail.css`), at hero scale, instead of the vendor orb.
 
     Driven through the env vars rather than by patching the resolvers, because
     that is the path an operator actually uses (`AGNES_INSTANCE_LOGO_*` >
@@ -897,13 +897,14 @@ class TestTheFocalMarkOnAWhiteLabelledInstance:
         hero = self._hero(seeded_app, monkeypatch)
         assert 'id="op-lockup"' not in hero
 
-    def test_a_lockup_with_no_mark_keeps_the_orb(self, seeded_app, monkeypatch):
-        """Not the rail's derived initial: `.rail-logo-mono` is a character in
-        a 30px strip, and the same treatment at 76px is the page's focal
-        element reading as a placeholder. The orb is at least a drawn thing."""
+    def test_a_lockup_with_no_mark_shows_the_derived_initial(self, seeded_app, monkeypatch):
+        """A white-labelled instance keeps its own identity in the slot even
+        without a monogram: the rail's derived-initial fallback
+        (`.rail-logo-mono`), reused here as `.cld-brand-mono` at hero scale,
+        rather than falling through to the vendor orb."""
         monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
         monkeypatch.delenv("AGNES_INSTANCE_LOGO_MARK_SVG", raising=False)
         hero = self._hero(seeded_app, monkeypatch)
-        assert "cld-orb-img" in hero
-        assert "rail-logo-mono" not in hero
-        assert "is-brand" not in hero
+        assert "cld-orb-img" not in hero
+        assert "cld-brand-mono" in hero
+        assert "cld-orb is-brand" in hero, "no halo on a derived mark either — it isn't our orb"

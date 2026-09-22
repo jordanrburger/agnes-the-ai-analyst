@@ -102,7 +102,6 @@ class TestFeatureFlagsRegistry:
             "data_apps_allow_same_origin",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
-            "experience",
             "stack_auto_membership",
             "mcp_query_param_token",
             "mcp_session_pool",
@@ -111,6 +110,7 @@ class TestFeatureFlagsRegistry:
             "mcp_source_url_runtime_enforce",
             "agent_profiles",
             "access_policies",
+            "access_policy_auto_snapshot_max_bytes",
             "keboola_token_header",
             "keboola_multi_project_mode",
             "microsoft_group_sync",
@@ -124,6 +124,7 @@ class TestFeatureFlagsRegistry:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
+            "rail_library_bands",
         }
 
     def test_every_entry_resolves(self, monkeypatch):
@@ -133,8 +134,9 @@ class TestFeatureFlagsRegistry:
         for flag in ic.FEATURE_FLAGS:
             monkeypatch.delenv(flag.env_var, raising=False)
             if flag.kind != "bool":
-                # Non-boolean switches (the `experience` select) resolve
-                # through switch_value, not the boolean feature_enabled.
+                # Non-boolean switches (e.g. the `facts_visibility_mode`
+                # select) resolve through switch_value, not the boolean
+                # feature_enabled.
                 if flag.runtime_view:
                     continue
                 assert sw.switch_value(flag.name) == flag.default
@@ -302,7 +304,6 @@ class TestServerConfigFeatureFlagsInventory:
         assert isinstance(flags, list)
         names = {f["name"] for f in flags}
         assert names == {
-            "instance.experience",
             "studio",
             "news",
             "knowledge_digests",
@@ -328,6 +329,7 @@ class TestServerConfigFeatureFlagsInventory:
             "mcp_source_url_runtime_enforce",
             "agent_profiles",
             "access_policies",
+            "access_policy_auto_snapshot_max_bytes",
             "keboola_token_header",
             "keboola_multi_project_mode",
             "microsoft_group_sync",
@@ -341,15 +343,12 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
+            "rail_library_bands",
         }
-        # The experience preset leads as a string-valued informational row.
-        assert flags[0]["name"] == "instance.experience"
-        assert flags[0]["value_label"] in ("classic", "redesign")
+        # The retired `instance.experience` preset no longer leads the
+        # inventory as an informational row — it is not an operator switch
+        # any more (see tests/test_experience_preset.py).
         for f in flags:
-            if f["name"] == "instance.experience":
-                assert set(f.keys()) >= {"name", "value_label", "source", "env_var", "description"}
-                assert f["source"] in ("env", "config", "default")
-                continue
             assert set(f.keys()) >= {"name", "effective", "source", "default", "env_var", "description"}
             assert f["source"] in ("env", "config", "default", "preset")
             assert isinstance(f["effective"], bool)
@@ -413,8 +412,7 @@ class TestServerConfigFeatureFlagsInventory:
         resp = c.get("/api/admin/server-config", headers=_auth(token))
         assert resp.status_code == 200, resp.text
         flags = {f["name"]: f for f in resp.json()["feature_flags"]}
-        assert flags["instance.experience"]["value_label"] == "redesign"
-        assert flags["instance.experience"]["source"] == "env"
+        assert "instance.experience" not in flags
         assert flags["stack_auto_membership"]["effective"] is True
         assert flags["stack_auto_membership"]["source"] == "preset"
         # Per-knob env still wins over the preset — and labels as env.

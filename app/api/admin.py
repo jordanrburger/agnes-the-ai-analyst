@@ -27,6 +27,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.switches import SWITCHES
+from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.snowflake.settings import (
@@ -62,7 +63,7 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import is_valid_schedule
+from src.scheduler import is_valid_schedule, parse_duration_minutes
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -242,9 +243,16 @@ def _normalize_primary_key(v):
 # provider legitimately points at internal services (LiteLLM proxy on a
 # private network, on-cluster vLLM endpoint, etc.) — see
 # config/instance.yaml.example "LiteLLM proxy" example. SSRF blocking
-# would break those valid setups. Operators with stricter posture should
-# enforce the constraint upstream (firewall / egress proxy allowlist).
-# Devin ANALYSIS_0001 on PR #141 5f649a4 review.
+# would break those valid setups. Devin ANALYSIS_0001 on PR #141 5f649a4
+# review.
+#
+# That leaf is not unguarded, though — it is guarded by the control that fits
+# it. ``ai.base_url`` receives the resolved ``ai.api_key`` as a bearer token,
+# and "is this address private?" is the wrong question for a credential
+# destination (a private LiteLLM host is the legitimate case; a public
+# attacker host passes the SSRF check). ``_validate_ai_section`` below holds
+# it to ``AGNES_LLM_BASE_URL_HOST_ALLOWLIST`` instead — WHERE the credential
+# may go rather than whether the address is routable (#2515).
 _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
     ("data_source", "keboola", "stack_url"),
     ("data_source", "databricks", "host"),
@@ -293,6 +301,117 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
                 _validate_url_not_private(value, field_name=field_name)
 
 
+def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse an ``ai.base_url`` whose host is outside the operator's
+    credential-egress allowlist (#2515).
+
+    ``ai.api_key`` — in the shipped configuration a ``${ANTHROPIC_API_KEY}``
+    reference this endpoint never renders in clear — is sent to this host as a
+    bearer token when ``ai.provider`` is ``openai_compat``. The allowlist is
+    DEFAULT-CLOSED, which costs a default-configured instance nothing: the
+    shipped provider is ``anthropic``, where ``base_url`` is ignored.
+
+    Refused even when the patch does not also set ``provider``: the value is
+    persisted either way, and an instance that is already (or later becomes)
+    ``openai_compat`` would then be pointed at the host by a config edit this
+    endpoint accepted. The 422 names the env var so the operator can act
+    without reading the source.
+
+    Clearing the field is always allowed — an empty ``base_url`` sends
+    nothing, and refusing it would trap an instance on a host the operator has
+    just removed from the allowlist.
+    """
+    patch = sections.get("ai")
+    if not isinstance(patch, dict) or "base_url" not in patch:
+        return
+    base_url = patch.get("base_url")
+    if not isinstance(base_url, str) or not base_url.strip():
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    if is_llm_base_url_host_allowed(base_url):
+        return
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "llm_base_url_host_not_allowed",
+            "field": "ai.base_url",
+            "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+            "message": (
+                "ai.base_url names a host that is not allowlisted. The resolved ai.api_key is sent "
+                "there as a bearer token, so the host must be listed in "
+                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment. "
+                "This allowlist is default-closed: unset allows nothing."
+            ),
+        },
+    )
+
+
+def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
+    """The value the deployment pins ``path`` to, or ``None`` when it is not
+    pinned (#2515).
+
+    The single-leaf form, for a write path that knows which leaf it is about
+    to set (the ``/configure`` wizard's ``keboola_url``). The server-config
+    editor asks :func:`get_config_endpoint_locks` for the whole map instead,
+    because it has to check every pinned leaf against an arbitrary patch.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    return get_config_endpoint_locks().get(path)
+
+
+def normalize_endpoint(url: str) -> str:
+    """Re-export of the canonical endpoint form both pin comparisons use."""
+    from src.orchestrator_security import normalize_endpoint as _normalize
+
+    return _normalize(url)
+
+
+def _validate_endpoint_locks_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (409 ``field_locked_by_deployment``) a patch touching a
+    credential endpoint the deployment pins (#2515).
+
+    Same refusal shape and error code as ``_validate_extraction_section``'s
+    env-lock check, generalized across sections: these leaves live in ``auth``
+    and ``data_source``, not in ``extraction``. The pinned value is what every
+    reader sees (``app.instance_config._apply_config_endpoint_locks``), so
+    accepting the write would store a value that does nothing and leave the
+    panel disagreeing with the runtime.
+
+    A patch that sets the leaf to exactly the pinned value is refused too, and
+    deliberately: ``collectSection`` posts every rendered leaf, so silently
+    accepting the matching value would make "was this field writable?"
+    depend on what the admin happened to type, and the panel already renders
+    a pinned leaf read-only.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        section = path[0]
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        if not _leaf_touched(patch, path[1:]):
+            continue
+        field = ".".join(path)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "field_locked_by_deployment",
+                "section": section,
+                "field": field,
+                "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                "value": value,
+                "message": (
+                    f"{field} is pinned to {value} by the deployment (Terraform) via "
+                    "AGNES_CONFIG_ENDPOINT_LOCKS and cannot be changed here — it is where a "
+                    "server-held credential is sent. Remove the lock on the deployment side first."
+                ),
+            },
+        )
+
+
 def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse (422) every ``${VAR}`` in the patch that the overlay loader would
     keep verbatim — see ``app.config_env_refs``."""
@@ -322,6 +441,7 @@ def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
 #: ``_FREE_FORM_EXPORT_SECTIONS`` below makes for the overlay export — kept as
 #: three names because they answer three questions about this section, not one.
 _FREE_FORM_ENV_NAME_SECTIONS: frozenset[str] = frozenset({"connectors"})
+
 
 def _verbatim(value: str) -> str:
     """Identity — for a field whose reader resolves the stored string as-is."""
@@ -689,6 +809,33 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: nothing on screen would explain the difference, so the write is rejected
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Reject a cadence the resolver would not be able to read.
+
+    `get_session_analysis_config` is deliberately forgiving — it runs on a
+    scheduler tick, where a typo must degrade the cadence rather than take
+    the tick down, so an unreadable `interval` silently becomes the default.
+    That makes the save the only moment a typo can be caught while the
+    operator is still looking at it. Same split as `extraction.schedule`
+    above: loud here, forgiving at read time.
+    """
+    patch = sections.get("session_analysis")
+    if not isinstance(patch, dict):
+        return
+
+    interval = patch.get("interval")
+    if interval is None or interval == "":
+        return
+    if parse_duration_minutes(interval) is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "session_analysis.interval must be a duration like '1 day', "
+                f"'1 week', '12h' or '90m' (a bare number means minutes), got {interval!r}"
+            ),
+        )
 
 
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1067,6 +1214,41 @@ def _apply_extraction_env_overrides(sections: dict[str, Any]) -> None:
     extraction = sections.setdefault("extraction", {})
     if not isinstance(extraction, dict):
         return
+
+
+def _apply_endpoint_env_locks(fields: dict[str, Any]) -> None:
+    """Mark every credential endpoint the deployment pins so the panel renders
+    it read-only with "set by deployment (Terraform)" (#2515).
+
+    Cross-section sibling of :func:`_apply_extraction_env_locks` — the same
+    ``env_var``/``env_locked`` contract the panel already understands, walked
+    from the registry root because these leaves live in ``auth`` and
+    ``data_source``. Also rewrites the leaf's rendered ``default`` to the
+    pinned value: ``collectSection`` posts every rendered leaf, and showing
+    the stale ``instance.yaml`` value under a read-only label would tell the
+    admin the instance talks to a host it does not.
+
+    Computed per REQUEST rather than baked into the registry, because
+    ``env_locked`` reflects whether the pin is in force right now — exactly
+    what :func:`_validate_endpoint_locks_in_patch` checks on write.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        node: Any = fields.get(path[0])
+        for key in path[1:-1]:
+            if not isinstance(node, dict):
+                node = None
+                break
+            node = (node.get(key) or {}).get("fields")
+        if not isinstance(node, dict):
+            continue
+        spec = node.get(path[-1])
+        if not isinstance(spec, dict):
+            continue
+        spec["env_var"] = "AGNES_CONFIG_ENDPOINT_LOCKS"
+        spec["env_locked"] = True
+        spec["default"] = value
 
 
 def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
@@ -1516,7 +1698,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
                 "Requires a process restart to (de)register the scheduler rows; "
-                "the page's \"Run now\" button processes a batch immediately "
+                'the page\'s "Run now" button processes a batch immediately '
                 "without one."
             ),
         },
@@ -1552,13 +1734,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "enabled corpus registers its own scheduler row."
             ),
         },
+        "interval": {
+            "kind": "string",
+            "hint": (
+                "How often each enabled corpus is swept, as a duration: "
+                "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
+                "minutes. Clamped 5 minutes to 1 week; the default is "
+                "hourly. Wins over `interval_minutes` when both are set. "
+                "Read at scheduler start, so a change needs a scheduler "
+                "restart to take effect."
+            ),
+        },
         "interval_minutes": {
             "kind": "int",
             "default": _session_analysis_default("interval_minutes"),
             "hint": (
-                "How often each enabled corpus is swept, in minutes. "
-                "Clamped 5-1440; the default is hourly. Read at scheduler "
-                "start, so a change needs a scheduler restart to take effect."
+                "The same cadence as `interval`, in minutes — kept working "
+                "for configs that predate the duration vocabulary. Prefer "
+                "`interval`, which can say `1 week`. Clamped 5-10080."
             ),
         },
         "max_conversations_per_run": {
@@ -1916,8 +2109,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "downloaded by agnes pull. ON: auto-membership — every granted "
                 "resource is in the stack immediately; subscribe/unsubscribe "
                 "only control the local copy. Read per request; flips instantly, "
-                "subscriptions are interpreted, never rewritten. The "
-                "instance.experience: redesign preset defaults this ON."
+                "subscriptions are interpreted, never rewritten."
             ),
         },
         # The three surfaces the admin cleanup retired. Declared here so the
@@ -2057,28 +2249,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "instance": {
-        # Experience preset — registry-backed (app/switches.py `experience`,
-        # kind select); declared here so the panel renders a select rather
-        # than a free-text field. Resolved by
-        # `app/instance_config.py::get_experience()` via `switch_value`.
-        "experience": {
-            "kind": "select",
-            "options": ["redesign"],
-            "default": "redesign",
-            "hint": (
-                "One-line redesign adoption preset — retired as a choice; "
-                "`redesign` is the only option and the default. Changes the "
-                "DEFAULTS of theme → paper and features.stack_auto_membership "
-                "→ on; either can still be overridden per-knob. ui_layout is "
-                "NOT one of those overridable knobs any more — the rail "
-                "chrome is hard-wired (Wave 0, 2026-08); a configured "
-                "instance.ui_layout is ignored (logged as a startup warning), "
-                "not honored. Kept only so an existing "
-                "`instance.experience` yaml/env value doesn't error; any "
-                "other value (including the old `classic`) falls back to "
-                "this default."
-            ),
-        },
         # UI theme — flips `<html data-theme="...">` so the
         # design-system tokens (`--ds-*`) switch palettes via CSS
         # without any markup change. Resolved by
@@ -2095,12 +2265,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             # doesn't use (Devin Review on #1199).
             "default": "blue",
             "hint": (
-                "UI palette. `blue` (default) uses the brand-blue hero + "
-                "blue CTAs; `navy` the darker palette with mint-green CTAs; "
-                "`dark` the dark scheme; `auto` follows the OS; `paper` the "
-                "prototype-derived light look (redesign). The "
-                "`instance.experience: redesign` preset defaults this to "
-                "`paper`."
+                "UI palette. `paper` (default) is the warm light look; "
+                "`blue` the brand-blue hero + blue CTAs; `navy` the darker "
+                "palette with mint-green CTAs; `dark` the dark scheme; "
+                "`auto` follows the OS. An explicit choice always wins."
             ),
         },
         # Navigation chrome — one presentation mode over one template, not a
@@ -2315,10 +2483,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
-                },
-                "project_id": {
-                    "kind": "string",
-                    "hint": "Keboola project ID (numeric, but kept as string in YAML).",
                 },
             },
         },
@@ -2749,7 +2913,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Notify km_admins when new pending items arrive.",
+            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
         },
         "sources": {
             "kind": "object",
@@ -3128,6 +3292,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Share dialog. Off by default: turning it on changes only "
                 "collections created afterwards. Non-admin uploads and chat "
                 "file drops stay private."
+            ),
+        },
+        "rail_bands": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Show Marketplace, Data Packages and Memory as their own rows "
+                "beside Library in the rail. Off by default: the three "
+                "sections stay reachable at /library?scope=available, "
+                "?section=data_package and ?section=memory_domain, and the "
+                "Library row highlights for all three while their own rows "
+                "are hidden."
             ),
         },
     },
@@ -3773,8 +3949,8 @@ def _known_fields_resolved() -> dict:
     The registry's ``default`` literals are what the panel renders for an
     UNSET field — and what "Save section" then persists verbatim
     (``collectSection`` posts every rendered leaf). For the preset-coupled
-    knobs a static literal is therefore a footgun: on an
-    ``instance.experience: redesign`` instance the switch would render OFF
+    knobs a static literal is therefore a footgun: under the redesign
+    preset (the only one) the switch would render OFF
     (runtime: ON) and a routine section save would silently flip the whole
     instance back to the classic model / blue theme (Devin Review on
     #1199 — the same failure mode the #1190 unset-boolean fix addressed).
@@ -3783,19 +3959,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import get_experience, preset_flag_default, preset_knob_default
+    from app.instance_config import preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
-    # The preset ITSELF, not just the leaves it couples. On an instance that
-    # sets it by env (`AGNES_INSTANCE_EXPERIENCE=redesign`) the panel rendered
-    # the static `classic` for the unset key, so a routine section save wrote
-    # `instance.experience: classic` into the overlay — invisible while the
-    # env var is present, and a silent revert of the whole preset the day the
-    # operator drops it. Same failure mode as the coupled leaves above, one
-    # tier up (Devin on #1199).
-    fields["instance"]["experience"]["default"] = get_experience()
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -3829,6 +3997,10 @@ def _known_fields_resolved() -> dict:
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
     _apply_extraction_env_locks(fields)
+    # Same honesty for the credential endpoints a deployment pins (#2515) —
+    # these live in `auth`/`data_source`, so they get their own cross-section
+    # pass rather than riding the `extraction`-scoped one above.
+    _apply_endpoint_env_locks(fields)
     return fields
 
 
@@ -3878,53 +4050,12 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
         FEATURE_FLAGS,
         PRESET_COUPLED_FLAGS,
         feature_enabled,
-        get_experience,
         get_value,
         preset_flag_default,
     )
 
-    # The experience preset leads the inventory as its own (string-valued)
-    # row — it is the one-line adoption switch whose value explains why the
-    # preset-coupled rows below may resolve away from their static defaults
-    # (spec 2026-08-07-default-chrome-ux-parity).
-    if os.environ.get("AGNES_INSTANCE_EXPERIENCE") is not None:
-        exp_source = "env"
-    else:
-        exp_probe = get_value("instance", "experience", default=_UNSET)
-        exp_source = "default" if exp_probe is _UNSET else "config"
-    out: list[dict[str, Any]] = [
-        {
-            "name": "instance.experience",
-            # String-valued row: value_label carries the resolved preset for
-            # display; effective mirrors it as "is the redesign preset on"
-            # so the row satisfies the same schema every switch row carries
-            # (tests/test_feature_flags.py::TestInventoryExposesSwitchMetadata).
-            "value_label": get_experience(),
-            "effective": get_experience() == "redesign",
-            "source": exp_source,
-            "default": "redesign",
-            "env_var": "AGNES_INSTANCE_EXPERIENCE",
-            "description": (
-                "Experience preset — retired as a choice; `redesign` is the only "
-                "option and the default. Changes the DEFAULTS of "
-                "instance.theme and features.stack_auto_membership — either can "
-                "still be overridden per-knob. instance.ui_layout is NOT one of "
-                "those overridable knobs any more: the rail chrome is "
-                "hard-wired (Wave 0, 2026-08), so a configured value is ignored "
-                "with a startup warning instead of being honored."
-            ),
-            "effect": "live",
-            "editable": True,
-            "lock_reason": "",
-        }
-    ]
+    out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
-        if flag.name == "experience":
-            # The preset's registry entry is kind="select" — the leading
-            # string-valued row above already renders it (value_label +
-            # effective-as-redesign); running it through the boolean
-            # ``feature_enabled`` below would coerce "classic" to True.
-            continue
         if flag.kind != "bool":
             # Every OTHER select switch resolves its STRING through the
             # switch registry. The boolean path below coerces any option to
@@ -4226,6 +4357,16 @@ async def update_server_config(
     # editor never stores a reference that silently does nothing.
     _validate_env_refs_in_patch(request.sections)
 
+    # Credential-endpoint egress (#2515) — where an admin-editable URL may
+    # send a server-held credential, which is a different question from
+    # whether the address is private (below). BEFORE the SSRF gate on
+    # purpose: on a pinned leaf the honest answer is "the deployment owns
+    # this field", not a complaint about the value the admin typed into it —
+    # and `_validate_url_not_private` resolves the hostname, work worth
+    # skipping for a field this request cannot write anyway.
+    _validate_endpoint_locks_in_patch(request.sections)
+    _validate_ai_section(request.sections)
+
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
@@ -4242,6 +4383,11 @@ async def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+
+    # session_analysis.interval: a duration the resolver can actually read.
+    # The resolver falls back silently by design, so this is the only place a
+    # typo surfaces to the operator who made it.
+    _validate_session_analysis_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
@@ -6180,6 +6326,14 @@ def _read_registry():
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
@@ -6194,7 +6348,7 @@ def _read_registry():
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None
@@ -6511,13 +6665,23 @@ def register_table(
     table_id = request.name.strip().lower().replace(" ", "_")
 
     if not _re.fullmatch(r"[a-z_][a-z0-9_]*", table_id):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Table name produces unsafe identifier '{table_id}'. "
-                "Use only letters, digits, and underscores — no hyphens or special characters."
-            ),
+        # This check runs for EVERY source type, well before the
+        # BigQuery-only fields are looked at (`bq_fqn` is refused outright
+        # for a non-BigQuery source further down), so the advice has to hold
+        # for every connector. `source_table` is the one source-side field
+        # they all share, and `is_safe_quoted_identifier` does accept a
+        # leading digit there -- which is what makes "rename the
+        # registration, not the source table" true rather than a guess.
+        detail = (
+            f"Table name produces unsafe identifier '{table_id}'. "
+            "It becomes a view name, so it must start with a letter or underscore "
+            "and then use only letters, digits and underscores. Rename the "
+            "registration, not the source table: `source_table` is validated "
+            "separately and does accept a leading digit."
         )
+        if request.source_type == "bigquery":
+            detail += " The same goes for the table segment of `bq_fqn`."
+        raise HTTPException(status_code=422, detail=detail)
 
     if repo.get(table_id):
         raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
@@ -6751,7 +6915,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -10205,9 +10377,76 @@ async def list_access_policy_revisions(
     }
 
 
+# Per-process dedup for the on-demand profile fired by `policy_builder_columns`
+# below, keyed by `table_id`. Plain `threading.Lock`, not `asyncio.Lock` --
+# `_profile_table_on_demand_bg` runs in Starlette's threadpool (BackgroundTasks
+# hands a plain `def` off to `run_in_threadpool`), not the asyncio event loop
+# the endpoint itself runs on. Only prevents a second subprocess for the SAME
+# worker process firing twice in quick succession (e.g. the admin re-opening
+# or refreshing the builder modal); a multi-worker deployment can still run
+# this once per worker, which is accepted -- `ProfileRepository.save` is an
+# idempotent upsert, so a duplicate run wastes CPU, not correctness.
+_ON_DEMAND_PROFILE_LOCK = threading.Lock()
+_ON_DEMAND_PROFILE_INFLIGHT: set[str] = set()
+
+
+def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | None, parquet_target: str) -> None:
+    """One-table background profile for the policy builder's column-sample
+    authoring aid.
+
+    The post-sync profiler (`app/api/sync.py`'s `for table_name in
+    table_names[:10]`) only ever profiles the first 10 tables per source, so
+    any table beyond that limit never gets a profile no matter how many times
+    sync runs -- its column samples in the Access Policy modal are
+    permanently empty, not just "not yet run". `policy_builder_columns` fires
+    this the first time it finds no saved profile for a table that DOES have
+    synced local parquet.
+
+    Runs in Starlette's threadpool: `BackgroundTasks` hands a plain `def` off
+    to `run_in_threadpool` rather than awaiting it on the event loop, which is
+    what keeps `run_subprocess_job`'s blocking `subprocess.run` from stalling
+    every other request (see `register_table` above for the same reasoning on
+    a different route). Uses the same subprocess-isolated worker
+    (`src._profiler_worker`) sync.py's own profile loop uses, just a single
+    table and a much shorter timeout -- nobody synchronously waits on this,
+    but a runaway subprocess should still be bounded.
+
+    Best-effort, mirroring `app/api/sync.py`'s own profile loop: never
+    raises, just logs. The dedup entry is always released in `finally` so a
+    failed run doesn't wedge the table out of ever being retried.
+    """
+    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+
+    try:
+        try:
+            profile = run_subprocess_job(
+                "src._profiler_worker",
+                {
+                    "table_name": name,
+                    "table_id": table_id,
+                    "parquet_path": parquet_target,
+                },
+                timeout_sec=60,
+            )
+            profile_repo().save(table_id, profile)
+        except SubprocessJobError as pe:
+            logger.warning(
+                "on-demand profile for %s failed: %s\n  stderr tail: %s",
+                table_id,
+                pe,
+                pe.stderr[-500:],
+            )
+        except Exception as exc:
+            logger.warning("on-demand profile for %s failed: %s", table_id, exc)
+    finally:
+        with _ON_DEMAND_PROFILE_LOCK:
+            _ON_DEMAND_PROFILE_INFLIGHT.discard(table_id)
+
+
 @router.get("/registry/{table_id}/policy/columns")
 async def policy_builder_columns(
     table_id: str,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
@@ -10255,6 +10494,35 @@ async def policy_builder_columns(
     profile = profile_repo().get(table_id) or profile_repo().get(name)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
+    # No profile yet -- kick off a one-table on-demand background profile
+    # (see `_profile_table_on_demand_bg`) so column samples eventually show
+    # up instead of staying permanently empty for a table the post-sync
+    # profiler's `[:10]`-per-source limit never reaches. `resolve_local_
+    # parquet_glob` returns `None` when nothing has synced locally yet --
+    # same as today, nothing to profile. A `*`-glob result (partitioned/hive
+    # layout) is a deliberate scope limit: sync.py's own profiler loop only
+    # ever handles the flat `data/<table>.parquet` layout, and this on-demand
+    # path does not try to be smarter than that.
+    profiling = False
+    if profile is None:
+        parquet_target = resolve_local_parquet_glob(table_id, row.get("source_type"), registry_name=name)
+        if parquet_target and "*" not in parquet_target:
+            with _ON_DEMAND_PROFILE_LOCK:
+                already_running = table_id in _ON_DEMAND_PROFILE_INFLIGHT
+                if not already_running:
+                    _ON_DEMAND_PROFILE_INFLIGHT.add(table_id)
+            if already_running:
+                profiling = True
+            else:
+                background.add_task(
+                    _profile_table_on_demand_bg,
+                    table_id,
+                    name,
+                    row.get("source_type"),
+                    parquet_target,
+                )
+                profiling = True
+
     columns = []
     for col_row in base_rows:
         col_name, col_type = col_row["name"], col_row["type"]
@@ -10297,6 +10565,10 @@ async def policy_builder_columns(
         # `columns_error` the human sentence it renders when it is false.
         "schema_available": columns_error is None,
         "columns_error": columns_error,
+        # True exactly when this call just fired the on-demand background
+        # profile above and no profile exists yet -- the modal polls again
+        # shortly after instead of rendering "no samples" as a dead end.
+        "profiling": profiling,
     }
 
 
@@ -10499,7 +10771,20 @@ async def unregister_table(
     manifest endpoint kept advertising the dropped table to `agnes pull`
     (sync_state-driven) and the orchestrator's next rebuild could
     resurrect a master view from the leftover parquet (E2E sub-agent
-    finding 2026-05-01).
+    finding 2026-05-01). That parquet drop used to be limited to an
+    allowlist of `source_type in ("bigquery", "keboola")`; it is not any
+    more (#2587) — a materialized Snowflake or Databricks row left its
+    parquet behind on every unregistration, for no reason the allowlist
+    ever expressed.
+
+    The source's extract directory is NOT touched, even when this was its
+    last registered row. `src.remote_attach_gate` makes a leftover
+    `_remote_attach` inert — nothing replays it without a registry row
+    behind it — and each connector's `rebuild_from_registry` disarms the
+    file itself. Deleting the directory from here was tried and pulled
+    back out: it races a concurrent registration of another table under
+    the same source, and a wrong delete costs an operator their parquets
+    while a wrong keep costs nothing but disk.
 
     The table's `data_package_tables` memberships and `resource_grants`
     rows go with it — cleared inside `TableRegistryRepository.unregister`
@@ -10525,8 +10810,11 @@ async def unregister_table(
     # and, since ids are derived from names, handing it to whatever is
     # registered at that reused id next. Reading the row inside the lock too
     # means the 404 and the drop cannot disagree with a concurrent
-    # re-registration. Released before the filesystem/sync_state cleanup
-    # below, which no other writer of this id contends for.
+    # re-registration. Released before the filesystem cleanup below, which no
+    # other writer of this id contends for. The sync_state cleanup DOES
+    # contend — a replacement registration can sync between the verdict and
+    # the delete — so it retakes this lock per candidate key rather than
+    # riding this one, which covers only `table_id` (#2606).
     with _access_policy_write_lock(table_id):
         existing = repo.get(table_id)
         if not existing:
@@ -10579,7 +10867,7 @@ async def unregister_table(
     # gone, and the orphan parquet will not produce a master view at
     # next rebuild because the orchestrator's _meta-driven scan never
     # picks up bare parquet files.
-    if was_materialized and source_type in ("bigquery", "keboola"):
+    if was_materialized and source_type:
         try:
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             base = data_dir / "extracts" / source_type / "data"
@@ -10616,15 +10904,83 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
-    try:
-        sync_state_repo().clear_for_table(name)
-    except Exception as e:
-        logger.warning(
-            "Failed to clear sync_state for unregistered table %s: %s — "
-            "manifest may still advertise the dropped row to agnes pull",
-            table_id,
-            e,
-        )
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
+    #
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    for _key in dict.fromkeys((table_id, name)):
+        if not _key:
+            continue
+        try:
+            # Under the per-table registry write lock FOR THIS KEY, not the
+            # one the drop above took. The registry read, the ownership
+            # verdict and the DELETE have to be one critical section against
+            # a registration at this id: taking a snapshot outside it let a
+            # replacement register and sync between the read and the delete,
+            # and the cleanup then deleted the replacement's fresh row and
+            # its whole history from a registry view that predated it (Devin
+            # Review on #2633). `register_table` takes this same lock, so
+            # holding it here serialises the two.
+            with _access_policy_write_lock(_key):
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _live_tables = table_registry_repo().list_all()
+                _owner = registry_row_for_sync_state_row(
+                    _row,
+                    {t["id"]: t for t in _live_tables},
+                    {t["name"]: t for t in _live_tables},
+                )
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+        except Exception as e:
+            # Fail CLOSED, as this whole block does: without a verdict we
+            # leave the row. Deleting another table's history is not
+            # recoverable; leaving ours behind is — the manifest withholds an
+            # ownerless row anyway, and re-running the unregister clears it.
+            logger.warning(
+                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                "manifest may still advertise the dropped row to agnes pull; re-running "
+                "the unregister clears it",
+                _key,
+                table_id,
+                e,
+            )
 
     audit_repo().log(
         user_id=user.get("id"),
@@ -10671,6 +11027,28 @@ async def configure_instance(
                 status_code=400, detail="keboola_token and keboola_url are required for Keboola data source"
             )
         _validate_url_not_private(request.keboola_url, field_name="keboola_url")
+        # A deployment that pins `data_source.keboola.stack_url` (#2515) owns
+        # that leaf: the pin wins at read time, so accepting a different URL
+        # here would write a value the runtime ignores and leave the wizard
+        # claiming a stack the instance never talks to. Refuse instead of
+        # storing something inert — same 409 the server-config editor gives.
+        _pinned_stack = _pinned_endpoint(("data_source", "keboola", "stack_url"))
+        if _pinned_stack is not None and normalize_endpoint(request.keboola_url) != normalize_endpoint(_pinned_stack):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "data_source",
+                    "field": "data_source.keboola.stack_url",
+                    "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                    "value": _pinned_stack,
+                    "message": (
+                        f"This deployment is pinned to the Keboola stack {_pinned_stack} via "
+                        "AGNES_CONFIG_ENDPOINT_LOCKS and the URL cannot be changed here — it is where "
+                        "the Storage token is sent. Remove the lock on the deployment side first."
+                    ),
+                },
+            )
         try:
             from connectors.keboola.client import KeboolaClient
 

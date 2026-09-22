@@ -81,7 +81,7 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — corporate-memory domains and their content.
+- `/admin/corporate-memory` — corporate-memory domains and their content; a knowledge item's **Follow-ups** field (`prompt @ table:id, metric:id`) holds the prompts the chat offers as a memory chip under answers that cite those sources.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
@@ -129,7 +129,10 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
 - `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
-- `/admin/sessions` — analyst (CLI) session transcripts.
+- `/admin/sessions` — session transcripts, with tokens, cost and the
+  session-analysis Outcome per session, and filters for surface (Claude Code
+  vs exported web chat) and outcome. The Outcome chip opens the full analysis;
+  it needs the Postgres app-state backend and is hidden without it.
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,

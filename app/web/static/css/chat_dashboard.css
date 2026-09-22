@@ -475,6 +475,29 @@ html[data-ui-layout="rail"] .rdb {
     text-align: left;
     color: var(--ds-accent-danger-ink);
 }
+
+/* A refusal the READER can clear — the per-user conversation cap is the one
+   this was built for — is not a fault, and red is reserved for "broken, and
+   not yours to fix" (chat_errors.js owns that distinction and hands it here
+   as a tone). Painting a cap in the same red as a crashed runner is how a
+   colour stops meaning anything. */
+.rdb-actions-failure.is-warn {
+    border-color: var(--ds-accent-warn-line);
+    background: var(--ds-accent-warn-bg);
+    color: var(--ds-accent-warn-ink);
+}
+
+/* The conversations holding the slots, named under the sentence. A full-width
+   flex item so it breaks its own line, and unbulleted: three titles under one
+   sentence are a continuation of it, not a document outline. */
+.rdb-actions-failure-list {
+    flex: 1 0 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-weight: var(--font-semibold);
+}
+
 .rdb-actions-failure-retry {
     flex: 0 0 auto;
     padding: 0;

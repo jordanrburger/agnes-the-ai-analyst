@@ -16,7 +16,11 @@ is the author's own `ai_context.instructions`, truncated),
 semantic_layer.cache_ttl_hours (the TTL `agnes pull` stamps into every
 rendered `semantic/<slug>/…` cache file's header,
 src/semantic/cache_render.py), facts.enabled (True iff the `facts` feature
-switch is on for this instance), marketplaces (RBAC-filtered list),
+switch is on for this instance), collections.{entries,total} (the document
+collections the caller can reach — `entries` is RBAC-filtered
+{id,slug,name,description,source,files} capped at PROMPT_COLLECTIONS_LIMIT,
+`source` the connected system a collection mirrors or None; `total` the
+uncapped count), marketplaces (RBAC-filtered list),
 user.{id,email,name,is_admin,groups}, now, today, chat_icons (inline icon
 names the chat UI renders — see src/chat_icons.py).
 
@@ -297,6 +301,82 @@ def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[st
     return list(grouped.values())
 
 
+#: How many collections the Workspace Prompt names inline. Every session
+#: reads the prompt, so the inventory is a short, ranked list — connector
+#: mirrors first, since they are the ones that answer "is it in
+#: SharePoint?" — and past this the agent is told the total and pointed at
+#: `collections_list` for the rest.
+PROMPT_COLLECTIONS_LIMIT = 15
+
+
+def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[str, Any]) -> dict[str, Any]:
+    """The document collections the caller can reach, for the "Documents"
+    section — ``{"entries": [...], "total": N}``.
+
+    ``conn`` is handed to the RBAC check exactly as ``_list_tables`` hands
+    it to ``get_accessible_tables`` — the admin/grant lookup must read the
+    same system DB the rest of this render reads (``None`` on Postgres, where
+    the factory resolves it).
+
+    (``entries``, not ``items``: Jinja resolves ``collections.items`` to the
+    dict's own ``.items`` method before it tries the key, so a template
+    author writing the natural dotted form would get a bound method.)
+
+    Each item is ``{id, slug, name, description, source, files}``; ``source``
+    is the connected system the collection MIRRORS
+    (``src/collection_sources.py`` — ``{type, type_label, connection_name,
+    paths, label}``) or ``None`` for a hand-uploaded one. The same RBAC
+    filter as ``GET /api/collections`` (``accessible_collection_ids``: admin
+    sees all, otherwise grants ∪ owned), so the prompt never names a
+    collection the caller's tools would then refuse.
+
+    Why the prompt carries this at all (TEAG-21): a chat agent asked for a
+    document "in SharePoint" looked for a mount and a connector CLI and told
+    the user it had no SharePoint access, while the SharePoint mirror sat in
+    a collection called ``00_Customers`` that nothing in its context tied to
+    the word "SharePoint". Putting the collection and its source in the same
+    line, before the first tool call, is what closes that gap.
+
+    Fails EMPTY, never loud — same contract as every other helper here.
+    """
+    from app.auth.access import accessible_collection_ids
+    from src.collection_sources import collection_sources
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    empty: dict[str, Any] = {"entries": [], "total": 0}
+    try:
+        allowed = accessible_collection_ids(user, conn)  # None => admin, sees every collection
+        rows = file_corpora_repo().list_all()
+    except _missing_table_excs():
+        return empty
+    except Exception:
+        logger.exception("_collections_for_user: collection read failed")
+        return empty
+    if allowed is not None:
+        allowed_set = set(allowed)
+        rows = [r for r in rows if r.get("id") in allowed_set]
+    if not rows:
+        return empty
+    sources = collection_sources()
+    try:
+        counts = corpus_files_repo().count_by_corpus()
+    except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail
+        counts = {}
+    items = [
+        {
+            "id": r.get("id"),
+            "slug": r.get("slug") or "",
+            "name": r.get("name") or r.get("slug") or "",
+            "description": r.get("description") or "",
+            "source": sources.get(r.get("id") or ""),
+            "files": int(counts.get(r.get("id"), 0) or 0),
+        }
+        for r in rows
+    ]
+    items.sort(key=lambda c: (c["source"] is None, -c["files"], c["name"].lower()))
+    return {"entries": items[:PROMPT_COLLECTIONS_LIMIT], "total": len(items)}
+
+
 def build_claude_md_context(
     # Accepts ``None`` for the same reason ``render_claude_md`` does. It DOES
     # pass the conn on (``_list_tables``, ``_metrics_summary``,
@@ -369,6 +449,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "facts": {"enabled": _facts_enabled()},
+        "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
             "id": user.get("id", ""),

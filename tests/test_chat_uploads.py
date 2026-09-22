@@ -388,6 +388,120 @@ def test_unsupported_content_type_rejected(client: TestClient) -> None:
     assert resp.status_code == 415
 
 
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        # What a browser attaches for an extension its OS registry does not
+        # know. It is not a claim about the file — it is the absence of one.
+        "application/octet-stream",
+        # Some clients send nothing at all, which used to skip the check
+        # entirely rather than fall back to anything.
+        "",
+        # A legacy type that is on no allowlist anywhere, and still a .rtf.
+        "application/x-rtf",
+    ],
+)
+def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, data_dir: Path, content_type: str) -> None:
+    """A `.rtf` uploads on every machine, not just the ones that register it.
+
+    #2592: the allowlist was written in content types, but a browser reads
+    the type it declares out of the OS registry — so this was an OS-registry
+    check, and the SAME file uploaded for one user and 415'd for the next
+    with no difference either of them could see. The extension is what the
+    product promises and what the refusal message already spoke; it now
+    decides when the content type says nothing useful.
+    """
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["filename"] == "notes.rtf"
+    # Really on disk, not merely blessed by the validator.
+    from app.chat.workdir import _safe_email_dir
+
+    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "notes.rtf"
+    assert uploaded.exists()
+
+
+def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClient) -> None:
+    """The fallback is not an rtf special case — it is how the check reads a
+    content type that carries no information, for whichever kind was asked
+    for."""
+    accepted = {
+        "document": "report.pdf",
+        "image": "chart.png",
+        "data": "rows.csv",
+    }
+    for kind, name in accepted.items():
+        resp = client.post(
+            "/api/chat/uploads",
+            data={"kind": kind},
+            files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")},
+        )
+        assert resp.status_code == 200, f"{kind}/{name}: {resp.text}"
+    # …and a document kind still refuses a spreadsheet, on the same reading.
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("rows.csv", io.BytesIO(b"a\n1\n"), "application/octet-stream")},
+    )
+    assert resp.status_code == 415, resp.text
+    # kind='data' answers the same way, which it did NOT before: it lists
+    # ``application/octet-stream`` so a binary parquet can be uploaded, and
+    # honouring that meant any typeless file uploaded as data with its
+    # extension unread (Devin Review on #2604).
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
+    )
+    assert resp.status_code == 415, resp.text
+    # The upload that allowlist entry exists for is untouched.
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("rows.parquet", io.BytesIO(b"PAR1"), "application/octet-stream")},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_typeless_rejection_blames_the_extension_not_the_missing_type(client: TestClient) -> None:
+    """A refusal has to name a cause the reader can act on.
+
+    ``application/octet-stream`` is the browser saying it does not know, so
+    quoting it back sends the reader looking for a content type to change —
+    a thing they cannot see and do not control. The extension is the thing
+    they CAN change, and the one the accepted list is written in.
+    """
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
+    )
+    assert resp.status_code == 415
+    detail = resp.json()["detail"]
+    assert "prog.exe" in detail
+    assert "extension" in detail
+    # The type the browser could not identify is not offered as the reason.
+    assert "application/octet-stream" not in detail
+    # Still says what IS accepted, in extensions.
+    assert "rtf" in detail and "pdf" in detail
+
+
+def test_missing_content_type_is_no_longer_a_way_past_the_check(client: TestClient) -> None:
+    """A client that declares no content type used to skip validation
+    outright — ``if ct and ct not in allowed`` never fired — so any file at
+    all was accepted for any kind. The extension now answers instead."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("prog.exe", io.BytesIO(b"MZ"), "")},
+    )
+    assert resp.status_code == 415, resp.text
+
+
 def test_content_type_rejection_names_reason_and_accepted_list(client: TestClient) -> None:
     """The 415 detail must name the ACTUAL reason and what IS accepted (#2492).
 
@@ -431,6 +545,72 @@ def test_response_includes_hint(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert "hint" in body, f"expected 'hint' field in response, got: {list(body.keys())}"
+
+
+# ---------------------------------------------------------------------------
+# delivery_warning (mid-conversation upload ceiling — TEAG-95)
+# ---------------------------------------------------------------------------
+
+
+def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> None:
+    """A file under the per-turn ceiling never gets a ``delivery_warning``.
+
+    The default test app has no ``chat_config`` on ``app.state``, so the
+    endpoint falls back to ``load_chat_config`` on a data dir with no
+    ``instance.yaml``; the engine provider is pinned explicitly so the ambient
+    ``AGNES_CHAT_PROVIDER`` cannot decide the outcome. The size check alone
+    must still gate the warning.
+    """
+    from app.chat.config import ChatConfig
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
+
+
+def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> None:
+    """A file over ``MAX_TURN_UPLOAD_BYTES`` on the engine provider gets a warning.
+
+    Engine provider pinned explicitly, as above — this is the fix's core
+    case: a file too big to ride an engine turn used to succeed silently.
+    """
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body.get("delivery_warning"), f"expected a delivery_warning, got: {body}"
+    assert str(MAX_TURN_UPLOAD_BYTES // 1024) in body["delivery_warning"]
+    # The existing next-step hint is unaffected by the new field.
+    assert body.get("hint")
+
+
+def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
+    """The docker provider bind-mounts uploads live, so no ceiling applies."""
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="docker")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
 
 
 def test_empty_filename_rejected(client: TestClient) -> None:

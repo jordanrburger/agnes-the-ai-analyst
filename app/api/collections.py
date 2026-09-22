@@ -64,6 +64,7 @@ from app.auth.access import (
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
+from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
@@ -73,7 +74,6 @@ from src.repositories import (
     corpus_file_sources_repo,
     corpus_files_repo,
     file_corpora_repo,
-    source_connections_repo,
     table_registry_repo,
 )
 from src.sql_ident import quote_ident
@@ -167,12 +167,32 @@ def _auto_slug(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _collection_out(row: dict) -> dict:
+def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dict:
+    """The wire shape of one collection.
+
+    ``source`` names the connected system this collection MIRRORS —
+    ``{type, type_label, connection_id, connection_name, paths, label}``
+    (``src/collection_sources.py``) for a collection some connection's scope
+    feeds, ``None`` for one people upload into by hand. It is derived from
+    the connection's scope pointer at read time, never stored on the row.
+    Present on every surface that shows a collection so an agent asked for
+    "the SOW in SharePoint" can see that ``00_Customers`` IS the SharePoint
+    mirror instead of hunting for a mount (TEAG-21).
+
+    ``sources`` is the precomputed ``collection_id -> descriptor`` map for a
+    caller projecting many rows (the list endpoint); a single-row caller
+    leaves it ``None`` and pays one connections read.
+    """
+    if sources is None:
+        source = collection_source(row["id"])
+    else:
+        source = sources.get(row["id"])
     return {
         "id": row["id"],
         "slug": row["slug"],
         "name": row["name"],
         "description": row["description"],
+        "source": source,
         "created_by": row["created_by"],
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
         "updated_at": str(row["updated_at"]) if row.get("updated_at") else None,
@@ -353,7 +373,8 @@ async def list_collections(
     """List collections accessible to the caller (fail-closed)."""
     allowed = accessible_collection_ids(user)  # None => admin
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
-    return {"items": [_collection_out(r) for r in rows]}
+    sources = collection_sources()
+    return {"items": [_collection_out(r, sources=sources) for r in rows]}
 
 
 def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
@@ -600,6 +621,35 @@ async def search_collections(
     return payload
 
 
+def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
+    """A collection's metadata + a bounded preview of its files — same shape
+    `GET /api/collections/{collection_id}` returns, shared with
+    `build_library_detail` for the Library's `files` kind (spec §3.3:
+    "collections/files: files and formats"). Every Library `files` row,
+    loose file included, names a `file_corpora` row (a loose file is
+    modeled as a single-file collection), so one lookup covers both.
+
+    Returns ``None`` when the collection does not exist. RBAC is NOT
+    re-checked here (unlike the route, which still gates itself with
+    `require_collection_access`): a Library `files` row only exists for a
+    collection `build_library_model` already decided this caller may see.
+    `user`/`conn` are accepted for signature symmetry with the other
+    `_DETAIL_BUILDERS` entries and are unused.
+    """
+    row = file_corpora_repo().get(collection_id)
+    if not row:
+        return None
+    cf_repo = corpus_files_repo()
+    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
+    files_total = cf_repo.count_for_corpus(collection_id)
+    return {
+        **_collection_out(row),
+        "files": [_file_out(f) for f in files],
+        "files_total": files_total,
+        "files_truncated": files_total > len(files),
+    }
+
+
 @router.get("/{collection_id}")
 async def get_collection(
     collection_id: str,
@@ -618,18 +668,10 @@ async def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
-    row = file_corpora_repo().get(collection_id)
-    if not row:
+    payload = collection_detail_payload(collection_id, user, None)
+    if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    cf_repo = corpus_files_repo()
-    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
-    files_total = cf_repo.count_for_corpus(collection_id)
-    return {
-        **_collection_out(row),
-        "files": [_file_out(f) for f in files],
-        "files_total": files_total,
-        "files_truncated": files_total > len(files),
-    }
+    return payload
 
 
 def _purge_derived_tabular_rows(corpus_id: str) -> None:
@@ -1529,7 +1571,7 @@ def _preflight_source_anchored_batch(
             seen_targets[target] = idx
 
 
-def source_managing_connection(collection_id: str) -> dict | None:
+def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
 
@@ -1545,12 +1587,48 @@ def source_managing_connection(collection_id: str) -> dict | None:
     gets the protection with no schema change, and a collection orphaned by
     unticking its scope reverts to an ordinary editable collection, which is
     what makes the 409's "unselect the scope first" hint honest.
+
+    The scan itself lives in ``src/collection_sources.py`` — the SAME
+    interpreter that labels a collection's ``source`` on every read surface,
+    so a scope shape one tolerates the other tolerates too, and the
+    connection named in this 409 is the one the label names first. Several
+    connections may feed one collection (a site split's siblings); the
+    first in repository order is the one reported here.
+
+    **Fail-closed.** When the connections table cannot be read, this raises
+    a typed ``503 collection_source_unavailable`` instead of answering
+    ``None``: ``None`` means "ordinary collection, writes allowed", and a
+    transient repository failure must never unlock a mirrored (possibly
+    anonymize-marked) corpus for hand uploads. The display side
+    (``collection_source`` / ``collection_sources``) fails soft on purpose;
+    this side must not (CWE-703; Devin Review on #2577).
+
+    ``fail_soft=True`` is for a GET page that consults this only to choose
+    which controls to draw (the Library's collection and file pages): there
+    a repository failure answers ``None`` — the page renders without its
+    source notice, and any write the user then attempts still meets the
+    fail-closed default on the API. A mutation caller never passes it.
     """
-    for row in source_connections_repo().list():
-        for scope in (row.get("config") or {}).get("scopes") or []:
-            if scope.get("collection_id") == collection_id:
-                return row
-    return None
+    try:
+        feeding = connections_for_collection(collection_id)
+    except Exception as exc:  # any repository failure: refuse, never wave through
+        if fail_soft:
+            logger.warning(
+                "source_managing_connection: could not read source connections for %s: %s", collection_id, exc
+            )
+            return None
+        logger.exception("source_managing_connection: could not read source connections for %s", collection_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "collection_source_unavailable",
+                "message": (
+                    "Could not determine whether this collection is managed by a source connection, "
+                    "so the request was refused rather than treated as an ordinary collection. Retry shortly."
+                ),
+            },
+        ) from exc
+    return feeding[0] if feeding else None
 
 
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:

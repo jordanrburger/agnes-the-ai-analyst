@@ -421,25 +421,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="experience",
-        config_keys=("instance", "experience"),
-        env_var="AGNES_INSTANCE_EXPERIENCE",
-        kind="select",
-        options=("redesign",),
-        default="redesign",
+        name="rail_library_bands",
+        config_keys=("library", "rail_bands"),
+        env_var="AGNES_RAIL_LIBRARY_BANDS",
+        kind="bool",
+        default=False,
         effect="live",
         category="product",
         editable=True,
-        on_invalid="default",
         description=(
-            "Experience preset — retired as a choice; `redesign` is now the only option and "
-            "the default. The entry is kept (rather than removed outright) only so existing "
-            "yaml/env values of `instance.experience` don't error — any value other than "
-            "`redesign` (including the old `classic`) falls back to the default via "
-            '`on_invalid="default"`. Still changes only the DEFAULTS of the coupled knobs '
-            "(instance.theme → paper, features.stack_auto_membership → true); any per-knob "
-            "env/yaml setting still wins. Chrome layout is NOT among them — the rail is "
-            "unconditional, independent of this preset."
+            "Show the Marketplace, Data Packages and Memory rows as siblings of Library in "
+            "the rail. Off by default: the three sections stay reachable at "
+            "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
+            "the Library row itself highlights for all three while their own rows are hidden. "
+            "Turn on for an instance whose analysts don't already know those query strings."
         ),
     ),
     Switch(
@@ -727,6 +722,29 @@ SWITCHES: tuple[Switch, ...] = (
             "columns. Gates ATTACHING a policy (PUT /api/admin/registry/{id}'s setter) "
             "only — a table that already carries one stays protected regardless of this "
             "flag. New feature — off by default."
+        ),
+    ),
+    Switch(
+        name="access_policy_auto_snapshot_max_bytes",
+        config_keys=("access_policies", "max_bytes_per_auto_snapshot"),
+        env_var="AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES",
+        kind="int",
+        default=10 * 2**30,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
+            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "first time an analyst has no local copy, `pull` fetches their own "
+            "filtered slice via the same mechanism `agnes snapshot create` uses, "
+            "gated by this estimate check (mirrors "
+            "`data_source.bigquery.max_bytes_per_materialize`'s own pattern). "
+            "Exceeding the cap -- or the table's engine being unable to price the "
+            "scan at all -- never silently skips: `agnes pull` names the table and "
+            "points at `agnes snapshot create <table> --select ... --where ...` "
+            "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
+            "plain skip)."
         ),
     ),
     Switch(

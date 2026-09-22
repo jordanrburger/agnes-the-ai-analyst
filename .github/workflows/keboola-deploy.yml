@@ -88,6 +88,23 @@ jobs:
           if [ -z "$PKG_VERSION" ]; then
             echo "::error::Could not extract version from pyproject.toml"; exit 1
           fi
+          # Build id for the CLI version stamp. This workflow builds a tagged
+          # ref and has no claimed CalVer counter, so the built commit's
+          # timestamp stands in for N: monotonic for this channel, which is
+          # all the upgrade check compares. Without it this image's wheel
+          # keeps the bare base version and analysts on a keboola-deploy
+          # instance stop receiving CLI updates entirely.
+          # Run id, not the commit timestamp: commit time is author-controlled
+          # and neither unique nor monotonic in this repository's own history.
+          # Same source in every publishing workflow — see release.yml.
+          BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
+          # AGNES_VERSION must be the STAMPED version: the Dockerfile stamps
+          # the wheel from AGNES_BUILD_ID, but AGNES_VERSION is a separate
+          # build arg feeding /api/version and /cli/install.sh, and a bare
+          # value there disagrees with /cli/latest on the same image.
+          STAMPED="$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$PKG_VERSION")"
+          echo "stamped_version=${STAMPED}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Building image for git tag: ${TAG} (package version ${PKG_VERSION})"
@@ -104,11 +121,12 @@ jobs:
         with:
           push: true
           build-args: |
-            AGNES_VERSION=${{ steps.meta.outputs.pkg_version }}
+            AGNES_VERSION=${{ steps.meta.outputs.stamped_version }}
             RELEASE_CHANNEL=keboola-deploy
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.tag }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}
             ghcr.io/${{ github.repository }}:keboola-deploy-latest
