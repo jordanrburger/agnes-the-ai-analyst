@@ -23,6 +23,19 @@ the usage rollups exactly like a CLI session. Controlled by
 restore the old no-materialized-copy behavior (`chat_messages` stays the
 only copy, no admin transcript viewer).
 
+One kind of chat session never enters that store, flag or no flag: a session
+owned by a seeded system identity (`scheduler@`, `semantic-drafter@`,
+`memory-curator@system.local` — `src.service_accounts.is_system_identity`).
+The semantic-layer auto-draft sweep runs up to three headless
+`semantic-model-builder` sessions as the semantic drafter every 55 minutes;
+those are Agnes talking to itself, not an analyst's conversation, so they are
+neither listed at `/admin/sessions` nor counted in its KPIs, users dropdown
+or usage rollups, and never reach the corporate-memory verification detector.
+The transcript route answers a typed `chat_transcript_system_identity` for
+such a session instead of "not exported yet". The outcome of an auto-draft is
+the `authoring_suggestions` row it filed, reviewable at its own surface
+([`docs/semantic-layer.md`](semantic-layer.md) → *Auto-draft sweep*).
+
 `/admin/activity` (`GET /api/admin/activity`, `agnes admin activity`, and the
 `activity` MCP tool) is a **unified, read-side projection** over the first
 four of those — `audit_log` + `sync_history` + `llm_usage` +
@@ -139,6 +152,19 @@ Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
+**Self-service, for the caller's own conversation.** A user who wants to
+gauge whether their own ongoing/long-term use is worth its cost is not an
+admin, so this readout does not answer that on its own —
+`GET /api/chat/sessions/{chat_id}/cost` (`agnes chat cost <chat_id>`) does,
+narrowed by the SAME builder (`src/chat_cost.py::build_payload`, never a
+second, independently-computed cost figure) to one conversation the caller
+owns (404 for anyone else's, matching the sibling pin/rename/archive
+routes). Defaults to the whole conversation's lifetime (`--window all`)
+rather than this route's 7-day default, since "what has this cost so far"
+is the question it exists to answer; accepts the same `1d`/`7d`/`30d`/`all`
+vocabulary to narrow a long-running conversation to its recent activity.
+Same Postgres-only constraint as above.
+
 Why it is split that way: prompt caching is the largest single lever on the
 cost of a long agent session. A cached read costs ~0.1x the input rate and a
 cache write ~1.25x, so a workload built around one large stable prefix and
@@ -186,6 +212,127 @@ This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`
 in *LLM call ledger* below.
 
+### The sessions browser's own cost column
+
+`/admin/sessions` (`agnes admin sessions list` / `kpis`) shows **Tokens** and
+**Cost** per session and a **Cost** KPI for the filtered window. Same price
+table, different source: these are priced from `usage_session_summary`'s four
+token counters — what the UsageProcessor summed out of the session **JSONL**
+— whereas `chat-cost` above reads `chat_messages`, what the broker recorded
+live. For an exported chat conversation both describe the same turns, so
+treat a gap between them as a gap in one of the two *recordings*, not as two
+prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
+what explains it.
+
+Each session is priced on its own `primary_model`, and the window's cost is
+the sum of per-model groups (`sessions_token_totals_by_model`) — never the
+window's pooled tokens charged at one rate, which would misprice any window
+that mixes models. A session whose counters are all absent shows a dash, not
+`$0.00`: the processor may simply not have summed that file yet, and that is
+not a measurement of zero spend.
+
+Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
+are about the same field, `cost_basis`, from different angles: what a
+session's rate card IS, and which one was available.
+
+- **What `primary_model` means.** A summary row pools the whole
+  transcript's tokens into four counters and keeps one model — the one that
+  wrote the most assistant messages — so a session that switched models
+  mid-run is charged entirely at that model's rates. Exact for a
+  single-model session, an approximation for a mixed one, and the summary
+  carries nothing that would distinguish them. Pricing each `(session,
+  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
+  only on Postgres.
+- **`session_coverage`** is `complete`, `partial` or `none`, with
+  `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
+  `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
+  sessions is unknown spend, not zero); `partial` marks the total as a
+  floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
+  is named for what it counts: every session was measured, never that each
+  one's four counters are complete — that is the next marker's question.
+- **`cost_basis`** says which rate card produced the figure. On a ROW it is
+  `primary_model` when the price table recognized that session's model and
+  `default_rate` when it did not — a missing or unrecognized model is charged
+  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. On the KPI it summarises the
+  window's groups with the same vocabulary plus one more value: `mixed`, when
+  some of the window priced at the fallback and some did not. Rows also carry
+  **`priced_as`**, the price-table key the figure came from, `null` exactly in
+  the fallback case; the KPI carries **`default_priced_sessions`**, counted
+  over measured sessions only, which sizes the `mixed` case. The page marks
+  such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
+  guess is never read as spend.
+- **`cache_accounting`** is `unknown`, and it is why every figure here is a
+  floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
+  the processor writes 0 for a transcript with no `cache_*` keys — any
+  session older than prompt caching, and any chat exported from the DuckDB
+  app-state backend, which has no cache columns to export. The export
+  deliberately omits those keys rather than zeroing them so "unknown" stays
+  distinct from "measured zero"; this table collapses the two, and no
+  threshold on the read side would recover it. `chat-cost` above is the
+  surface that answers cache accounting per turn, for chat sessions.
+
+The same response carries the window's **shape**, not only its totals:
+`trend` (one point per bucket — hourly up to two days, daily up to four
+months, weekly beyond — each priced per model exactly like the total, so the
+series sums to the headline), `duration_seconds` (p50/p95 of active time,
+`None` rather than `0` on an empty window) and `failing_tools` (which tools
+failed, scoped by `session_file` to the sessions the listing is showing, so
+the panel and the table describe the same population — counted from
+`usage_events`, which retention prunes on its own schedule, so a window
+reaching past that horizon ranks only the events still stored while the
+sessions themselves stay in the listing). They ride on the KPI
+response rather than separate endpoints: the page draws them in one render,
+and a second round trip is a second chance for the halves to disagree about
+the window.
+
+Cost is **derived per response, not stored**, so a correction to the price
+table reprices history on the next render with no backfill. The consequence
+is that it cannot be sorted on — sorting runs in SQL, and putting the price
+table there would be a second definition of what a token costs. Sort by
+`total_tokens` instead; within one model the two orders are the same.
+
+### Finding a session by what it was about
+
+`GET /api/admin/sessions/search?q=…` (`agnes admin sessions search <term>`,
+and the page's own search box) answers the question the filters cannot: not
+*who ran it* or *how it went*, but *what it was about*. It matches three
+things, cheapest first — the session id and filename, the analysis
+pipeline's own `task_label`/`task_summary` (already stored, PII-free), and
+then the transcript itself. Every row reports which of the three it matched
+and the line it matched on, because a hit in a filename and a hit in what
+someone actually asked are not the same evidence.
+
+The transcripts are read **on demand and never indexed**. An index would
+copy conversation text into app-state — a privacy decision this feature
+should not make on its own — and would be a second copy to keep current;
+nothing is read unless somebody searches, and only within the filters
+already on screen. Reads are admin-gated, contained to the session root and
+audited as `admin.sessions_search`, kept distinct from `admin.sessions_browse`
+precisely because this one returns snippets of conversation text.
+
+The read budget is finite (a file count, a byte budget and a deadline; see
+`src/session_search.py`), so the answer carries what it did **not** read:
+
+| field | meaning |
+|---|---|
+| `candidates` | sessions the filters selected |
+| `considered` | sessions this request looked at (the candidate cap) |
+| `scanned` | transcripts actually read |
+| `unsearched` | candidates whose text was never examined |
+| `unreadable` | transcripts that would not open |
+| `complete` | true only when nothing was left unsearched or unread |
+| `stopped` | every cap that bit, as a list: `candidate_cap`, `file_cap`, `byte_cap`, `deadline` (empty when none did) |
+
+`complete` is the load-bearing one. A bounded search that printed only its
+hits would make "97 of 100 sessions were never opened" look exactly like
+"not there", and an unreadable file look like a file with no match — so an
+unreadable transcript alone is enough to make the answer incomplete, even
+when no cap was hit. The KPI tiles beside the results deliberately keep
+describing the whole window: their counters are SQL aggregates that cannot
+see inside a transcript, and narrowing them by a text match would put two
+different populations on one screen.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —
@@ -206,7 +353,8 @@ Each row carries the call's **context**
 (`src/observability/llm_context.py`) — `workload` (the coarse kind of work:
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
-`auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`),
+`auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
+`session_analysis`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -268,6 +416,20 @@ comment). The web chat renders thumbs on every completed assistant bubble
 (the frame carries `turn_id`) and a short optional comment on thumbs-down;
 read the queue with `agnes admin usage feedback` (never prints the comment
 text in its table — use `--json` for that).
+
+### Suggested actions
+
+Two server events on `usage_events` (`source='server'`): `chat.next_action.accept`
+when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
+`source` model|memory, `item_id`, `edited`, `surface`) and
+`chat.next_action.offer` when the chat serves a follow-up from corporate
+memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
+The reader's own words are never recorded — only whether the chip text was
+edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
+(`agnes admin usage next-actions`); the daily `next-action-mining` job turns
+the accepts into pending knowledge items. Both are Postgres-only (the signal
+keys on `turn_id`) and pruned by `retention.usage_events_days` like every
+usage event.
 
 ### Extraction provenance
 
@@ -393,7 +555,9 @@ measurable and controllable rather than assumed:
   ```
 
 - **`audit.sampling`** (`config/instance.yaml.example`) + `src/audit_helpers
-  .should_sample(action)` — an opt-in, per-action sampling ratio. Nothing is
+  .should_sample(action)` — an opt-in, per-action sampling ratio. **Not wired
+  yet:** the helper is implemented and unit-tested, but no audit write calls
+  it, so configuring `audit.sampling` changes nothing today. Nothing is
   sampled by default; an operator who sees one action dominating the report
   above can configure e.g. `audit.sampling: {chat.tool_call: 0.1}` to keep 1
   in 10 rows for that action only. Sampling is **deterministic** (a
@@ -849,7 +1013,14 @@ this cost and where does it burn". The corpus export is a different product:
 one COMPLETE record per chat session, every surface (web, Slack, Telegram,
 agent API), built on-instance from what the instance already keeps
 (`chat_sessions`, `chat_messages`, `llm_calls`, `chat_message_feedback`,
-`agent_memories`) — for "why are the answers bad, at scale".
+`agent_memories`) — for "why are the answers bad, at scale". A session owned
+by a seeded system identity (the semantic drafter's headless auto-draft turns)
+is not part of the corpus: `list_completed_between` leaves it out in the query
+itself, so neither this export nor the chat-corpus facet extraction that pages
+through the same assembly ever sees Agnes talking to itself. The push sink's
+late-feedback sweep (`session_ids_updated_between`) carries the same predicate,
+and `records_for_session_ids` refuses such a session on its own, so feedback
+filed against one cannot re-introduce it.
 
 ### Shape
 

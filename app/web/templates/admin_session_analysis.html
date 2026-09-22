@@ -1,0 +1,1023 @@
+{% extends "base_admin_page.html" %}
+{% block title %}Session analysis — Admin{% endblock %}
+
+{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_title = "Session analysis" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "What conversations are about, whether they succeeded, and why they didn't — aggregated across chat and analyst sessions. The cards reflect the selected window; trends below cover the same window, per day." %}
+
+{% block head_extra %}
+{# The design-system dropdown is a stylesheet AND a script: without the
+   script the custom control renders, opens, and quietly does nothing,
+   because it is the script that pushes a pick onto the paired <select>. #}
+<link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+<script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<style>
+/* Page-local component styles, deliberately the same .obs-*/.sa-* family
+   admin_adoption.html and admin_usage.html use, re-pointed at --ds-* tokens.
+   This page sits beside those two in the Activity section and should not
+   invent a second visual language for the same shape of content. */
+.sa{ font: 14px/1.5 var(--ds-font); color: var(--ds-text-primary); }
+
+.obs-kpis{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:8px; }
+@media(max-width:1100px){ .obs-kpis{ grid-template-columns:repeat(3,1fr); } }
+@media(max-width:620px){ .obs-kpis{ grid-template-columns:repeat(2,1fr); } }
+.obs-kpi{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  display:flex; flex-direction:column; gap:4px; }
+.obs-kpi-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.obs-kpi-value{ font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+.obs-kpi-sub{ font-size:12px; color:var(--ds-text-secondary); font-variant-numeric:tabular-nums; }
+
+.sa-section-head{ display:flex; align-items:baseline; justify-content:space-between; gap:16px; margin:28px 0 12px; }
+.sa-section-head h2{ font-size:15px; font-weight:600; margin:0; }
+.sa-section-head .hint{ font-size:12px; color:var(--ds-text-muted); }
+
+.sa-charts{ display:grid; grid-template-columns:repeat(2,1fr); gap:14px; }
+@media(max-width:800px){ .sa-charts{ grid-template-columns:1fr; } }
+.sa-chart-card{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); padding:14px 16px; }
+.sa-chart-card .ct{ font-size:12px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-chart-card .cv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
+.sa-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
+.sa-chart-card svg{ display:block; width:100%; height:70px; margin-top:8px; overflow:visible; }
+
+.sa-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:14px; }
+@media(max-width:900px){ .sa-grid{ grid-template-columns:1fr; } }
+.sa-panel{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); overflow:hidden; }
+.sa-panel > h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border); }
+.sa-table{ width:100%; border-collapse:collapse; }
+.sa-table th, .sa-table td{ text-align:left; padding:9px 16px; font-size:13px; border-bottom:1px solid var(--ds-border); }
+.sa-table tbody tr:last-child td{ border-bottom:none; }
+.sa-table th{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); font-weight:500; }
+.sa-table td.num, .sa-table th.num{ text-align:right; font-variant-numeric:tabular-nums; }
+.sa-meter{ height:6px; border-radius:3px; background:var(--ds-primary); min-width:2px; }
+.sa-meter-cell{ width:34%; }
+.sa-empty{ padding:22px 16px; text-align:center; color:var(--ds-text-muted); font-size:13px; }
+
+.sa-manage{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  padding:14px 16px; margin-bottom:8px; display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+.sa-manage-facts{ display:flex; gap:22px; flex-wrap:wrap; flex:1; min-width:0; }
+.sa-fact{ display:flex; flex-direction:column; gap:2px; }
+.sa-fact-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-fact-value{ font-size:13px; font-variant-numeric:tabular-nums; }
+.sa-manage-actions{ display:flex; gap:8px; align-items:center; }
+.sa-run-note{ font-size:12px; color:var(--ds-text-muted); }
+
+/* View switcher. A Map view joins these once clustering exists; nothing here
+   assumes there are only three. */
+.sa-views{ display:flex; gap:4px; margin:18px 0 4px; border-bottom:1px solid var(--ds-border); }
+.sa-view-tab{ appearance:none; background:none; border:0; border-bottom:2px solid transparent;
+  padding:8px 14px; font:inherit; font-size:13px; color:var(--ds-text-secondary); cursor:pointer; }
+.sa-view-tab:hover{ color:var(--ds-text-primary); }
+.sa-view-tab[aria-selected="true"]{ color:var(--ds-text-primary); font-weight:600; border-bottom-color:var(--ds-primary); }
+
+/* Category rows carry cost and breakage, and are the way into the
+   drill-through — the overview's job is to point at something. */
+.sa-cat-row{ cursor:pointer; }
+.sa-cat-row:hover{ background:var(--ds-surface-dim); }
+.sa-bar{ height:6px; border-radius:3px; background:var(--ds-border-light); overflow:hidden; }
+.sa-bar > i{ display:block; height:100%; background:var(--ds-primary); }
+.sa-bar.is-good > i{ background:var(--ds-accent-success-line); }
+.sa-bar.is-bad  > i{ background:var(--ds-accent-danger-line); }
+.sa-catnote{ padding:8px 16px; font-size:12px; color:var(--ds-accent-warn-ink);
+  background:var(--ds-accent-warn-bg); border-top:1px solid var(--ds-accent-warn-line); }
+
+/* Filter row for the conversation list. */
+.sa-filters{ display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin:14px 0; }
+.sa-filter{ display:flex; flex-direction:column; gap:3px; }
+.sa-filter label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-filter select{ font:inherit; font-size:13px; padding:5px 8px; border:1px solid var(--ds-border);
+  border-radius:6px; background:var(--ds-surface); color:var(--ds-text-primary); }
+.sa-count{ font-size:12px; color:var(--ds-text-muted); margin-left:auto; }
+
+/* Conversation cards + the detail drawer beside them. */
+.sa-split{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,420px); gap:14px; align-items:start; }
+@media(max-width:1000px){ .sa-split{ grid-template-columns:1fr; } }
+.sa-convs{ display:flex; flex-direction:column; gap:8px; }
+.sa-conv{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  padding:12px 14px; cursor:pointer; }
+.sa-conv:hover{ border-color:var(--ds-primary-light); }
+.sa-conv[aria-current="true"]{ border-color:var(--ds-primary); box-shadow:var(--ds-shadow-sm); }
+.sa-conv-head{ display:flex; gap:8px; align-items:baseline; justify-content:space-between; }
+.sa-conv-title{ font-size:13px; font-weight:600; }
+.sa-conv-sum{ font-size:12px; color:var(--ds-text-secondary); margin-top:5px;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.sa-chips{ display:flex; gap:5px; flex-wrap:wrap; margin-top:8px; }
+.sa-chip{ font-size:11px; padding:2px 7px; border-radius:var(--ds-radius-pill);
+  border:1px solid var(--ds-border); color:var(--ds-text-secondary); background:var(--ds-surface-dim); }
+.sa-chip.ok{ background:var(--ds-accent-success-bg); color:var(--ds-accent-success-ink); border-color:var(--ds-accent-success-line); }
+.sa-chip.bad{ background:var(--ds-accent-danger-bg); color:var(--ds-accent-danger-ink); border-color:var(--ds-accent-danger-line); }
+.sa-chip.warn{ background:var(--ds-accent-warn-bg); color:var(--ds-accent-warn-ink); border-color:var(--ds-accent-warn-line); }
+
+.sa-linklike{ background:none; border:0; padding:0; color:var(--ds-primary);
+  font:inherit; cursor:pointer; text-decoration:underline; }
+.sa-detail{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  position:sticky; top:12px; max-height:calc(100vh - 40px); overflow:auto; }
+.sa-detail h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border);
+  position:sticky; top:0; background:var(--ds-surface); }
+.sa-dsec{ padding:11px 16px; border-bottom:1px solid var(--ds-border-light); }
+.sa-dsec:last-child{ border-bottom:none; }
+.sa-dsec-t{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); margin-bottom:6px; }
+.sa-dl{ display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font-size:12px; }
+.sa-dl dt{ color:var(--ds-text-muted); }
+.sa-dl dd{ margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.sa-prose{ font-size:12px; color:var(--ds-text-primary); overflow-wrap:anywhere; }
+.sa-mono{ font-family:var(--ds-font-mono); font-size:11px; color:var(--ds-text-muted); overflow-wrap:anywhere; }
+
+/* Audit */
+.sa-audit-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; }
+@media(max-width:1200px){ .sa-audit-grid{ grid-template-columns:repeat(3,1fr); } }
+@media(max-width:900px){ .sa-audit-grid{ grid-template-columns:repeat(2,1fr); } }
+.sa-audit-card{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); }
+.sa-audit-card.is-flagged{ border-color:var(--ds-accent-warn-line); background:var(--ds-accent-warn-bg); }
+.sa-audit-v{ font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+.sa-audit-card.is-flagged .sa-audit-v{ color:var(--ds-accent-warn-ink); }
+.sa-audit-l{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-audit-h{ font-size:12px; color:var(--ds-text-muted); margin-top:4px; }
+.sa-audit-card.is-clickable{ cursor:pointer; }
+.sa-audit-card.is-clickable:hover{ border-color:var(--ds-primary-light); }
+.sa-audit-card.is-selected{ border-color:var(--ds-primary); box-shadow:var(--ds-shadow-sm); }
+.sa-sortable{ cursor:pointer; user-select:none; }
+.sa-sortable:hover{ color:var(--ds-text-primary); }
+.sa-pager{ display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:12px; font-size:12px; }
+</style>
+{% endblock %}
+
+{% block toolbar %}
+<div class="ds-toolbar-field">
+  <span class="ds-toolbar-label">Window</span>
+  {{ ds.dropdown('sa-days', options=[
+       {'value': '7',  'label': 'Last 7d'},
+       {'value': '30', 'label': 'Last 30d'},
+       {'value': '90', 'label': 'Last 90d'}], selected='30', aria_label='Time window') }}
+  <select id="sa-days-native" class="ds-dropdown-native" aria-label="Time window">
+    <option value="7">Last 7d</option>
+    <option value="30" selected>Last 30d</option>
+    <option value="90">Last 90d</option>
+  </select>
+</div>
+<div class="ds-toolbar-field">
+  <span class="ds-toolbar-label">Corpus</span>
+  {{ ds.dropdown('sa-source', options=[
+       {'value': '',        'label': 'All'},
+       {'value': 'chat',    'label': 'Chat'},
+       {'value': 'analyst', 'label': 'Analyst'}], selected='', aria_label='Corpus') }}
+  <select id="sa-source-native" class="ds-dropdown-native" aria-label="Corpus">
+    <option value="" selected>All</option>
+    <option value="chat">Chat</option>
+    <option value="analyst">Analyst</option>
+  </select>
+</div>
+{% endblock %}
+
+{% block page %}
+<div class="sa">
+
+  <div id="sa-disabled" hidden>
+    {% call ds.info_panel_accent(title="Session analysis is off", accent="info") %}
+      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> and restart to start
+      extracting facets. Any rows already stored are still shown below.
+    {% endcall %}
+  </div>
+
+  <section class="sa-manage" aria-label="Feature management">
+    <div class="sa-manage-facts">
+      <div class="sa-fact"><span class="sa-fact-label">State</span><span class="sa-fact-value" id="m-state">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Runs every</span><span class="sa-fact-value" id="m-interval">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Corpora</span><span class="sa-fact-value" id="m-corpora">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Model</span><span class="sa-fact-value" id="m-model">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Per run</span><span class="sa-fact-value" id="m-cap">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Last analyst run</span><span class="sa-fact-value" id="m-last">—</span></div>
+    </div>
+    <div class="sa-manage-actions">
+      <a class="ds-btn ds-btn--ghost" href="/admin/server-config#session_analysis">Configure</a>
+      {{ ds.button(label="Run now", variant="primary", attrs='id="m-run"') }}
+    </div>
+    <span class="sa-run-note" id="m-note"></span>
+  </section>
+
+  <section class="obs-kpis" aria-label="Session analysis metrics">
+    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Success rate</span><span class="obs-kpi-value" id="k-rate">—</span><span class="obs-kpi-sub" id="k-rate-sub">—</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Failures</span><span class="obs-kpi-value" id="k-failed">—</span><span class="obs-kpi-sub" id="k-failed-sub">—</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Technical</span><span class="obs-kpi-value" id="k-tech">—</span><span class="obs-kpi-sub">our plumbing broke</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Behavioral</span><span class="obs-kpi-value" id="k-behav">—</span><span class="obs-kpi-sub">we answered badly</span></div>
+  </section>
+
+  <div class="sa-views" role="tablist" aria-label="Session analysis views">
+    <button class="sa-view-tab" role="tab" id="tab-overview" aria-selected="true"
+            aria-controls="view-overview" data-view="overview">Overview</button>
+    <button class="sa-view-tab" role="tab" id="tab-conversations" aria-selected="false"
+            aria-controls="view-conversations" data-view="conversations">Conversations</button>
+    <button class="sa-view-tab" role="tab" id="tab-audit" aria-selected="false"
+            aria-controls="view-audit" data-view="audit">Audit</button>
+  </div>
+
+  <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="sa-section-head"><h2>Daily trends</h2><span class="hint" id="sa-trend-hint">per day</span></div>
+    <div class="sa-charts" id="sa-charts"></div>
+
+    <div class="sa-section-head">
+      <h2>Task categories</h2>
+      <span class="hint">what the work is, what it costs, where it breaks — select a row to read its conversations</span>
+    </div>
+    <div class="sa-panel"><table class="sa-table" id="sa-categories"></table><div id="sa-cat-note"></div></div>
+
+    <div class="sa-section-head"><h2>Breakdowns</h2><span class="hint">selected window</span></div>
+    <div class="sa-grid">
+      <div class="sa-panel"><h3>Why conversations failed</h3><table class="sa-table" id="sa-failures"></table></div>
+      <div class="sa-panel"><h3>Sentiment</h3><table class="sa-table" id="sa-sentiment"></table></div>
+      <div class="sa-panel"><h3>By corpus</h3><table class="sa-table" id="sa-sources"></table></div>
+      <div class="sa-panel"><h3>Most-used tools</h3><table class="sa-table" id="sa-tools"></table></div>
+    </div>
+  </section>
+
+  <section id="view-conversations" role="tabpanel" aria-labelledby="tab-conversations" hidden>
+    <div class="sa-filters">
+      <div class="sa-filter"><label for="f-category">Category</label>
+        <select id="f-category"><option value="">All</option></select></div>
+      <div class="sa-filter"><label for="f-succeeded">Outcome</label>
+        <select id="f-succeeded">
+          <option value="">All</option><option value="true">Succeeded</option><option value="false">Failed</option>
+        </select></div>
+      <div class="sa-filter"><label for="f-sentiment">Sentiment</label>
+        <select id="f-sentiment"><option value="">All</option></select></div>
+      <div class="sa-filter"><label for="f-failure">Failure type</label>
+        <select id="f-failure"><option value="">All</option></select></div>
+      <div class="sa-filter"><label for="f-flagged">Quality</label>
+        <select id="f-flagged">
+          <option value="">All</option>
+          <option value="any">Flagged by audit</option>
+          <option value="low_confidence">Low confidence</option>
+          <option value="contradiction">Self-contradicting</option>
+          <option value="uncategorised">Not placed</option>
+          <option value="unlabelled">Missing label or summary</option>
+        </select></div>
+      <span class="sa-count" id="sa-conv-count"></span>
+    </div>
+
+    <div class="sa-split">
+      <div class="sa-convs" id="sa-convs"></div>
+      <aside class="sa-detail" id="sa-detail" hidden>
+        <h3 id="sa-detail-title">Conversation</h3>
+        <div id="sa-detail-body"></div>
+      </aside>
+    </div>
+    <div class="sa-pager">
+      <button class="ds-btn ds-btn--ghost" id="sa-prev" type="button">Previous</button>
+      <span id="sa-page-note"></span>
+      <button class="ds-btn ds-btn--ghost" id="sa-next" type="button">Next</button>
+    </div>
+  </section>
+
+  <section id="view-audit" role="tabpanel" aria-labelledby="tab-audit" hidden>
+    <div class="sa-section-head">
+      <h2>Extraction quality</h2>
+      <span class="hint" id="sa-audit-hint">can these numbers be trusted?</span>
+    </div>
+    <div class="sa-audit-grid" id="sa-audit-cards"></div>
+    <div class="sa-section-head">
+      <h2>Flagged conversations</h2>
+      <span class="hint" id="sa-flag-hint">select a card above to see only its rows</span>
+    </div>
+    <div class="sa-panel"><table class="sa-table" id="sa-flagged"></table></div>
+    <div class="sa-pager">
+      <button class="ds-btn ds-btn--ghost" id="sa-flag-prev" type="button">Previous</button>
+      <span id="sa-flag-note"></span>
+      <button class="ds-btn ds-btn--ghost" id="sa-flag-next" type="button">Next</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const state = { days: '30', source: '' };
+
+  const fmtN = (n) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
+  const pct  = (n, d) => d ? Math.round((n / d) * 100) : 0;
+
+  // Untrusted-text guard: task_category, failure_type, user_sentiment and
+  // source are all LLM-classified or LLM-derived, so every one of them is
+  // built into markup only through this escaper — never concatenated raw
+  // into an innerHTML template string (security.md, section 3).
+  function esc(value) {
+    return String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Inline SVG line chart, no library — the same shape admin_adoption.html
+  // draws, so the two Activity pages read as one system.
+  function drawLineChart(values, color) {
+    const W = 300, H = 70, P = 4;
+    if (!values.length) return '';
+    const max = Math.max(...values, 1), min = Math.min(...values, 0), span = (max - min) || 1;
+    const n = values.length;
+    const x = (i) => n === 1 ? W / 2 : P + i * (W - 2 * P) / (n - 1);
+    const pts = values.map((v, i) => [x(i), H - P - ((v - min) / span) * (H - 2 * P)]);
+    const line = pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const area = `${P},${H - P} ` + line + ` ${W - P},${H - P}`;
+    const last = pts[pts.length - 1];
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <polygon points="${area}" fill="${color}" opacity="0.10"/>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.6" fill="${color}"/></svg>`;
+  }
+
+  function chartCard(title, value, sub, values, color) {
+    return `<div class="sa-chart-card">
+      <div class="ct">${esc(title)}</div>
+      <div class="cv">${esc(value)} <small>${esc(sub)}</small></div>
+      ${drawLineChart(values, color)}
+    </div>`;
+  }
+
+  function renderCharts(byDay) {
+    const el = $('sa-charts');
+    if (!byDay || !byDay.length) {
+      el.innerHTML = `<div class="sa-chart-card"><div class="sa-empty">No conversations in this window</div></div>`;
+      return;
+    }
+    const totals = byDay.map((d) => d.total);
+    const rates  = byDay.map((d) => d.total ? Math.round((d.succeeded / d.total) * 100) : 0);
+    const last   = byDay[byDay.length - 1];
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--ds-primary').trim() || '#4f46e5';
+    el.innerHTML =
+      chartCard('Conversations analyzed / day', fmtN(last.total), 'latest day', totals, accent) +
+      chartCard('Success rate / day', pct(last.succeeded, last.total) + '%', 'latest day', rates, accent);
+  }
+
+  function renderCounts(el, rows, keyName, label) {
+    if (!rows || !rows.length) { el.innerHTML = `<tr><td class="sa-empty">No data yet</td></tr>`; return; }
+    const max = Math.max(...rows.map((r) => r.total));
+    el.innerHTML =
+      `<thead><tr><th>${esc(label)}</th><th class="num">Count</th><th class="sa-meter-cell"></th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+          <td>${esc(r[keyName] || 'unclassified')}</td>
+          <td class="num">${esc(r.total)}</td>
+          <td class="sa-meter-cell"><div class="sa-meter" style="width:${esc((r.total / max) * 100)}%"></div></td>
+        </tr>`).join('') + '</tbody>';
+  }
+
+  function renderSuccess(el, rows, keyName, label) {
+    if (!rows || !rows.length) { el.innerHTML = `<tr><td class="sa-empty">No data yet</td></tr>`; return; }
+    el.innerHTML =
+      `<thead><tr><th>${esc(label)}</th><th class="num">Total</th><th class="num">Success</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+          <td>${esc(r[keyName] || 'unclassified')}</td>
+          <td class="num">${esc(r.total)}</td>
+          <td class="num">${esc(pct(r.succeeded, r.total))}%</td>
+        </tr>`).join('') + '</tbody>';
+  }
+
+  async function load() {
+    const params = new URLSearchParams({ days: state.days });
+    if (state.source) params.set('source', state.source);
+    const resp = await fetch('/api/admin/session-analysis/summary?' + params);
+    if (!resp.ok) return;
+    const d = await resp.json();
+
+    $('sa-disabled').hidden = !!d.enabled;
+
+    const failed = d.total - d.succeeded;
+    // Read the split the server stored. Re-deriving it here from a copy of
+    // the failure-type vocabulary would be a second definition of
+    // "technical", and it would diverge from reconcile.py's the first time
+    // that list changes.
+    const tech = d.technical_failures ?? 0;
+    const behav = d.behavioral_failures ?? 0;
+
+    $('k-total').textContent    = fmtN(d.total);
+    $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
+    $('k-rate-sub').textContent = `${fmtN(d.succeeded)} of ${fmtN(d.total)}`;
+    $('k-failed').textContent   = fmtN(failed);
+    $('k-failed-sub').textContent = d.total ? pct(failed, d.total) + '% of analyzed' : '—';
+    $('k-tech').textContent     = fmtN(tech);
+    $('k-behav').textContent    = fmtN(behav);
+
+    $('sa-trend-hint').textContent = `last ${esc(d.days)} days · per day`;
+    renderCharts(d.by_day);
+    renderCategories(d.by_category);
+    renderCounts($('sa-failures'),  d.by_failure_type, 'failure_type',  'Failure type');
+    renderCounts($('sa-sentiment'), d.by_sentiment,    'user_sentiment', 'Sentiment');
+    renderSuccess($('sa-sources'),  d.by_source,       'source',        'Corpus');
+    const dropped = [
+      populateFilter('f-category',  d.by_category,     'task_category'),
+      populateFilter('f-sentiment', d.by_sentiment,    'user_sentiment'),
+      populateFilter('f-failure',   d.by_failure_type, 'failure_type'),
+    ].some(Boolean);
+    // A selection the new corpus does not have was silently cleared, so the
+    // rows on screen answer a question the controls no longer ask. Re-issue
+    // against what the controls now say.
+    if (dropped) { convState.offset = 0; loadConversations(); }
+  }
+
+  // Mirrors SessionFacetsPgRepository.UNCLASSIFIED. `task_category` is
+  // nullable, so the overview renders a row for the conversations with none;
+  // an empty string there reads as "no filter" all the way down and returned
+  // the whole corpus instead of that row's handful.
+  const UNCLASSIFIED = '__unclassified__';
+
+  let lastCategories = [];
+
+  const fmtMoney = (n) => (n ? '$' + (n < 1 ? n.toFixed(3) : n.toFixed(2)) : '—');
+
+  const fmtTokens = (n) => {
+    if (!n) return '—';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return Math.round(n / 1e3) + 'k';
+    return String(n);
+  };
+
+  // Categories carry cost and breakage, and are the way into the
+  // drill-through. Ranking by count alone hides the category that is rare
+  // and expensive, or rare and always failing.
+  const catSort = { key: 'total', dir: 'desc' };
+
+  function renderCategories(rows) {
+    lastCategories = rows;
+    const el = $('sa-categories');
+    const note = $('sa-cat-note');
+    note.innerHTML = '';
+    if (!rows || !rows.length) {
+      el.innerHTML = `<tr><td class="sa-empty">No conversations analyzed yet</td></tr>`;
+      return;
+    }
+    // Ranking by volume alone keeps a rare-but-expensive or rare-but-always-
+    // failing category at the bottom, which is exactly the one worth finding.
+    // Every column sorts, so the operator picks the question.
+    const sorted = rows.slice().sort((a, b) => {
+      const k = catSort.key;
+      const av = k === 'task_category' ? String(a[k] || '') : (k === 'rate' ? pct(a.succeeded, a.total) : (a[k] || 0));
+      const bv = k === 'task_category' ? String(b[k] || '') : (k === 'rate' ? pct(b.succeeded, b.total) : (b[k] || 0));
+      const cmp = (typeof av === 'string') ? av.localeCompare(bv) : (av - bv);
+      return catSort.dir === 'asc' ? cmp : -cmp;
+    });
+    const arrow = (k) => catSort.key === k ? (catSort.dir === 'asc' ? ' ▲' : ' ▼') : '';
+    const th = (k, label, cls) =>
+      `<th class="${cls || ''} sa-sortable" data-sort="${esc(k)}" role="button" tabindex="0"
+           aria-label="Sort by ${esc(label)}">${esc(label)}${arrow(k)}</th>`;
+    el.innerHTML =
+      `<thead><tr>${th('task_category', 'Category')}${th('total', 'Convos', 'num')}${th('rate', 'Success', 'num')}
+        <th class="sa-meter-cell"></th>${th('tokens', 'Tokens', 'num')}${th('cost', 'Cost', 'num')}${th('tool_errors', 'Tool errors', 'num')}</tr></thead><tbody>` +
+      sorted.map((r) => {
+        const rate = pct(r.succeeded, r.total);
+        const cls = rate >= 70 ? 'is-good' : (rate < 40 ? 'is-bad' : '');
+        return `<tr class="sa-cat-row" tabindex="0" role="button"
+                    data-category="${esc(r.task_category || UNCLASSIFIED)}"
+                    aria-label="Show ${esc(r.total)} ${esc(r.task_category || 'unclassified')} conversations">
+          <td>${esc(r.task_category || 'unclassified')}</td>
+          <td class="num">${esc(r.total)}</td>
+          <td class="num">${esc(rate)}%</td>
+          <td class="sa-meter-cell"><div class="sa-bar ${cls}"><i style="width:${esc(rate)}%"></i></div></td>
+          <td class="num">${esc(fmtTokens(r.tokens))}</td>
+          <td class="num">${esc(fmtMoney(r.cost))}</td>
+          <td class="num">${r.tool_errors ? esc(r.tool_errors) : '—'}</td>
+        </tr>`;
+      }).join('') + '</tbody>';
+
+    const errs = rows.reduce((a, r) => a + (r.tool_errors || 0), 0);
+    if (errs) note.innerHTML = `<div class="sa-catnote">${esc(errs)} tool error(s) across all categories</div>`;
+
+    el.querySelectorAll('.sa-sortable').forEach((h) => {
+      const go = () => {
+        const k = h.dataset.sort;
+        if (catSort.key === k) catSort.dir = catSort.dir === 'asc' ? 'desc' : 'asc';
+        else { catSort.key = k; catSort.dir = k === 'task_category' ? 'asc' : 'desc'; }
+        renderCategories(lastCategories);
+      };
+      h.addEventListener('click', go);
+      h.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+
+    el.querySelectorAll('.sa-cat-row').forEach((row) => {
+      const go = () => {
+        $('f-category').value = row.dataset.category;
+        unpinThread();
+        convState.offset = 0;
+        showView('conversations');
+        loadConversations();
+      };
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+  }
+
+  // Returns true when the live selection no longer exists in the rebuilt
+  // options. Switching corpus rebuilds these AFTER the conversation request
+  // has already gone out with the old value, so a dropped selection left the
+  // control reading "All" while the rows below still showed the old filter.
+  function populateFilter(id, rows, key) {
+    const el = $(id);
+    if (!el || !rows) return false;
+    const keep = el.value;
+    el.innerHTML = '<option value="">All</option>' +
+      rows.map((r) => {
+        const v = r[key] || (key === 'task_category' ? UNCLASSIFIED : '');
+        if (!v) return '';
+        return `<option value="${esc(v)}">${esc(r[key] || 'unclassified')} (${esc(r.total)})</option>`;
+      }).join('');
+    el.value = keep;
+    // Assigning a value the <select> does not offer leaves it blank.
+    return Boolean(keep) && el.value !== keep;
+  }
+
+  function renderTools(rows) {
+    const el = $('sa-tools');
+    if (!rows || !rows.length) { el.innerHTML = `<tr><td class="sa-empty">No tool calls recorded</td></tr>`; return; }
+    const max = Math.max(...rows.map((r) => r.calls));
+    el.innerHTML = `<thead><tr><th>Tool</th><th class="num">Calls</th><th class="sa-meter-cell"></th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+        <td>${esc(r.tool)}</td><td class="num">${esc(r.calls)}</td>
+        <td class="sa-meter-cell"><div class="sa-bar"><i style="width:${esc((r.calls / max) * 100)}%"></i></div></td>
+      </tr>`).join('') + '</tbody>';
+  }
+
+  // -- conversations ------------------------------------------------------
+
+  const convState = {
+    // A facet's identity is (source, thread_id), never the id alone — the two
+    // corpora mint ids independently and may collide. The pin carries both.
+    pinnedThread: null, pinnedSource: null, offset: 0, limit: 20, rows: [], total: 0 };
+
+  // The toolbar's window governs EVERY view. Omitting it here put a list of
+  // all history beside overview and audit numbers scoped to the window, so
+  // the same page disagreed with itself about what it was showing.
+  // Every control that asks a broader question releases the pin — a toolbar
+  // that silently kept answering about one conversation would look broken.
+  function unpinThread() {
+    if (!convState.pinnedThread) return;
+    convState.pinnedThread = null;
+    convState.pinnedSource = null;
+    convState.offset = 0;
+    history.replaceState(null, '', location.pathname);
+  }
+
+  function convFilters() {
+    // A deep link pins ONE conversation, and pins it ALONE: the ordinary
+    // windowed first page may not contain it at all (older than the window,
+    // or three pages down), which leaves the reader comparing an open detail
+    // to a list that excludes it. The window goes too — the link carries no
+    // window, and a conversation older than the toolbar's would come back
+    // empty for the same reason.
+    if (convState.pinnedThread) {
+      const pinned = new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+      // WITH its corpus: a chat id and an analyst id may be the same string,
+      // and the endpoint orders by conversation start, so an id-only request
+      // can hand back the OTHER corpus's conversation — the list would then
+      // show a different row from the detail the link just opened.
+      if (convState.pinnedSource) pinned.set('source', convState.pinnedSource);
+      return pinned;
+    }
+    const p = new URLSearchParams({
+      days: state.days,
+      limit: String(convState.limit),
+      offset: String(convState.offset),
+    });
+    if (state.source) p.set('source', state.source);
+    const map = { category: 'f-category', succeeded: 'f-succeeded', sentiment: 'f-sentiment',
+                  failure_type: 'f-failure', flag: 'f-flagged' };
+    for (const [param, id] of Object.entries(map)) {
+      const v = $(id) && $(id).value;
+      if (v) p.set(param, v);
+    }
+    return p;
+  }
+
+  // Responses can land out of order — pick Chat then Analyst quickly and the
+  // slower Chat reply would arrive last and repaint the list under an
+  // Analyst toolbar. Each loader stamps its request and drops anything that
+  // is no longer the newest.
+  let convGen = 0;
+
+  async function loadConversations() {
+    const gen = ++convGen;
+    const resp = await fetch('/api/admin/session-analysis/facets?' + convFilters());
+    if (!resp.ok || gen !== convGen) return;
+    const d = await resp.json();
+    if (gen !== convGen) return;
+    convState.rows = d.rows || [];
+    convState.total = d.total || 0;
+    // The open conversation belongs to the PREVIOUS result set; leaving it up
+    // beside a freshly filtered list shows a row that is no longer in it.
+    $('sa-detail').hidden = true;
+    renderConversations();
+  }
+
+  function chip(text, kind) { return `<span class="sa-chip ${kind || ''}">${esc(text)}</span>`; }
+
+  function convChips(r) {
+    const out = [];
+    out.push(r.task_succeeded ? chip('success', 'ok') : chip('fail', 'bad'));
+    if (r.is_technical_failure) out.push(chip('technical', 'bad'));
+    out.push(chip(r.conversation_completed ? 'completed' : 'partial'));
+    if (r.user_sentiment) {
+      const bad = r.user_sentiment === 'frustrated' || r.user_sentiment === 'negative';
+      out.push(chip(r.user_sentiment, bad ? 'warn' : ''));
+    }
+    if (r.estimated_satisfaction != null) out.push(chip('sat ' + r.estimated_satisfaction + '/5'));
+    if (r.turn_count != null) out.push(chip(r.turn_count + ' turns'));
+    if (r.tool_error_count) out.push(chip(r.tool_error_count + ' tool err', 'warn'));
+    if (r.contains_code) out.push(chip('code'));
+    // Provenance of the verdict, which is the difference between a measured
+    // result and the model's opinion.
+    if (r.success_signal_source) out.push(chip(r.success_signal_source.replace(/_/g, ' ')));
+    return `<div class="sa-chips">${out.join('')}</div>`;
+  }
+
+  function renderConversations() {
+    const el = $('sa-convs');
+    $('sa-conv-count').innerHTML = convState.pinnedThread
+      ? 'One conversation, opened from a link — '
+        + '<button type="button" class="sa-linklike" id="sa-unpin">show the whole window</button>'
+      : (convState.total ? `${convState.total.toLocaleString()} conversation(s) match` : '');
+    const unpin = $('sa-unpin');
+    if (unpin) {
+      unpin.addEventListener('click', () => { unpinThread(); loadConversations(); });
+    }
+    if (!convState.rows.length) {
+      el.innerHTML = `<div class="sa-panel"><div class="sa-empty">No conversations match these filters</div></div>`;
+      $('sa-detail').hidden = true;
+      $('sa-page-note').textContent = '';
+      return;
+    }
+    el.innerHTML = convState.rows.map((r, i) => `
+      <article class="sa-conv" tabindex="0" role="button" data-i="${i}"
+               aria-label="Open details for ${esc(r.task_label || r.thread_id)}">
+        <div class="sa-conv-head">
+          <span class="sa-conv-title">${esc(r.task_label || '(no label)')}</span>
+          <span class="sa-mono">${esc(r.source)}</span>
+        </div>
+        <div class="sa-conv-sum">${esc(r.task_summary || 'No summary produced.')}</div>
+        ${convChips(r)}
+      </article>`).join('');
+
+    el.querySelectorAll('.sa-conv').forEach((card) => {
+      const open = () => {
+        el.querySelectorAll('.sa-conv').forEach((c) => c.removeAttribute('aria-current'));
+        card.setAttribute('aria-current', 'true');
+        renderDetail(convState.rows[Number(card.dataset.i)]);
+      };
+      card.addEventListener('click', open);
+      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
+
+    const from = convState.offset + 1;
+    const to = Math.min(convState.offset + convState.rows.length, convState.total);
+    $('sa-page-note').textContent = `${from}–${to} of ${convState.total.toLocaleString()}`;
+    $('sa-prev').disabled = convState.offset <= 0;
+    $('sa-next').disabled = to >= convState.total;
+  }
+
+  const dl = (pairs) => `<dl class="sa-dl">` + pairs
+    .filter(([, v]) => v !== null && v !== undefined && v !== '' &&
+                       !(Array.isArray(v) && !v.length) &&
+                       !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length))
+    .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(
+        Array.isArray(v) ? v.join(', ')
+        : (typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a}×${b}`).join(', ')
+        : (typeof v === 'boolean' ? (v ? 'yes' : 'no') : v)))}</dd>`).join('') + `</dl>`;
+
+  const sec = (title, html) => html ? `<div class="sa-dsec"><div class="sa-dsec-t">${esc(title)}</div>${html}</div>` : '';
+
+  // Every stored facet, grouped. The page previously showed none of these —
+  // the aggregate said WHAT the categories were, never why any one
+  // conversation landed where it did.
+  // `?thread=<id>&source=<corpus>` opens one conversation directly — what the
+  // sessions browser links to when an operator clicks a verdict there and
+  // wants the rest of the facets behind it. The page keeps no other URL
+  // state, so this reads the parameter once at load and does nothing after.
+  async function openDeepLinkedThread() {
+    const p = new URLSearchParams(location.search);
+    const thread = p.get('thread');
+    if (!thread) return;
+    const q = new URLSearchParams({ thread_id: thread, limit: '1' });
+    const src = p.get('source');
+    if (src === 'chat' || src === 'analyst') q.set('source', src);
+    try {
+      const resp = await fetch('/api/admin/session-analysis/facets?' + q.toString(), { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const row = (d.rows || [])[0];
+      if (!row) return;
+      // The detail aside lives INSIDE the conversations panel, which is
+      // hidden on load — rendering into it while Overview is showing puts
+      // the answer somewhere nobody can see. Switch first, fill the list,
+      // and only then open the row, so nothing arrives later and closes it.
+      showView('conversations', { autoLoad: false });
+      convState.pinnedThread = thread;
+      // `row.source` is what the fetch actually resolved to, which beats the
+      // URL's own `source`: a link without one still pins the right corpus.
+      convState.pinnedSource = row.source || (src === 'chat' || src === 'analyst' ? src : null);
+      await loadConversations();
+      renderDetail(row);
+      $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      // A dead link is not worth breaking the page for; the aggregate above
+      // is still the answer to every other question on it.
+    }
+  }
+
+  function renderDetail(r) {
+    const d = $('sa-detail');
+    d.hidden = false;
+    $('sa-detail-title').textContent = r.task_label || r.thread_id;
+    const fmtTs = (t) => t ? new Date(t).toLocaleString() : '';
+    $('sa-detail-body').innerHTML =
+      sec('Summary', r.task_summary ? `<div class="sa-prose">${esc(r.task_summary)}</div>` : '') +
+      sec('Verdict', dl([
+        ['succeeded', r.task_succeeded], ['decided by', r.success_signal_source],
+        ['confidence', r.task_success_confidence], ['failure type', r.failure_type],
+        ['failure detail', r.failure_detail], ['technical failure', r.is_technical_failure],
+      ])) +
+      sec('Task', dl([
+        ['category', r.task_category], ['outcome', r.outcome_type],
+        ['language', r.conversation_language], ['contains code', r.contains_code],
+        ['improvement', r.improvement_suggestion],
+      ])) +
+      sec('User signals', dl([
+        ['sentiment', r.user_sentiment], ['satisfaction', r.estimated_satisfaction],
+        ['acknowledged', r.user_acknowledgment], ['follow-up question', r.follow_up_question],
+        ['explicit feedback', r.explicit_feedback],
+      ])) +
+      sec('Shape', dl([
+        ['turns', r.turn_count], ['messages', r.message_count], ['tool calls', r.tool_call_count],
+        ['tool errors', r.tool_error_count], ['completed', r.conversation_completed],
+        ['abandonment risk', r.abandonment_risk_score],
+        ['last message role', r.last_message_role],
+        ['replied after last tool', r.assistant_responded_after_last_tool],
+        ['final message complete', r.final_assistant_message_complete],
+        ['very short', r.is_very_short_conversation], ['very long', r.is_very_long_conversation],
+      ])) +
+      sec('Tools', dl([['used', r.tools_used], ['calls by name', r.tool_count_by_name]])) +
+      sec('Cost', dl([
+        ['tokens', r.total_tokens], ['cost (USD)', r.total_cost], ['model', r.model],
+        ['prompt version', r.prompt_version],
+      ])) +
+      sec('Timing', dl([
+        ['started', fmtTs(r.conversation_start)], ['ended', fmtTs(r.conversation_end)],
+        ['extracted', fmtTs(r.extracted_at)],
+      ])) +
+      sec('Identity',
+        `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>` +
+        // The transcript itself. `q` matches session_id, which is what a
+        // thread id IS on both corpora — so a fork or resume that shares the
+        // id lands on every file it produced rather than a guessed one.
+        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`);
+  }
+
+  // -- audit --------------------------------------------------------------
+
+  // Each card opens the rows behind ITS OWN count, using the same condition
+  // the server counted with. A single unioned table cannot answer "which
+  // conversations are uncategorised" once a row also trips another check.
+  function auditCard(label, value, hint, flagged, check) {
+    const sel = check && auditState.flag === check;
+    return `<div class="sa-audit-card ${flagged ? 'is-flagged' : ''} ${check ? 'is-clickable' : ''}
+                 ${sel ? 'is-selected' : ''}" ${check ? `data-check="${esc(check)}" role="button" tabindex="0"
+                 aria-pressed="${sel}" aria-label="Show the conversations behind ${esc(label)}"` : ''}>
+      <div class="sa-audit-l">${esc(label)}</div>
+      <div class="sa-audit-v">${esc(value)}</div>
+      <div class="sa-audit-h">${esc(hint)}</div></div>`;
+  }
+
+  const auditState = { flag: 'any', offset: 0, limit: 25, total: 0, audit: null };
+  let auditGen = 0;
+
+  async function loadAudit() {
+    const gen = ++auditGen;
+    const p = new URLSearchParams({ days: state.days });
+    if (state.source) p.set('source', state.source);
+    const resp = await fetch('/api/admin/session-analysis/audit?' + p);
+    if (!resp.ok || gen !== auditGen) return;
+    const a = await resp.json();
+    if (gen !== auditGen) return;
+    auditState.audit = a;
+    const share = (n) => a.total ? Math.round((n / a.total) * 100) + '%' : '—';
+    $('sa-audit-hint').textContent =
+      `${a.total.toLocaleString()} conversation(s) in the last ${a.days} days`;
+    $('sa-audit-cards').innerHTML =
+      auditCard('Low-confidence verdicts', share(a.low_confidence),
+        `${a.low_confidence} below ${a.low_confidence_below} confidence`,
+        a.low_confidence > 0, 'low_confidence') +
+      auditCard('Self-contradicting', share(a.contradictions),
+        `${a.contradictions} where the verdict fights the sentiment`,
+        a.contradictions > 0, 'contradiction') +
+      auditCard('Not placed', share(a.uncategorised),
+        `${a.uncategorised} in "other" or no category — the vocabulary may not fit`,
+        a.uncategorised > 0, 'uncategorised') +
+      auditCard('Missing label or summary', share(a.unlabelled),
+        `${a.unlabelled} the extractor left unnamed`, a.unlabelled > 0, 'unlabelled') +
+      // Not a defect, so it is not selectable and never styled as a problem —
+      // it is the context that makes the success rate readable.
+      auditCard('Model opinion only', share(a.verdict_only),
+        `${a.verdict_only} with no feedback or recorded error behind them`, false, null);
+
+    $('sa-audit-cards').querySelectorAll('[data-check]').forEach((card) => {
+      const go = () => {
+        // Selecting the active card clears it, back to the union.
+        auditState.flag = auditState.flag === card.dataset.check ? 'any' : card.dataset.check;
+        auditState.offset = 0;
+        loadAudit();
+      };
+      card.addEventListener('click', go);
+      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+
+    await loadFlagged();
+  }
+
+  // Its OWN generation, not `auditGen`. Previous/Next call this directly, so
+  // every page request made between two audit loads shared one stamp and the
+  // check could not order them: click Next then Previous quickly and the
+  // slower Next could repaint page two while the pager read page one.
+  let flagGen = 0;
+
+  async function loadFlagged() {
+    const gen = ++flagGen;
+    // Read the offset this request is FOR, so the pager labels the rows it
+    // actually rendered rather than whatever the shared state says by the
+    // time the response lands.
+    const offset = auditState.offset;
+    const fp = new URLSearchParams({
+      flag: auditState.flag, days: state.days,
+      limit: String(auditState.limit), offset: String(offset),
+    });
+    if (state.source) fp.set('source', state.source);
+    const fr = await fetch('/api/admin/session-analysis/facets?' + fp);
+    if (!fr.ok || gen !== flagGen) return;
+    const d = await fr.json();
+    if (gen !== flagGen) return;
+    auditState.total = d.total || 0;
+    renderFlagged(d.rows || []);
+    const from = auditState.total ? offset + 1 : 0;
+    const to = Math.min(offset + (d.rows || []).length, auditState.total);
+    const label = auditState.flag === 'any' ? 'flagged' : auditState.flag.replace(/_/g, ' ');
+    $('sa-flag-note').textContent = auditState.total
+      ? `${from}–${to} of ${auditState.total.toLocaleString()} ${label}` : '';
+    $('sa-flag-prev').disabled = offset <= 0;
+    $('sa-flag-next').disabled = to >= auditState.total;
+  }
+
+  function renderFlagged(rows) {
+    const el = $('sa-flagged');
+    if (!rows.length) {
+      el.innerHTML = `<tr><td class="sa-empty">Nothing flagged — every verdict is confident, consistent and categorized</td></tr>`;
+      return;
+    }
+    // The server names the checks each row trips, evaluated by the same
+    // conditions it counted with. Re-deriving them here was a second
+    // definition that knew only two of the four, so an `unlabelled` row
+    // reached this table with an empty Flags cell.
+    const FLAG_LABEL = {
+      low_confidence: ['low confidence', 'warn'],
+      contradiction: ['contradiction', 'bad'],
+      uncategorised: ['not placed', 'warn'],
+      unlabelled: ['no label', 'warn'],
+    };
+    const reasons = (r) => (r.flags || [])
+      .map((f) => { const [t, k] = FLAG_LABEL[f] || [f, 'warn']; return chip(t, k); })
+      .join(' ');
+    el.innerHTML = `<thead><tr><th>Conversation</th><th>Category</th><th class="num">Conf.</th>
+      <th>Outcome</th><th>Flags</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+        <td>${esc(r.task_label || r.thread_id)}<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div></td>
+        <td>${esc(r.task_category || '—')}</td>
+        <td class="num">${r.task_success_confidence != null ? esc(r.task_success_confidence) : '—'}</td>
+        <td>${r.task_succeeded ? chip('success', 'ok') : chip('fail', 'bad')}</td>
+        <td><div class="sa-chips">${reasons(r)}</div></td>
+      </tr>`).join('') + '</tbody>';
+  }
+
+  // -- views --------------------------------------------------------------
+
+  function showView(name, opts) {
+    for (const v of ['overview', 'conversations', 'audit']) {
+      $('view-' + v).hidden = (v !== name);
+      $('tab-' + v).setAttribute('aria-selected', String(v === name));
+    }
+    // `autoLoad: false` is for the deep link, which loads the list itself and
+    // then opens one conversation: `loadConversations` hides the detail aside
+    // when its response lands, so an un-awaited load here would close the very
+    // thing the link was for.
+    if (opts && opts.autoLoad === false) return;
+    if (name === 'conversations' && !convState.rows.length) loadConversations();
+    if (name === 'audit') loadAudit();
+  }
+
+  function fmtAgo(iso) {
+    if (!iso) return 'never';
+    const secs = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (secs < 90) return 'just now';
+    if (secs < 5400) return Math.round(secs / 60) + 'm ago';
+    if (secs < 172800) return Math.round(secs / 3600) + 'h ago';
+    return Math.round(secs / 86400) + 'd ago';
+  }
+
+  async function loadStatus() {
+    const resp = await fetch('/api/admin/session-analysis/status');
+    if (!resp.ok) return;
+    const st = await resp.json();
+    $('m-state').textContent    = st.enabled ? 'On' : 'Off';
+    $('m-interval').textContent = st.interval_label || (st.interval_minutes ? st.interval_minutes + ' min' : '—');
+    $('m-corpora').textContent  = (st.corpora || []).join(' + ') || '—';
+    $('m-model').textContent    = st.model || '—';
+    $('m-cap').textContent      = st.max_conversations_per_run
+      ? st.max_conversations_per_run + ' max' : '—';
+    $('m-last').textContent     = fmtAgo(st.last_analyst_run);
+    $('m-run').disabled = !st.enabled;
+    // The scheduler reads its job list once at start-up, so a config save
+    // does not create a scheduled run until it restarts. Say so here rather
+    // than leaving an operator to conclude the feature is broken.
+    $('m-note').textContent = st.enabled
+      ? 'Schedule changes apply after a scheduler restart; "Run now" works immediately.'
+      : 'Turn it on in Configure, then use "Run now" — the schedule starts after a restart.';
+  }
+
+  async function runNow() {
+    const btn = $('m-run');
+    btn.disabled = true;
+    $('m-note').textContent = 'Running…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/run?corpus=both', { method: 'POST' });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        $('m-note').textContent = 'Could not start: ' + esc(body.detail || resp.status);
+        return;
+      }
+      const started = (body.started || []).join(' + ') || 'nothing';
+      $('m-note').textContent = 'Ran: ' + esc(started) + '. Refreshing…';
+      await Promise.all([load(), loadStatus()]);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadTools() {
+    const p = new URLSearchParams({ days: state.days });
+    if (state.source) p.set('source', state.source);
+    const resp = await fetch('/api/admin/session-analysis/tools?' + p);
+    if (resp.ok) renderTools((await resp.json()).rows || []);
+  }
+
+  // The window/corpus toolbar governs EVERY view, so changing it has to
+  // invalidate the two that cache rows — otherwise switching tabs after a
+  // window change shows the previous window's conversations beside the new
+  // window's totals.
+  function reloadAll() {
+    unpinThread();
+    convState.offset = 0;
+    convState.rows = [];
+    auditState.offset = 0;
+    $('sa-detail').hidden = true;
+    load();
+    loadTools();
+    if (!$('view-conversations').hidden) loadConversations();
+    if (!$('view-audit').hidden) loadAudit();
+  }
+
+  function bind(nativeId, key) {
+    const el = $(nativeId);
+    if (!el) return;
+    el.addEventListener('change', () => { state[key] = el.value; reloadAll(); });
+  }
+  bind('sa-days-native', 'days');
+  bind('sa-source-native', 'source');
+
+  // One shot at load: a verdict linked from the sessions browser opens with
+  // its facets already on screen.
+  openDeepLinkedThread();
+
+  document.querySelectorAll('.sa-view-tab').forEach((t) =>
+    t.addEventListener('click', () => showView(t.dataset.view)));
+
+  ['f-category', 'f-succeeded', 'f-sentiment', 'f-failure', 'f-flagged'].forEach((id) =>
+    $(id).addEventListener('change', () => { unpinThread(); convState.offset = 0; loadConversations(); }));
+
+  $('sa-prev').addEventListener('click', () => {
+    unpinThread();
+    convState.offset = Math.max(0, convState.offset - convState.limit);
+    loadConversations();
+  });
+  $('sa-next').addEventListener('click', () => {
+    unpinThread();
+    convState.offset += convState.limit;
+    loadConversations();
+  });
+
+  $('sa-flag-prev').addEventListener('click', () => {
+    auditState.offset = Math.max(0, auditState.offset - auditState.limit);
+    loadFlagged();
+  });
+  $('sa-flag-next').addEventListener('click', () => {
+    auditState.offset += auditState.limit;
+    loadFlagged();
+  });
+
+  $('m-run').addEventListener('click', runNow);
+  load();
+  loadTools();
+  loadStatus();
+})();
+</script>
+{% endblock %}

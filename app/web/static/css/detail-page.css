@@ -50,7 +50,7 @@ html[data-theme="paper"] .detail {
     --rdet-gap-row: 8px;
     --rdet-radius: 14px;        /* the 12–16px band; tiles use 12px */
     --rdet-aside-w: 296px;
-    --rdet-aside-top: 24px;     /* sticky offset for the right rail */
+    --rdet-aside-top: calc(var(--app-header-height, 0px) + 24px);  /* sticky offset for the right rail, below any top chrome */
     --rdet-read: 68ch;          /* comfortable reading measure for prose */
     --rdet-motion: var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
 }

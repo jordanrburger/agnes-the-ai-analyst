@@ -24,7 +24,11 @@
   background: var(--surface, #fff); font: inherit; }
 /* `.obs-btn` rules deleted — buttons render via `ds.button(variant=
    'secondary', size='sm')` carrying canonical .btn family. */
-.obs-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+/* auto-fit, not a fixed count: the row went from four cards to five when
+   cost joined it, and a hard `repeat(5, 1fr)` squeezes every card below
+   its own number at tablet width. */
+.obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px; margin-bottom: 16px; }
 .obs-kpi { text-align: left; padding: 14px 16px; border: 1px solid var(--border, #e5e7eb);
   border-radius: 8px; background: var(--surface, #fff); cursor: pointer;
   display: flex; flex-direction: column; gap: 4px; }
@@ -82,6 +86,47 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+/* The search's honesty line: what was read, and what was not. */
+.sx-search-note { padding: 8px 12px; margin: 0 0 8px; border-radius: 6px; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); background: var(--ds-surface-subtle, #f9fafb);
+  border: 1px solid var(--ds-border, #e5e7eb); }
+.sx-search-note.is-partial { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  border-color: var(--ds-accent-warn-line); }
+.sx-snippet td { padding: 0 12px 10px 12px; border-top: 0; }
+.sx-snippet-body { display: flex; gap: 8px; align-items: baseline; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); }
+.sx-snippet-body q { font-style: normal; }
+.sx-match { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--ds-border); color: var(--ds-text-muted); }
+/* The stat tile's trend: a recessive 12-point line with the current period
+   accented, per the dataviz stat-tile contract (value + trend). The line is
+   a MARK, so it carries the colour; the tile's number and label stay in text
+   tokens. */
+.obs-spark { display: block; width: 100%; height: 28px; margin-top: 2px; overflow: visible; }
+.obs-spark-line { fill: none; stroke: var(--ds-text-muted); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.obs-spark-now { fill: none; stroke: var(--ds-primary); stroke-width: 5; stroke-linecap: round; }
+.obs-spark.is-bad .obs-spark-now { stroke: var(--ds-accent-danger-ink); }
+.obs-spark-hit { fill: transparent; }
+.obs-spark-empty { font-size: 11px; color: var(--ds-text-secondary); }
+/* Failing tools: one series, magnitude by length — a bar, not a hue ramp. */
+.obs-tools { border: 1px solid var(--ds-border); border-radius: 8px;
+  background: var(--ds-surface); padding: 12px 14px; margin-bottom: 12px; }
+.obs-tools h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
+  color: var(--ds-text-secondary); margin: 0 0 8px; font-weight: 600; }
+.obs-tool-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  gap: 10px; align-items: center; font-size: 12px; padding: 3px 0; }
+.obs-tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-tool-track { background: var(--ds-surface-subtle); border-radius: 3px; height: 6px; }
+.obs-tool-fill { background: var(--ds-accent-danger-ink); border-radius: 3px; height: 6px; }
+.obs-tool-num { font-variant-numeric: tabular-nums; color: var(--ds-text-secondary); white-space: nowrap; }
+.obs-outcome { display: inline-block; padding: 1px 8px; border-radius: 12px;
+  font-size: 11px; font-weight: 500; white-space: nowrap; text-decoration: none; }
+a.obs-outcome:hover { text-decoration: underline; }
+.obs-outcome.is-ok   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.obs-outcome.is-bad  { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
+.obs-outcome.is-none { color: var(--text-secondary, #6b7280); }
 .obs-err-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--ds-accent-danger-bg);
   color: var(--ds-accent-danger-ink); font-size: 11px; font-weight: 500; }
 </style>
@@ -128,6 +173,7 @@
     <button class="obs-kpi" data-quick="" type="button">
       <span class="obs-kpi-label">Sessions</span>
       <span class="obs-kpi-value" id="skpi-sessions">—</span>
+      <span id="skpi-sessions-spark"></span>
     </button>
     <button class="obs-kpi" data-quick="users" type="button">
       <span class="obs-kpi-label">Distinct users</span>
@@ -142,7 +188,28 @@
       <span class="obs-kpi-label">Tool error rate</span>
       <span class="obs-kpi-value" id="skpi-rate">—</span>
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
+      <span id="skpi-rate-spark"></span>
     </button>
+    <button class="obs-kpi" data-quick="slowest" type="button"
+            title="Median and 95th-percentile active time. A mean would hide the one long session worth opening behind fifty short ones.">
+      <span class="obs-kpi-label">Session length</span>
+      <span class="obs-kpi-value" id="skpi-p50">—</span>
+      <span class="obs-kpi-sub" id="skpi-p95">—</span>
+    </button>
+    <button class="obs-kpi" data-quick="cost" type="button"
+            title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model. Cache tokens are stored as 0 when a transcript never recorded them, so a cost here is a floor.">
+      <span class="obs-kpi-label">Cost</span>
+      <span class="obs-kpi-value" id="skpi-cost">—</span>
+      <span class="obs-kpi-sub" id="skpi-tokens">—</span>
+      <span id="skpi-cost-spark"></span>
+    </button>
+  </section>
+
+  <section class="obs-tools" id="sx-tools" hidden aria-label="Tools failing in this window">
+    <h3 title="Counted from retained tool events. Event retention prunes usage_events on its own
+schedule, so a window reaching past that horizon counts only what is still stored — the sessions
+remain in the table above either way.">Failing tools in this window</h3>
+    <div id="sx-tools-body"></div>
   </section>
 
   <section class="obs-filters" aria-label="Filter sessions">
@@ -163,14 +230,41 @@
                      options=[{'value': '', 'label': 'Any'}]) }}
     </div>
     <div class="obs-filter">
+      <label for="sx-source">Surface</label>
+      {# Options come from /api/admin/sessions/facets like the two above —
+         `chat` is an exported web-chat conversation, `cli` a Claude Code
+         session pushed from a laptop. #}
+      <select id="sx-source" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
+      {{ ds.dropdown(id='sx-source-dd', target='sx-source', aria_label='Filter by surface',
+                     options=[{'value': '', 'label': 'Any'}]) }}
+    </div>
+    {# Hidden wholesale when the instance cannot read verdicts — an
+       always-empty filter is worse than no filter. #}
+    <div class="obs-filter" id="sx-outcome-cell" hidden>
+      <label for="sx-outcome">Outcome</label>
+      <select id="sx-outcome" class="obs-select ds-dropdown-native">
+        <option value="">Any</option>
+        <option value="succeeded">Succeeded</option>
+        <option value="failed">Failed</option>
+        <option value="unknown">Not analyzed</option>
+      </select>
+      {{ ds.dropdown(id='sx-outcome-dd', target='sx-outcome', aria_label='Filter by outcome',
+                     options=[
+                       {'value': '', 'label': 'Any'},
+                       {'value': 'succeeded', 'label': 'Succeeded'},
+                       {'value': 'failed', 'label': 'Failed'},
+                       {'value': 'unknown', 'label': 'Not analyzed'},
+                     ]) }}
+    </div>
+    <div class="obs-filter">
       <label class="obs-checkbox">
         <input type="checkbox" id="sx-errors" />
         <span>Errors only</span>
       </label>
     </div>
     <div class="obs-filter obs-filter-grow">
-      <label for="sx-q">Search (session id / filename)</label>
-      <input id="sx-q" type="search" placeholder="abc-123…" />
+      <label for="sx-q">Search (id, summary or transcript)</label>
+      <input id="sx-q" type="search" placeholder="revenue reconciliation…" />
     </div>
     <div class="obs-filter-actions">
       {{ ds.button('Reset', variant='secondary', size='sm',
@@ -179,10 +273,11 @@
   </section>
 
   <section class="obs-table-wrap">
+    <div id="sx-search-note" class="sx-search-note" hidden></div>
     <table class="obs-table" id="sx-table">
       <thead id="sx-thead"></thead>
       <tbody id="sx-rows">
-        <tr><td colspan="7" class="obs-empty">Loading…</td></tr>
+        <tr><td colspan="9" class="obs-empty">Loading…</td></tr>
       </tbody>
     </table>
     <div class="obs-table-footer">
@@ -207,6 +302,17 @@
       window:      parseInt(p.get('window'), 10) || 10080,
       username:    p.get('username') || '',
       model:       p.get('model') || '',
+      // Whitelisted, not passed through: the API answers 422 for anything
+      // else, and every loader below swallows its error — so one bad link
+      // used to leave the page on "Loading…" for good. Same treatment the
+      // anchor gets two lines down.
+      source:      ['chat', 'cli'].includes(p.get('source')) ? p.get('source') : '',
+      outcome:     ['succeeded', 'failed', 'unknown'].includes(p.get('outcome')) ? p.get('outcome') : '',
+      // The window anchor the API takes on /list, /kpis AND /facets. The page
+      // has no control for it yet, but it is read here and sent on all three
+      // so a deep link (or a future control) can never leave the dropdowns
+      // windowed differently from the table they filter.
+      anchor:      p.get('anchor') === 'started' ? 'started' : 'uploaded',
       only_errors: p.get('only_errors') === '1',
       q:           p.get('q') || '',
       sort:        p.get('sort') || 'started_at:desc',
@@ -218,6 +324,9 @@
     if (state.window !== 10080) p.set('window', state.window);
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
+    if (state.source) p.set('source', state.source);
+    if (state.outcome) p.set('outcome', state.outcome);
+    if (state.anchor !== 'uploaded') p.set('anchor', state.anchor);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
     if (state.sort && state.sort !== 'started_at:desc') p.set('sort', state.sort);
@@ -227,6 +336,7 @@
   }
   const $ = id => document.getElementById(id);
   const winSel = $('sx-window'), fUser = $('sx-user'), fModel = $('sx-model');
+  const fSource = $('sx-source'), fOutcome = $('sx-outcome');
   const fErr = $('sx-errors'), fQ = $('sx-q'), fReset = $('sx-reset');
   const thead = $('sx-thead'), tbody = $('sx-rows');
   const rowCount = $('sx-row-count'), prevBtn = $('sx-prev'), nextBtn = $('sx-next');
@@ -236,6 +346,16 @@
   // the paired native <select> — URL-state hydration below sets `.value =`
   // directly, so the paper-theme dropdown needs an explicit re-sync or it
   // keeps showing whatever was picked last time.
+  // Setting `.value` on the native select leaves the paper-theme dropdown's
+  // button label showing whatever was picked last — the control then
+  // contradicts the results beside it. Every programmatic change goes
+  // through here so the pair cannot drift.
+  function setSelect(sel, value) {
+    if (!sel) return;
+    sel.value = value;
+    syncDropdownFromSelect(sel);
+  }
+
   function syncDropdownFromSelect(sel) {
     const dd = document.querySelector('.ds-dropdown[data-ds-dropdown-target="' + sel.id + '"]');
     if (!dd) return;
@@ -249,24 +369,63 @@
     if (label && opt) label.textContent = opt.textContent.trim();
   }
 
-  winSel.value = String(state.window);
-  syncDropdownFromSelect(winSel);
+  setSelect(winSel, String(state.window));
+  setSelect(fOutcome, state.outcome);
   fErr.checked = state.only_errors;
   fQ.value = state.q;
 
   function buildBase() {
     const p = new URLSearchParams();
     p.set('since_minutes', state.window);
+    p.set('anchor', state.anchor);
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
+    if (state.source) p.set('source', state.source);
+    if (state.outcome) p.set('outcome', state.outcome);
     if (state.only_errors) p.set('only_errors', 'true');
     if (state.q) p.set('q', state.q);
     return p;
   }
+  // Monotonic request token, PER LOADER. Each loader captures its own before
+  // fetching and drops its result if a newer call to THAT loader has started
+  // since — otherwise a slow reply for an old window lands last and wins.
+  //
+  // Per loader, not one shared counter: `refreshAll()` fires all three at
+  // once, so a single counter has each of them invalidate the others and the
+  // page never paints. (It did exactly that for one commit.)
+  const requestSeq = { facets: 0, kpis: 0, table: 0 };
+  function nextSeq(kind) { return ++requestSeq[kind]; }
+  function isStale(kind, seq) { return seq !== requestSeq[kind]; }
+
   async function get(url) {
     const r = await fetch(url, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+    if (!r.ok) {
+      const err = new Error(r.status + ' ' + r.statusText);
+      err.status = r.status;
+      // The one refusal the page can answer for itself: a verdict filter on
+      // an instance whose app-state backend cannot read `session_facets`.
+      try { err.body = await r.json(); } catch (e) { err.body = null; }
+      throw err;
+    }
     return r.json();
+  }
+
+  // A link carrying `?outcome=` can reach an instance that has no verdicts
+  // at all, and the API is right to refuse rather than serve an unfiltered
+  // list as if it were filtered. The PAGE can recover, though: drop the
+  // filter it cannot honour, hide the control, and load the sessions —
+  // which is what the reader wanted to see. Returns true when it retried.
+  function recoverFromUnsupportedOutcome(err) {
+    const unsupported = err && err.status === 501
+      && err.body && err.body.error === 'requires_postgres_backend';
+    if (!unsupported || !state.outcome) return false;
+    state.outcome = '';
+    setSelect(fOutcome, '');
+    $('sx-outcome-cell').hidden = true;
+    outcomesAvailable = false;
+    writeUrl();
+    refreshOnFilter();
+    return true;
   }
   function escapeHtml(s) {
     if (s == null) return '';
@@ -280,6 +439,25 @@
     if (n < 60)     return Math.round(n) + 's';
     if (n < 3600)   return Math.round(n / 60) + 'm';
     return (n / 3600).toFixed(1) + 'h';
+  }
+  function fmtTokens(n) {
+    if (n == null) return '—';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+    return String(n);
+  }
+  // Sub-cent sessions are the common case on a short run, so a flat 2-dp
+  // format would print "$0.00" for most rows and lose the only signal the
+  // column carries. A null is a dash, never a zero — see `_tokens_and_cost`
+  // in app/api/admin_sessions.py for why the two are different statements.
+  function fmtCost(v) {
+    if (v == null) return '—';
+    const n = Number(v);
+    if (!isFinite(n)) return '—';
+    if (n === 0) return '$0';
+    if (n < 0.01) return '$' + n.toFixed(4);
+    if (n < 100) return '$' + n.toFixed(2);
+    return '$' + Math.round(n).toLocaleString();
   }
   function fmtTime(iso) {
     if (!iso) return '—';
@@ -296,15 +474,35 @@
   }
 
   async function loadFacets() {
-    const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window);
+    const seq = nextSeq('facets');
+    let d;
+    try {
+      // Same window AND the same anchor as the listing these options filter.
+      d = await get('/api/admin/sessions/facets?since_minutes=' + state.window
+                    + '&anchor=' + encodeURIComponent(state.anchor));
+    } catch (e) {
+      // Facets fail quietly: an un-filled dropdown is a degraded filter, not
+      // a dead page, and the table beside it reports its own failure.
+      return;
+    }
+    if (isStale('facets', seq)) return;
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
+    fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
   }
-  function fillSelect(sel, items, current) {
+  //  The stored value is the file-shape discriminator; these are what an
+  //  operator calls the two surfaces.
+  const SOURCE_LABELS = { chat: 'Web chat', cli: 'Claude Code' };
+  //  Mirrors the endpoint's own `q` minimum (`min_length=2`). Below it the
+  //  page must not call /search at all: the API answers 422 and the debounce
+  //  fires on the first keystroke.
+  const MIN_SEARCH_CHARS = 2;
+  function fillSelect(sel, items, current, labels) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
       const o = document.createElement('option');
-      o.value = it.value; o.textContent = it.value + ' (' + it.count + ')';
+      o.value = it.value;
+      o.textContent = ((labels && labels[it.value]) || it.value) + ' (' + it.count + ')';
       sel.appendChild(o);
     });
     if (current) sel.value = current;
@@ -341,7 +539,26 @@
   }
 
   async function loadKpis() {
-    const d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+    const seq = nextSeq('kpis');
+    let d;
+    try {
+      // The tiles describe the WINDOW, never the text match: their counters
+      // are SQL aggregates and cannot see inside a transcript, so narrowing
+      // them by a term the SQL matches differently would make the tiles and
+      // the rows beneath them describe two different populations.
+      const kp = buildBase();
+      kp.delete('q');
+      d = await get('/api/admin/sessions/kpis?' + kp.toString());
+    } catch (e) {
+      // Only the newest request may paint — an ERROR included. An older
+      // request failing after a newer one succeeded would otherwise wipe
+      // out data that is on screen and correct.
+      if (isStale('kpis', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderKpiError();
+      return;
+    }
+    if (isStale('kpis', seq)) return;
     $('skpi-sessions').textContent = fmtN(d.sessions_total);
     $('skpi-users').textContent    = fmtN(d.distinct_users);
     $('skpi-errsess').textContent  = fmtN(d.error_sessions);
@@ -350,36 +567,287 @@
     $('skpi-rate').textContent     = (d.tool_error_rate * 100).toFixed(2) + '%';
     $('skpi-rate-sub').textContent = fmtN(d.tool_errors_total) + ' of '
       + fmtN(d.tool_calls_total) + ' tool calls';
+    $('skpi-cost').textContent   = fmtCost(d.cost_usd_total);
+    $('skpi-tokens').textContent = costCoverageNote(d);
+    const dur = d.duration_seconds || {};
+    $('skpi-p50').textContent = dur.p50 == null ? '—' : fmtDuration(dur.p50);
+    $('skpi-p95').textContent = dur.p95 == null ? '—' : 'p95 ' + fmtDuration(dur.p95);
+    renderTrend(d);
+    renderFailingTools(d);
     renderNarrative(d);
   }
+  // What the window's cost figure actually covers. `none` means no session in
+  // it carries token counters at all — the server withholds the total rather
+  // than reporting the `$0.00` those same sessions render as a dash.
+  function costCoverageNote(d) {
+    const tokens = fmtTokens(d.tokens_total) + ' tokens';
+    const guessed = d.default_priced_sessions
+      ? ' · ' + fmtN(d.default_priced_sessions) + ' at fallback rate'
+      : '';
+    if (d.session_coverage === 'complete' || d.session_coverage == null) return tokens + guessed;
+    const seen = (d.measured_sessions || 0) + (d.unmeasured_sessions || 0);
+    return tokens + ' · ' + fmtN(d.measured_sessions) + ' of ' + fmtN(seen) + ' sessions measured' + guessed;
+  }
+  function costPhrase(d) {
+    if (d.session_coverage === 'none') {
+      return 'spend <b>unknown</b> (no session in this window has usage recorded yet)';
+    }
+    // A partial window's total is a floor, not a bill — say "at least".
+    const lead = d.session_coverage === 'partial' ? 'at least ' : '';
+    return lead + '<b>' + fmtCost(d.cost_usd_total) + '</b> spent';
+  }
+  // ---- the trend, drawn into the tiles it belongs to ---------------------
+  //
+  // A stat tile's contract is value + trend, so the sparkline lives INSIDE
+  // the tile whose number it explains rather than in a separate strip of
+  // charts nobody correlates back. One series each, so no legend: the tile's
+  // own label names it.
+
+  function sparkline(values, opts) {
+    // The whole window, not the last N points. The series used to arrive
+    // sparse — one row per period that HAD sessions — so keeping the last
+    // twelve silently dropped older history and, worse, spaced surviving
+    // points evenly as if they were adjacent. The server now materializes
+    // every period in the window, so drawing all of them is what makes the
+    // x-axis mean elapsed time.
+    const pts = values;
+    // `null` is "not measured", which is not a value and must not be drawn
+    // as one: it breaks the line rather than dipping it to zero.
+    const known = pts.filter(v => v != null);
+    if (known.length < 2 || known.every(v => v === known[0])) {
+      // Two points make a line; one, or a flat run, is not a trend and
+      // drawing one would invent a shape the window does not have.
+      return '<div class="obs-spark-empty">' + escapeHtml(opts.flatLabel || 'no change yet') + '</div>';
+    }
+    // The plot stretches to the tile's width (`preserveAspectRatio="none"`)
+    // so it uses the full 28px of height rather than letterboxing itself into
+    // 18. Non-uniform scaling would deform the marks, so BOTH are drawn with
+    // `vector-effect="non-scaling-stroke"`: the line stays an even 2px, and
+    // the current-period marker is a zero-length path with a round cap — a
+    // true circle at any scale, where a <circle> would render as an ellipse.
+    const w = 100, h = 28, pad = 3;
+    const max = Math.max(...known), min = Math.min(...known);
+    const span = (max - min) || 1;
+    const x = i => (pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - pad * 2) + pad);
+    const y = v => h - pad - ((v - min) / span) * (h - pad * 2);
+    // A gap starts a new sub-path: joining across it would draw a straight
+    // line through periods nobody measured.
+    let pen = 'M';
+    const line = pts.map((v, i) => {
+      if (v == null) { pen = 'M'; return ''; }
+      const seg = pen + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+      pen = 'L';
+      return seg;
+    }).filter(Boolean).join(' ');
+    // Hover is a native <title> per point: the cheapest honest tooltip, and
+    // it survives keyboard focus and screen readers without a JS layer.
+    const hits = pts.map((v, i) =>
+      '<rect class="obs-spark-hit" x="' + (x(i) - 4).toFixed(1) + '" y="0" width="8" height="' + h + '">'
+      + '<title>' + escapeHtml(opts.labels[i] + ': ' + (v == null ? 'not measured' : opts.fmt(v)))
+      + '</title></rect>').join('');
+    // The marker sits on the last period that HAS a value.
+    let lastIdx = pts.length - 1;
+    while (lastIdx >= 0 && pts[lastIdx] == null) lastIdx -= 1;
+    const marker = lastIdx < 0 ? '' :
+      '<path class="obs-spark-now" vector-effect="non-scaling-stroke" d="M '
+      + x(lastIdx).toFixed(1) + ' ' + y(pts[lastIdx]).toFixed(1) + ' l 0 0"/>';
+    const aria = opts.label + ' over the last ' + pts.length + ' ' + opts.unit + 's, '
+      + opts.fmt(known[0]) + ' to ' + opts.fmt(known[known.length - 1])
+      + (opts.note ? ' (' + opts.note + ')' : '');
+    return '<svg class="obs-spark ' + (opts.bad ? 'is-bad' : '') + '" viewBox="0 0 ' + w + ' ' + h + '"'
+      + ' preserveAspectRatio="none" role="img" aria-label="' + escapeHtml(aria) + '">'
+      + '<path class="obs-spark-line" vector-effect="non-scaling-stroke" d="' + line + '"/>'
+      + marker + hits + '</svg>';
+  }
+
+  function renderTrend(d) {
+    const t = (d.trend && d.trend.points) || [];
+    const unit = (d.trend && d.trend.bucket) || 'day';
+    const labels = t.map(p => p.t.replace('T', ' ').slice(0, unit === 'hour' ? 16 : 10));
+    const spark = (id, values, opts) => {
+      const host = $(id);
+      if (host) host.innerHTML = t.length ? sparkline(values, Object.assign({ labels, unit }, opts)) : '';
+    };
+    spark('skpi-sessions-spark', t.map(p => p.sessions),
+          { label: 'Sessions', fmt: fmtN });
+    spark('skpi-rate-spark', t.map(p => (p.tool_calls ? p.tool_errors / p.tool_calls : 0)),
+          { label: 'Tool error rate', bad: true, fmt: v => (v * 100).toFixed(1) + '%' });
+    // `cost_usd: null` means the period's sessions were never measured —
+    // distinct from a quiet period, which really did cost nothing. Drawing
+    // the unmeasured one as zero is the dip that never happened, so those
+    // periods are left out of the line entirely and the tile says how many.
+    const costs = t.map(p => p.cost_usd);
+    const unmeasured = costs.filter(v => v == null).length;
+    spark('skpi-cost-spark', costs,
+          { label: 'Cost', fmt: fmtCost,
+            note: unmeasured ? unmeasured + ' period(s) not measured' : '' });
+  }
+
+  function renderFailingTools(d) {
+    const rows = d.failing_tools || [];
+    $('sx-tools').hidden = rows.length === 0;
+    if (!rows.length) return;
+    const worst = Math.max(...rows.map(r => r.errors));
+    $('sx-tools-body').innerHTML = rows.map(r =>
+      '<div class="obs-tool-row">'
+      + '<span class="obs-tool-name" title="' + escapeHtml(r.tool_name) + '">' + escapeHtml(r.tool_name) + '</span>'
+      + '<span class="obs-tool-track"><span class="obs-tool-fill" style="width:'
+      + ((r.errors / worst) * 100).toFixed(1) + '%"></span></span>'
+      + '<span class="obs-tool-num">' + fmtN(r.errors) + ' of ' + fmtN(r.invocations)
+      + ' · ' + (r.rate * 100).toFixed(1) + '%</span>'
+      + '</div>').join('');
+  }
+
   function renderNarrative(d) {
     const win = winLabel(state.window);
     const bits = [];
     if (state.username)    bits.push('user: ' + escapeHtml(state.username));
     if (state.model)       bits.push('model: ' + escapeHtml(state.model));
+    if (state.source)      bits.push('surface: ' + escapeHtml(SOURCE_LABELS[state.source] || state.source));
     if (state.only_errors) bits.push('errors only');
-    if (state.q)           bits.push('search: "' + escapeHtml(state.q) + '"');
+    // NOT the search term. These totals come from `/kpis`, which is asked
+    // WITHOUT `q` on purpose (SQL aggregates cannot match inside a
+    // transcript) — listing it as a filter would put the whole window's
+    // numbers under a label claiming they describe the matches, while the
+    // search note three lines below says the opposite.
     const f = bits.length ? ' · filters: ' + bits.join(', ') : '';
+    const scope = state.q ? ' · whole window, not the text search' : '';
     if (d.sessions_total === 0) {
-      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + '.';
+      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + scope + '.';
       return;
     }
     narrative.innerHTML =
       '<b>' + fmtN(d.sessions_total) + '</b> sessions in ' + win +
       ' · <b>' + fmtN(d.distinct_users) + '</b> users' +
       ' · <b>' + fmtN(d.error_sessions) + '</b> with errors' +
-      ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' + f + '.';
+      ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' +
+      ' · ' + costPhrase(d) + f + scope + '.';
   }
 
   async function loadTable() {
-    tbody.innerHTML = '<tr><td colspan="7" class="obs-empty">Loading…</td></tr>';
+    const seq = nextSeq('table');
+    tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">Loading…</td></tr>';
+    // A search term routes to /search, which reads the transcripts as well as
+    // the ids — /list's own `q` is an id/filename predicate in SQL and would
+    // answer without ever opening a file.
+    //
+    // Below the endpoint's own minimum the page must NOT call it: one
+    // character is a 422, and the debounce fires on the first keystroke, so
+    // every search began by replacing the rows with "Could not load these
+    // sessions". A one-character term falls back to the id/filename listing,
+    // which is what it can honestly answer, and the note says so.
+    const term = state.q || '';
+    const searching = term.length >= MIN_SEARCH_CHARS;
     const p = buildBase();
     p.set('sort', state.sort);
-    p.set('limit', '50'); p.set('offset', state.offset);
-    const d = await get('/api/admin/sessions/list?' + p.toString());
+    p.set('limit', '50');
+    if (!searching) p.set('offset', state.offset);
+    let d;
+    try {
+      d = await get('/api/admin/sessions/' + (searching ? 'search' : 'list') + '?' + p.toString());
+    } catch (e) {
+      if (isStale('table', seq)) return;
+      if (recoverFromUnsupportedOutcome(e)) return;
+      renderTableError();
+      return;
+    }
+    if (isStale('table', seq)) return;
+    // The search returns everything it matched in one page, so the listing's
+    // offset/next cursor do not apply to it.
+    if (searching) {
+      d = Object.assign({}, d, { total: d.search.matched, next_offset: null });
+    }
+    renderSearchNote(searching ? d.search : (term ? { tooShort: true } : null), d.rows.length);
     renderTable(d);
   }
+
+  // What was read, and what was not. A window too large to scan looks exactly
+  // like a window with nothing in it unless the page says which one it is.
+  function renderSearchNote(info, shown) {
+    const el = $('sx-search-note');
+    if (!info) { el.hidden = true; el.className = 'sx-search-note'; el.textContent = ''; return; }
+    if (info.tooShort) {
+      el.textContent = 'Matching session ids and filenames only — type at least '
+        + MIN_SEARCH_CHARS + ' characters to search summaries and transcripts.';
+      el.className = 'sx-search-note';
+      el.hidden = false;
+      return;
+    }
+    const bits = [];
+    bits.push(fmtN(info.matched) + (info.matched === 1 ? ' session matches ' : ' sessions match ')
+              + '“' + escapeHtml(info.q) + '”');
+    if (info.complete) {
+      bits.push('every session in this window was searched (' + fmtN(info.candidates) + ')');
+    } else {
+      // Say the number that is missing, not a reassuring one. Each cause is
+      // separate: a cap that bit, and files that would not open.
+      if (info.unsearched) {
+        const names = {
+          candidate_cap: 'too many sessions in this window',
+          file_cap: 'the per-search file budget ran out',
+          byte_cap: 'the per-search read budget ran out',
+          deadline: 'the search ran out of time',
+        };
+        // Every cap that fired. Two can bite in one request, and naming
+        // only one sends the reader to narrow the wrong thing.
+        const reasons = (info.stopped || []).map(r => names[r] || r);
+        const why = reasons.length ? reasons.join(' and ') : 'the search stopped early';
+        bits.push(fmtN(info.unsearched) + ' of ' + fmtN(info.candidates)
+                  + ' session(s) were NOT searched — ' + why
+                  + '. Narrow the window or the filters to search the rest');
+      }
+      if (info.unreadable) {
+        bits.push(fmtN(info.unreadable) + ' transcript(s) could not be read — those sessions are unanswered, not empty');
+      }
+      bits.push(fmtN(info.scanned) + ' transcript(s) read');
+    }
+    // One page, no cursor: the matches are recomputed per request, so an
+    // offset would re-read the same files to skip them. Say which ones are
+    // on screen instead of implying these are all of them.
+    if (shown != null && info.matched > shown) {
+      bits.push('only the first ' + fmtN(shown) + ' are listed — narrow the filters to see the rest');
+    }
+    // Tiles above describe the window, never the text match: the counters
+    // behind them are SQL aggregates and cannot see inside a transcript.
+    bits.push('the tiles above cover the whole window');
+    el.innerHTML = bits.join(' · ');
+    el.className = 'sx-search-note' + (info.complete ? '' : ' is-partial');
+    el.hidden = false;
+  }
+  // Declared by the server: `session_facets` is Postgres-only, so on the
+  // frozen DuckDB app-state backend there is nothing to show and the column
+  // and its filter stay off the page rather than rendering a wall of dashes.
+  let outcomesAvailable = false;
+  // Returns true when it dropped a filter the server could not honour AND
+  // re-issued the request — in which case the caller must not paint.
+  //
+  // The rows in hand were selected by that filter: the SQL side can succeed
+  // while the batch verdict read fails, so the response is "only failed
+  // sessions" with the column declared unavailable. Clearing the control and
+  // the URL while leaving those rows (and the separately loaded KPIs, which
+  // carried the same filter) on screen is the worst of both — a filtered
+  // view with nothing on the page admitting to a filter, and no way to undo
+  // one that is no longer visible.
+  function applyOutcomeAvailability(d) {
+    const meta = d.outcomes || {};
+    outcomesAvailable = !!meta.available;
+    $('sx-outcome-cell').hidden = !outcomesAvailable;
+    if (!outcomesAvailable && state.outcome) {
+      state.outcome = '';
+      setSelect(fOutcome, '');
+      writeUrl();
+      // `state.outcome` is now empty, so the reissued response cannot take
+      // this branch again — one refresh, never a loop.
+      refreshOnFilter();
+      return true;
+    }
+    return false;
+  }
+
   function renderTable(d) {
+    // A reload is already in flight and these rows are stale by definition;
+    // the table keeps its "Loading…" line until the honest answer lands.
+    if (applyOutcomeAvailability(d)) return;
     thead.innerHTML =
       '<tr>' +
       '<th data-sort="started_at"><button type="button">When <span class="obs-sort-arrow"></span></button></th>' +
@@ -387,15 +855,29 @@
       '<th data-sort="active_seconds" class="obs-num"><button type="button">Active <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_calls" class="obs-num"><button type="button">Tool calls <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
+      (outcomesAvailable
+        ? '<th title="From session analysis — whether the conversation achieved what it set out to do. A dash means nobody has analyzed it.">Outcome</th>'
+        : '') +
+      '<th data-sort="total_tokens" class="obs-num"><button type="button">Tokens <span class="obs-sort-arrow"></span></button></th>' +
+      // Cost is derived from the row\'s tokens and its model, and pricing
+      // lives in src/llm_pricing.py — the one place token counts become
+      // USD. Sorting happens in SQL, so a sortable Cost header would mean
+      // restating that price table in SQL: a second definition of what a
+      // token costs, free to drift from the one that bills. Tokens sorts
+      // instead, and within a single model the two orders agree.
+      '<th class="obs-num" title="Priced on each session\'s own model. Not sortable — see the comment in this template.">Cost</th>' +
       '<th data-sort="primary_model"><button type="button">Model <span class="obs-sort-arrow"></span></button></th>' +
       '<th>Actions</th>' +
       '</tr>';
     wireSort();
 
     if (!d.rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="obs-empty">No sessions match these filters.</td></tr>';
+      const empty = (state.q || '').length >= MIN_SEARCH_CHARS
+        ? 'No session in this window mentions “' + escapeHtml(state.q) + '”.'
+        : 'No sessions match these filters.';
+      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">' + empty + '</td></tr>';
       rowCount.textContent = '0 of 0';
-      prevBtn.hidden = state.offset === 0;
+      prevBtn.hidden = (state.q || '').length >= MIN_SEARCH_CHARS || state.offset === 0;
       nextBtn.hidden = true;
       return;
     }
@@ -412,16 +894,12 @@
       // beside it already shows the exact count as a chip, and that column is
       // sortable and has its own "errors only" filter.
       //
-      // TODO(future): red is now free to mean something, and the thing worth
-      // spending it on is SESSION OUTCOME — "did this session end badly" —
-      // which is a different question from "did any tool call error" and one
-      // the listing row cannot currently answer. It needs an outcome field
-      // from the collector/UsageProcessor first (see `_session_tool_stats` in
-      // app/api/admin_sessions.py, which counts calls and errors and nothing
-      // about how the run ended). Deliberately NOT approximated with an error
-      // RATE in the meantime: both `tool_calls` and `tool_errors` are on the
-      // row so a ratio is computable, but any threshold would be picked by eye
-      // and would still be a guess wearing the clothes of a measurement.
+      // The red that freed up now has somewhere to go, and it is the Outcome
+      // chip — a verdict from session analysis (`session_facets`), not an
+      // error-rate threshold picked by eye. "Did any tool call fail" and "did
+      // this session go well" stayed different questions; the second one now
+      // has an answer that was measured rather than inferred here, and the
+      // chip says which rule decided it.
       const errCell = r.tool_errors > 0
         ? '<span class="obs-err-chip">' + fmtN(r.tool_errors) + '</span>'
         : '<span style="color:var(--text-secondary, #6b7280)">0</span>';
@@ -443,17 +921,48 @@
       const whenTitle = r.uploaded_at
         ? ' title="uploaded ' + escapeHtml(fmtTime(r.uploaded_at)) + '"'
         : '';
-      // Total of ALL call kinds — errors count across all of them, so the
-      // native-only count would show more errors than calls on MCP-heavy rows.
-      const callsTotal = (r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0);
-      const callsTitle = (r.tool_calls || 0) + ' native · ' + (r.mcp_calls || 0)
+      // ALL call kinds — errors count across all of them, so a native-only
+      // count would show more errors than calls on MCP-heavy rows. That
+      // total is `tool_calls` by itself: the processor counts it over
+      // {tool_use, mcp_call, subagent} and stores the other two as
+      // BREAKDOWNS of it (see `compute_summary`). Adding the three counted
+      // every MCP and subagent call twice.
+      // The server's own figure: which columns add up to "all tool calls"
+      // depends on the row's processor version, which this projection does
+      // not even carry (see `_CALLS_SUM`).
+      const callsTotal = r.tool_calls_total != null ? r.tool_calls_total : (r.tool_calls || 0);
+      const nativeCalls = Math.max(0, callsTotal - (r.mcp_calls || 0) - (r.subagent_dispatches || 0));
+      const callsTitle = nativeCalls + ' native · ' + (r.mcp_calls || 0)
                        + ' MCP · ' + (r.subagent_dispatches || 0) + ' subagent';
+      // The split matters for reading the cost beside it: a cache read is a
+      // tenth of an input token's price and a cache write a multiple of it.
+      // `priced_as` is null exactly when the price table did not recognize
+      // this session's model and the guardrail default (the most expensive
+      // general-purpose tier) priced it. That is an upper bound, so the cell
+      // says `~` rather than presenting a guess as a measurement.
+      const guessed = r.cost_usd != null && r.priced_as == null;
+      const costText = guessed ? '~' + fmtCost(r.cost_usd) : fmtCost(r.cost_usd);
+      const costTitle = guessed
+        ? ' title="Model ' + escapeHtml(r.primary_model || '(unrecorded)')
+          + ' is not in the price table — charged at the fallback guardrail rate, so this is an upper bound."'
+        : (r.priced_as ? ' title="Priced as ' + escapeHtml(r.priced_as) + '"' : '');
+      const tokensTitle = r.total_tokens == null
+        ? ' title="No usage recorded for this session yet."'
+        : ' title="' + [
+            fmtN(Number(r.input_tokens) || 0) + ' in',
+            fmtN(Number(r.output_tokens) || 0) + ' out',
+            fmtN(Number(r.cache_read_tokens) || 0) + ' cache read',
+            fmtN(Number(r.cache_creation_tokens) || 0) + ' cache write',
+          ].join(' · ') + '"';
       tr.innerHTML =
         '<td' + whenTitle + '>' + escapeHtml(fmtTime(r.started_at)) + idHint + '</td>' +
         '<td>' + escapeHtml(r.username || '—') + '</td>' +
         '<td class="obs-num">' + escapeHtml(fmtDuration(r.active_seconds)) + '</td>' +
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
+        (outcomesAvailable ? '<td>' + outcomeCell(r) + '</td>' : '') +
+        '<td class="obs-num"' + tokensTitle + '>' + escapeHtml(fmtTokens(r.total_tokens)) + '</td>' +
+        '<td class="obs-num"' + costTitle + '>' + escapeHtml(costText) + '</td>' +
         '<td>' + escapeHtml(r.primary_model || '—') + '</td>' +
         '<td><a href="' + viewerHref + '">View transcript</a></td>';
       tr.addEventListener('click', e => {
@@ -461,12 +970,89 @@
         window.location.href = viewerHref;
       });
       tbody.appendChild(tr);
+      // The evidence, under the row it justifies. A hit in a filename and a
+      // hit in what someone actually asked are not the same finding, so the
+      // row says which of the two it was.
+      if (r.match) {
+        const label = { name: 'id', summary: 'summary', transcript: 'transcript' }[r.match] || r.match;
+        const ev = document.createElement('tr');
+        ev.className = 'sx-snippet';
+        ev.innerHTML = '<td colspan="' + colSpan() + '">'
+          + '<div class="sx-snippet-body"><span class="sx-match">matched in ' + escapeHtml(label) + '</span>'
+          + (r.snippet ? '<q>' + escapeHtml(r.snippet) + '</q>' : '')
+          + (r.match_role ? '<span class="sx-match">' + escapeHtml(r.match_role) + '</span>' : '')
+          + '</div></td>';
+        ev.addEventListener('click', () => { window.location.href = viewerHref; });
+        tbody.appendChild(ev);
+      }
     });
 
-    rowCount.textContent = 'Showing ' + (state.offset + 1) + '–' +
-      (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
-    prevBtn.hidden = state.offset === 0;
-    nextBtn.hidden = d.next_offset == null;
+    // A search answers in one page: its own note carries the totals, and a
+    // pager over a set the server did not page would lie about both ends.
+    const searching = (state.q || '').length >= MIN_SEARCH_CHARS;
+    rowCount.textContent = searching
+      ? 'Showing ' + fmtN(d.rows.length) + ' of ' + fmtN(d.total) + ' matched'
+      : 'Showing ' + (state.offset + 1) + '–' + (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
+    prevBtn.hidden = searching || state.offset === 0;
+    nextBtn.hidden = searching || d.next_offset == null;
+  }
+
+  // Each area owns its own failure. One shared handler had a successful KPI
+  // load overwrite the table's error line with a confident summary sentence
+  // while the table underneath said it had loaded nothing.
+  function colSpan() { return outcomesAvailable ? 10 : 9; }
+  function renderTableError() {
+    tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">'
+      + 'Could not load these sessions. Check the filters in the URL, or reload.'
+      + '</td></tr>';
+    rowCount.textContent = '—';
+    prevBtn.hidden = true;
+    nextBtn.hidden = true;
+  }
+  function renderKpiError() {
+    narrative.textContent = 'Could not load the summary for this window.';
+    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost',
+     'skpi-p50', 'skpi-p95'].forEach(id => {
+      const el = $(id);
+      if (el) el.textContent = '—';
+    });
+    // Everything the KPI response draws, not only the five headline numbers.
+    // The sparklines, the percentiles and the failing-tools panel all come
+    // from the same read, so leaving them up next to five dashes shows the
+    // PREVIOUS window's shape under the current window's label — which is
+    // the one reading worse than no data at all.
+    ['skpi-sessions-spark', 'skpi-rate-spark', 'skpi-cost-spark'].forEach(id => {
+      const el = $(id);
+      if (el) el.innerHTML = '';
+    });
+    const tools = $('sx-tools');
+    if (tools) tools.hidden = true;
+  }
+
+  // The verdict, and what decided it. `succeeded` is a measurement from
+  // session analysis, not a guess from the error count beside it, so the
+  // tooltip names the deciding rule and the confidence rather than asking
+  // anyone to take the chip on trust.
+  function outcomeCell(r) {
+    const o = r.outcome;
+    if (!o) {
+      return '<span class="obs-outcome is-none" title="No session-analysis verdict for this conversation yet.">—</span>';
+    }
+    const bits = [];
+    if (o.label) bits.push(o.label);
+    if (o.category) bits.push('category: ' + o.category);
+    if (o.confidence != null) bits.push('confidence: ' + Number(o.confidence).toFixed(2));
+    if (o.decided_by) bits.push('decided by: ' + o.decided_by);
+    bits.push('corpus: ' + o.source);
+    const text = o.succeeded ? 'Succeeded' : (o.failure_type ? 'Failed · ' + o.failure_type : 'Failed');
+    // The chip is the way back to the rest of the verdict — summary, sentiment,
+    // the audit flags — which lives on the session-analysis page. The row's own
+    // click handler ignores anchors, so this does not fight the transcript link.
+    const href = '/admin/session-analysis?thread=' + encodeURIComponent(r.session_id || '')
+               + '&source=' + encodeURIComponent(o.source);
+    return '<a class="obs-outcome ' + (o.succeeded ? 'is-ok' : 'is-bad') + '" href="' + href + '"'
+      + ' title="' + escapeHtml(bits.join(' · ')) + ' — open the full analysis">'
+      + escapeHtml(text) + '</a>';
   }
 
   function wireSort() {
@@ -489,12 +1075,20 @@
       if (k === 'errors' || k === 'errrate') {
         state.only_errors = true; fErr.checked = true;
         state.sort = 'tool_errors:desc';
+      } else if (k === 'slowest') {
+        state.sort = 'active_seconds:desc';
+      } else if (k === 'cost') {
+        // Tokens, not cost: the sort runs in SQL and only tokens exist
+        // there (see the Cost header comment). It is the same order for
+        // any one model and a close proxy across them.
+        state.sort = 'total_tokens:desc';
       } else if (k === 'users') {
         // no-op: user is already in the facet dropdown
         fUser.focus(); return;
       } else {
-        Object.assign(state, { username:'', model:'', only_errors:false, q:'' });
-        fUser.value=''; fModel.value=''; fErr.checked=false; fQ.value='';
+        Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'' });
+        [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+        fErr.checked = false; fQ.value = '';
       }
       state.offset = 0; writeUrl(); refreshAll();
     });
@@ -503,20 +1097,25 @@
   winSel.addEventListener('change', () => { state.window = parseInt(winSel.value, 10); state.offset = 0; writeUrl(); refreshAll(); });
   fUser.addEventListener('change',  () => { state.username = fUser.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fModel.addEventListener('change', () => { state.model = fModel.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fSource.addEventListener('change', () => { state.source = fSource.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fOutcome.addEventListener('change', () => { state.outcome = fOutcome.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fErr.addEventListener('change',   () => { state.only_errors = fErr.checked; state.offset = 0; writeUrl(); refreshOnFilter(); });
   let qDebounce;
   fQ.addEventListener('input', () => {
     clearTimeout(qDebounce);
-    qDebounce = setTimeout(() => { state.q = fQ.value; state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
+    qDebounce = setTimeout(() => { state.q = fQ.value.trim(); state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
-    Object.assign(state, { username:'', model:'', only_errors:false, q:'', offset:0 });
-    fUser.value=''; fModel.value=''; fErr.checked=false; fQ.value='';
+    Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'', offset:0 });
+    [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+    fErr.checked = false; fQ.value = '';
     writeUrl(); refreshAll();
   });
   prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });
   nextBtn.addEventListener('click', () => { state.offset = state.offset + 50; writeUrl(); loadTable().catch(()=>{}); });
 
+  // A failed load paints an error instead of leaving the spinner up. Facets
+  // fail quietly — an empty dropdown is a degraded filter, not a dead page.
   function refreshOnFilter() { loadKpis().catch(()=>{}); loadTable().catch(()=>{}); }
   function refreshAll() { loadKpis().catch(()=>{}); loadFacets().catch(()=>{}); loadTable().catch(()=>{}); }
   refreshAll();

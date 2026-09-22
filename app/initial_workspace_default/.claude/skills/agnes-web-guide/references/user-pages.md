@@ -13,7 +13,10 @@ user sees there, and when to send them.
 - `/library` — the one browse surface for everything the user can have or
   already has: uploaded files & artifacts, data packages, corporate-memory
   domains, marketplace plugins, recipes, skills, agents, and items shared
-  with them. An *In stack only* toggle narrows the list to what they
+  with them. The navigation's **Marketplace**, **Data Packages** and
+  **Memory** entries all open this page — Marketplace with the *Not in
+  stack yet* filter applied (and the heading says so), the other two scrolled
+  to their band. An *In stack only* toggle narrows the list to what they
   subscribed to, the *Not in stack yet* filter (in the Filter menu) shows
   what they could add, and each row's *Add* pill subscribes it. The *+ Add*
   menu is for creating things — build a skill/plugin/agent template, new

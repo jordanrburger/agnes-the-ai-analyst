@@ -20,11 +20,17 @@ at runtime on the VM.
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _startup_template_vars import BASE_VARS
+from _tf_template import render_template
+
 MODULE = Path("infra/modules/customer-instance")
+TPL = MODULE / "startup-script.sh.tpl"
 
 
 def _object_type_blocks(body: str) -> list[str]:
@@ -266,3 +272,105 @@ def test_sandbox_rebuild_keys_on_the_whole_context_not_just_the_dockerfile(tmp_p
     assert with_added != base
     (ctx / "Dockerfile").write_text("FROM scratch\nCOPY . /\n")
     assert _fingerprint(ctx) != with_added
+
+
+# ---------------------------------------------------------------------------
+# #2418 — split-horizon rails: AGNES_INTERNAL_URL for the docker provider.
+# ---------------------------------------------------------------------------
+
+_INTERNAL_BEGIN = "# --- agnes-internal-url begin"
+_INTERNAL_END = "# --- agnes-internal-url end"
+
+
+def _render(**overrides) -> str:
+    variables = dict(BASE_VARS)
+    # Datadog is off in this scenario and its args are not in BASE_VARS (same
+    # as tests/test_startup_kai_agent_toggle.py::_render_engine).
+    variables.update(
+        enable_datadog=False,
+        datadog_api_key_secret="",
+        datadog_agent_version="",
+        datadog_files_b64={},
+    )
+    variables.update(overrides)
+    return render_template(TPL.read_text(), variables)
+
+
+def _internal_url_block(rendered: str) -> str:
+    start = rendered.index(_INTERNAL_BEGIN)
+    end = rendered.index(_INTERNAL_END)
+    return rendered[start:end]
+
+
+def _run_block(block: str, app_dir: Path) -> str:
+    """Execute the rendered derivation block and report AGNES_INTERNAL_URL_LINE.
+
+    The block is the whole point of the change — a text assertion would pass
+    on a version that preserves the wrong field or writes an unquoted value.
+    """
+    bash = shutil.which("bash")
+    assert bash, "bash required"
+    script = f'APP_DIR={app_dir!s}\n{block}\necho "LINE=$AGNES_INTERNAL_URL_LINE"\n'
+    proc = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+def test_docker_provider_writes_a_container_reachable_rails_url(tmp_path):
+    """#2418: `SERVER_URL` is the PUBLIC origin, and under the secure default
+    `chat.docker_egress_mode: none` the sandbox sits on an internal bridge
+    that can reach neither a domain nor the VM's external IP — so a domain VM
+    with `chat_provider = "docker"` had no working chat at all, and no way to
+    express the fix from the module side (the `.env` heredoc is rewritten
+    whole on every boot). The module now derives the internal address itself.
+    """
+    rendered = _render(chat_provider="docker")
+    # Emitted into the .env heredoc, right next to the public origin.
+    assert "$SERVER_URL_LINE\n$AGNES_INTERNAL_URL_LINE\nDATA_DIR=$DATA_MNT" in rendered
+    out = _run_block(_internal_url_block(rendered), tmp_path)
+    assert out == "LINE=AGNES_INTERNAL_URL=http://app:8000"
+    # ...and the public origin is untouched: a domain VM keeps serving OAuth
+    # redirects, magic links and the MCP issuer from https://<domain>.
+    assert 'SERVER_URL="https://$DOMAIN"' in rendered
+
+
+def test_an_operator_edited_internal_url_survives_the_boot_rewrite(tmp_path):
+    """Same precedence SERVER_URL has: a hand-set value in the existing .env
+    wins. A bare-host or unusual compose topology needs a different address
+    (e.g. host.docker.internal), and the heredoc would otherwise clobber it on
+    every reboot — which is exactly why the variable was unusable before."""
+    (tmp_path / ".env").write_text(
+        "SERVER_URL=https://agnes.example.com\nAGNES_INTERNAL_URL=http://host.docker.internal:8000\nDOMAIN=x\n"
+    )
+    out = _run_block(_internal_url_block(_render(chat_provider="docker")), tmp_path)
+    assert out == "LINE=AGNES_INTERNAL_URL=http://host.docker.internal:8000"
+
+
+def test_an_empty_persisted_internal_url_is_re_derived(tmp_path):
+    """`AGNES_INTERNAL_URL=` is "unset", not an override — preserving it would
+    write an empty line the app reads as absent and hand the sandbox the
+    public origin again."""
+    (tmp_path / ".env").write_text("AGNES_INTERNAL_URL=\n")
+    out = _run_block(_internal_url_block(_render(chat_provider="docker")), tmp_path)
+    assert out == "LINE=AGNES_INTERNAL_URL=http://app:8000"
+
+
+@pytest.mark.parametrize("provider", ["", "kai-agent"])
+def test_non_docker_providers_get_no_internal_url_line(tmp_path, provider):
+    """The kai-agent engine's sandbox is a remote microVM that egresses from
+    the public internet — a compose service name does not resolve there, and
+    the app's own resolution keeps SERVER_URL first for it. Writing the line
+    anyway would be dead config on every other VM."""
+    rendered = _render(chat_provider=provider)
+    assert "http://app:8000" not in _internal_url_block(rendered)
+    out = _run_block(_internal_url_block(rendered), tmp_path)
+    assert out == "LINE="
+
+
+def test_the_rendered_docker_boot_script_is_valid_bash():
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash unavailable")
+    rendered = _render(chat_provider="docker")
+    proc = subprocess.run([bash, "-n"], input=rendered, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

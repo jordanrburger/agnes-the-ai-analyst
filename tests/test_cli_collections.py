@@ -132,6 +132,52 @@ def test_list_prints_items(monkeypatch):
     assert "First" in r.output
 
 
+def test_list_names_the_mirrored_source(monkeypatch):
+    """The SOURCE column: a collection a connector mirrors says which system
+    and folder (the server's `source.label`), a hand-uploaded one says
+    "uploaded" — so `agnes collections list` answers "is 00_Customers the
+    SharePoint mirror?" without opening anything (TEAG-21)."""
+    body = {
+        "items": [
+            {
+                "id": "col_sp",
+                "slug": "customers",
+                "name": "00_Customers",
+                "description": None,
+                "source": {
+                    "type": "sharepoint",
+                    "type_label": "SharePoint",
+                    "connection_id": "conn-1",
+                    "connection_name": "Corp SharePoint",
+                    "paths": ["Shared Documents/00_Customers"],
+                    "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
+                },
+                "created_by": "u",
+                "created_at": None,
+                "updated_at": None,
+            },
+            {
+                "id": "col_up",
+                "slug": "notes",
+                "name": "Notes",
+                "description": None,
+                "source": None,
+                "created_by": "u",
+                "created_at": None,
+                "updated_at": None,
+            },
+        ]
+    }
+    with patch("cli.commands.collections.api_get_json", return_value=body):
+        r = runner.invoke(collections_app, ["list"])
+    assert r.exit_code == 0, r.output
+    assert "SOURCE" in r.output
+    sp_line = next(line for line in r.output.splitlines() if "col_sp" in line)
+    assert "SharePoint · Corp SharePoint · Shared Documents/00_Customers" in sp_line
+    up_line = next(line for line in r.output.splitlines() if "col_up" in line)
+    assert "uploaded" in up_line
+
+
 def test_list_json_flag(monkeypatch):
     body = {"items": []}
     with patch("cli.commands.collections.api_get_json", return_value=body):
@@ -180,6 +226,49 @@ def test_show_prints_detail(monkeypatch):
     assert r.exit_code == 0, r.output
     assert "First" in r.output
     assert "notes.txt" in r.output
+
+
+def test_show_prints_the_source_line(monkeypatch):
+    body = {
+        "id": "col_sp",
+        "slug": "customers",
+        "name": "00_Customers",
+        "description": "SharePoint · Corp SharePoint",
+        "source": {
+            "type": "sharepoint",
+            "type_label": "SharePoint",
+            "connection_id": "conn-1",
+            "connection_name": "Corp SharePoint",
+            "paths": ["Shared Documents/00_Customers"],
+            "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
+        },
+        "created_by": "u",
+        "created_at": None,
+        "updated_at": None,
+        "files": [],
+    }
+    with patch("cli.commands.collections.api_get_json", return_value=body):
+        r = runner.invoke(collections_app, ["show", "col_sp"])
+    assert r.exit_code == 0, r.output
+    assert "Source:      SharePoint · Corp SharePoint · Shared Documents/00_Customers" in r.output
+
+
+def test_show_says_uploaded_when_there_is_no_source(monkeypatch):
+    body = {
+        "id": "col_1",
+        "slug": "s",
+        "name": "N",
+        "description": None,
+        "source": None,
+        "created_by": "u",
+        "created_at": None,
+        "updated_at": None,
+        "files": [],
+    }
+    with patch("cli.commands.collections.api_get_json", return_value=body):
+        r = runner.invoke(collections_app, ["show", "col_1"])
+    assert r.exit_code == 0, r.output
+    assert "Source:      uploaded" in r.output
 
 
 def test_show_json_flag(monkeypatch):

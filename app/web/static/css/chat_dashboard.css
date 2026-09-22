@@ -21,12 +21,11 @@
 html[data-ui-layout="rail"] .rdb {
     width: var(--rdb-col-narrow, 60%);
     min-width: 0;
-    /* Block gap above the group. In #chat-empty-extras (the ways out) this is
-       the whole separation from the composer above them. In #chat-suggested it
-       is zeroed — the page's one `section` break lands on that container
-       instead, so the gap above the "Suggested for you" label comes from there
-       and still far exceeds the 10px between label and chips, which is what
-       keeps the label reading as the chips' heading. See chat.css. */
+    /* Block gap above the group. In #chat-suggested it is zeroed — the page's
+       one `section` break lands on that container instead. (#chat-empty-extras
+       has no `.rdb` wrapper any more: the two cards that needed one are gone
+       and the one contextual line that replaced them takes its own spacing.)
+       See chat.css. */
     margin-top: var(--cld-gap-block, 26px);
     font-family: var(--ds-font);
 }
@@ -47,26 +46,44 @@ html[data-ui-layout="rail"] .rdb {
 
 .rdb-actions {
     min-width: 0;
+    /* The GROUP centres on the column (its label included); the text inside
+       each card stays left, because a card's own two lines must start on one
+       edge. Centre the group, left-align its contents — the two are different
+       questions and the earlier pass answered both with "left". */
     text-align: center;
 }
 
-/* Names the group — "Suggested for you", which is the claim worth a line: these
-   are derived from what this caller can reach, not four static examples. Label
-   scale, not heading scale, so it disambiguates the row without competing with
-   the page heading above the composer.
+/* The group's label. It names what these are — derived from what this caller
+   can actually reach, not four static examples.
 
-   (An earlier "Suggested to ask" was retired for saying only what the chips
-   already looked like. The word that earns the line is "for you".) */
+   It was hidden for a release (given `.cld-sr`) on the argument that four
+   question-shaped buttons directly above a question field need no header. That
+   argument died with the move: the group sits BELOW the composer now, past the
+   page's one section break, where an unlabelled row of four boxes floats
+   attached to nothing. A label is also what lets them be skipped — a returning
+   reader who wants the field can see in one word that the next block is not it.
+
+   Shared with the in-answer follow-ups, which chat.js renders as
+   `rdb-actions-hd cloud-chat-next-actions-hd` (that class overrides only the
+   margin — chip and heading are deliberately ONE component in both places, see
+   the note in chat.css). Label scale, not heading scale, so it cannot compete
+   with the page heading. Weight 600, not 650: only 400/500/600/700 Inter faces
+   load, so 650 rendered as 700 and named a weight that does not exist. */
 .rdb-actions-hd {
     margin: 0 0 var(--cld-gap-inner, 10px);
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.04em;
+    font-size: 11.5px;
+    font-weight: 600;
+    /* Positive, in px, and !important-free but specific enough to land: at
+       11.5px uppercase this computed to -0.15px, because the paper skin tracks
+       headings negatively and this is an <h2>. Uppercase at label scale needs
+       the letters opened up, not closed. */
+    letter-spacing: 0.46px;
     text-transform: uppercase;
     color: var(--ds-text-muted);
 }
+[data-theme] .rdb-actions-hd { letter-spacing: 0.46px; }
 .rdb-panel-title {
-    margin: 0 0 12px;
+    margin: 0 0 var(--space-3);
     font-size: 15px;
     font-weight: 650;
     letter-spacing: -0.01em;
@@ -74,8 +91,8 @@ html[data-ui-layout="rail"] .rdb {
 }
 
 .rdb-panel-note {
-    margin: 8px 0;
-    font-size: 13px;
+    margin: var(--space-2) 0;
+    font-size: var(--text-13);
     color: var(--ds-text-muted);
 }
 
@@ -83,32 +100,58 @@ html[data-ui-layout="rail"] .rdb {
     color: var(--ds-primary-dark);
 }
 
-/* A centred, wrapping ROW. No `width: fit-content` any more — that existed to
-   keep a column of icons on one vertical line, and there is no column now; the
-   row centres its own chips and wraps to a second line on a narrow viewport. */
+/* A two-column GRID on the composer's own edges — not a centred wrapping row.
+   Four questions of this length come to ~900px, so on any realistic column
+   they wrap; the only question was whether they wrap into something composed
+   or into rubble. Centred and free-flowing they wrapped 2+2 at four different
+   widths, each row a different length, both rows ragged at both ends and none
+   of the four edges shared with anything else on the page — directly above the
+   input, which is the page's most-looked-at spot. Two equal columns give the
+   set one left edge, one right edge, and both of them the composer's, so the
+   suggestions read as belonging to the field they fill.
+
+   Equal cells mean a short label carries slack. That is the trade: a tidy
+   column beats a snug pill here, because these are read as a SET (pick one)
+   and a set wants a shared shape.
+
+   Scales without a special case: 2 items make one row, 6 make three, and an
+   odd count leaves one cell empty rather than stranding a chip in the middle
+   of nowhere. One column below 560px — two 13px questions side by side in a
+   phone's width is two words per line. */
 .rdb-actions-list {
     list-style: none;
-    /* Held to a reading measure and centred, NOT stretched to the composer's
-       full width. Four questions of this length come to ~900px, so they will
-       wrap on any realistic column; the choice is only whether they wrap into
-       balanced rows or leave one chip stranded under three. A measure narrower
-       than the input wraps them evenly and keeps the group reading as a block
-       belonging to the composer rather than a band spanning the page. */
-    margin: 0 auto;
+    margin: 0;
     padding: 0;
-    /* The shared secondary measure, so the chip row and the cards below it sit
-       on the SAME left and right edges. At 40rem it was 20px narrower than the
-       cards — a stagger too small to read as intent. */
-    max-width: min(100%, var(--cld-measure, 660px));
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* EQUAL rows. Without this a row is as tall as its tallest cell and the
+       reason lines are content, so a 72px card beside a 56px one was the
+       common case, not the exception — which is the opposite of the "read as a
+       SET" claim this grid is here to make.
+       10px, not 8px: at ~356px wide, four cards 8px apart read as one glued
+       block rather than four countable things. `inner` on the scale. */
+    grid-auto-rows: 1fr;
+    gap: var(--cld-gap-inner, 10px);
+}
+/* 540, not a new 560: the sheet already breaks at 540 and adjacent
+   near-duplicate breakpoints are how components start re-flowing at different
+   arbitrary widths. */
+@media (max-width: 540px) {
+    .rdb-actions-list { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The grid's cell. `display: grid`, not flex, and that is the whole trick: a
+   grid item stretches to its cell on BOTH axes by default, so the chip fills
+   the column with no rule of its own — where a flex row would have needed a
+   `flex-grow` ON the chip, and `.rdb-action` is a shared component (chat.js
+   renders the in-answer follow-ups with the same class so the two cannot
+   drift — see the note in chat.css) whose other home is a left-aligned
+   COLUMN, where growing it would grow the wrong axis. Without the fill the
+   button sits at its own content width inside a wider cell and the two
+   columns' right edges go back to being ragged, which is the whole thing this
+   grid exists to fix. */
 .rdb-action-card {
-    display: flex;
+    display: grid;
     min-width: 0;
 }
 
@@ -127,27 +170,50 @@ html[data-ui-layout="rail"] .rdb {
     min-width: 0;
     display: flex;
     flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 12px 7px 10px;
-    border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
+    /* Top-aligned: with the relevance line back the card is two lines tall,
+       and a centred glyph would float between them. The in-answer follow-ups
+       are one line, where top and centre are the same thing. */
+    align-items: flex-start;
+    gap: var(--space-2);
+    /* The GROUP centres on the column (its label included); a card's own lines
+       start on one edge. Centre the group, left-align its contents. */
+    text-align: left;
+    /* 8px leading inset + the 1px border puts the glyph at the same x as the
+       agent selector's glyph and the composer's "+" (measured: 489 / 489 /
+       488). Bordered controls sit their content inside their box; the page's
+       text — heading, greeting, trust line — hangs on the column edge itself.
+       Two insets, deliberately, rather than the five-value scatter these
+       leading glyphs used to land on. */
+    padding: 9px 12px 10px 8px;
+    /* Full-strength border on an OPAQUE surface. It was `--ds-border` at 70%
+       over `--ds-surface` at 60%, which measured 1.18:1 and 1.04:1 against the
+       page — a card with no boundary anyone can see, in the page's most-looked
+       -at block. `/agents` draws its cards on opaque white with a full border;
+       two card systems on adjacent screens was the other half of the problem. */
+    border: 1px solid var(--ds-border);
     /* --ds-radius-btn (9px), not a raw 11px. This chip is a labelled button
        and the design system reserves one radius for those; the hand-set value
        was the last thing keeping it and the answer's follow-up chips — which
        now reuse this exact class — from being the same shape. */
     border-radius: var(--ds-radius-btn);
-    background: color-mix(in srgb, var(--ds-surface) 60%, transparent);
+    background: var(--ds-surface);
     font: inherit;
     text-align: left;
     color: inherit;
     cursor: pointer;
-    transition: background var(--ds-motion-fast) var(--ds-ease-standard),
-                border-color var(--ds-motion-fast) var(--ds-ease-standard);
+    transition: background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+                border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 
+/* The same hover every other "you can change this" control in the product
+   uses (`.lib-vis--editable` / `.lib-addstack` in library.html, and the agent
+   selector beside this row). It was a 100% `--ds-primary` border, which took
+   the card from 1.18:1 at rest to ~4.2:1 hovered — so a hovered SUGGESTION
+   outranked the composer it feeds, and the three controls in this 100px stack
+   answered a pointer three different ways. */
 .rdb-action:hover:not(:disabled) {
-    border-color: var(--ds-primary);
-    background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
+    border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    background: var(--ds-primary-light);
 }
 
 .rdb-action:focus-visible {
@@ -168,8 +234,14 @@ html[data-ui-layout="rail"] .rdb {
     align-items: center;
     justify-content: center;
     width: 18px;
-    height: 18px;
-    color: var(--ds-primary-dark, var(--ds-primary));
+    /* Matches the title's line box (13px x 1.3 ~ 17px) so the glyph sits ON
+       the first line rather than above it. */
+    height: 17px;
+    /* `--ds-primary`, not `--ds-primary-dark`: the `-dark` variant is not a
+       shade of primary in every theme — it resolves to green under `dark` and
+       `navy` — so these glyphs changed hue family with the palette and read as
+       a status colour. */
+    color: var(--ds-primary);
 }
 
 .rdb-action-icon svg {
@@ -177,116 +249,282 @@ html[data-ui-layout="rail"] .rdb {
     height: 16px;
 }
 
-/* Title + description on ONE line: bold title, then a muted description that
-   truncates with an ellipsis so the item never wraps to a second row. */
+/* Title over description, STACKED. It was a row with the description hidden,
+   so the row direction was describing a layout with one item in it.
+   `min-width: 0` + `overflow: hidden` are load-bearing and guarded: the title
+   is `flex-shrink: 0` + `nowrap`, so this wrapper is the shrinkable half and
+   the in-answer follow-ups reuse it for exactly that (see chat.js). Those
+   render a title and no description, so a column with one child leaves them
+   unchanged. */
 .rdb-action-txt {
     flex: 0 1 auto;
     min-width: 0;
     display: flex;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
     overflow: hidden;
 }
 
 .rdb-action-title {
     flex-shrink: 0;
-    font-size: 13px;
-    font-weight: 550;
+    font-size: var(--text-13);
+    /* 600, not 550 — only 400/500/600/700 Inter faces load, so 550 rendered as
+       600 while claiming a weight that does not exist. */
+    font-weight: var(--font-semibold);
     letter-spacing: -0.01em;
     line-height: 1.3;
     color: var(--ds-text-primary);
     white-space: nowrap;
+    /* Its wrapper is `overflow: hidden`, so without this a title longer than
+       the cell was cut flush against the inner edge mid-word ("…the platform
+       team change mos") above a wrapped subline. */
+    text-overflow: ellipsis;
 }
 
-/* Description hidden — the title alone carries the action (kept in the DOM
-   for the button's aria-label). */
+/* ---- An agent's own starter ----
+   The whole card is one question, so it WRAPS rather than ellipsizing: a
+   guided task's title is three words with a description under it and can
+   afford to be cut, but "Show MRR movement by month, split into new, expansi…"
+   tells the reader nothing they can act on. Two lines, then clamp — four
+   cards of unbounded height would push the composer off a laptop screen. */
+.rdb-action--prompt .rdb-action-title {
+    white-space: normal;
+    flex-shrink: 1;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    /* Regular weight: at 600 four wrapped questions read as four headings and
+       the block competes with the composer above it. These are things to pick,
+       not things to scan past. */
+    font-weight: 500;
+    line-height: 1.4;
+}
+/* The reason line is empty on these whenever there is no provenance to give —
+   an unauthored source, or a row whose one source the line above already names
+   — so the stack collapses to one item and the gap would be dead space. */
+.rdb-action--prompt .rdb-action-reason:empty { display: none; }
+.rdb-action--prompt .rdb-action-txt { gap: 0; }
+
+
+/* The relevance line, VISIBLE again.
+
+   It was `display: none` while its text stayed in the DOM and in the button's
+   `aria-label`, which produced two different products: a screen-reader user
+   heard "Who can see what? — Which groups reach which packages, and who is in
+   them" and a sighted user got four words. "What can nobody reach?" is close
+   to unparseable without it.
+
+   It also left the boxes 34–63% full (average ~47%, varying by 29 points
+   between neighbours), because they had been sized for two lines and kept
+   their width with one line in them — which is what made four equal cells look
+   randomly weighted rather than like a set. Restoring the line fills the
+   measure the grid already committed to and removes the asymmetry in one
+   change. */
 .rdb-action-reason {
-    display: none;
+    color: var(--ds-text-muted);
+    font-size: var(--text-sm);
+    font-weight: var(--font-normal);
+    line-height: 1.35;
 }
 
-.rdb-actions-empty {
-    padding: 6px 0 10px;
+/* The one word a starter will not send without. Underlined rather than
+   coloured or boxed: it has to read as part of the sentence — the card is
+   still a question — while telling the reader before they click that this one
+   lands in the composer instead of going straight out. */
+.rdb-action-blank {
+    text-decoration: underline dotted currentColor;
+    text-underline-offset: 3px;
+    opacity: 0.75;
 }
 
-.rdb-actions-empty-title {
-    margin: 6px 0 2px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--ds-text-primary);
+/* ── On the LANDING: a column of quiet lines, not a grid of cards ────────
+   The chip's own note above makes the argument for its box — "in a row, four
+   floating icon+label pairs read as one run-on sentence; the box is what makes
+   them countable" — and then states the converse: "in a column that was right
+   [borderless], a stack of outlined rows under an input reads as a result
+   set."
+
+   The landing is the column case. The suggestions sit under the composer in
+   one 720px column, and the page has exactly one focal element (the orb) and
+   one primary affordance (the field). Four bordered, filled boxes directly
+   under that field are a second set of controls competing with it: at rest
+   they draw as much of the eye as the composer, and the row they form is the
+   widest object on the screen.
+
+   So on this surface they lose the box and become what they are — ways to
+   fill the field, offered quietly. One column (so a question is never cut into
+   two words per line, and the set holds at any width with no breakpoint), the
+   composer's own left edge, and provenance trailing on the same line. The
+   in-answer follow-up chips keep the box: they sit in a ROW inside an answer,
+   which is the case their note is about, and they are reached through the same
+   shared class deliberately — so this override is scoped to `#chat-suggested`
+   rather than written into the component. */
+#chat-suggested {
+    /* ONE line box for the row, named once and used by both halves.
+       The glyph and the question have to sit on the same line, and the only
+       way to guarantee that as the type changes is for the icon's height and
+       the title's line-height to be the same declaration. */
+    --cld-row-line: calc(var(--text-13) * 1.4);
 }
-
-/* ── Task dialog (built by js/chat_dashboard.js on the shared
- *    .modal-backdrop / .modal-card scaffold from style-custom.css —
- *    only the form-field layout inside the card is page-specific). ── */
-
-.rdb-dialog-fields {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    margin: 14px 0 4px;
-    text-align: left;
+#chat-suggested .rdb-actions { text-align: left; }
+#chat-suggested .rdb-actions-list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+    gap: 0;
 }
-
-.rdb-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
+#chat-suggested .rdb-action {
+    /* FLEX-START, not baseline. The icon is a box with no text in it, so its
+       baseline is its own bottom edge — `baseline` therefore aligned the
+       glyph's BOTTOM to the text's baseline and pushed the whole glyph up by
+       the descender space (measured: the icon's centre sat 3.1px above the
+       line's). Starting both at the top of the row and giving the icon the
+       line's own height puts the two centres on one axis, and keeps the glyph
+       on the FIRST line when a long question wraps. */
+    align-items: flex-start;
+    gap: var(--space-2);
+    /* The row's own hit area. Vertically generous enough to be a target
+       (~36px at this type size) without the boxes' visual weight; the leading
+       inset stays small so the glyph keeps the column's left edge. */
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-1);
+    border-color: transparent;
+    background: none;
 }
-
-.rdb-field[hidden] {
-    display: none;
+/* Hover is the whole affordance now, so it has to be unmistakable and still
+   quieter than the composer: the row's own tint, no border appearing from
+   nowhere (a box that materializes on hover is the worst of both). */
+#chat-suggested .rdb-action:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--ds-primary-light);
 }
-
-.rdb-field-label {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--ds-text-secondary);
+#chat-suggested .rdb-action-icon {
+    /* Muted, not `--ds-primary`. Four identical accent glyphs in a column
+       become a stripe down the left margin, which is exactly the attention the
+       composer above should be getting. */
+    color: var(--ds-text-muted);
+    /* The first line box exactly — see `--cld-row-line`. The component's own
+       17px was measured against a 1.3 line-height; this surface sets 1.4. */
+    height: var(--cld-row-line);
 }
+/* Question and provenance on ONE line — "…last quarter?  from Revenue Core".
+   Stacked (the card's own shape) they made each row two lines tall and turned
+   four suggestions into a 160px block. Wraps to two lines only when the
+   question genuinely needs it. */
+#chat-suggested .rdb-action-txt {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+}
+#chat-suggested .rdb-action-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-weight: var(--font-medium);
+    /* Same declaration as the icon's height, so the two cannot drift. */
+    line-height: var(--cld-row-line);
+}
+/* …and the provenance rides the same line, so a row with one is not a
+   fraction of a pixel taller than a row without. */
+#chat-suggested .rdb-action-reason {
+    line-height: var(--cld-row-line);
+}
+#chat-suggested .rdb-action--prompt .rdb-action-title { font-weight: var(--font-medium); }
 
-.rdb-field-hint {
-    font-size: 12px;
+/* ── The deliberate empty, and the failure ───────────────────────────────
+   Two things the row has to be able to say, and neither is a card.
+
+   The NOTE is the one absence the hero cannot explain: reach is fine, the
+   reader can see the package names, and nobody has written a question against
+   them. It spans the grid so it reads as a statement about the row rather than
+   as a single empty cell, and it carries no action — `example_questions` has
+   no authoring surface in the web UI, so a button here would land even an
+   admin on a page that cannot do it. */
+.rdb-action-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    text-align: center;
+    font-size: var(--text-base);
+    line-height: 1.45;
     color: var(--ds-text-muted);
 }
 
-.rdb-field input,
-.rdb-field select,
-.rdb-field textarea {
-    font: inherit;
-    font-size: 14px;
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 8px;
-    padding: 8px 10px;
-}
+/* The FAILURE is a clicked suggestion that did not start a conversation. It
+   lands here, under the row, because that is where the reader's attention is:
+   the status pill lives in the opposite corner of the surface and on a landing
+   page ~700px away from the button they pressed, so on its own it reads as
+   nothing having happened at all.
 
-.rdb-field textarea {
-    resize: vertical;
-    min-height: 60px;
-}
-
-.rdb-field input:focus-visible,
-.rdb-field select:focus-visible,
-.rdb-field textarea:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-
-.rdb-dialog-error {
-    margin: 8px 0 0;
-    font-size: 13px;
+   Danger tones from the shared accent set — the same vocabulary the status bar
+   and the transcript's system notes use, so a failure looks like a failure
+   everywhere. Not a toast: this one is anchored to the thing that failed. */
+.rdb-actions-failure {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--cld-gap-inner, 10px) 0 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--ds-accent-danger-line);
+    border-radius: var(--ds-radius-btn, var(--radius-lg));
+    background: var(--ds-accent-danger-bg);
+    font-size: var(--text-base);
+    line-height: 1.45;
+    text-align: left;
     color: var(--ds-accent-danger-ink);
 }
+
+/* A refusal the READER can clear — the per-user conversation cap is the one
+   this was built for — is not a fault, and red is reserved for "broken, and
+   not yours to fix" (chat_errors.js owns that distinction and hands it here
+   as a tone). Painting a cap in the same red as a crashed runner is how a
+   colour stops meaning anything. */
+.rdb-actions-failure.is-warn {
+    border-color: var(--ds-accent-warn-line);
+    background: var(--ds-accent-warn-bg);
+    color: var(--ds-accent-warn-ink);
+}
+
+/* The conversations holding the slots, named under the sentence. A full-width
+   flex item so it breaks its own line, and unbulleted: three titles under one
+   sentence are a continuation of it, not a document outline. */
+.rdb-actions-failure-list {
+    flex: 1 0 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-weight: var(--font-semibold);
+}
+
+.rdb-actions-failure-retry {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: var(--font-semibold);
+    color: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.rdb-actions-failure-retry:hover { text-decoration: none; }
 
 /* ── Responsive ──────────────────────────────────────────────────── */
 
 @media (max-width: 680px) {
-    /* Narrow: a long title may wrap rather than ellipsize, so the row is
-       allowed two lines. The trailing-CTA rules that used to live here went
-       with the CTA itself. */
+    /* Narrow: a long title wraps rather than ellipsizing.
+       `flex-wrap` stays OFF — it was `wrap` here, from when the chip was one
+       row of icon + title and a long title needed a second line. The chip is
+       icon beside STACKED title-over-reason now, and wrapping the outer row
+       moved the ICON onto its own line above the text whenever the text's base
+       size did not fit: measured at 420px, "Find an owner or expert" wanted
+       366px in a 341px cell, so one card in four had its glyph orphaned and
+       its title starting 26px left of the other three. The text wraps inside
+       its own column instead, which is what the rules below are for. */
     .rdb-action {
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
     }
 
     .rdb-action-title,

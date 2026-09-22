@@ -94,7 +94,7 @@
 <p class="dbg-intro">
   All three surfaces share one component. Tone is three quiet signals — a
   light ground, a stripe down the left edge, and a 16px glyph — while the
-  sentence itself stays in body ink. Coloured text on a coloured ground was
+  sentence itself stays in body ink. Colored text on a colored ground was
   most of what made these read as alarms, and all of what cost them
   legibility.
 </p>
@@ -166,6 +166,10 @@
   const UPLOAD_CASES = [
     [429, { kind: "rate_limit" }, "Upload failed."],
     [429, { kind: "concurrency_cap", hint: "cap = 3" }, "Upload failed."],
+    // The same refusal WITH the numbers the server now sends (#2593). Both
+    // rows are here because both ship: a session-create carries `open`/`cap`,
+    // an upload endpoint does not, and the sentence has to be right either way.
+    [429, { kind: "concurrency_cap", open: 3, cap: 3 }, "Upload failed."],
     [429, { code: "budget_exhausted" }, "Upload failed."],
     [403, { code: "access_denied" }, "Upload failed."],
     [500, null, "Upload failed."],

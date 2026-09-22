@@ -129,6 +129,25 @@ class TestBigQueryRemoteExtract:
         data_dir = env["extracts_dir"] / "bigquery" / "data"
         assert not data_dir.exists() or not list(data_dir.glob("*.parquet"))
 
+        # Register the two remote rows. #2587 — the orchestrator replays an
+        # extract's `_remote_attach`, and creates master views for its remote
+        # `_meta` rows, only for a source the registry still vouches for; an
+        # extract with no registry row behind it is an orphan by definition.
+        # These two tables are registered, which is what this pipeline models.
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        registry = TableRegistryRepository(get_system_db())
+        for tc in table_configs:
+            registry.register(
+                id=tc["name"],
+                name=tc["name"],
+                source_type="bigquery",
+                bucket=tc["bucket"],
+                source_table=tc["source_table"],
+                query_mode="remote",
+            )
+
         # Verify orchestrator picks up remote tables
         from src.orchestrator import SyncOrchestrator
 

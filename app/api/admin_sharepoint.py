@@ -185,6 +185,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import require_admin, require_facts_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
+from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
@@ -1129,23 +1130,35 @@ def _create_scope_collection(*, connection_name: str, display_path: str, source_
         return repo.create(name=name, slug=f"{slug}-{suffix}", description=description, created_by=created_by)
 
 
-def _create_named_collection(*, name: str, created_by: str) -> str:
+def _create_named_collection(*, name: str, created_by: str, connection_name: str | None = None) -> str:
     """Mint the ONE shared collection ``bulk_add_scopes`` routes every scope
     it creates THIS call into (``BulkScopeBody.collection``) — same repo
     call :func:`_create_scope_collection` makes, just keyed on an
     admin-typed name instead of a folder path. A slug collision falls back
     to a RANDOM (not deterministic) suffix: unlike a per-path scope
     collection, there is no stable per-call id to derive one from, and this
-    is a one-shot mint, never retried against the same slug."""
+    is a one-shot mint, never retried against the same slug.
+
+    The description names the source the same way a per-scope collection's
+    does ("SharePoint · <connection>") — an admin-typed name like
+    ``00_Customers`` says nothing about where its files come from, and a
+    collection whose description is blank left the agent reading it with no
+    hint that it IS the SharePoint mirror (TEAG-21). The structured
+    ``source`` every read surface derives from the scope pointer
+    (``src/collection_sources.py``) is the authority; this is the
+    human-readable echo of it."""
     repo = file_corpora_repo()
     slug = _slugify(name)
+    description = f"SharePoint · {connection_name.strip()}" if (connection_name or "").strip() else None
     try:
-        return repo.create(name=name, slug=slug, description=None, created_by=created_by)
+        return repo.create(name=name, slug=slug, description=description, created_by=created_by)
     except Exception as exc:  # noqa: BLE001 — DuckDB ConstraintException / PG IntegrityError, message-sniffed elsewhere too
         err = str(exc).lower()
         if "unique" not in err and "duplicate" not in err and "constraint" not in err:
             raise
-        return repo.create(name=name, slug=f"{slug}-{secrets.token_hex(4)}", description=None, created_by=created_by)
+        return repo.create(
+            name=name, slug=f"{slug}-{secrets.token_hex(4)}", description=description, created_by=created_by
+        )
 
 
 def _readopted_scope_collection_id(tombstone: Any) -> Optional[str]:
@@ -2230,7 +2243,9 @@ async def bulk_add_scopes(
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_collection_id = body.collection_id
     elif body.collection:
-        target_collection_id = _create_named_collection(name=body.collection.name, created_by=user.get("id"))
+        target_collection_id = _create_named_collection(
+            name=body.collection.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
 
     if body.drive_id:
         _validate_graph_id(body.drive_id, "drive_id")
@@ -2877,7 +2892,9 @@ async def consolidate_collections(
         target_id = body.target_collection_id
     else:
         assert body.target is not None
-        target_id = _create_named_collection(name=body.target.name, created_by=user.get("id"))
+        target_id = _create_named_collection(
+            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
     target = corpora.get(target_id)
     source_ids = prospective_sources
 
@@ -3397,7 +3414,7 @@ async def apply_split(
         shared_collection_id = shared_collection_ref["id"]
         if shared_collection_id is None:
             shared_collection_id = _create_named_collection(
-                name=shared_collection_ref["name"], created_by=user.get("id")
+                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
             )
             minted = file_corpora_repo().get(shared_collection_id)
             if minted is not None:
@@ -3520,7 +3537,7 @@ async def apply_split(
 #: `all_split_siblings` uses to find a target's siblings. A manually split
 #: site whose connections were never named this way needs the explicit
 #: `sibling_ids` form instead (see `SplitMergeBody`'s own docstring).
-_PART_NAME_RE = re.compile(r"^(?P<base>.+) — part \d+/\d+$")
+_PART_NAME_RE = SPLIT_PART_NAME_RE
 
 
 def _split_base_name(name: str) -> str:
@@ -3850,7 +3867,9 @@ async def merge_split_connections(
     if body.target.collection_id:
         target_collection_id = body.target.collection_id
     else:
-        target_collection_id = _create_named_collection(name=body.target.name, created_by=user.get("id"))
+        target_collection_id = _create_named_collection(
+            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
 
     consolidation_summary: Dict[str, Any] = {}
     if prospective_source_collection_ids:

@@ -13,23 +13,36 @@ surface is not in the references below, it is not in the product.
 
 ## How the UI is laid out
 
-The only chrome is the **left rail**:
+The navigation is one set of destinations. By default it is the **left
+rail**; an instance may instead show the same destinations as a
+**horizontal bar across the top** (`instance.nav_style: topbar`) — same
+pages, same names, only the placement differs.
 
 - **New chat** `/chat` — where the user is right now, talking to you.
 - **Chats** `/chats` — all their conversations.
 - **Library** `/library` — the single browse surface for everything they can
   have: data packages, files, memory domains, plugins, recipes, skills,
   agents.
+- **Marketplace** — the Library filtered to *Not in stack yet*: what they
+  could add.
+- **Data Packages** — the Library opened at its data-packages band.
+- **Memory** — the Library opened at its memory-domains band.
 - **Agents** `/agents` — the agent builder.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
-Plus a **global search** box and the **user menu** at the bottom: Profile,
-Change password, My connections, My activity, News, How Agnes works, Logout.
+Plus a **global search** box and the **user menu**: Profile, Change
+password, My connections, My activity, News, How Agnes works, Logout.
 
-There are no other top-level menus. The old Catalog, Marketplace, My Stack,
-Corporate memory and Apps browse pages were folded into the Library — their
-URLs redirect there, so always point at `/library` directly, never at the
-retired names.
+In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
+tools** sit under a **"…"** button at the end of the bar rather than in the
+main row; everything else is where the list above says.
+
+Marketplace, Data Packages and Memory are entries into the Library, not
+separate pages: the old Catalog, Marketplace, My Stack, Corporate memory and
+Apps browse pages were folded into `/library`, and their URLs redirect there.
+When a user asks where to find plugins or data packages, name the
+navigation entry and say it opens the Library at that spot — never send
+them to a retired page name.
 
 ## How to give directions
 

@@ -90,7 +90,11 @@ class TestCreateExtractor:
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     @patch("connectors.llm.openai_compat.httpx.Client")
-    def test_openai_compat_provider_returns_openai_extractor(self, _mock_http, _mock_oai):
+    def test_openai_compat_provider_returns_openai_extractor(self, _mock_http, _mock_oai, monkeypatch):
+        # The api_key is sent to base_url as a bearer token, so the host must
+        # be allowlisted for the client to be built at all (#2515) — see
+        # tests/test_credential_endpoint_egress.py for that gate's own tests.
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "api.openai.com")
         config = {
             "provider": "openai_compat",
             "api_key": "sk-test",

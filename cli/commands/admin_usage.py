@@ -272,6 +272,58 @@ def chat_cost(
         typer.echo(f"  note: {note}")
 
 
+@app.command("next-actions")
+def next_actions(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Suggested-action chips: offered, accepted and edited per source.
+
+    `model` chips are the two the assistant writes under every answer; `memory`
+    chips are follow-ups served from corporate memory. Acceptance rate is
+    accepted ÷ offered. A typed 501 means the instance's app-state backend is
+    still DuckDB — the signal is Postgres-only (docs/migrations.md).
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/next-actions", params={"window": window})
+    except Exception as e:  # noqa: BLE001 - any transport failure is reported, never a traceback
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "next-actions")
+    data = resp.json()
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"Suggested actions — window {data.get('window', window)}")
+    typer.echo(f"  {'source':<8} {'offered':>8} {'accepted':>9} {'edited':>7} {'rate':>7}")
+    for source in ("model", "memory"):
+        rate = (data.get("acceptance_rate") or {}).get(source)
+        rate_str = f"{rate:.1%}" if isinstance(rate, (int, float)) else "n/a"
+        typer.echo(
+            f"  {source:<8} {(data.get('offered') or {}).get(source, 0):>8} "
+            f"{(data.get('accepted') or {}).get(source, 0):>9} "
+            f"{(data.get('edited') or {}).get(source, 0):>7} {rate_str:>7}"
+        )
+    top = data.get("top_accepted") or []
+    if top:
+        typer.echo("")
+        typer.echo(f"  {'users':>5} {'count':>5}  {'source':<7} text")
+        for row in top:
+            typer.echo(
+                f"  {row.get('users', 0):>5} {row.get('count', 0):>5}  "
+                f"{str(row.get('source', ''))[:7]:<7} {row.get('text', '')}"
+            )
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+
+
 @app.command("llm-cost")
 def llm_cost(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),

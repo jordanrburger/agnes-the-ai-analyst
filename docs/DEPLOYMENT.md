@@ -130,6 +130,39 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
 
+### Pinning the proxy and Postgres images
+
+The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
+app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+runs `postgres:16-alpine`. To pin them by digest instead, typically to images
+in a registry you control, set the module variables `caddy_image` and
+`postgres_image`:
+
+```hcl
+caddy_image    = "<registry>/caddy@sha256:<digest>"
+postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
+```
+
+Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
+only when set; unset, compose keeps the literal defaults. Pins are by digest:
+a value must be a lowercase Docker reference ending in `@sha256:<digest>`,
+with or without a `:tag` before it, and is refused at plan time otherwise. A
+tag-only reference is refused because the auto-upgrade tick would pull a moved
+tag without recreating the container, so it would never be deployed. The last
+path component of `postgres_image` must be exactly `postgres` (so
+`<registry>/hardened-postgres@sha256:<digest>` is refused): the Datadog
+Postgres check finds the side-cars by that image name.
+
+The `postgres_image` digest must be of the Alpine variant of the official
+`postgres` image, or of an image with the same `postgres` user (uid 70) and
+the same entrypoint, at the major version the instance already runs. The
+module creates and owns the data directories of the `postgres`,
+`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+`postgres` user has another uid (the Debian variants use 999) cannot open
+them, and Postgres does not start on a data directory from another major
+version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
+keys in `.env`, also by digest.
+
 ### Host monitoring with Datadog
 
 Off by default. `enable_datadog = true` makes the module install a pinned
@@ -218,6 +251,8 @@ VM's tag list into the check's instance tags — scope Postgres monitors by
 ## 2. Docker Compose — OSS self-host
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.
+
+> Doing this for the first time on your own infrastructure? [`on-prem-deployment.md`](on-prem-deployment.md) walks the same stack as an ordered runbook — the sequence, the traps that fail silently off the managed path (the `COMPOSE_FILE` chain, `/data` ownership, TLS bring-up order), a verification checklist and an egress inventory. This section stays the reference for the compose syntax itself.
 
 ### Prerequisites
 
@@ -383,7 +418,7 @@ All three run the same `Caddyfile` and the same `tls` compose profile; nothing e
 
 The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/router.py`'s `_read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
 
-- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in the `caddy_data` volume), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
+- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in its own storage — the `caddy_data` volume on the plain compose chain, the host directory `/data/caddy` on a Terraform-deployed VM), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
 - **Corporate CA (mode B) or self-signed** — the leaf is self-signed, or the chain terminates in a root no public trust store carries, so the PEM is inlined and the trust block is emitted automatically.
 
 Analysts who onboarded while the instance was still private-CA keep working after a switch to Let's Encrypt: the bundle their prompt built at `~/.agnes/ca-bundle.pem` is the public roots *plus* the private CA, so it validates the new chain too. Their `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `GIT_SSL_CAINFO` / `NODE_EXTRA_CA_CERTS` exports simply become unnecessary and can be dropped from their shell profile.
@@ -413,7 +448,8 @@ Prerequisites for the ACME flow — miss one and Caddy retries issuance in a loo
 - **Ports 80 and 443 reachable from the public internet.** The HTTP-01 challenge is answered on `:80`; keep `:443` open too (TLS-ALPN fallback, plus the actual service). A firewall that allows only `:443` breaks issuance.
 - **Nothing else terminating TLS in front of Caddy** — no CDN or load balancer holding its own cert for `DOMAIN`, and no other process bound to `:80`/`:443` on the host.
 - **`TLS_FULLCHAIN_URL` / `TLS_PRIVKEY_URL` / `TLS_CSR_SUBJECT` stay unset** — those drive mode B's rotation script, which has no role here.
-- **Keep the `caddy_data` volume across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits.
+- **Keep Caddy's storage across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits. On the plain compose chain above that store is the `caddy_data` volume. On a Terraform-deployed VM (`docker-compose.host-mount.yml`) it is the host directory `/data/caddy` on the data disk, which is what carries the certificate across a VM replacement — the files themselves sit one level deeper, under `/data/caddy/caddy/certificates/`, because Caddy stores below `$XDG_DATA_HOME/caddy`. Treat a compromise of the application container as eventually reaching that private key: the application's uid owns `/data`, and the owner of a directory may rename entries inside it, which is enough to carry `/data/caddy` out from behind the name-based exclusion in the boot-time `chown` and into it.
+- **Pin the module before the image.** Where the Terraform module and the application image are pinned separately, take **the module first, with a VM replacement, and the image second**: the `/data/caddy` bind ships inside the image, while the handling that keeps that directory `0700 root:root` — and out of the startup script's boot-time `chown -R 999:999` — ships inside the module. The other order leaves the private keys readable by the application's uid 999 from the next *reboot* onwards, not merely the next replacement. An installation whose module and image ship together in one release carries both pins at once and cannot hit this.
 
 ##### Verification checklist — switching an existing instance to Let's Encrypt
 
@@ -429,6 +465,51 @@ Run these after the first `up -d` with `CADDY_TLS` set:
    An `issuer=` naming a public CA (e.g. `O=Let's Encrypt`) plus a `notAfter` ~90 days out means issuance succeeded. Anything else — a handshake that fails outright, or an issuer naming Caddy's own local authority — means ACME did not complete: check that DNS resolves to this host and `:80` is reachable from outside, then read `docker compose logs caddy` for the challenge error.
 2. **The prompt lost its trust step.** Sign in and open `/setup` (or the install-prompt CTA on `/home`): the rendered prompt must no longer start with `0) Trust the Agnes TLS certificate`, and step 1 must be the plain CLI install. If it still shows, a stale `fullchain.pem` from the previous regime is sitting at `AGNES_TLS_FULLCHAIN_PATH` — remove it (or point the var elsewhere) and reload the page.
 3. **A fresh analyst machine is clean.** On a laptop with no Agnes CA exports in its shell profile, `agnes diagnose` reports healthy end to end — server reachable, catalog readable, no TLS/certificate failures — and `agnes pull` completes without `SSL_CERT_FILE` being set.
+
+##### Custom domain: when someone else holds the DNS zone
+
+A hostname on a domain the operator does not run — the customer's own domain,
+say — needs nothing from its registrar and no zone credential. ACME proves
+**control of the hostname**, not ownership of the domain: HTTP-01 and
+TLS-ALPN-01 are answered by Caddy on `:80`/`:443`, so an `A` record pointing
+the name at this host *is* the authorization. (DNS-01, the one challenge that
+needs zone access, is not used; the stock `caddy` image carries no DNS-provider
+module.) What the zone's owner does still decides whether the certificate
+keeps renewing, so settle these with them before `DOMAIN` changes:
+
+- **DNS-only, not proxied.** A DNS provider with a proxy mode terminates TLS at
+  its edge by default, which breaks both challenges and puts a second TLS
+  terminator in front of Caddy. `dig +short <host>` must return this host's
+  address, not the provider's.
+- **Renewal is a standing dependency.** Caddy renews ahead of expiry by
+  re-running the same challenge. Repointing the record or switching the proxy
+  on later breaks nothing immediately — the instance fails weeks afterwards on
+  an expired certificate, which is the hardest version of the fault to trace.
+  If the owner is willing, delegate the hostname's zone (`NS` for a subdomain
+  is enough) to whoever operates the instance, and the dependency disappears.
+- **CAA.** A CAA record on the hostname or any parent up to the registrable
+  domain restricts which CAs may issue. Caddy's default issuers are Let's
+  Encrypt and, when an order there fails, ZeroSSL — a transient Let's Encrypt
+  error really does produce a ZeroSSL certificate. A CAA record must therefore
+  allow both `letsencrypt.org` and `sectigo.com` (ZeroSSL's identifier), or
+  renewal fails on whichever issuer it omits.
+- **Record first, then `DOMAIN`.** If Caddy starts before the name resolves,
+  its failed attempts back off, and it may not retry for an hour or more after
+  the record appears. Restart the Caddy container once DNS is live rather than
+  waiting — but not in a loop: Let's Encrypt allows 5 failed validations per
+  hostname per account per hour.
+- **A dedicated hostname, not the apex**, if hosted data apps might ever be
+  served from their own subdomains. `data_apps.subdomain_base` is empty by
+  default; when it is set, the recommended value is `apps.<DOMAIN>`, and the
+  session cookie is scoped to that base's parent — `Domain=.<DOMAIN>`. On
+  `agnes.example.com` that covers the instance and its apps; on `example.com`
+  it is every host anyone ever creates under the domain. Moving off the apex
+  later is another full domain migration.
+- **Google sign-in needs the domain verified.** The OAuth consent screen's
+  *Authorized domains* must list the redirect URI's registrable domain, and
+  Google's brand verification requires proving ownership of it in Search
+  Console, by an Owner or Editor of the Cloud project — usually a DNS `TXT`
+  record, so it is one more request to whoever holds the zone.
 
 #### B. Corporate CA / self-managed certs
 
@@ -489,18 +570,32 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   string, and reflecting it into the HTML of a page served by the *legacy*
   origin — one browsers still hold cookies for — would be a markup-injection
   vector.
-- **Everything else** — the CLI, MCP clients, `agnes pull` — gets a **308**
-  (permanent, method- and body-preserving; a 301 would turn a `POST` into a
-  `GET` with the body dropped, breaking `agnes push` and MCP JSON-RPC).
+- **The MCP connector surface** (`/api/mcp/http`, `/api/mcp/sse`,
+  `/api/mcp/messages/*`, the `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration` discovery documents) is served here
+  directly instead of redirected. A cross-host redirect silently drops the
+  client's `Authorization` header (Fetch standard, whatwg/fetch#1544), and
+  some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+  that works for every other API call would just break the connector. Only
+  the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
+  login, the session cookie and the consent form's same-origin check all live
+  on the canonical host only, so a *new* sign-in hands the browser to `DOMAIN`
+  for login and consent and the flow completes from there. The authorization *server*
+  itself — issuer, token endpoint, every URL inside the discovery documents —
+  stays canonical on both hostnames; only the *resource* identifier follows
+  whichever hostname the client dialled.
+- **Everything else** — other API clients, the CLI, `agnes pull` — gets a
+  **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
+  into a `GET` with the body dropped, breaking `agnes push`).
 
   Be clear about what that buys, though: the `agnes` CLI does **not** follow
   redirects (`cli/client.py` builds its `httpx.Client` without
   `follow_redirects`, and the parquet download path refuses them outright), and
   even a client that did would have `Authorization` stripped on a cross-host
   hop. So for the CLI the alias converts a TLS-handshake failure into a legible
-  HTTP error — an improvement, but not transparent operation. **Repoint CLI and
-  connector configs at `DOMAIN`;** the alias buys time to notice, not a reprieve
-  from the work.
+  HTTP error — an improvement, but not transparent operation. **Repoint CLI
+  configs at `DOMAIN`;** the alias buys time to notice, not a reprieve from the
+  work.
 
 ```
 DOMAIN=agnes.new.example.com
@@ -518,11 +613,12 @@ as a single malformed address), which is why this is a separate knob.
 
 The redirect is a **308**, not a 301, so `POST`/`PUT`/`PATCH` keep their method
 and body — clients re-issue a 301 as a `GET` with the body dropped, which would
-break `agnes push` and MCP JSON-RPC, the two things this knob exists to carry
-through a cutover. What a redirect cannot fix: clients strip `Authorization`
-when following one to a different host, so API callers still have to be
-repointed at the new hostname. Treat the alias as a browser-grade safety net
-that buys you time, not a transparent API proxy.
+break `agnes push`, one of the things the "everything else" branch exists to
+carry through a cutover. What a redirect cannot fix: clients strip `Authorization`
+when following one to a different host, so those API callers still have to be
+repointed at the new hostname. Treat that branch as a browser-grade safety net
+that buys you time, not a transparent API proxy — the MCP connector surface
+above is the one exception, served directly rather than redirected.
 
 `DOMAIN_ALIAS` must differ from `DOMAIN`. Setting them equal gives Caddy two
 site blocks with the same address, which it refuses to parse — taking the
@@ -535,24 +631,85 @@ even when `CADDY_TLS` points the primary site elsewhere. On a **corporate-PKI
 deployment** (certs on disk, no public ACME reachability) put both names on
 one SAN cert instead of setting `DOMAIN_ALIAS`.
 
-Three things do **not** follow `DOMAIN` and must be changed in the same pass:
+Three things behave differently after a `DOMAIN` change and are worth checking
+in the same pass — the first two must be changed immediately, the third keeps
+working on its own but is worth tracking:
 
-- **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
-  magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check.
+- **The two MCP origin pins — `AGNES_BASE_URL` (takes precedence when set)
+  and `SERVER_URL`** — fix the public origin used for the MCP issuer, the
+  consent form's same-origin check, magic links and the sandbox's
+  `AGNES_SERVER`, and they are what activates the alias-aware metadata above.
+  A stale value leaves the MCP consent POST failing its same-origin check and
+  defeats the alias passthrough: the app treats the pinned origin as the
+  canonical host, so a pin still naming the *old* host keeps the MCP issuer
+  there and turns the alias-aware metadata into a no-op. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing
+  `.env` value rather than regenerating it — so after a cutover confirm every
+  pin that is set already names the *new* host; only a VM recreate is
+  guaranteed to pick up a change made elsewhere. `PUBLIC_URL` /
+  `server.public_url` in `instance.yaml` are a *separate* setting for public
+  links (Slack deep links, the `/mcp-connect` snippets, data-app URLs); update
+  them too if set, but they do not stand in for the two pins above.
+
+  `SERVER_URL` has one reader of its own: it is the **only** source of
+  password-reset and account-setup links (`app/auth/providers/password.py`
+  does not consult `AGNES_BASE_URL`). A stale value mails those links on the
+  legacy hostname, where the browser branch above links only to the new root —
+  the token is dropped, and on a password-only instance nobody can set or
+  reset a password. Neither pin affects OAuth redirect URIs: every provider
+  builds those from the incoming request.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
-- **Already-connected MCP clients** — the issuer changes, so existing
-  registrations stop validating and users reconnect once.
+  A domain new to the consent screen must be listed there first — see
+  [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
+- **Existing MCP connectors** configured with the *old* hostname keep working
+  through the passthrough above — nothing forces a reconnect. Repoint them at
+  `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
+  not a permanent second name. Their tokens carry the old hostname as their
+  RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
+  names it — retiring the alias makes those clients sign in once more (the
+  refresh is refused with `invalid_grant`, which is the re-authorize signal
+  every MCP client understands). One caveat: a client that already failed
+  between the cutover and the release that added this passthrough may need a
+  manual remove/re-add rather than just resuming on its next call — the MCP
+  TypeScript SDK (the engine behind Claude clients) caches discovery state
+  from its first attempt and does not re-validate `resource` against a fresh
+  fetch. The liveness signal for retiring the alias is the Caddy alias's own
+  access log (a site-scoped `log` directive, so `docker compose logs caddy |
+  grep '"host":"<old-domain>"'` isolates it): it goes quiet once every
+  connector has moved. The `resource` column of `oauth_refresh_tokens` is
+  inventory, not liveness — rows are never deleted and rotation preserves the
+  original value, so a query for non-revoked, unexpired refresh tokens naming
+  the old hostname lists the grants that *could* still come back, not the
+  ones in use.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
-`prod_instance` / `dev_instances`; note that a running VM keeps its `.env`
-until it is recreated (`metadata_startup_script` is in `ignore_changes`), so a
-live cutover means editing `/opt/agnes/.env` and re-running `docker compose
---profile tls up -d`, with the Terraform change landing in the same session to
-keep the next recreate correct.
+`prod_instance` / `dev_instances`, rendered only by the startup script, which is
+in `ignore_changes` — the apply alone changes nothing on a running VM. Two ways
+to get the change onto it:
+
+- **Live cutover.** Edit `DOMAIN`, `DOMAIN_ALIAS`, `SERVER_URL` (and
+  `AGNES_BASE_URL`, if set) in `/opt/agnes/.env`, then run
+  `cd /opt/agnes && docker compose --profile tls up -d`, with the Terraform
+  change landing in the same session to keep the next recreate correct. Do not
+  skip `SERVER_URL`: the startup script keeps an existing value as an operator
+  override on every boot, so a reboot will not correct it.
+- **Recreate** (`terraform apply -replace` on the instance). `/opt/agnes` is on
+  the boot disk, so `.env` is written from scratch and `SERVER_URL` is derived
+  from the new `domain` — nothing to edit by hand. Caddy's storage is on the
+  data disk (`/data/caddy`) and survives the replacement, but a certificate is
+  issued for an exact set of identifiers and the store holds only the old
+  name's, so the first start on a new name orders a new certificate anyway —
+  and every name the instance lands on during the window spends one against
+  that name's own rate limit. Keep recreates rare while the name is in flux.
+  `deletion_protection = true` blocks the replacement, so it is off → recreate
+  → on.
+
+Either way, a post-apply health probe keyed on the domain output fails on the
+apply that changes `domain`: the running VM does not serve the new name until
+the `.env` edit or the recreate. That failure is expected — do not let it hold
+up the recreate.
 
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
@@ -933,32 +1090,29 @@ most one in-flight job per connection, so raising `concurrency` only lets
 *different* connections extract concurrently — it does not shard one large
 connection into parallel chunks (that is a separate, unimplemented
 direction; see the design note in the PR that introduced this setting).
-Each slot is a full producer subprocess (its own crawl workers plus an LLM
-pass), so this is memory/CPU math, not a free lunch: the
-`extraction-worker` compose service's default 4g/2cpu
+Each slot is one full extraction run inside the worker process — the crawl,
+the document conversion and the LLM pass all run in-process (there is no
+external subprocess; the pipeline is built in) — so this is memory/CPU math,
+not a free lunch: the `extraction-worker` compose service's default 4g/2cpu
 (`AGNES_EXTRACTION_WORKER_MEM_LIMIT`/`AGNES_EXTRACTION_WORKER_CPUS`) is
-sized for exactly ONE concurrent producer run. `concurrency: 3` on a
-producer that peaks around 1.2 GiB/run wants roughly `AGNES_EXTRACTION_
+sized for exactly ONE concurrent run. `concurrency: 3` on connections whose
+runs peak around 1.2 GiB each wants roughly `AGNES_EXTRACTION_
 WORKER_MEM_LIMIT=6g` (headroom over the naive 3.6 GiB, not just the raw
 multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
-own producer's footprint rather than assuming this example holds.
+own runs' footprint rather than assuming this example holds.
 
-`extraction.producer.command`/`.module`/`.env_passthrough`,
-`extraction.schedule` and `extraction.timeout_s` are all editable from
+`extraction.schedule` and `extraction.timeout_s` are editable from
 `/admin/server-config` (or `agnes admin server-config`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
-(`AGNES_SHAREPOINT_ENABLED`), not in this section. This does not weaken the
-TF-first posture above: `producer.command` and `producer.module` each
-still honor their env var (`AGNES_EXTRACTION_PRODUCER_COMMAND` /
-`_PRODUCER_MODULE`) ahead of a web save, exactly the resolution order every
-other switch uses. On a Terraform-provisioned instance the panel shows
-those two leaves as read-only ("set by deployment (Terraform)") and a
-`POST` touching one 409s (`field_locked_by_deployment`) rather than
-persisting a value the running process would never read — clear the env
-var on the deployment side first if you need to hand-edit it here.
-`schedule`/`timeout_s`/`env_passthrough` carry no such override and are
-always plain writable fields, on every deployment shape.
+(`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
+deploy-time env override: the `AGNES_EXTRACTION_PRODUCER_*` locks went away
+with the external producer mode they pinned (`extraction.producer.*` keys
+are no longer read — see `config/instance.yaml.example`), so both are plain
+writable fields on every deployment shape. The panel's read-only
+"set by deployment (Terraform)" rendering and the `409
+field_locked_by_deployment` refusal remain the general mechanism for any
+leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
 ### Coordination backend
 
@@ -1329,7 +1483,7 @@ curl -X POST https://<your-host>/api/marketplaces \
 `name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
 clone), `curator_name`, and `curator_email` are required on create.
 `branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT to `.env_overlay` for a private fork — not
+other); `token` persists a PAT server-side for a private fork — not
 needed for the public repo. The first nightly sync (or a manual
 `POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
 including the `dataapp-developer` plugin.

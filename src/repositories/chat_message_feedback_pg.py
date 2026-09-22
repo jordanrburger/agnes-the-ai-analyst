@@ -216,12 +216,32 @@ class ChatMessageFeedbackPgRepository:
         writes in the window still yields ONE row; ordered by each session's
         latest write ascending, tiebroken by ``session_id``, so a capped
         page is deterministic and the keyset above is well-defined.
+
+        A seeded system identity's session is left out here too -- the same
+        predicate ``ChatSessionPgRepository.list_completed_between`` applies
+        to the main walk, for the same reason: the corpus is what people
+        said, and feedback filed against Agnes talking to itself must
+        neither re-deliver that conversation nor consume a slot in this
+        capped page. The ``chat_sessions`` join is therefore unconditional;
+        ``surfaces`` merely adds its clause to it.
         """
-        clauses = ["f.updated_at >= :since", "f.updated_at < :until"]
-        params: dict[str, Any] = {"since": since, "until": until, "limit": limit}
-        join_sql = ""
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
+        clauses = [
+            "f.updated_at >= :since",
+            "f.updated_at < :until",
+            "lower(cs.user_email) <> ALL(:system_emails)",
+            "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = cs.user_email AND u.kind = :system_kind)",
+        ]
+        params: dict[str, Any] = {
+            "since": since,
+            "until": until,
+            "limit": limit,
+            "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+            "system_kind": SYSTEM_IDENTITY_KIND,
+        }
+        join_sql = " JOIN chat_sessions cs ON cs.id = f.session_id"
         if surfaces:
-            join_sql = " JOIN chat_sessions cs ON cs.id = f.session_id"
             clauses.append("cs.surface = ANY(:surfaces)")
             params["surfaces"] = list(surfaces)
         having_sql = ""

@@ -55,7 +55,6 @@ def _gws_creds(
         "client_id": client_id if configured else "",
         "client_secret": secret if configured else "",
         "project_id": project_id if configured else "",
-        "oauthlib_insecure_transport": "1",
         "configured": configured,
     }
 

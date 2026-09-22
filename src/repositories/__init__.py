@@ -176,6 +176,8 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
+    "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
     "knowledge_digests_repo",
     # Chat sandbox secret broker tickets
@@ -232,6 +234,10 @@ __all__ = [
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_webhooks_repo",
+    # Session facets (0122_session_facets) — Postgres-only
+    "session_facets_repo",
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
+    "knowledge_follow_ups_repo",
 ]
 
 
@@ -464,6 +470,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.knowledge", "KnowledgeRepository"),
         PG: ("src.repositories.knowledge_pg", "KnowledgePgRepository"),
     },
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups, spec
+    # 2026-09-16 §2.1) — POSTGRES-ONLY under the A3 ratchet: a side table of
+    # the frozen knowledge pair, so no DuckDB sibling and no DuckDB step.
+    "knowledge_follow_ups": {
+        PG: ("src.repositories.knowledge_follow_ups_pg", "KnowledgeFollowUpsPgRepository"),
+    },
     # data packages / memory / recipes / subscriptions
     "data_packages": {
         DUCKDB: ("src.repositories.data_packages", "DataPackagesRepository"),
@@ -613,6 +625,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # the built-in default.
     "facts_prompt": {
         PG: ("src.repositories.facts_prompt_pg", "FactsPromptPgRepository"),
+    },
+    # Agent system-prompt git bindings (2026-09-21 git-bound-agent-prompts
+    # design) — PG-only, A3 ratchet. Rows in the same SHARED
+    # `instance_templates` table keyed `agent:<id>`, so this too adds no
+    # schema of its own. The binding could not live on `agents`: that is a
+    # frozen pre-A3 pair and the DuckDB ladder is frozen, so new mirrored
+    # columns there are forbidden.
+    "agent_prompt_bindings": {
+        PG: ("src.repositories.agent_prompt_bindings_pg", "AgentPromptBindingsPgRepository"),
     },
     # Built-in extraction run observability (2026-08-31 extraction-
     # observability-ui design §7.1) — PG-only, A3 ratchet: no DuckDB
@@ -846,6 +867,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
     },
+    # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
+    # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
+    # raises RequiresPostgresBackend, which app/main.py turns into a 501.
+    "session_facets": {
+        PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
 }
 
 
@@ -1032,6 +1059,16 @@ def knowledge_repo() -> Any:
     return _build("knowledge")
 
 
+# Knowledge item follow-ups (spec 2026-09-16 §2.1) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance, naming the feature the
+# way the 501 body and the CLI hint read it.
+def knowledge_follow_ups_repo() -> Any:
+    try:
+        return _build("knowledge_follow_ups")
+    except RequiresPostgresBackend:
+        raise RequiresPostgresBackend("knowledge follow-ups") from None
+
+
 # data packages / memory / recipes / subscriptions
 def data_packages_repo() -> Any:
     return _build("data_packages")
@@ -1194,6 +1231,15 @@ def facts_prompt_repo() -> Any:
     ``connectors.sharepoint.facts_prompt`` reads as "no override here" and
     answers with the built-in default."""
     return _build("facts_prompt")
+
+
+def agent_prompt_bindings_repo() -> Any:
+    """Git bindings for agent system prompts (shared ``instance_templates``
+    table, keys ``agent:<id>``). PG-only — raises
+    ``RequiresPostgresBackend`` on a DuckDB-backed instance, which
+    ``src.initial_workspace.resolve_agent_prompt`` reads as "no bindings
+    here" and answers with the agent's stored prompt."""
+    return _build("agent_prompt_bindings")
 
 
 def extraction_runs_repo() -> Any:
@@ -1438,3 +1484,9 @@ def artifact_reads_repo() -> Any:
 def artifact_webhooks_repo() -> Any:
     """Per-artifact change webhooks (PG-only)."""
     return _build("artifact_webhooks")
+
+
+# Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
+def session_facets_repo() -> Any:
+    return _build("session_facets")

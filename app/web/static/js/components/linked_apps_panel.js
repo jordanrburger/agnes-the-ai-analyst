@@ -212,7 +212,7 @@
         })
         .catch(function (e) {
           st.err = (e && e.message) === 'data_apps_disabled'
-            ? 'Data apps are switched off on this instance, so its apps cannot be catalogued.'
+            ? 'Data apps are switched off on this instance, so its apps cannot be cataloged.'
             : ((e && e.message) || 'Could not read the app list.');
         })
         .then(function () { st.fetching = false; repaint(); });
@@ -302,8 +302,8 @@
       if (!st.fetched) {
         return '<div class="ag-slot">' +
             '<p class="ag-slot-head">This server lists apps.</p>' +
-            '<p class="ag-slot-body">Agnes can read the list and catalogue it here, so the apps show up in the ' +
-            'Library for the groups you grant. Reading it writes the catalogue; nothing is shared until you grant.</p>' +
+            '<p class="ag-slot-body">Agnes can read the list and catalog it here, so the apps show up in the ' +
+            'Library for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.</p>' +
           '</div>' + chooser + refresh + fetchBtn;
       }
       if (!st.apps.length) {

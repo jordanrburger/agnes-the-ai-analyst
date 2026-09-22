@@ -327,6 +327,15 @@ TURN_STOP_FAILED_NO_ANSWER = (
     "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
 )
 
+# Both notices ride the same ``human_input_timeout`` kind, so the frame also
+# carries a ``resumable`` boolean and the two are told apart structurally
+# rather than by matching the sentence. It is the runner's own claim that the
+# stop LANDED, which is exactly the condition under which "pick up from here"
+# is a safe offer: the web client turns a resumable stop into a Continue button
+# (chat.js) and drops the typed instruction, where Slack, Telegram and any
+# older client keep the sentence as written. False means the turn may still be
+# running, and a second one must not be started on top of it.
+
 
 class TurnStopSignal:
     """The two human gates' shared "nobody is answering" latch.
@@ -692,18 +701,33 @@ class ApprovalGate:
         # the command hung until the approval window expired (review finding
         # on #1145). The counter stays for readable ordering within a process.
         request_id = f"appr-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "approval_request",
-                "request_id": request_id,
-                "tool": tool_name,
-                "command": command[:2000],
-                "reason": reason,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
+        # what makes the request answerable: once it leaves this process the
+        # answer can come back at any moment, and `resolve()` drops a decision
+        # whose id is not in `_pending` yet. Registering first makes
+        # "registered happens-before published" a property of the code rather
+        # than of the emitter's synchrony — `_emit` is a plain stdout write
+        # today, so nothing could interleave, but an emitter that ever awaits,
+        # queues, or hands the frame to another thread would open the window
+        # silently and the only symptom would be a turn parked until timeout.
+        # A failing emit unregisters, so a request nobody will ever see cannot
+        # keep `awaiting_approval()` true.
         fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(
+                {
+                    "type": "approval_request",
+                    "request_id": request_id,
+                    "tool": tool_name,
+                    "command": command[:2000],
+                    "reason": reason,
+                    "timeout_seconds": int(self.timeout_seconds),
+                }
+            )
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
@@ -986,16 +1010,24 @@ class QuestionGate:
         # respawned sandbox restarts the counter and the client dedups cards
         # by request_id, so a reused id would silently never be drawn.
         request_id = f"ques-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "question_request",
-                "request_id": request_id,
-                "questions": questions,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        # REGISTER BEFORE EMIT — see `ApprovalGate._round_trip`'s note: the
+        # frame is what makes this request answerable, and an answer that
+        # arrives before the future exists is dropped by `resolve()` and the
+        # question parks until its own timeout (Devin review round 3).
         fut: "asyncio.Future" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(
+                {
+                    "type": "question_request",
+                    "request_id": request_id,
+                    "questions": questions,
+                    "timeout_seconds": int(self.timeout_seconds),
+                }
+            )
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
@@ -1637,7 +1669,14 @@ async def _fake_agent_loop(
         return stop_signal is not None and stop_signal.stop_requested.is_set()
 
     def _emit_stop_notice() -> None:
-        _emit({"type": "error", "kind": "human_input_timeout", "message": TURN_STOPPED_NO_ANSWER})
+        _emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": TURN_STOPPED_NO_ANSWER,
+                "resumable": True,
+            }
+        )
         _emit({"type": "done"})
 
     while True:
@@ -2131,6 +2170,7 @@ async def _real_agent_loop(
                                 "type": "error",
                                 "kind": "human_input_timeout",
                                 "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                                "resumable": stopped,
                             }
                         )
                     if ft.done():
@@ -2340,21 +2380,20 @@ async def _consume_turn(
                 continue
             if time.monotonic() < deadline:
                 continue
-            _emit(
-                {
-                    "type": "error",
-                    "kind": "turn_idle_timeout",
-                    "message": (
-                        f"no agent activity for {int(idle_seconds)}s; "
-                        "interrupting the turn (a tool call is likely stuck)"
-                    ),
-                }
-            )
-            # Persist whatever the turn already produced: the `done` frame
-            # the outer loop emits next clears the manager's turn buffer,
-            # so without this the partial text the user already saw would
-            # vanish from history (parity with the crash path's
-            # partial-save).
+            # The partial answer goes out BEFORE the error, not after it
+            # (Devin review round 8). `error` maps to a TERMINAL `RUN_ERROR`
+            # on the agent-session SSE stream, and both that stream and the
+            # `--jsonl` client stop consuming at it — a rule several other
+            # orderings in this codebase already depend on (a card's
+            # resolution is emitted ahead of a terminal error for the same
+            # reason). Emitted after it, the text the user had already watched
+            # stream was saved to history but never reached the response that
+            # produced it.
+            #
+            # Persisting it matters either way: the `done` frame the outer
+            # loop emits next clears the manager's turn buffer, so without
+            # this the partial text would vanish from history too (parity
+            # with the crash path's partial-save).
             partial = "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces)
             if partial:
                 _emit(
@@ -2374,6 +2413,16 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "turn_idle_timeout",
+                    "message": (
+                        f"no agent activity for {int(idle_seconds)}s; "
+                        "interrupting the turn (a tool call is likely stuck)"
+                    ),
+                }
+            )
             try:
                 await client.interrupt()
             except Exception as exc:  # noqa: BLE001 — watchdog must not crash the runner

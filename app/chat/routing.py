@@ -49,6 +49,7 @@ not crash, and must not assume it still owns the session.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Optional
 
 from app.coordination.base import CoordinationUnavailable
@@ -135,15 +136,47 @@ def release_session(chat_id: str, gateway_id: str) -> None:
         )
 
 
-def owner_of(chat_id: str) -> Optional[str]:
-    """Return the ``gateway_id`` that currently owns ``chat_id``'s routing
-    lease, or ``None`` if unclaimed, expired, or the backend is
-    unavailable."""
+@dataclass(frozen=True)
+class OwnerState:
+    """Who owns a session's routing lease, and whether we could find out.
+
+    `owner_of` collapses both negatives into ``None`` — nobody holds the
+    lease, and the backend could not be reached — which is right for the
+    callers that only ever act on a POSITIVE, concrete other gateway id
+    (see this module's docstring). It is wrong for a caller that must act on
+    the absence: a permanent delete reading an outage as "unowned" removes
+    the only row tracking a sandbox that may still be running elsewhere
+    (Devin Review on #2529, round 18). Those callers use
+    :func:`owner_state`, where the two cases are distinguishable.
+    """
+
+    #: The gateway holding the lease, or ``None`` when nobody does / it
+    #: could not be read.
+    owner: Optional[str]
+    #: Whether the backend actually answered. ``False`` means "unknown",
+    #: never "unowned".
+    resolved: bool
+
+
+def owner_state(chat_id: str) -> OwnerState:
+    """Tri-state ownership: held by X, held by nobody, or unknown."""
     try:
-        return coordination().lease_owner(_lease_name(chat_id))
+        return OwnerState(owner=coordination().lease_owner(_lease_name(chat_id)), resolved=True)
     except CoordinationUnavailable:
         logger.warning(
             "routing lease owner lookup for %r: coordination backend unavailable; treating as unknown",
             chat_id,
         )
-        return None
+        return OwnerState(owner=None, resolved=False)
+
+
+def owner_of(chat_id: str) -> Optional[str]:
+    """Return the ``gateway_id`` that currently owns ``chat_id``'s routing
+    lease, or ``None`` if unclaimed, expired, or the backend is
+    unavailable.
+
+    Unchanged: every existing caller reacts only to a positive, concrete
+    gateway id, and collapsing the two negatives is what keeps a transient
+    backend blip from being read as a lost session. A caller that must tell
+    them apart uses :func:`owner_state`."""
+    return owner_state(chat_id).owner

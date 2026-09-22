@@ -430,3 +430,74 @@ class TestAuthFailureOutcomesAreDistinguishable:
 
         # The by-design principal refusal is a fifth, distinct signature —
         # asserted on its own in test_principal_refusal_has_its_own_reason.
+
+
+# ── MCP-OAuth tokens on the SSE transport ────────────────────────────────────
+
+
+def _save_oauth_access_token_bound_to(resource: str | None, subject: str = "analyst1") -> str:
+    """Like ``_save_oauth_access_token`` but with an explicit RFC 8707 resource."""
+    import time
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import oauth_clients_repo
+
+    client_id = str(uuid.uuid4())
+    repo = oauth_clients_repo()
+    repo.upsert_client(
+        client_id=client_id,
+        client_secret=None,
+        redirect_uris=["http://localhost:9999/callback"],
+        client_name="Parity Test Client",
+        client_metadata={},
+    )
+    jwt_token = create_access_token(
+        user_id=subject,
+        email="analyst@test.com",
+        token_id=uuid.uuid4().hex,
+        typ="session",
+        extra_claims={"scope": "mcp-oauth"},
+    )
+    repo.save_access_token(
+        token=jwt_token,
+        client_id=client_id,
+        scopes=["read"],
+        expires_at=int(time.time()) + 3600,
+        subject=subject,
+        resource=resource,
+    )
+    return jwt_token
+
+
+class TestOAuthTokensOnTheSseTransport:
+    """An MCP-OAuth access token is a plain session JWT, so ``resolve_token_to_user``
+    accepts it on signature alone. The streamable transport additionally
+    consults the OAuth row (revocation, expiry, RFC 8707 audience) through
+    ``load_access_token``; the SSE transport must reach the same verdict, or it
+    is a bypass for all three."""
+
+    def test_live_oauth_token_is_accepted(self, seeded_app):
+        token, _ = _save_oauth_access_token()
+        status, _body = _sse_response(token)
+        assert status == 0, "a live OAuth connector token must authenticate the SSE transport"
+
+    def test_revoked_oauth_token_is_refused(self, seeded_app):
+        from src.repositories import oauth_clients_repo
+
+        token, _ = _save_oauth_access_token()
+        oauth_clients_repo().revoke_access_token(token)
+        status, body = _sse_response(token)
+        assert status == 401, f"RFC 7009 revocation must hold on SSE too: {status} {body}"
+
+    def test_oauth_token_for_an_unrelated_resource_is_refused(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
+        monkeypatch.delenv("SERVER_URL", raising=False)
+        monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+
+        foreign = _save_oauth_access_token_bound_to("https://evil.example.com/api/mcp/http")
+        status, body = _sse_response(foreign)
+        assert status == 401, f"RFC 8707 audience binding must hold on SSE too: {status} {body}"
+
+        ours = _save_oauth_access_token_bound_to("https://agnes.example.com/api/mcp/http")
+        status, _body = _sse_response(ours)
+        assert status == 0, "a token bound to this server's resource must still pass"

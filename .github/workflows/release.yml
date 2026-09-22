@@ -194,6 +194,23 @@ jobs:
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "versioned_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          # Build id for the CLI version stamp. Deliberately NOT the CalVer N
+          # above: N restarts at 1 every month and lives in the hundreds, while
+          # the variant workflows (image-rich, keboola-deploy) have no claimed
+          # counter at all. Mixing magnitudes in a PEP 440 local segment breaks
+          # ACROSS channels — a CLI installed from one would outrank every
+          # later build of another and stop upgrading when its owner switched
+          # instances — so every publishing workflow uses the SAME source.
+          #
+          # That source is the Actions run id, not the commit timestamp: commit
+          # time is author-controlled, second-resolution, and neither unique
+          # nor monotonic. This repository's own history proves it — two
+          # first-parent commits share 1788873905, and ebfb8d690 is 237s
+          # EARLIER than its parent 19fcbabb6. Either case makes a newer build
+          # advertise a version that is not strictly greater, and
+          # `agnes self-upgrade` then never installs it. Run ids are assigned
+          # by GitHub, increase repository-wide and are never reused.
+          echo "build_id=${YEAR_MONTH}.${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
           # Per-branch slug for dev builds (enables branch-aware dev VMs)
@@ -226,21 +243,31 @@ jobs:
           echo "Version: ${VERSION}"
           echo "Versioned tag: ${TAG}"
 
-      - name: Extract package version from pyproject.toml
+      - name: Resolve the package version for this build
         id: pkgver
+        env:
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
         run: |
-          # Single source of truth for the product version: the
-          # pyproject.toml [project] table. The CalVer "${YEAR_MONTH}.${N}"
-          # claimed above stays as the git / image tag (release identity),
-          # but AGNES_VERSION — what /api/version, /cli/latest, and `da
-          # --version` all expose — tracks the package version.
-          VERSION=$(grep '^version' pyproject.toml | head -1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
-          if [ -z "$VERSION" ]; then
+          # The product version a human chooses lives in pyproject.toml's
+          # [project] table and moves only when a release cut lands. The
+          # CalVer "${YEAR_MONTH}.${N}" claimed above is appended to it as a
+          # PEP 440 local segment, so the version this build advertises is
+          # strictly newer than the last one WITHOUT waiting for that cut.
+          #
+          # That wait was not theoretical: an unapproved cut sat for nine days
+          # (#2330) while every push kept shipping a newer wheel under the
+          # same version, and `agnes self-upgrade` — a no-op unless the
+          # server's version is strictly newer — silently stopped upgrading
+          # anyone. `scripts/ci/stamp_build_version.py` owns the format so
+          # this label and the wheel below cannot drift apart.
+          BASE=$(grep '^version' pyproject.toml | head -1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+          if [ -z "$BASE" ]; then
             echo "::error::Could not extract version from pyproject.toml"
             exit 1
           fi
+          VERSION=$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$BASE")
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Package version: ${VERSION}"
+          echo "Package version: ${VERSION} (base ${BASE}, build ${BUILD_ID})"
 
       - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -286,6 +313,12 @@ jobs:
         id: tags
         env:
           GHCR_CHANNEL: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}
+          # `rapid` is the delivery-channel name for what `stable` has always
+          # been — every main build, live within one auto-upgrade tick. Both
+          # tags move together; `stable` stays for instances still pinned to it.
+          # GHCR only: rollback.yml cannot re-point a mirror tag, so the mirror
+          # offers `daily` (promote-daily.yml) and CalVer pins instead.
+          GHCR_RAPID: ${{ steps.meta.outputs.channel == 'stable' && format('ghcr.io/{0}:rapid', github.repository) || '' }}
           GHCR_VERSIONED: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.versioned_tag }}
           GHCR_SHA: ghcr.io/${{ github.repository }}:sha-${{ steps.meta.outputs.short_sha }}
           GHCR_DEV_SLUG: ${{ steps.meta.outputs.channel == 'dev' && format('ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
@@ -296,7 +329,7 @@ jobs:
           set -euo pipefail
           {
             echo "list<<TAGS_EOF"
-            for t in "$GHCR_CHANNEL" "$GHCR_VERSIONED" "$GHCR_SHA" \
+            for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
                      "$AR_CHANNEL" "$AR_VERSIONED"; do
               if [ -n "$t" ]; then echo "$t"; fi
@@ -351,6 +384,8 @@ jobs:
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
 
       - name: Build and push (retry)
@@ -364,6 +399,8 @@ jobs:
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
 
       # Without this the job would be green whenever the first attempt was

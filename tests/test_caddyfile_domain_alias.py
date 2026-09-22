@@ -14,6 +14,13 @@ production, hence text assertions here (no Caddy binary needed):
 2. The block must not inherit the primary site's cert-FILE default. A missing
    `/certs/fullchain.pem` is fatal at startup, so a cert-file fallback on a
    block nobody configured would take the primary site down with it.
+
+The alias no longer redirects *everything*: the MCP connector/discovery/token
+surface is proxied straight to the app (`@mcp` below) because a cross-host
+redirect silently drops `Authorization` and some MCP SDKs refuse to follow a
+cross-origin redirect at all. Only the OAuth *browser* leg (`/authorize`)
+still 308s to the canonical host. The tests below cover that split; braces
+inside any new comment must stay balanced — `_alias_block()` counts them too.
 """
 
 from __future__ import annotations
@@ -38,6 +45,21 @@ def _alias_block(text: str) -> str:
             depth -= 1
         i += 1
     return text[m.start() : i]
+
+
+def _brace_slice(text: str, start: int) -> str:
+    """Return text[start:end] spanning the `{...}` block whose `{` is the
+    first one at or after `start` — same counting rule as `_alias_block`."""
+    i = text.index("{", start)
+    depth = 1
+    j = i + 1
+    while j < len(text) and depth:
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+        j += 1
+    return text[start:j]
 
 
 def test_alias_block_redirects_to_the_primary_domain():
@@ -164,6 +186,27 @@ def test_compose_defaults_domain_alias_so_an_empty_value_is_inert():
     )
 
 
+def test_compose_hands_domain_alias_to_the_app_service_too():
+    """Caddy and the app must read ONE source for the alias.
+
+    Compose interpolation accepts the shell or `--env-file` as well as `.env`,
+    so `DOMAIN_ALIAS=old.example.com docker compose up` reaches the caddy
+    service's `${DOMAIN_ALIAS:-…}` but not a service that only has
+    `env_file: .env`. Caddy would then proxy the MCP surface from the old host
+    while the app kept advertising the canonical `resource` — the exact
+    connector failure the passthrough exists to remove. The app service
+    therefore carries the same interpolated value explicitly; empty resolves
+    to "no alias" there, like unset.
+    """
+    import yaml
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text())
+    app_env = compose["services"]["app"]["environment"]
+    assert any(isinstance(entry, str) and entry.startswith("DOMAIN_ALIAS=${DOMAIN_ALIAS:-") for entry in app_env), (
+        "the app service must receive the interpolated DOMAIN_ALIAS, not rely on env_file alone"
+    )
+
+
 def test_startup_script_omits_the_env_line_when_unset():
     """The module must not write `DOMAIN_ALIAS=` for a VM without an alias."""
     tpl = (_ROOT / "infra" / "modules" / "customer-instance" / "startup-script.sh.tpl").read_text()
@@ -203,3 +246,116 @@ def test_the_alias_cannot_be_set_equal_to_the_domain():
 
     sh = Path("infra/modules/customer-instance/startup-script.sh.tpl").read_text(encoding="utf-8")
     assert '[ "$DOMAIN_ALIAS" != "$DOMAIN" ]' in sh, "startup script writes the line without checking"
+
+
+# --- MCP connector passthrough -------------------------------------------
+#
+# A cross-host redirect silently drops `Authorization` (Fetch standard,
+# whatwg/fetch#1544) and some MCP SDKs no longer follow a cross-origin
+# redirect at all, so the 308 that works for every other API call would just
+# break MCP connectors configured with the old hostname. The MCP connector,
+# discovery and token surface is therefore proxied straight to the app; only
+# the OAuth *browser* leg (`/authorize` — login, session cookie, consent form)
+# still 308s to the canonical host.
+
+_EXPECTED_MCP_PATHS = [
+    "/api/mcp/http",
+    "/api/mcp/http/*",
+    "/api/mcp/sse",
+    "/api/mcp/messages/*",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/*",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/*",
+    "/.well-known/openid-configuration",
+    "/.well-known/openid-configuration/*",
+]
+
+
+def _mcp_matcher_body(block: str) -> str:
+    m = re.search(r"@mcp\s*\{(.*?)\}", block, re.DOTALL)
+    assert m, "expected an @mcp matcher in the DOMAIN_ALIAS block"
+    return m.group(1)
+
+
+def test_mcp_matcher_lists_exactly_the_connector_and_discovery_paths():
+    block = _alias_block(_CADDYFILE.read_text())
+    body = _mcp_matcher_body(block)
+    path_line = re.search(r"^\s*path\s+(.+)$", body, re.MULTILINE)
+    assert path_line, "expected a `path ...` line inside the @mcp matcher"
+    paths = path_line.group(1).split()
+    assert sorted(paths) == sorted(_EXPECTED_MCP_PATHS), (
+        f"@mcp must match exactly the connector/discovery/token surface, got {paths!r}"
+    )
+    for forbidden in ("/metrics", "/api/mcp/oauth", "/login", "/auth"):
+        assert forbidden not in paths, (
+            f"@mcp must not include {forbidden!r} — only the connector, "
+            "discovery and token surface is proxied; everything else keeps "
+            "the notice page / 308 behavior"
+        )
+
+
+def test_handle_mcp_redirects_the_authorize_leg_and_proxies_the_rest():
+    block = _alias_block(_CADDYFILE.read_text())
+    start = block.index("handle @mcp {")
+    handle_mcp = _brace_slice(block, start)
+    assert "@authorize path /api/mcp/http/authorize" in handle_mcp, (
+        "the OAuth browser leg (login, session cookie, consent form) must stay scoped to the canonical host"
+    )
+    assert "redir @authorize https://{$DOMAIN:localhost}{uri} 308" in handle_mcp, (
+        "the authorize leg must 308 to DOMAIN, carrying the query string ({uri}) through unchanged"
+    )
+    assert "reverse_proxy app:8000" in handle_mcp
+    for line in (
+        "header_up X-Forwarded-Proto https",
+        "header_up X-Forwarded-Host {host}",
+        "header_up X-Forwarded-For {remote_host}",
+        "flush_interval -1",
+        "lb_try_duration 5s",
+    ):
+        assert line in handle_mcp, f"handle @mcp's reverse_proxy must carry {line!r}, same as the primary proxy"
+
+
+def test_mcp_handler_is_ordered_before_browser_and_the_catch_all():
+    """Caddy keeps written order for same-named directives with non-path
+    matchers, and a matcher-less `handle` always sorts last — so `@mcp` must
+    be written first or an MCP request opened in a browser (Accept:
+    text/html) would be swallowed by the notice page instead of reaching the
+    app."""
+    block = _alias_block(_CADDYFILE.read_text())
+    idx_mcp = block.index("handle @mcp {")
+    idx_browser = block.index("handle @browser {")
+    idx_bare = block.index("handle {")
+    assert idx_mcp < idx_browser < idx_bare, (
+        "expected written order handle @mcp, then handle @browser, then the bare catch-all handle"
+    )
+
+
+def test_exactly_one_reverse_proxy_and_it_is_inside_handle_mcp():
+    block = _alias_block(_CADDYFILE.read_text())
+    # Directive lines only — a comment is free to mention `reverse_proxy` by
+    # name (e.g. explaining directive-ordering within the subroute) without
+    # that counting as a second proxy.
+    directives = "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
+    assert directives.count("reverse_proxy") == 1, (
+        "the alias block must proxy only the MCP surface — a second "
+        "reverse_proxy would widen what's served instead of redirected"
+    )
+    start = block.index("handle @mcp {")
+    handle_mcp = _brace_slice(block, start)
+    assert "reverse_proxy app:8000" in handle_mcp
+
+
+def test_alias_block_has_its_own_security_header_stanza():
+    block = _alias_block(_CADDYFILE.read_text())
+    m = re.search(r"^\t*header\s*\{(.*?)^\t*\}", block, re.DOTALL | re.MULTILINE)
+    assert m, "expected a `header { ... }` stanza — headers are site-scoped, like `log`"
+    body = m.group(1)
+    for expected in (
+        "Strict-Transport-Security",
+        'X-Frame-Options "DENY"',
+        'X-Content-Type-Options "nosniff"',
+        "Referrer-Policy",
+        "-Server",
+    ):
+        assert expected in body, f"the alias's security header stanza must carry {expected!r}, same as the primary site"

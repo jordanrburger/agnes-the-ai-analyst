@@ -82,7 +82,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "0.101.0"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
@@ -96,6 +96,7 @@ dependencies = [
     { name = "mcp" },
     { name = "numpy" },
     { name = "openai" },
+    { name = "packaging" },
     { name = "pillow" },
     { name = "pyarrow" },
     { name = "pyjwt" },
@@ -176,6 +177,9 @@ server = [
     { name = "starlette" },
     { name = "uvicorn", extra = ["standard"] },
 ]
+session-analysis = [
+    { name = "langdetect" },
+]
 slack-socket = [
     { name = "aiohttp" },
     { name = "slack-sdk" },
@@ -239,6 +243,7 @@ requires-dist = [
     { name = "jinja2", marker = "extra == 'server'", specifier = ">=3.1.0" },
     { name = "jsonschema", specifier = ">=4.0.0" },
     { name = "kbcstorage", marker = "extra == 'server'", specifier = ">=0.9.0" },
+    { name = "langdetect", marker = "extra == 'session-analysis'", specifier = ">=1.0.9" },
     { name = "linkify-it-py", marker = "extra == 'server'", specifier = ">=2.0.0" },
     { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "markdownify", marker = "extra == 'server'", specifier = ">=1.2.0" },
@@ -252,6 +257,7 @@ requires-dist = [
     { name = "openai", specifier = ">=1.30.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'server'", specifier = ">=1.27.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'server'", specifier = ">=1.27.0" },
+    { name = "packaging", specifier = ">=23.0" },
     { name = "pandas", marker = "extra == 'server'", specifier = ">=2.0.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "pixeltable-pgserver", marker = "extra == 'dev'", specifier = ">=0.5.1" },
@@ -286,7 +292,7 @@ requires-dist = [
     { name = "urllib3", specifier = ">=2.7.0" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.32.0" },
 ]
-provides-extras = ["server", "embeddings", "docling", "slack-socket", "telegram", "distribution", "extraction", "dev"]
+provides-extras = ["server", "embeddings", "session-analysis", "docling", "slack-socket", "telegram", "distribution", "extraction", "dev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2534,6 +2540,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/52/7d/7157f9bba6b455cfb4632ed411e199fc8b8977642c2b12082e1bd9e6d173/kiwisolver-1.5.0-pp311-pypy311_pp73-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:daae526907e262de627d8f70058a0f64acc9e2641c164c99c8f594b34a799a16", size = 77603, upload-time = "2026-03-09T13:15:50.945Z" },
     { url = "https://files.pythonhosted.org/packages/0a/dd/8050c947d435c8d4bc94e3252f4d8bb8a76cfb424f043a8680be637a57f1/kiwisolver-1.5.0-pp311-pypy311_pp73-win_amd64.whl", hash = "sha256:59cd8683f575d96df5bb48f6add94afc055012c29e28124fcae2b63661b9efb1", size = 73558, upload-time = "2026-03-09T13:15:52.112Z" },
 ]
+
+[[package]]
+name = "langdetect"
+version = "1.0.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0e/72/a3add0e4eec4eb9e2569554f7c70f4a3c27712f40e3284d483e88094cc0e/langdetect-1.0.9.tar.gz", hash = "sha256:cbc1fef89f8d062739774bd51eda3da3274006b3661d199c2655f6b3f6d605a0", size = 981474, upload-time = "2021-05-07T07:54:13.562Z" }
 
 [[package]]
 name = "latex2mathml"

@@ -130,6 +130,36 @@ class ConversationExportRepoBundle:
     _user_id_cache: dict[str, str | None] = field(default_factory=dict)
 
 
+def _owned_by_system_identity(bundle: ConversationExportRepoBundle, email: str | None) -> bool:
+    """Whether the session owner behind *email* is an identity Agnes seeds
+    for itself (``src.service_accounts.is_system_identity``).
+
+    The corpus walks exclude such sessions in SQL (``list_completed_between``
+    for the main walk, ``session_ids_updated_between`` for the late-feedback
+    sweep); this is the belt for the one builder that takes ids directly,
+    :func:`records_for_session_ids`, so no caller can hand it a session the
+    walks would never have produced.
+
+    Deliberately NOT wrapped in ``try/except`` like :func:`_resolve_user_id`
+    beside it: that one degrades a cosmetic field, this one decides whether
+    a conversation may leave the instance at all, and a guess in either
+    direction is wrong -- "not system" would deliver plumbing, "system"
+    would silently drop a person's late feedback for good (the aux sweep
+    advances past what it scanned). So a lookup failure propagates: the
+    sink marks the run failed and leaves its watermark where it was
+    (``run_conversation_export_once``), and the next run retries. A user
+    row that simply no longer exists is not a failure -- the canonical
+    e-mail list still answers for it, the same fallback the predicate
+    itself takes on a row without a ``kind`` column.
+    """
+    from src.service_accounts import is_system_identity
+
+    if not email:
+        return False
+    user = bundle.users.get_by_email(email)
+    return is_system_identity(user if user else {"email": email})
+
+
 def _resolve_user_id(bundle: ConversationExportRepoBundle, email: str | None) -> str | None:
     if not email:
         return None
@@ -452,6 +482,11 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
         "verdict": row.get("verdict"),
         "comment": scrub(row.get("comment")),
         "created_at": _iso(row.get("created_at")),
+        # `updated_at`, not just `created_at`: a verdict FLIP rewrites the
+        # former and leaves the latter alone, so `created_at` cannot say
+        # which of two snapshots of the same feedback row is newer. Session
+        # analysis orders competing verdicts by exactly this value.
+        "updated_at": _iso(row.get("updated_at")),
     }
 
 
@@ -643,7 +678,11 @@ def iter_conversations(
     filter would let a page come back empty of matches while still
     consuming a keyset position, which is harmless for a one-shot pull but
     wrong for a resumable walk (design 2026-09-08 §3.12, push-sink defect
-    fix). ``surfaces`` wins when both are given.
+    fix). ``surfaces`` wins when both are given. For the same reason a
+    session owned by a seeded system identity (the semantic drafter's
+    headless auto-draft turns) never reaches this function at all --
+    ``list_completed_between`` leaves it out in SQL, so a page is never made
+    of rows nobody is behind.
 
     Returns ``(records, next_cursor, keys)`` — ``keys[i]`` is the
     underlying ``(last_message_at, id)`` keyset position ``records[i]`` was
@@ -717,7 +756,10 @@ def records_for_session_ids(
     A session id no longer resolvable (e.g. hard-deleted between the aux
     sweep's query and this read) is skipped rather than raising -- the
     delivered corpus simply does not carry it, same as it never carried a
-    session deleted before its first export.
+    session deleted before its first export. So is a session owned by a
+    seeded system identity (:func:`_owned_by_system_identity`): the walks
+    that feed this builder already leave those out in SQL, and this keeps
+    the rule intact for any caller that arrives with ids of its own.
     """
     ids = list(dict.fromkeys(session_ids))  # de-dup, keep first-seen order
     if not ids:
@@ -726,8 +768,11 @@ def records_for_session_ids(
     sessions_by_id: dict[str, Any] = {}
     for sid in ids:
         session = repo_bundle.sessions.get_session(sid)
-        if session is not None:
-            sessions_by_id[sid] = session
+        if session is None:
+            continue
+        if _owned_by_system_identity(repo_bundle, getattr(session, "user_email", None)):
+            continue
+        sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())
     if not resolved_ids:
         return []

@@ -32,10 +32,17 @@ yaml = pytest.importorskip("yaml")
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml"
 
 #: Every tag the workflow can emit, as (env var, value) — the three
-#: unconditional GHCR ones first, then the four that are empty unless their
-#: condition holds.
+#: unconditional GHCR ones first, then the ones that are empty unless their
+#: condition holds. GHCR_RAPID carries the rapid delivery channel and is set
+#: only on a main build — GHCR only, because rollback cannot move a mirror tag.
 REQUIRED = ("GHCR_CHANNEL", "GHCR_VERSIONED", "GHCR_SHA")
-OPTIONAL = ("GHCR_DEV_SLUG", "GHCR_DEV_PREFIX_LATEST", "AR_CHANNEL", "AR_VERSIONED")
+OPTIONAL = (
+    "GHCR_RAPID",
+    "GHCR_DEV_SLUG",
+    "GHCR_DEV_PREFIX_LATEST",
+    "AR_CHANNEL",
+    "AR_VERSIONED",
+)
 
 
 @pytest.fixture(scope="module")
@@ -117,6 +124,24 @@ class TestTheAssembledListIsRight:
             "ghcr.io/o/r:stable-2026.09.765",
             "ghcr.io/o/r:sha-abc1234",
         ]
+
+    def test_a_main_build_publishes_rapid_beside_stable(self, steps, tmp_path) -> None:
+        """`rapid` is the delivery-channel name for the same build `stable`
+        carries; an instance pinned to either must land on the same digest."""
+        rc, tags = _run_assembly(
+            steps,
+            tmp_path,
+            GHCR_CHANNEL="ghcr.io/o/r:stable",
+            GHCR_RAPID="ghcr.io/o/r:rapid",
+            GHCR_VERSIONED="ghcr.io/o/r:stable-2026.09.765",
+            GHCR_SHA="ghcr.io/o/r:sha-abc1234",
+            AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:stable",
+            AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:stable-2026.09.765",
+        )
+        assert rc == 0
+        assert "ghcr.io/o/r:rapid" in tags
+        assert not any(t.endswith("agnes:rapid") for t in tags), "rollback cannot re-point a mirror :rapid"
+        assert len(tags) == 6
 
     def test_a_dev_branch_adds_its_slug_and_prefix_alias(self, steps, tmp_path) -> None:
         """`dev-<slug>` and `dev-<prefix>-latest` are what a developer's VM
@@ -219,9 +244,7 @@ def test_both_push_attempts_are_configured_identically(steps: list[dict]) -> Non
     the two steps must agree, so that which attempt happened to land is
     invisible downstream."""
     first, retry = _step(steps, "push"), _step(steps, "push_retry")
-    assert first["uses"] == retry["uses"], (
-        "the retry uses a different build-push-action version than the first attempt"
-    )
+    assert first["uses"] == retry["uses"], "the retry uses a different build-push-action version than the first attempt"
     assert first["with"] == retry["with"], (
         "the two push attempts would publish different artifacts; keep their "
         f"`with:` blocks identical (differing keys: "

@@ -107,6 +107,14 @@ class ChatMessage:
     #: cache columns above: NULL on the frozen DuckDB backend, which drops
     #: the value on write.
     turn_id: Optional[str] = None
+    #: The web client's own id for the submit this user row came from
+    #: (``user_msg.client_msg_id``, migration 0133): what lets a tab that
+    #: lost its socket mid-submit tell ITS row from another tab's identical
+    #: prompt when it asks what landed (TEAG-126). Postgres app-state only,
+    #: same reasoning as ``turn_id``; None for every row from a surface that
+    #: has no such id (Slack, the agent API) and on the frozen DuckDB backend.
+    client_msg_id: Optional[str] = None
+
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,
     #: their total wall time and their total time-to-first-byte. Postgres
@@ -135,3 +143,17 @@ class UserWorkdir:
     marketplace_sha: Optional[str]
     initial_workspace_sha: Optional[str]
     agnes_version_at_init: Optional[str]
+
+
+class DuplicateClientMessage(Exception):
+    """A user row for this ``(session_id, client_msg_id)`` already exists —
+    the partial unique index of migration 0133 refused a second one. Raised
+    by the Postgres repository so the manager can drop the submit as the
+    duplicate it is (the client is acknowledged with ``duplicate: true``)
+    instead of failing the send; the frozen DuckDB backend has no such
+    index and never raises it."""
+
+    def __init__(self, session_id: str, client_msg_id: str) -> None:
+        super().__init__(f"user message {client_msg_id!r} already persisted in session {session_id!r}")
+        self.session_id = session_id
+        self.client_msg_id = client_msg_id

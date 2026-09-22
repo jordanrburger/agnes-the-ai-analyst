@@ -43,12 +43,11 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from sqlalchemy.engine import Engine
 
+# re-exported for any external consumers
+from scripts.migrate_duckdb_to_pg.tasks import _JSON_COLUMNS as _JSON_COLUMNS
 from scripts.migrate_duckdb_to_pg.tasks import EXPLICIT_TASKS, GenericCopyTask
 from scripts.migrate_duckdb_to_pg.tasks import _build_insert as _build_insert
 from scripts.migrate_duckdb_to_pg.tasks import _checksum as _checksum
-
-# re-exported for any external consumers
-from scripts.migrate_duckdb_to_pg.tasks import _JSON_COLUMNS as _JSON_COLUMNS
 from scripts.migrate_duckdb_to_pg.tasks import _normalize_for_pg as _normalize_for_pg
 from scripts.migrate_duckdb_to_pg.tasks import _resolved_columns as _resolved_columns
 from src.sql_ident import quote_ident
@@ -72,7 +71,7 @@ MigrationTask = GenericCopyTask
 # Composite PKs can't be inferred from Base.metadata cheaply at runtime
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
-_PK_COLUMNS: Dict[str, List[str]] = {
+_PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
@@ -180,6 +179,10 @@ _PK_COLUMNS: Dict[str, List[str]] = {
     # per query, never a history. `artifact_reads` and `artifact_webhooks`
     # keep a plain "id" PK and need no entry.
     "artifact_data_snapshots": ["publication_id", "query_name"],
+    # session facet extraction (0122) — PG-only with no DuckDB source; keyed
+    # by (source, thread_id) so a chat thread and an analyst session id
+    # never collide, not "id".
+    "session_facets": ["source", "thread_id"],
 }
 
 
@@ -188,7 +191,7 @@ _PK_COLUMNS: Dict[str, List[str]] = {
 # ---------------------------------------------------------------------------
 
 
-def build_task_list() -> List[GenericCopyTask]:
+def build_task_list() -> list[GenericCopyTask]:
     """Return migration tasks for every PG table, ordered by FK depth.
 
     Uses ``Base.metadata.sorted_tables`` for topological ordering.  Each
@@ -198,7 +201,7 @@ def build_task_list() -> List[GenericCopyTask]:
     import src.models  # noqa: F401 — ensure all models are registered
     from src.db_pg import Base
 
-    tasks: List[GenericCopyTask] = []
+    tasks: list[GenericCopyTask] = []
     for table in Base.metadata.sorted_tables:
         explicit = EXPLICIT_TASKS.get(table.name)
         if explicit is not None:
@@ -237,7 +240,7 @@ def all_table_names_handled() -> set[str]:
 # Built once on first access via module-level assignment.  The existing tests
 # do ``from scripts.migrate_duckdb_to_pg import TASKS`` and iterate it; the
 # list must be fully populated at import time.
-TASKS: List[GenericCopyTask] = build_task_list()
+TASKS: list[GenericCopyTask] = build_task_list()
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +266,7 @@ def validate_task(
     task: GenericCopyTask,
     duck_conn: duckdb.DuckDBPyConnection,
     pg_engine: Engine,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Compare row counts + PK-set checksums between DuckDB and PG."""
     return task.validate(duck_conn, pg_engine)
 
@@ -333,12 +336,12 @@ def reset_target_state_tables(pg_engine: Engine) -> int:
 def run_all(
     duck_conn: duckdb.DuckDBPyConnection,
     pg_engine: Engine,
-    only: Optional[List[str]] = None,
+    only: list[str] | None = None,
     dry_run: bool = False,
     validate: bool = True,
-    progress_callback: Optional[Any] = None,
+    progress_callback: Any | None = None,
     reset_target: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Run every registered task (or a subset by ``only``).
 
     Halt-on-first-failure semantics (H6): once any task's copy or
@@ -389,7 +392,7 @@ def run_all(
 
     selected = [t for t in TASKS if not only or t.target_table in only]
     total = len(selected)
-    reports: List[Dict[str, Any]] = []
+    reports: list[dict[str, Any]] = []
     halted = False
     for i, task in enumerate(selected):
         if progress_callback is not None:

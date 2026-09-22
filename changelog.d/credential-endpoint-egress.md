@@ -1,0 +1,8 @@
+### Added
+
+- Two controls over where an admin-editable config field may send a server-held credential (#2515). `ai.base_url` receives the resolved `ai.api_key` as a bearer token under `ai.provider: openai_compat`; its host must now be named in the new, **default-closed** `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (comma-separated `host[:port]`), enforced both when the admin config editor saves it and when the LLM client is built. The shipped `ai.provider: anthropic` ignores `base_url`, so a default-configured instance is unaffected; a deployment pointing at a LiteLLM/vLLM/OpenRouter endpoint names that host once.
+- `AGNES_CONFIG_ENDPOINT_LOCKS` pins the credential endpoints whose value is a fact about the deployment rather than a knob — `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host` (format: `<dotted.key.path>=<value>`, comma-separated). A pinned leaf wins over `instance.yaml` and the admin overlay at read time, the server-config panel renders it read-only as "Set by deployment (Terraform)", and both the editor and the `/configure` wizard refuse a save that touches it (409 `field_locked_by_deployment`). Opt-in: an instance that sets nothing behaves exactly as before.
+
+### Fixed
+
+- Every host allowlist in `src/orchestrator_security.py` — the connector ATTACH, semantic-git, anonymization-LLM and new `ai.base_url` matchers — now splits `host[:port]` through one IPv6-aware helper. Splitting at the first colon cut an IPv6 literal at its own address separator, so a bracketed endpoint an operator had allowlisted (`[2001:db8::1]:8443`) could never match and its client could not be built.

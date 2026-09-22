@@ -1,4 +1,0 @@
-### Fixed
-
-- The SharePoint source card's folder list is readable again on a connection with many scopes. It rendered every folder as a six-column table row — on a real instance 388 rows and 2 716 controls in one table, where five of the six columns held the same value on every row. Columns whose value is identical across all folders are now stated once above the table and dropped from it, folders group under their parent (collapsed, with a count), and a filter box narrows the list. A connection with a handful of folders still renders one flat table, and any column whose rows genuinely differ keeps its place.
-- The source card's scope summary counted every folder as its own SharePoint site — it split `display_path` on `" / "` while paths separate with a bare `"/"`, so a connection with one site reported "388 scopes · 388 sites".

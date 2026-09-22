@@ -1,5 +1,7 @@
 """Tests for corporate memory API — knowledge items, voting, governance."""
 
+from datetime import UTC
+
 from src.repositories.knowledge import KnowledgeRepository
 
 
@@ -96,6 +98,89 @@ class TestMemoryCreate:
             headers=_auth(token),
         )
         assert ok.status_code == 201
+
+
+class TestMemoryCreateDedup:
+    """POST /api/memory used to insert a brand-new row on every call with no
+    check against what's already in the catalog — unlike the other two
+    corporate-memory ingestion paths (the CLAUDE.local.md collector and the
+    session-transcript verification detector), which both reject an
+    exact-or-near-duplicate before creating a new item. Regression coverage
+    for the "corporate memory full of duplicates" bug reported from a live
+    instance."""
+
+    def test_exact_duplicate_returns_existing_item(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        body = {
+            "title": "Always run tests before merging",
+            "content": "Always run the full test suite before merging any pull request.",
+            "category": "engineering",
+        }
+        first = c.post("/api/memory", json=body, headers=_auth(token))
+        assert first.status_code == 201
+        first_id = first.json()["id"]
+
+        second = c.post("/api/memory", json=body, headers=_auth(token))
+        assert second.json()["id"] == first_id
+        assert second.json().get("duplicate") is True
+
+        listing = c.get("/api/memory", params={"category": "engineering"}, headers=_auth(token))
+        matches = [it for it in listing.json()["items"] if it["id"] == first_id]
+        assert len(matches) == 1
+
+    def test_near_duplicate_paraphrase_returns_existing_item(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        first = c.post(
+            "/api/memory",
+            json={
+                "title": "Test suite required before merge",
+                "content": "Always run the full test suite before merging any pull request.",
+                "category": "engineering",
+            },
+            headers=_auth(token),
+        )
+        assert first.status_code == 201
+        first_id = first.json()["id"]
+
+        # Same fact, one word swapped — the near-duplicate lexical check
+        # (services.corporate_memory.collector._is_duplicate_content,
+        # SequenceMatcher ratio >= 0.9) should still catch this.
+        second = c.post(
+            "/api/memory",
+            json={
+                "title": "Test suite required before merge",
+                "content": "Always run the full test suite before merging a pull request.",
+                "category": "engineering",
+            },
+            headers=_auth(token),
+        )
+        assert second.json()["id"] == first_id
+        assert second.json().get("duplicate") is True
+
+    def test_different_category_is_not_a_duplicate(self, seeded_app):
+        """The dedup gate is scoped to `category` — an identical fact filed
+        under a different category is a distinct item, matching the
+        existing collector's own category-scoped dedup contract."""
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        content = "Always run the full test suite before merging any pull request."
+        first = c.post(
+            "/api/memory",
+            json={"title": "T", "content": content, "category": "engineering"},
+            headers=_auth(token),
+        )
+        assert first.status_code == 201
+
+        second = c.post(
+            "/api/memory",
+            json={"title": "T", "content": content, "category": "process"},
+            headers=_auth(token),
+        )
+        assert second.status_code == 201
+        assert second.json()["id"] != first.json()["id"]
+        assert "duplicate" not in second.json()
 
 
 class TestMemoryCreateRespectsApprovalMode:
@@ -654,11 +739,12 @@ class TestAdminContradictionsExcludePersonal:
     """Verify exclude_personal param on GET /api/memory/admin/contradictions."""
 
     def _make_item(self, item_id: str, title: str, is_personal: bool = False):
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from src.db import get_system_db
 
         conn = get_system_db()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         conn.execute(
             """INSERT INTO knowledge_items
                (id, title, content, category, source_user, is_personal, status, created_at, updated_at)
@@ -739,9 +825,9 @@ class TestAudienceDistribution:
     list respects user.groups, admins see all."""
 
     def _seed_item(self, conn, item_id: str, title: str, audience: str | None = None):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         conn.execute(
             """INSERT INTO knowledge_items
                (id, title, content, category, source_user, audience, status, created_at, updated_at)
@@ -829,9 +915,9 @@ class TestAudienceDistribution:
     def test_user_in_group_sees_group_items(self, seeded_app):
         """A user whose user_group_members row references 'finance' sees
         audience='group:finance' items."""
+        from app.auth.jwt import create_access_token
         from src.db import get_system_db
         from src.repositories.users import UserRepository
-        from app.auth.jwt import create_access_token
 
         conn = get_system_db()
         self._seed_item(conn, "aud_fin", "Finance fact", audience="group:finance")
@@ -851,9 +937,9 @@ class TestAudienceDistribution:
 
     def test_user_not_in_group_cannot_see_group_items(self, seeded_app):
         """A user without 'finance' group does not see audience='group:finance' items."""
+        from app.auth.jwt import create_access_token
         from src.db import get_system_db
         from src.repositories.users import UserRepository
-        from app.auth.jwt import create_access_token
 
         conn = get_system_db()
         self._seed_item(conn, "aud_fin2", "Finance fact 2", audience="group:finance")
@@ -906,7 +992,8 @@ class TestAudienceDistribution:
         Wires together: resource_grants row + _caller_granted_memory_domains
         helper + the OR domain IN (...) clause in list_items SQL."""
         import uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from src.db import get_system_db
 
         conn = get_system_db()
@@ -936,7 +1023,7 @@ class TestAudienceDistribution:
         conn.execute(
             """INSERT INTO user_groups (id, name, description, created_by, created_at)
                VALUES (?, 'eng-team', 'test', 'test', ?)""",
-            [gid, datetime.now(timezone.utc)],
+            [gid, datetime.now(UTC)],
         )
         conn.execute(
             """INSERT INTO user_group_members (user_id, group_id, source)
@@ -946,7 +1033,7 @@ class TestAudienceDistribution:
         conn.execute(
             """INSERT INTO resource_grants (id, group_id, resource_type, resource_id, assigned_at, assigned_by)
                VALUES (?, ?, 'memory_domain', ?, ?, 'test')""",
-            [str(uuid.uuid4()), gid, eng_id, datetime.now(timezone.utc)],
+            [str(uuid.uuid4()), gid, eng_id, datetime.now(UTC)],
         )
         conn.close()
 
@@ -1079,8 +1166,8 @@ class TestBundle:
 
     def test_bundle_token_budget_limits_approved(self, seeded_app):
         """Approved items exceeding the token budget are excluded."""
+        from app.api.memory import _CHARS_PER_TOKEN, BUNDLE_TOKEN_BUDGET
         from src.db import get_system_db
-        from app.api.memory import BUNDLE_TOKEN_BUDGET, _CHARS_PER_TOKEN
 
         # Create an approved item whose content alone exceeds the entire budget.
         huge_content = "X" * (BUNDLE_TOKEN_BUDGET * _CHARS_PER_TOKEN + 100)
@@ -1371,9 +1458,14 @@ class TestDuplicateCandidatesAPI:
 
 class TestTreeEndpoint:
     def _seed(self, c, token, **kwargs):
+        # Content defaults to something unique per title — POST /api/memory
+        # now de-duplicates same-category items on exact/near-duplicate
+        # content (see TestMemoryCreateDedup), so a shared placeholder
+        # string here would collapse these deliberately-distinct fixture
+        # items into one.
         body = {
             "title": kwargs["title"],
-            "content": kwargs.get("content", "content"),
+            "content": kwargs.get("content", f"content for {kwargs['title']}"),
             "category": kwargs.get("category", "business_logic"),
             "domain": kwargs.get("domain"),
             "tags": kwargs.get("tags"),
@@ -1439,9 +1531,9 @@ class TestTreeEndpoint:
         ``memory_domains.id`` resolution. Mandatory tier rides on
         ``is_required``; pass ``status='mandatory'`` to flip both fields.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         is_required = status == "mandatory"
         effective_status = "approved" if is_required else status
         conn.execute(
@@ -1476,9 +1568,9 @@ class TestTreeEndpoint:
     def test_tree_audience_axis_privacy_non_admin(self, seeded_app):
         """Non-admin tree on audience axis sees only their own group buckets +
         null/'all'; group:engineering bucket must not surface for a finance user."""
+        from app.auth.jwt import create_access_token
         from src.db import get_system_db
         from src.repositories.users import UserRepository
-        from app.auth.jwt import create_access_token
 
         conn = get_system_db()
         self._seed_item_direct(conn, "tree_aud_fin", "Finance fact", audience="group:finance", domain="finance")

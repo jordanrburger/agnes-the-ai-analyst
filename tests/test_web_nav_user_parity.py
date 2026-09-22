@@ -64,7 +64,11 @@ KNOWN_UNLINKED = {
 # this set can never rot into a silent allowlist.
 REDIRECTED_UNDER_RAIL = {
     "/corporate-memory": "/library?section=memory_domain",
-    "/apps": "/library?section=files",
+    # Apps landed in the Files band until they got a band of their own; the
+    # redirect kept pointing at Files long after. Harmless while the Library
+    # named no entry, wrong as soon as it does — an Apps caller was told they
+    # were in Files (see tests/test_web_library_entry_signposting.py).
+    "/apps": "/library?section=data_app",
     # /stack was carried here as a KNOWN_UNLINKED entry whose own reason said
     # the open work was to RETIRE it (302 → /library), not to link it. #1088
     # did exactly that, so the exemption moves to the set that proves the

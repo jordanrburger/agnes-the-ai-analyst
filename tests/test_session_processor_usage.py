@@ -469,3 +469,28 @@ class TestCommandNameTagExtraction:
         turn = self._user_turn("Hello world, see /not-a-command-just-prose for context.")
         events = list(iter_events([turn]))
         assert events == []
+
+    def test_malformed_text_block_is_skipped_not_fatal(self):
+        """Session JSONL is parsed by ``json.loads`` with no schema
+        validation, so a block's ``text`` can be any JSON value. Scanning a
+        non-string one raised ``TypeError: expected string or bytes-like
+        object`` — and because ``run_processor`` leaves a session that raised
+        unmarked, that one block re-wedged the usage processor on the same
+        file on every scheduler tick, forever. Same defect and same fix as
+        ``services.session_pipeline.lib.flatten_text_content`` (#2720)."""
+        from services.session_processors.usage_lib import iter_events
+
+        turn = self._user_turn(
+            [
+                {"type": "text", "text": 42},
+                {"type": "text", "text": "<command-name>/deploy</command-name>"},
+            ]
+        )
+        events = list(iter_events([turn]))
+        assert [e.command_name for e in events] == ["deploy"]
+
+    def test_turn_of_only_malformed_blocks_yields_nothing(self):
+        from services.session_processors.usage_lib import iter_events
+
+        turn = self._user_turn([{"type": "text", "text": ["<command-name>/deploy</command-name>"]}])
+        assert list(iter_events([turn])) == []

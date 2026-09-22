@@ -51,8 +51,31 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 (and on manual dispatch), computes the next version from `pyproject.toml`,
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
-labeled `release-cut`. A human reviews and merges it — the workflow never
-merges or tags anything itself. The cut arithmetic is pure functions in
+labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
+approves the PR once its content verifies and queues it in the same run, so
+the queue entry is pinned to the verified commit. A human touches it only when
+that workflow is not configured (no `RELEASE_CUT_APPROVE_TOKEN`). It cuts one at a time, but an open cut older
+than three days is closed by the next run and re-cut on current `main`: a
+bot-authored PR can never clear `main`'s approval rule on its own, and one
+unnoticed cut used to freeze every following one (#2330).
+
+**The whole release is automatic.** `release-cut-approve.yml` approves the cut
+and queues it (only when its diff touches nothing
+outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
+`changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
+`main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
+step needs the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`; without it
+that workflow no-ops and the cut waits for a human. Never hand-run
+`tag-release.yml` unless the automatic run failed.
+
+**The cut does not gate CLI upgrades.** `release.yml` stamps the CalVer build
+id onto the version as a PEP 440 local segment before `uv build`
+(`scripts/ci/stamp_build_version.py`), so the wheel is strictly newer on every
+push to `main` whether or not a cut has landed. Never "fix" a stalled release
+by hand-bumping `pyproject.toml` in a feature PR — that is still forbidden,
+and it is no longer what unblocks anyone.
+
+The cut arithmetic is pure functions in
 `scripts/release_cut.py`; use it directly for a manual/emergency cut instead
 of hand-editing:
 
@@ -86,6 +109,18 @@ is enough.
 
 ## Landing PRs: the merge queue
 
+A finished PR goes **ready** (`gh pr ready <N>`), never draft: Devin reviews
+ready PRs and ignores drafts, and the approval that lets a PR enter the queue
+comes from Devin's verdict. Arm the CI monitor's autofix (Claude Code desktop's
+CI popover, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`) so
+review comments and CI failures wake the session, and arm auto-merge. Draft is
+for work that is actually unfinished or that you deliberately do not want
+merged. **The release-cut PR is the exception:** `daily-cut.yml` already armed
+its auto-merge when it opened the PR, so it needs an approving review and
+nothing else. `agnes-releaser` still never runs `gh pr merge` on it — not
+because the cut must be merged by hand, but because arming the queue is the
+cut workflow's job and approving is a human's; the agent has neither role.
+
 Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
 hand-driven merge trains are retired. Queue a PR with
 `gh pr merge <N> --merge --auto` (or "Merge when ready"); the
@@ -102,21 +137,25 @@ cut. If a cut PR conflicts with `main`, close it and re-dispatch
 
 ## Post-merge sequence
 
-After the cut PR is merged to `main`, `release.yml`'s ordinary push-to-main
-build publishes `:stable` / `:stable-YYYY.MM.N` automatically — no extra step
-for the image. The semver tag + GitHub Release are a deliberate separate
-step (no tag-on-merge automation), and the cut PR's own body carries the
-exact command:
+After the cut PR is merged to `main`, two things happen on their own and
+neither needs a step from you. `release.yml`'s ordinary push-to-main build
+publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
+the same push: its `detect` job sees `pyproject.toml`'s version changed in
+that commit, so it creates the `vX.Y.Z` tag, publishes the GitHub Release with
+the CHANGELOG section as its body, and pushes `server.json` to the MCP
+registry. It tags `github.sha`, not main's HEAD, so a PR merging right after
+the cut cannot divert it.
+
+Dispatch by hand ONLY to repair a run that failed:
 
 ```
 gh workflow run tag-release.yml -f tag=vX.Y.Z
 ```
 
-`target` defaults to `main`'s current HEAD, correct as long as nothing else
-merged in between. `tag-release.yml` validates server-side (tag shape,
-target on main, tag == pyproject version at the target, CHANGELOG section
-present), creates the tag ref via the API, and publishes the Release with
-the CHANGELOG section as its body; re-dispatching is idempotent/repairing.
+Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.
+Re-dispatching is idempotent and repairing: an already-tagged-and-released
+version is a no-op, a tag without its Release gets the Release, and a tag
+pointing at a different commit refuses.
 
 Never tag or release before merge.
 
@@ -127,7 +166,8 @@ image and a `smoke-test` job pulls it and runs a docker-compose stack.
 If the smoke test fails:
 
 - `rollback-on-smoke-fail` calls `rollback.yml`, which re-points `:stable`
-  to the previous known-good build.
+  and `:rapid` to the previous known-good build. `:daily` is not touched —
+  roll it back with `promote-daily.yml -f source_tag=stable-YYYY.MM.N`.
 - A tracking issue labeled `bug` is opened with the failing image, the
   commit SHA, the deprecated tag, and the rollback target.
 
@@ -137,6 +177,14 @@ investigate the tracking issue before any further push.
 
 Manual rollback, forced target, and weekly tag-pruning operator commands
 live in `docs/RELEASING.md`.
+
+## Infra module tags are not guaranteed to propagate
+
+`propagate-infra-tag.yml` only opens a PR bumping `keboola/agnes-infra-template`,
+and it skips with a warning when `TEMPLATE_REPO_TOKEN` is unset, leaving the
+update to Renovate. After publishing an `infra-vX.Y.Z` tag, check that the
+template's `?ref=infra-v…` pin moved. Deployments pinned outside the template
+need their own bump.
 
 ## Tests before push
 

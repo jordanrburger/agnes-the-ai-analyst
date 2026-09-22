@@ -19,10 +19,10 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse, urlunparse
 
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
@@ -197,10 +197,27 @@ def is_valid_ref(ref: str) -> bool:
     return bool(_REF_RE.match(ref))
 
 
+#: HTTP Basic username for token auth when the registered URL names none.
+#: GitHub's convention, and the value the pre-F-2 URL-embedded form also sent —
+#: GitHub App installation tokens are documented as requiring exactly this, so
+#: it stays the default and every GitHub row behaves as it always has.
+DEFAULT_CLONE_USERNAME = "x-access-token"
+
+# A username taken from the registered URL's userinfo. Deliberately narrow:
+# alphanumerics plus the punctuation the real shapes need — `x-token-auth`
+# (Bitbucket access token), `oauth2` (GitLab), an account name (Bitbucket app
+# password), an account email (Bitbucket API token). It is the admin who sets
+# it, so this is a well-formedness gate rather than a privilege boundary; what
+# it buys is that a control character can never reach the credential protocol,
+# where a bare newline would inject a second key=value line into the helper's
+# stdout. Security playbook §6 — reject at ingest (the admin API's 400) AND
+# contain at use (`_sync_spec` re-checks a row edited directly in the DB).
+_CLONE_USERNAME_RE = re.compile(r"^[A-Za-z0-9._@+-]{1,128}$")
+
 # Per-invocation git credential helper. `!<command>` runs the rest as a shell
-# command; it reads the PAT from $AGNES_TOKEN — set in the subprocess env only,
-# never on the command line — and emits the credential protocol's two key=value
-# lines on stdout.
+# command; it reads the PAT from $AGNES_TOKEN and the Basic-auth username from
+# $AGNES_USERNAME — both set in the subprocess env only, never on the command
+# line — and emits the credential protocol's two key=value lines on stdout.
 #
 # Replaces the previous `https://x-access-token:<PAT>@host/...` URL (2026-08-05
 # audit, F-2). That form put the token on argv, where any co-tenant process reads
@@ -208,23 +225,88 @@ def is_valid_ref(ref: str) -> bool:
 # ${DATA_DIR}/marketplaces/<slug>/.git/config — on BOTH the clone and the
 # `remote set-url` update path — from where it survives into every backup and
 # volume snapshot. Security playbook §7.
-# The username is pinned to `x-access-token`, the value the URL-embedded form
-# this replaced also sent. Most hosts ignore it for token auth, but GitHub App
-# installation tokens are documented as requiring exactly this — and this copy
-# talks to arbitrary curator-supplied upstreams, so a bare `x` would have been
-# a silent upgrade regression for that credential class (Devin Review on #1180).
-_CREDENTIAL_HELPER = '!f() { printf "username=x-access-token\\npassword=%s\\n" "$AGNES_TOKEN"; }; f'
+#
+# The username was hard-coded here until #2558. Hosts other than GitHub validate
+# it — Bitbucket Cloud wants `x-token-auth` for an access token, GitLab wants
+# `oauth2` — so a private marketplace on one of them could not sync at all. It
+# travels through the environment rather than being interpolated into this
+# snippet so that an admin-supplied value reaches `sh` as data, never as code.
+_CREDENTIAL_HELPER = (
+    '!f() { printf "username=%s\\npassword=%s\\n" "${AGNES_USERNAME:-'
+    + DEFAULT_CLONE_USERNAME
+    + '}" "$AGNES_TOKEN"; }; f'
+)
 
 
-def _git_env(token: str | None = None) -> dict:
-    """Environment for git subprocesses: never prompt, optional PAT."""
+def split_clone_url(url: str) -> Tuple[str, str]:
+    """Split a registered marketplace URL into ``(credential username, clone URL)``.
+
+    ``https://<username>@host/ws/repo.git`` is how an admin names the Basic-auth
+    username a non-GitHub host requires; absent userinfo the username is
+    :data:`DEFAULT_CLONE_USERNAME`, which is what every pre-#2558 row resolves to.
+
+    The returned URL is always userinfo-free — including any password half, which
+    :func:`validate_clone_url` rejects but which this must still strip: ``_sync_spec``
+    resets ``origin`` to this value *before* it validates (the F-2 scrub runs ahead
+    of validation on purpose, so a malformed row still gets its old credential
+    cleaned off disk).
+
+    Never raises — a URL too malformed to parse yields the default username and
+    the input unchanged, and fails later at ``git`` with its own message.
+    """
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return DEFAULT_CLONE_USERNAME, url
+    # rpartition, not a rebuild from .hostname: it drops exactly the userinfo and
+    # leaves host, port, path, query and fragment byte-identical.
+    bare = urlunparse(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+    username = unquote(parts.username or "") or DEFAULT_CLONE_USERNAME
+    return username, bare
+
+
+def validate_clone_url(url: str) -> None:
+    """Raise ``ValueError`` when a registered URL's userinfo is unusable.
+
+    Two rejections, both actionable in the admin UI:
+
+    * a password — it would be persisted verbatim into ``marketplace_registry.url``,
+      the audit log and the admin table, where the PAT field (``.env_overlay``,
+      chmod 600, never the database) is the only sanctioned place for a secret;
+    * a username outside :data:`_CLONE_USERNAME_RE`.
+    """
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        raise ValueError("url is not a valid URL") from None
+    if parts.password is not None:
+        raise ValueError(
+            "url must not embed a password — put the token in the access-token "
+            "field instead (it is stored outside the database). Keep only the "
+            "username: https://<username>@host/org/repo.git"
+        )
+    if parts.username and not _CLONE_USERNAME_RE.match(unquote(parts.username)):
+        raise ValueError(
+            "the username in the url must be 1-128 characters of letters, digits, "
+            "or . _ @ + - (e.g. x-token-auth, oauth2, or an account email)"
+        )
+
+
+def _git_env(token: Optional[str] = None, username: Optional[str] = None) -> dict:
+    """Environment for git subprocesses: never prompt, optional PAT + username.
+
+    Both credential halves are set together or not at all — without a token the
+    helper is never wired up (see `_credential_args`), so a lone username would
+    be dead weight in the child env.
+    """
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if token:
         env["AGNES_TOKEN"] = token
+        env["AGNES_USERNAME"] = username or DEFAULT_CLONE_USERNAME
     return env
 
 
-def _credential_args(repo_url: str, token: str | None) -> list[str]:
+def _credential_args(repo_url: str, token: Optional[str]) -> List[str]:
     """``-c`` flags wiring the credential helper for THIS repo's host only.
 
     Host-scoped rather than global: an unscoped ``credential.helper`` answers
@@ -298,14 +380,21 @@ def _scrub_credentialed_remote(target: Path, url: str) -> None:
 
 
 def _run_git(
-    args: list[str],
-    cwd: Path | None = None,
+    args: List[str],
+    cwd: Optional[Path] = None,
     *,
-    url: str | None = None,
-    token: str | None = None,
+    url: Optional[str] = None,
+    token: Optional[str] = None,
+    username: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
-    """Run git with the PAT supplied via the environment, never on argv."""
-    env = _git_env(token)
+    """Run git with the credential supplied via the environment, never on argv.
+
+    `username` comes from the registered URL's userinfo (see `split_clone_url`);
+    omitting it on a call that authenticates silently falls back to GitHub's
+    `x-access-token`, which is a 401 on Bitbucket and GitLab — hence
+    `test_sync_threads_the_credential_username_through_every_git_call`.
+    """
+    env = _git_env(token, username)
     args = [*_credential_args(url or "", token), *args]
     return subprocess.run(
         ["git", *args],
@@ -322,8 +411,9 @@ def _checkout_pinned_sha(
     target: Path,
     sha: str,
     *,
-    url: str | None = None,
-    token: str | None = None,
+    url: Optional[str] = None,
+    token: Optional[str] = None,
+    username: Optional[str] = None,
 ) -> None:
     """Resolve a full-length commit-SHA pin into `target`'s working tree.
 
@@ -342,7 +432,13 @@ def _checkout_pinned_sha(
     left exactly as it was when this raises.
     """
     try:
-        _run_git(["fetch", "--depth", "1", "origin", sha], cwd=target, url=url, token=token)
+        _run_git(
+            ["fetch", "--depth", "1", "origin", sha],
+            cwd=target,
+            url=url,
+            token=token,
+            username=username,
+        )
         _run_git(["checkout", "--detach", "FETCH_HEAD"], cwd=target)
         return
     except subprocess.CalledProcessError:
@@ -354,11 +450,11 @@ def _checkout_pinned_sha(
         fetch_args.insert(1, "--unshallow")
     # Also a network call — a private marketplace 401s here without the token,
     # which is exactly the SHA-pinned path this fallback exists to serve.
-    _run_git(fetch_args, cwd=target, url=url, token=token)
+    _run_git(fetch_args, cwd=target, url=url, token=token, username=username)
     _run_git(["checkout", "--detach", sha], cwd=target)
 
 
-def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
+def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     """Perform the clone/update for a single marketplace spec.
 
     Raises RuntimeError on git failure (with token-redacted message).
@@ -377,7 +473,10 @@ def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """
     slug = (spec.get("id") or "").strip()
     name = spec.get("name") or slug
-    url = (spec.get("url") or "").strip()
+    registered_url = (spec.get("url") or "").strip()
+    # `url` from here on is what git sees: userinfo-free, so no credential can
+    # reach argv or .git/config. The username half feeds the credential helper.
+    cred_username, url = split_clone_url(registered_url)
     branch = (spec.get("branch") or "").strip() or None
     ref = (spec.get("ref") or "").strip() or None
     token_env = (spec.get("token_env") or "").strip()
@@ -397,6 +496,12 @@ def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
     # .git/config indefinitely — until an admin noticed and fixed the row.
     if is_git:
         _scrub_credentialed_remote(target, url)
+
+    # Alongside the ref check, and like it deliberately AFTER the scrub above.
+    try:
+        validate_clone_url(registered_url)
+    except ValueError as e:
+        raise ValueError(f"marketplace {slug!r}: {e}") from None
 
     if branch and ref:
         raise ValueError(f"marketplace {slug!r}: branch and ref are mutually exclusive")
@@ -421,14 +526,19 @@ def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
                 # A commit SHA isn't a valid `--branch` name for git clone —
                 # shallow-clone the default branch first, then resolve the
                 # pin below (shared with the update path).
-                _run_git(["clone", "--depth", "1", url, str(target)], url=url, token=token)
-                _checkout_pinned_sha(target, pinned_sha, url=url, token=token)
+                _run_git(
+                    ["clone", "--depth", "1", url, str(target)],
+                    url=url,
+                    token=token,
+                    username=cred_username,
+                )
+                _checkout_pinned_sha(target, pinned_sha, url=url, token=token, username=cred_username)
             else:
                 clone_args = ["clone", "--depth", "1"]
                 if checkout_ref:
                     clone_args += ["--branch", checkout_ref]
                 clone_args += [url, str(target)]
-                _run_git(clone_args, url=url, token=token)
+                _run_git(clone_args, url=url, token=token, username=cred_username)
         else:
             # `remote set-url` ran above — but best-effort, so it may have been
             # skipped by a stale .git/config.lock, a read-only config after a
@@ -453,10 +563,16 @@ def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
                     "silently pull from the wrong remote"
                 )
             if pinned_sha:
-                _checkout_pinned_sha(target, pinned_sha, url=url, token=token)
+                _checkout_pinned_sha(target, pinned_sha, url=url, token=token, username=cred_username)
             else:
                 fetch_ref = checkout_ref or "HEAD"
-                _run_git(["fetch", "--depth", "1", "origin", fetch_ref], cwd=target, url=url, token=token)
+                _run_git(
+                    ["fetch", "--depth", "1", "origin", fetch_ref],
+                    cwd=target,
+                    url=url,
+                    token=token,
+                    username=cred_username,
+                )
                 _run_git(["reset", "--hard", "FETCH_HEAD"], cwd=target)
         sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip()
     except subprocess.CalledProcessError as e:
@@ -469,7 +585,7 @@ def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
     return {"id": slug, "name": name, "action": action, "commit": sha, "path": str(target)}
 
 
-def read_plugins(slug: str) -> list[dict[str, Any]]:
+def read_plugins(slug: str) -> List[Dict[str, Any]]:
     """Read the plugin list from a cloned marketplace's manifest.
 
     Returns the `plugins` array from `.claude-plugin/marketplace.json` at
@@ -491,7 +607,7 @@ def read_plugins(slug: str) -> list[dict[str, Any]]:
     plugins = data.get("plugins") if isinstance(data, dict) else None
     if not isinstance(plugins, list):
         return []
-    out: list[dict[str, Any]] = []
+    out: List[Dict[str, Any]] = []
     for p in plugins:
         if not isinstance(p, dict):
             continue
@@ -590,8 +706,8 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
 
     # Resolve per-plugin enrichment + collect every external URL the mirror
     # needs to fetch this round. Internal references skip the mirror.
-    resolved_per_plugin: dict[str, dict[str, Any]] = {}
-    fetch_requests: list[tuple] = []
+    resolved_per_plugin: Dict[str, Dict[str, Any]] = {}
+    fetch_requests: List[tuple] = []
     for p in plugins:
         name = (p.get("name") or "").strip()
         if not name:
@@ -610,8 +726,8 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
     # plugins referencing the same external URL each get their own served
     # path under their own plugin subdir — RBAC-safe (a user with grant on
     # plugin B never receives a URL pointing under plugin A's tree).
-    served_url_for: dict[tuple[str, str], str | None] = {}
-    mirror_status: dict[tuple[str, str], str] = {}
+    served_url_for: Dict[Tuple[str, str], Optional[str]] = {}
+    mirror_status: Dict[Tuple[str, str], str] = {}
     if fetch_requests:
         cache_dir = get_marketplace_cache_dir() / slug
         try:
@@ -659,7 +775,7 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
                 mirror_status.setdefault((plugin_name, url), "failed_recent")
 
     # Compose the enriched plugin dicts and write to DB.
-    enriched: list[dict[str, Any]] = []
+    enriched: List[Dict[str, Any]] = []
     for p in plugins:
         name = (p.get("name") or "").strip()
         if not name:
@@ -675,7 +791,7 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
         # matches the operator contract: any doc_link Agnes can't deliver
         # as a real downloadable PDF / Markdown / plain text is treated as
         # if it weren't in marketplace-metadata.json at all.
-        serialized_links: list[dict[str, str]] = []
+        serialized_links: List[Dict[str, str]] = []
         for link in resolved.get("doc_links") or []:
             if not hasattr(link, "kind"):
                 continue
@@ -830,7 +946,7 @@ def _invalidate_served_caches() -> None:
         pass
 
 
-def sync_one(marketplace_id: str) -> dict[str, Any]:
+def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
     Raises:
@@ -865,7 +981,7 @@ def sync_one(marketplace_id: str) -> dict[str, Any]:
             repo.update_sync_status(
                 marketplace_id,
                 commit_sha=result["commit"],
-                synced_at=datetime.now(UTC),
+                synced_at=datetime.now(timezone.utc),
             )
             result["plugin_count"] = _refresh_plugin_cache(
                 marketplace_id,
@@ -876,13 +992,13 @@ def sync_one(marketplace_id: str) -> dict[str, Any]:
         except (RuntimeError, ValueError) as e:
             repo.update_sync_status(
                 marketplace_id,
-                synced_at=datetime.now(UTC),
+                synced_at=datetime.now(timezone.utc),
                 error=str(e),
             )
             raise
 
 
-def sync_marketplaces() -> dict[str, Any]:
+def sync_marketplaces() -> Dict[str, Any]:
     """Sync every registered marketplace. Empty registry = no-op.
 
     Built-in rows (is_builtin=TRUE) are always skipped — they have no remote
@@ -904,8 +1020,8 @@ def sync_marketplaces() -> dict[str, Any]:
         logger.info("No marketplaces registered; nothing to sync.")
         return {"synced": [], "errors": []}
 
-    synced: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
+    synced: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
 
     with _lock:
         for spec in specs:
@@ -915,7 +1031,7 @@ def sync_marketplaces() -> dict[str, Any]:
                 repo.update_sync_status(
                     slug,
                     commit_sha=result["commit"],
-                    synced_at=datetime.now(UTC),
+                    synced_at=datetime.now(timezone.utc),
                 )
                 result["plugin_count"] = _refresh_plugin_cache(
                     slug,
@@ -928,7 +1044,7 @@ def sync_marketplaces() -> dict[str, Any]:
                 logger.error("marketplace %s sync failed: %s", slug, e)
                 repo.update_sync_status(
                     slug,
-                    synced_at=datetime.now(UTC),
+                    synced_at=datetime.now(timezone.utc),
                     error=str(e),
                 )
 
@@ -965,7 +1081,6 @@ _BUILTIN_SENTINEL_URL = "builtin://agnes-builtin"
 _BUILTIN_RBAC_SEEDS = [
     ("Everyone", "agnes-analyst", SCOPE_EVERYONE),
     ("Admin", "agnes-operator", None),
-    ("Everyone", "publication-publisher", SCOPE_EVERYONE),
 ]
 
 

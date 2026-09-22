@@ -30,10 +30,15 @@ def fake_state():
         def get_last_sync(self, _id):
             return None
 
-        def set_error(self, table_id, msg):
+        def get_table_state(self, _id):
+            # #2606: the cadence gate resolves the whole ROW now, so it can
+            # honour `key_kind`. Never-synced double: no row.
+            return None
+
+        def set_error(self, table_id, msg, key_kind=None):
             self.set_error_calls.append((table_id, msg))
 
-        def set_skipped(self, table_id, reason):
+        def set_skipped(self, table_id, reason, key_kind=None):
             pass
 
         def update_sync(self, **kw):

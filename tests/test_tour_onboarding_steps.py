@@ -364,7 +364,7 @@ def test_the_coach_mark_comes_down_on_submit_not_on_a_ready_socket():
     chat = Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
     submit = chat.split("async function submitUserMessage(", 1)[1]
     call = submit.index("onboardingNoteComposerSubmitted()")
-    assert call < submit.index("await ensureWsReady()")
+    assert call < submit.index("await ensureWsReady(")
     assert call < submit.index("onboardingOnUserMessage")
 
 
@@ -476,10 +476,14 @@ def test_explore_your_library_is_completed_by_visiting_the_library():
     step = meta.split("explored_stack: {", 1)[1].split("\n  },", 1)[0]
     assert 'href: "/library"' in step
     assert "tour:" not in step
-    # ...and the page render is what records it.
+    # ...and the page render is what records it. `library_page` delegates its
+    # row-gathering to `app/library_model.py::build_library_model`, but the
+    # journey write stays here: the model is shared with a read-only CLI
+    # listing and an API poll (Task 2), neither of which is "looking at the
+    # page" (see that module's docstring).
     router = Path("app/web/router.py").read_text(encoding="utf-8")
     handler = router.split("async def library_page(", 1)[1].split("\nasync def ", 1)[0]
-    assert "mark_journey(uid, explored_stack=True)" in handler
+    assert "mark_journey(auth.account_id, explored_stack=True)" in handler
 
 
 def test_the_step_keys_the_checklist_asks_for_exist_in_the_tours():

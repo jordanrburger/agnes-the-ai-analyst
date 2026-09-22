@@ -47,6 +47,35 @@ def datasource_secret(name: str) -> str | None:
         return None
 
 
+def instance_token_env_allowed(token_env: str) -> bool:
+    """Whether the instance-level ``token_env`` NAME may be read at all.
+
+    Public so a caller can tell "the variable is unset" from "the name is
+    refused" in its own message — the two need opposite fixes and the second
+    one reads as the first from an operator's seat.
+
+    BEHAVIOUR CHANGE, stated rather than slipped in: this read was ungated, so
+    an instance whose ``data_source.keboola.token_env`` names something outside
+    the config-secret allowlist (``AGNES_CONFIG_SECRET_ENVS`` ∪
+    ``AGNES_REMOTE_ATTACH_TOKEN_ENVS``; default: ``KEBOOLA_STORAGE_TOKEN``,
+    ``KBC_TOKEN``, ``KBC_STORAGE_TOKEN``, …) stops resolving that variable on
+    upgrade until the name is added. The default written by
+    ``/api/admin/configure`` (``KEBOOLA_STORAGE_TOKEN``) is on the list, so the
+    supported path is unaffected.
+    """
+    from src.orchestrator_security import is_config_secret_env_allowed
+
+    if is_config_secret_env_allowed(token_env):
+        return True
+    logger.warning(
+        "data_source.keboola.token_env %r is not on the config-secret allowlist; "
+        "refusing to read it (add it to AGNES_CONFIG_SECRET_ENVS or store the "
+        "token in the datasource-credentials vault)",
+        token_env,
+    )
+    return False
+
+
 def keboola_instance_token(token_env: str) -> tuple[str | None, str | None]:
     """Resolve the instance-level Keboola storage token via the same 3-step
     fallback ``_keboola_credentialed()`` (``app/web/router.py``) checks: (1)
@@ -80,8 +109,20 @@ def keboola_instance_token(token_env: str) -> tuple[str | None, str | None]:
     (the derived Keboola card's credentialed probe, and the "Import as
     managed connection" vault-seeding step) goes through this function so
     they can never drift apart.
+
+    ``token_env`` is an env-var NAME taken from the admin-writable
+    ``instance.yaml`` overlay (``data_source.keboola.token_env``, which
+    ``POST /api/admin/server-config`` accepts), and its value is handed to a
+    Keboola client pointed at the equally admin-writable
+    ``data_source.keboola.stack_url`` — the credential-egress shape
+    ``app/api/admin_source_connections.py::_resolve_token`` and
+    ``connectors/keboola/semantic_layer.py::_token_from_env`` already gate for
+    the per-CONNECTION name. Case (1) therefore reads the variable only when
+    :func:`src.orchestrator_security.is_config_secret_env_allowed` allows the
+    name; a refused name is treated exactly as an unset one (fall through to
+    (2)/(3)) and logged by NAME, never by value (#2514).
     """
-    if token_env:
+    if token_env and instance_token_env_allowed(token_env):
         env_val = os.environ.get(token_env, "").strip()
         if env_val:
             return env_val, "env_token_env"

@@ -474,16 +474,23 @@ def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None
 
 
 def _current_config(row: dict) -> Dict[str, Any]:
-    from app.api.agents_builder_shared import _decode
+    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
 
+    # Hydrated the way the agents API reads them: `/api/v1/agents` and
+    # `agnes agent scope set` write `agent_scope` rows and leave these two
+    # columns empty, so a builder conversation over a governance-scoped agent
+    # otherwise opened believing the agent had no knowledge and no plugins.
+    knowledge, plugins = _hydrate_builder_axes(
+        row.get("id"), _decode(row.get("knowledge"), []), _decode(row.get("plugins"), [])
+    )
     return {
         "name": row.get("name") or "",
         "role": row.get("role") or "",
         "instructions": row.get("system_prompt") or "",
         "tone": row.get("tone") or "concise",
         "greeting": row.get("greeting") or "",
-        "knowledge": _decode(row.get("knowledge"), []),
-        "plugins": _decode(row.get("plugins"), []),
+        "knowledge": knowledge,
+        "plugins": plugins,
         "surfaces": _decode(row.get("surfaces"), {}),
     }
 
