@@ -135,6 +135,32 @@ class FakePublicationsRepo:
         out.sort(key=lambda r: r["updated_at"], reverse=True)
         return out[:limit]
 
+    def list_view(self, user_id, *, group_ids, view="all", limit=50, offset=0, **filters) -> tuple[list[dict], int]:
+        """The list page's query, reduced to what the routing tests need:
+        the ``mine``/``all`` split and the status/title filters of
+        :meth:`list_for_user`. The real query is covered end to end in
+        ``tests/db_pg/test_artifact_user_tags_pg.py``."""
+        rows = self.list_for_user(user_id, group_ids=group_ids, status=filters.get("status"), q=filters.get("q"), limit=1000)
+        if view == "mine":
+            rows = [r for r in rows if r["owner_user_id"] == user_id]
+        elif view == "shared":
+            rows = [r for r in rows if r["owner_user_id"] != user_id]
+        decorated = [
+            {
+                "owner_name": None,
+                "owner_email": None,
+                "via_group_ids": [] if r["owner_user_id"] == user_id else ["everyone"],
+                "open_comments": 0,
+                "open_proposals": 0,
+                "opens_total": None,
+                "opens_unique": None,
+                "my_tags": [],
+                **r,
+            }
+            for r in rows
+        ]
+        return decorated[offset : offset + limit], len(decorated)
+
     def update_settings(self, publication_id: str, **fields) -> dict:
         row = self._pubs[publication_id]
         row.update(fields)

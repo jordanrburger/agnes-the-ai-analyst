@@ -3428,8 +3428,10 @@ routes), `app/api/artifact_comments.py` (comment threads),
 reader host itself (`/p/{share_id}`, `/ds`, guest unlock, review page) is a
 separate surface — see `docs/artifacts.md`.
 
-- /api/artifacts
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email and the caller's own tags; literal substring), `tag` (one of the caller's tags), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title`, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin) and `my_tags`. `POST` creates.
+- /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
 - /api/artifacts/{publication_id}
+- /api/artifacts/{publication_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 publication_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{publication_id, tags}`.
 - /api/artifacts/{publication_id}/visibility
 - /api/artifacts/{publication_id}/password
 - /api/artifacts/{publication_id}/rotate-link
@@ -4043,7 +4045,29 @@ caller's unsaved copy, narrowed to the patchable keys and used only to build
 the prompt. With no AI credential configured the endpoint answers
 `503 builder_llm_unavailable` and the form stays fully usable by hand.
 
+`POST /api/agents/{agent_id}/builder/engine-reply` (owner only) is the
+engine-backed builder's half of the same contract. The `/agents` page
+prefers a real chat session on the turn engine (`POST /api/chat/sessions`
+with `profile: "agent-builder"` and a `profile_context` of
+`{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
+default agent — never as the agent being edited); the assistant's reply
+streams over the ordinary WebSocket. The assistant hands its configuration
+over through the `agent_builder_propose` MCP tool (its one output channel —
+the tool posts `{patch}` here under the caller's own credential), or, as the
+fallback the profile allows, by ending the reply with a fenced
+`builder_patch` block. The page posts each tool call's argument and each final
+reply here as `{patch?, text?, config, plugin_candidates}` and the server does
+the parsing: `patch` wins over a trailer in `text`, `next_actions` and the
+engine's `sources` trailer are stripped, the same sanitizer as the turn
+endpoint runs (with `plugin_candidates` omitted — the tool has no picker to
+consult — plugin ids pass through for the page's own call to gate), and the
+answer is the same `{reply, patch, agent, suggestions, slots, engine}`
+envelope with `engine: "engine"` and `agent` always `null` — there is no
+`apply` on this path; Save is the only write. When the session cannot be
+opened (chat disabled, no chat grant), the page falls back to `builder/turn`.
+
 - /api/agents/{agent_id}/builder/turn
+- /api/agents/{agent_id}/builder/engine-reply
 ### `/api/sharing` — Owner-initiated sharing of Library items
 
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator

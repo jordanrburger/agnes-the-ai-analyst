@@ -156,6 +156,10 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/catalog/profile/{table_name}/refresh",
         # BQ metadata cache refresh — on-demand operator trigger for a single registry row
         "/api/v2/metadata-cache/refresh",
+        # Artifact live-data refresh — enqueues one deduplicated worker job
+        # that re-runs the artifact's queries; same trigger shape as the
+        # profile/metadata-cache refreshes above (the reader host mirrors it).
+        "/api/artifacts/{publication_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master

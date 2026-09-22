@@ -174,6 +174,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/design-systems": (
         "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
     ),
+    # Same `_repo` dependency as the row above, so DuckDB answers the typed
+    # 501 before the handler runs; on Postgres the handler is reached and
+    # answers 503 because this sweep configures no publications bucket.
+    "POST /api/admin/design-systems/import-examples": (
+        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    ),
 }
 
 

@@ -198,6 +198,40 @@ def test_data_key_sweepable_spares_only_a_run_still_in_flight():
     assert data_key_sweepable("artifacts/p1/data/q.json", gens)  # pre-fix layout
 
 
+def test_an_abandoned_future_generation_is_swept_after_the_grace():
+    """A run whose commit failed leaves ``g{n+1}`` objects nothing will ever
+    reference; the committed generation never advances past them, so the
+    generation alone would protect them forever. The run's start time is in
+    its key, and past the grace the key is swept whatever its generation."""
+    from src.artifacts.gc import data_key_sweepable
+
+    now = 1_800_000_000
+    gens = {"p1": 3}
+    stale = f"artifacts/p1/data/g4.{now - 5000:x}.aa/q.json"
+    fresh = f"artifacts/p1/data/g4.{now - 60:x}.bb/q.json"
+    assert data_key_sweepable(stale, gens, grace_seconds=3600, now=now)
+    assert not data_key_sweepable(fresh, gens, grace_seconds=3600, now=now)
+    # At or below the committed generation the age never matters.
+    assert data_key_sweepable(f"artifacts/p1/data/g3.{now - 60:x}.cc/q.json", gens, grace_seconds=3600, now=now)
+
+
+def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, store):
+    import time
+
+    pub = _mk(repos)
+    pid = pub["id"]
+    now = int(time.time())
+    abandoned = f"artifacts/{pid}/data/g1.{now - 10_000:x}.aa/revenue.json"
+    running = f"artifacts/{pid}/data/g1.{now - 30:x}.bb/revenue.json"
+    for key in (abandoned, running):
+        store.objects[key] = b"{}"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos), data_grace_seconds=3600)
+
+    assert out["unknown_deleted"] == 1
+    assert abandoned not in store.objects and running in store.objects
+
+
 def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store):
     pub = _mk(repos)
     pid = pub["id"]

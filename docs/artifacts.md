@@ -355,6 +355,59 @@ flowing rather than quietly reaching people the admin never signed the
 account up for. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
+## The artifacts list
+
+`/artifacts` (and `GET /api/artifacts`, `agnes artifact list`, MCP
+`artifact_list`) is one query over everything the caller can read, in four
+views:
+
+- **Mine** — the caller owns it.
+- **Shared with me** — someone else's, reachable through a group the caller
+  is in (a plain read grant, an everyone-scoped grant, or a contribute/manage
+  level) or through instance-wide visibility (`instance` + `everyone`). The
+  same four routes `app.artifacts.access.effective_level` accepts, so the
+  list never shows a row the artifact page would refuse. On the page it is
+  grouped **by group** (an artifact reachable through two groups is listed
+  under each; instance-wide and everyone-scoped sharing both appear under
+  *Everyone*) or **by owner**, switchable.
+- **All I can see** — both (the default).
+- **All on instance** — every artifact, admins only (`403 admin_required`
+  for anyone else on the API).
+
+The page remembers the last view and grouping per browser (localStorage).
+Search (`q`) matches the title, the owner's name or email and the caller's
+own tags, as a literal case-insensitive substring over the whole set, not
+just the visible page. Filters: status (draft / final / trash — trashed
+artifacts only show under the trash filter on the page), *has live data*,
+and one of the caller's tags. Sort by updated, created, opens or title;
+pages of 50 (200 when grouped).
+
+Each row carries its owner, reach (link visibility plus the sharing badge,
+which is the share control for an owner or Admin), open comments and
+proposals, head version, age and last update, and **opens** — total reads
+and distinct readers from the readership table below. Opens show only when
+readership is on for that artifact and the caller may see readership
+(owner, manager or admin); otherwise the cell is "—" and an `opens` sort
+places the row last rather than revealing its rank.
+
+### Personal tags
+
+Any caller can put **private tags** on any artifact they can read — their
+own folders for keeping many artifacts in order. Nobody else sees them, the
+owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
+per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
+you cannot read is the usual `404 publication_not_found`. Stored in
+`artifact_user_tags` (Postgres-only, migration `0125_artifact_user_tags`),
+which cascades away with the artifact or the account.
+
+- Web: the `+ tag` button on a row (autocompletes from your tags), `×` on a
+  chip to remove it, and the **My tags** sidebar as folders with counts.
+- REST: `GET /api/artifacts/tags`, `PUT /api/artifacts/{id}/tags` with
+  `{tags?, add?, remove?}`, `GET /api/artifacts?tag=…`.
+- CLI: `agnes artifact tag <id> --add x --remove y [--clear]`,
+  `agnes artifact tags`, `agnes artifact list --tag x`.
+- MCP: `artifact_tag`, and `artifact_list(tag=…)`.
+
 ## Access analytics (readership)
 
 Shown as **Access analytics** on the artifact's detail page (the API
@@ -399,6 +452,12 @@ triggered it) carrying:
 {"event": "artifact.changed", "artifact_id": "...", "url": "https://.../p/<share_id>",
  "kinds": ["version"], "ts": "2026-09-22T12:00:00+00:00", "event_id": "evt_..."}
 ```
+
+That is the whole body: `event` names the type, `kinds` says what
+changed, `ts` is when, and `event_id` is unique per delivery and stable
+across retries (de-duplicate on it). No content, no comment text, no reader
+identity — the receiver reads details back through the API with its own
+credentials.
 
 Delivery POSTs that body with an `x-agnes-signature: sha256=<hmac>` header,
 where the HMAC-SHA256 key is `secret_hash` itself (the hex digest of
@@ -525,7 +584,7 @@ and available over both transports (streamable HTTP and stdio):
 `artifact_promote`, `artifact_get`, `artifact_list`,
 `artifact_versions`, `artifact_diff`, `artifact_comments`,
 `artifact_comment`, `artifact_share`, `artifact_data`, `artifact_refresh`,
-`artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`,
+`artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`, `artifact_tag`,
 `design_system_list`, `design_system_get`, `admin_artifacts_gc`,
 `admin_artifacts_audience`.
 
@@ -578,6 +637,9 @@ agnes artifact promote <id> 6
 agnes artifact reject <id> 6
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
+agnes artifact list "board pack" --view shared --tag q3 --sort opens
+agnes artifact tag <id> --add q3 --add board --remove old
+agnes artifact tags
 agnes artifact show <id>
 agnes artifact versions <id>
 agnes artifact diff <id> 3 6 --format unified

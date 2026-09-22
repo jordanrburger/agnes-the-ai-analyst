@@ -1,0 +1,154 @@
+"""Artifacts list API — views, search, opens and personal tags, end to end.
+
+Real Postgres, real repos, real gating (``GET /api/artifacts``,
+``GET /api/artifacts/tags``, ``PUT /api/artifacts/{id}/tags``). Setup follows
+``tests/db_pg/test_artifacts_api_pg.py``; the query itself is pinned at the
+repository level in ``tests/db_pg/test_artifact_user_tags_pg.py``, so this
+file is about what the ROUTES add on top: the admin gate on the instance
+view, tag normalization errors, the read-access check on a tag write, and the
+DuckDB fail-clean.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+
+
+@pytest.fixture(autouse=True)
+def _publications_env(monkeypatch):
+    from tests.artifacts.fakes import FakeObjectStore
+
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+
+
+def _create(c, tok, title: str, **extra) -> dict:
+    r = c.post("/api/artifacts", json={"markdown": f"# {title}\n\nbody", "title": title, **extra}, headers=tok)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _ids(resp) -> set[str]:
+    assert resp.status_code == 200, resp.text
+    return {row["id"] for row in resp.json()["data"]}
+
+
+def test_views_split_mine_from_shared_with_me(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+
+    mine = _create(c, me, "My report")
+    everyone = _create(c, other, "Company update", instance_audience="everyone")
+    private = _create(c, other, "Their draft")
+
+    assert _ids(c.get("/api/artifacts", params={"view": "mine"}, headers=me)) == {mine["id"]}
+    assert _ids(c.get("/api/artifacts", params={"view": "shared"}, headers=me)) == {everyone["id"]}
+    body = c.get("/api/artifacts", headers=me).json()
+    assert {r["id"] for r in body["data"]} == {mine["id"], everyone["id"]}
+    assert body["total"] == 2 and body["view"] == "all"
+    shared_row = next(r for r in body["data"] if r["id"] == everyone["id"])
+    assert shared_row["owner_name"] == "Other" and shared_row["via_group_ids"] == ["everyone"]
+    assert "password_hash" not in shared_row and shared_row["url"].startswith("https://hub.agnes.example.com/")
+    assert private["id"] not in {r["id"] for r in body["data"]}
+
+
+def test_instance_view_is_admin_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    hidden = _create(c, analyst, "Analyst private")
+
+    refused = c.get("/api/artifacts", params={"view": "instance"}, headers=_auth(_other_user(state_backend)))
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "admin_required"
+    assert hidden["id"] in _ids(c.get("/api/artifacts", params={"view": "instance"}, headers=admin))
+
+
+def test_search_and_pagination(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "Alpha revenue")
+    _create(c, me, "Bravo churn")
+    _create(c, me, "Charlie revenue")
+
+    assert len(_ids(c.get("/api/artifacts", params={"q": "REVENUE"}, headers=me))) == 2
+    page = c.get("/api/artifacts", params={"sort": "title", "limit": 1, "offset": 0}, headers=me).json()
+    assert [r["id"] for r in page["data"]] == [a["id"]] and page["total"] == 3
+    bad_sort = c.get("/api/artifacts", params={"sort": "random"}, headers=me)
+    assert bad_sort.status_code == 422
+
+
+def test_tags_roundtrip_filter_and_tag_cloud(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "A")
+    b = _create(c, me, "B")
+
+    r = c.put(f"/api/artifacts/{a['id']}/tags", json={"tags": ["  Board ", "Q3"]}, headers=me)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"publication_id": a["id"], "tags": ["board", "q3"]}
+    r = c.put(f"/api/artifacts/{b['id']}/tags", json={"add": ["board"]}, headers=me)
+    assert r.json()["tags"] == ["board"]
+    r = c.put(f"/api/artifacts/{a['id']}/tags", json={"remove": ["q3"]}, headers=me)
+    assert r.json()["tags"] == ["board"]
+
+    assert c.get("/api/artifacts/tags", headers=me).json() == {"data": [{"tag": "board", "count": 2}]}
+    assert _ids(c.get("/api/artifacts", params={"tag": "BOARD"}, headers=me)) == {a["id"], b["id"]}
+    listed = c.get("/api/artifacts", headers=me).json()["data"]
+    assert {r["id"]: r["my_tags"] for r in listed} == {a["id"]: ["board"], b["id"]: ["board"]}
+
+
+def test_tag_write_needs_read_access_and_valid_tags(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    theirs = _create(c, other, "Their private one")
+    everyone = _create(c, other, "Readable by all", instance_audience="everyone")
+
+    denied = c.put(f"/api/artifacts/{theirs['id']}/tags", json={"add": ["x"]}, headers=me)
+    assert denied.status_code == 404 and denied.json()["detail"]["error"] == "publication_not_found"
+    # Reading is enough to label something shared with you.
+    assert c.put(f"/api/artifacts/{everyone['id']}/tags", json={"add": ["x"]}, headers=me).status_code == 200
+    # ...and the owner never sees the reader's label.
+    assert c.get("/api/artifacts/tags", headers=other).json() == {"data": []}
+
+    too_long = c.put(f"/api/artifacts/{everyone['id']}/tags", json={"add": ["y" * 41]}, headers=me)
+    assert too_long.status_code == 400 and too_long.json()["detail"]["error"] == "invalid_tag"
+    too_many = c.put(f"/api/artifacts/{everyone['id']}/tags", json={"tags": [f"t{i}" for i in range(21)]}, headers=me)
+    assert too_many.status_code == 400
+    bad_filter = c.get("/api/artifacts", params={"tag": "   "}, headers=me)
+    assert bad_filter.status_code == 400 and bad_filter.json()["detail"]["error"] == "invalid_tag"
+
+
+def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_reads_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    pub = _create(c, me, "Read me", instance_audience="everyone")
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"readership_enabled": True}, headers=me).status_code == 200
+    reads = artifact_reads_repo()
+    reads.record(publication_id=pub["id"], version_number=1, user_id="other1")
+    reads.record(publication_id=pub["id"], version_number=1, user_id="admin1")
+    reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+
+    row = c.get("/api/artifacts", params={"view": "mine"}, headers=me).json()["data"][0]
+    assert row["opens_total"] == 3 and row["opens_unique"] == 2
+    seen_by_reader = c.get("/api/artifacts", params={"view": "shared"}, headers=other).json()["data"][0]
+    assert seen_by_reader["opens_total"] is None
+    top = c.get("/api/artifacts", params={"sort": "opens"}, headers=me).json()["data"][0]
+    assert top["id"] == pub["id"]
+
+
+def test_tags_fail_clean_on_duckdb(state_backend, seeded_app_both):
+    if state_backend != "duckdb":
+        pytest.skip("DuckDB fail-clean contract")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.get("/api/artifacts/tags", headers=me)
+    assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"

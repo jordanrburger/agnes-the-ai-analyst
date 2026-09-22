@@ -90,6 +90,7 @@ from src.models.ops import SyncHistory, SyncState, TableRegistry
 from src.models.publications import (
     ArtifactDataSnapshot,
     ArtifactRead,
+    ArtifactUserTag,
     ArtifactWebhook,
     Publication,
     PublicationBlobDeletion,
@@ -227,6 +228,7 @@ __all__ = [
     "PersonalAccessToken",
     "ArtifactDataSnapshot",
     "ArtifactRead",
+    "ArtifactUserTag",
     "ArtifactWebhook",
     "Publication",
     "PublicationBlobDeletion",

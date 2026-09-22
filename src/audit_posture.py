@@ -322,6 +322,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
     "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
+    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
@@ -830,6 +831,9 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
     "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
+    # Personal tags: the caller's private labels on an artifact they can
+    # read. Tag values are the caller's content and never enter params.
+    "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -1758,6 +1762,7 @@ READ_POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
     # 2026-09-22, action strings/table names are frozen) -------------------
     "GET /api/artifacts": "publication.read",
+    "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/{publication_id}": "publication.read",
     "GET /api/artifacts/{publication_id}/versions": "publication.read",
     "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
@@ -2228,6 +2233,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "agent_builder_propose": "agent.builder_turn",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.
@@ -2330,6 +2336,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_reads": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
+    "artifact_tag": "artifact.tags.update",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",

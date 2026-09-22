@@ -90,7 +90,7 @@ The helper always exposes `refreshed_at` and `stale_seconds`; a bundled skill `a
 - Per artifact `readership_enabled` (default `false`, author or manager switches it on; the reader page shows a one-line notice "Reads are recorded" when on).
 - Table `artifact_reads (id, artifact_id, version_number, user_id null, guest_id null, read_at, source: page|raw|review)`; one row per reader per artifact per 15 minutes (no per-request spam). Public-link readers without identity are recorded as anonymous counts only.
 - Surfaces: a "Readers" panel on the artifact detail (who, last read, version), `GET /api/artifacts/{id}/reads`, `agnes artifact reads ID`, MCP `artifact_reads`.
-- Webhooks (the existing hardened delivery module): one event type `artifact.changed` with `{artifact_id, url, kinds: [read|version|comment|proposal]}` and nothing else; the receiver reads details through the API. Registered per artifact by the owner (`POST /api/artifacts/{id}/webhooks`, up to 5), delivered by the worker.
+- Webhooks (the existing hardened delivery module): one event type `artifact.changed` with `{artifact_id, url, kinds: [read|version|comment|proposal]}` and nothing else; the receiver reads details through the API. *Amended 2026-09-23:* the body also carries `event` (the type name, so a receiver shared with other event sources can route it), `ts` (when it happened, for ordering) and `event_id` (unique per delivery, stable across retries, for idempotent receivers) — delivery metadata only; still no content, no reader identity. Registered per artifact by the owner (`POST /api/artifacts/{id}/webhooks`, up to 5), delivered by the worker.
 
 ## 4. Guest proposals
 

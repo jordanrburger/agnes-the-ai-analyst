@@ -205,6 +205,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # `_service()`, which builds `publications_repo()` (PG-only) FIRST --
     # DuckDB -> typed 501 before anything else runs.
     "GET /api/artifacts": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
+    "GET /api/artifacts/tags": (
+        "artifact_user_tags_repo() and publications_repo() are PG-only (0125_artifact_user_tags, A3 "
+        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
+        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
+    ),
     "GET /api/admin/artifacts/usage": (
         "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py"
     ),

@@ -177,19 +177,93 @@ class PromoteBody(BaseModel):
 # ---------------------------------------------------------------------------
 # collection (no publication_id yet)
 # ---------------------------------------------------------------------------
+ListView = Literal["mine", "shared", "all", "instance"]
+ListSort = Literal["updated", "created", "opens", "title"]
+
+
+def _normalized_tag_or_400(tag: str) -> str:
+    from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
+
+    try:
+        return normalize_tag(tag)
+    except InvalidTag as exc:
+        raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
+
+
 @router.get("")
 async def list_publications(
+    view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
-    q: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    tag: str | None = Query(default=None, max_length=200),
+    has_live_data: bool | None = None,
+    include_trashed: bool = True,
+    sort: ListSort = "updated",
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
-    """Publications the caller owns, plus those a group of theirs can read."""
+    """One page of the caller's artifacts list.
+
+    ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
+    contribute/manage level or instance-wide visibility, not owned), ``all``
+    (both — the default), ``instance`` (every artifact; admins only, ``403``
+    otherwise). ``q`` searches title, owner name/email and the caller's own
+    tags; ``tag`` filters to one of the caller's tags. Each row adds
+    ``owner_name``, ``owner_email``, ``via_group_ids``, ``open_comments``,
+    ``open_proposals``, ``opens_total``/``opens_unique`` (``null`` unless
+    readership is on and the caller may see it) and ``my_tags``.
+    """
     uid = human_id(user)
-    groups = pub_access._group_ids(uid)
-    rows = svc.repo.list_for_user(uid, group_ids=groups, status=status, q=q, limit=limit)
-    return {"data": [svc._decorated(row) for row in rows]}
+    is_admin = pub_access._is_admin(user)
+    if view == "instance" and not is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
+    rows, total = svc.repo.list_view(
+        uid,
+        group_ids=pub_access._group_ids(uid),
+        view=view,
+        is_admin=is_admin,
+        q=q,
+        tag=_normalized_tag_or_400(tag) if tag else None,
+        status=status,
+        include_trashed=include_trashed,
+        has_live_data=has_live_data,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "data": [svc._decorated(row) for row in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "view": view,
+    }
+
+
+@router.get("/tags")
+async def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """The caller's own artifact tags with how many artifacts carry each.
+
+    Tags are private: this only ever returns the caller's labels. The
+    ``_service`` dependency runs first so a DuckDB-backed instance answers
+    the same typed ``501`` as every other artifacts route.
+    """
+    from src.repositories import artifact_user_tags_repo
+
+    return {"data": artifact_user_tags_repo().list_tags(human_id(user))}
+
+
+class TagsUpdate(BaseModel):
+    """``tags`` replaces the caller's set; ``add``/``remove`` apply on top."""
+
+    tags: list[str] | None = Field(default=None, max_length=100)
+    add: list[str] = Field(default_factory=list, max_length=100)
+    remove: list[str] = Field(default_factory=list, max_length=100)
 
 
 @router.post("", status_code=201)
@@ -534,6 +608,33 @@ async def revoke_invitation(
         resource=pub["id"],
         params={"invitation_id": invitation_id},
     )
+
+
+# ---------------------------------------------------------------------------
+# personal tags
+# ---------------------------------------------------------------------------
+
+
+@router.put("/{publication_id}/tags")
+async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
+    """Set the caller's private tags on one artifact they can read.
+
+    ``_require_read`` is the access check: an artifact the caller cannot
+    read is the usual ``404 publication_not_found``, so a tag can never be
+    used to probe for one. Tag values are the caller's own content and never
+    enter the audit row — the route's declared action is all that is logged.
+    """
+    from src.repositories import artifact_user_tags_repo
+    from src.repositories.artifact_user_tags_pg import InvalidTag
+
+    user, pub, _level = ctx
+    try:
+        tags = artifact_user_tags_repo().update_tags(
+            human_id(user), pub["id"], replace=body.tags, add=body.add, remove=body.remove
+        )
+    except InvalidTag as exc:
+        raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
+    return {"publication_id": pub["id"], "tags": tags}
 
 
 # ---------------------------------------------------------------------------

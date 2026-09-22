@@ -576,8 +576,9 @@ identified.
 Register up to 5 **change webhooks** per artifact
 (`artifact_webhook_add`/`agnes artifact webhook add ID --url … [--events
 read,version,comment,proposal]`) to have Agnes POST one `artifact.changed`
-event — `{artifact_id, url, kinds}` and nothing else — whenever something
-happens; the receiver reads details back through the API. The response's
+event — `{event, artifact_id, url, kinds, ts, event_id}`, no content —
+whenever something happens; the receiver reads details back through the
+API. `event_id` is stable across delivery retries, so de-duplicate on it. The response's
 `secret` is shown exactly once: the receiver verifies a delivery by hashing
 it (`sha256(secret)`) and HMAC-SHA256-ing the raw body with that as the key,
 comparing against the `x-agnes-signature` header. `agnes artifact webhook

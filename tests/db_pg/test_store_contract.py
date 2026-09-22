@@ -10,14 +10,13 @@ Follows the pattern established in test_audit_contract.py.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import duckdb
 import pytest
 import sqlalchemy as sa
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -28,8 +27,8 @@ def _make_duckdb_repos(tmp_path):
     from src.db import _ensure_schema
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
     from src.repositories.store_entities import StoreEntitiesRepository
-    from src.repositories.user_store_installs import UserStoreInstallsRepository
     from src.repositories.store_submissions import StoreSubmissionsRepository
+    from src.repositories.user_store_installs import UserStoreInstallsRepository
     from src.repositories.users import UserRepository
 
     conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
@@ -54,15 +53,15 @@ def _make_pg_repos(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     engine = db_pg.get_engine()
 
     from src.repositories.marketplace_registry_pg import MarketplaceRegistryPgRepository
     from src.repositories.store_entities_pg import StoreEntitiesPgRepository
-    from src.repositories.user_store_installs_pg import UserStoreInstallsPgRepository
     from src.repositories.store_submissions_pg import StoreSubmissionsPgRepository
+    from src.repositories.user_store_installs_pg import UserStoreInstallsPgRepository
     from src.repositories.users_pg import UsersPgRepository
 
     return {
@@ -186,6 +185,105 @@ def test_store_entity_set_visibility_approved(store_repos):
     repos["entities"].set_visibility("entity-1", "approved")
     row = repos["entities"].get("entity-1")
     assert row["visibility_status"] == "approved"
+
+
+def test_store_entity_access_tier_transitions(store_repos):
+    """The transitions `PUT /api/store/entities/{id}` drives when an owner
+    changes `access` (issue #1133): hidden (private) -> pending (re-review on
+    publish, never straight to approved) -> approved (verdict lands) ->
+    hidden again (private is cheap, no review)."""
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"], visibility_status="hidden")
+
+    se = repos["entities"]
+    se.set_visibility("entity-1", "pending")
+    assert se.get("entity-1")["visibility_status"] == "pending"
+
+    se.set_visibility("entity-1", "approved")
+    assert se.get("entity-1")["visibility_status"] == "approved"
+
+    # everyone -> private is cheap: straight back to hidden.
+    se.set_visibility("entity-1", "hidden")
+    assert se.get("entity-1")["visibility_status"] == "hidden"
+
+
+def test_access_tier_change_via_real_handler_round_trip(store_repos, monkeypatch):
+    """Same transitions as :func:`test_store_entity_access_tier_transitions`,
+    but driven through the REAL access-tier-change handler
+    (``app.api.store._apply_access_tier_change``) instead of calling
+    ``set_visibility`` directly — so a regression in access inference,
+    submission handling, or review scheduling is actually caught here, on
+    both backends (Devin review follow-up on #2715 / issue #1133)."""
+    from fastapi import BackgroundTasks
+
+    from app.api.store import _apply_access_tier_change
+    from src.store_guardrails import InlineResult
+
+    repos, _, backend = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"], visibility_status="hidden")
+
+    monkeypatch.setattr("app.api.store.store_entities_repo", lambda: repos["entities"])
+    monkeypatch.setattr("app.api.store.store_submissions_repo", lambda: repos["submissions"])
+    # Guardrails off — deterministic, no network call, mirrors the
+    # existing API-level TestClient coverage in test_store_api.py.
+    monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+    monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+    # This contract test drives the DB-level transitions the real handler
+    # produces on both backends — it is not exercising the guardrail
+    # pipeline itself (see test_store_api.py's live-bundle re-check
+    # coverage for that), and `_make_entity` never bakes a real bundle on
+    # disk, so the inline re-check the handler now runs before a
+    # private->everyone transition is stubbed to a clean pass.
+    monkeypatch.setattr(
+        "app.api.store.run_inline_checks",
+        lambda *a, **k: InlineResult(
+            manifest={"status": "pass"},
+            static_security={"status": "pass"},
+            content={"status": "pass"},
+            quality={"status": "pass"},
+        ),
+    )
+
+    user = {"id": "user-1", "email": "alice@x.com"}
+    subs = repos["submissions"]
+    entities = repos["entities"]
+
+    # private -> everyone: must re-enter review and land on 'approved'
+    # only because guardrails are off here (never a silent skip of the
+    # pipeline — see the guardrails-held coverage in test_store_api.py).
+    entity = entities.get("entity-1")
+    _apply_access_tier_change(
+        entity=entity,
+        access="everyone",
+        latest_sub=subs.latest_for_entity("entity-1"),
+        user=user,
+        conn=None,
+        background_tasks=BackgroundTasks(),
+    )
+    row = entities.get("entity-1")
+    assert row["visibility_status"] == "approved"
+    sub = subs.latest_for_entity("entity-1")
+    assert sub is not None
+    assert sub["status"] == "approved"
+
+    # everyone -> private: plain, review-free visibility flip. The
+    # submission row must be untouched.
+    before_sub_id = sub["id"]
+    entity = entities.get("entity-1")
+    _apply_access_tier_change(
+        entity=entity,
+        access="private",
+        latest_sub=subs.latest_for_entity("entity-1"),
+        user=user,
+        conn=None,
+        background_tasks=BackgroundTasks(),
+    )
+    row = entities.get("entity-1")
+    assert row["visibility_status"] == "hidden"
+    after_sub = subs.latest_for_entity("entity-1")
+    assert after_sub["id"] == before_sub_id, "everyone->private touched the submission row"
 
 
 def test_synthetic_name_taken(store_repos):
@@ -695,7 +793,7 @@ def test_reap_stuck_pending_llm_contract(store_repos):
         conn,
         backend,
         old_id,
-        datetime.now(timezone.utc) - timedelta(hours=1),
+        datetime.now(UTC) - timedelta(hours=1),
     )
 
     # Fresh pending_llm — within grace, must survive.
@@ -744,7 +842,7 @@ def test_reap_stuck_pending_llm_contract(store_repos):
         conn,
         backend,
         appr_id,
-        datetime.now(timezone.utc) - timedelta(hours=24),
+        datetime.now(UTC) - timedelta(hours=24),
     )
     assert subs.reap_stuck_pending_llm(grace_seconds=1800, error_payload=err) == []
     assert subs.get(appr_id)["status"] == "approved"
@@ -777,7 +875,7 @@ def test_find_purge_candidates_contract(store_repos):
         conn,
         backend,
         old_id,
-        datetime.now(timezone.utc) - timedelta(days=45),
+        datetime.now(UTC) - timedelta(days=45),
     )
 
     # Fresh blocked_llm — not old enough, must be excluded.
@@ -808,10 +906,10 @@ def test_find_purge_candidates_contract(store_repos):
         conn,
         backend,
         appr_id,
-        datetime.now(timezone.utc) - timedelta(days=100),
+        datetime.now(UTC) - timedelta(days=100),
     )
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    cutoff = datetime.now(UTC) - timedelta(days=30)
     candidates = subs.find_purge_candidates(
         statuses=["blocked_llm", "review_error"],
         older_than=cutoff,
@@ -870,7 +968,7 @@ def test_mark_bundle_purged_can_keep_the_entity_link(store_repos):
     assert (
         subs.find_purge_candidates(
             statuses=["blocked_llm"],
-            older_than=datetime.now(timezone.utc) + timedelta(days=1),
+            older_than=datetime.now(UTC) + timedelta(days=1),
         )
         == []
     )
@@ -926,7 +1024,7 @@ def test_submission_list_for_entity_newest_first(store_repos):
         conn,
         backend,
         older_id,
-        datetime.now(timezone.utc) - timedelta(hours=2),
+        datetime.now(UTC) - timedelta(hours=2),
     )
     newer_id = repos["submissions"].create(
         submitter_id="user-1",
@@ -1047,8 +1145,8 @@ def test_run_llm_review_factory_path_resolves_pg(store_repos, tmp_path):
     if backend != "pg":
         pytest.skip("factory no-injection path is integration-tested on PG only")
 
-    from src.store_guardrails.runner import LlmResult, run_llm_review
     from src.repositories import use_pg
+    from src.store_guardrails.runner import LlmResult, run_llm_review
 
     assert use_pg() is True  # fixture set AGNES_DB_URL → factory must pick PG
 
@@ -1120,7 +1218,6 @@ def test_deleted_tombstone_is_terminal_against_late_verdicts(store_repos):
         assert repos["submissions"].get(sub_id)["status"] == "deleted"
 
 
-
 @pytest.mark.parametrize(
     "failure,expected_reason",
     [
@@ -1162,7 +1259,7 @@ def test_review_error_after_delete_does_not_reach_the_timeline(
     assert repos["submissions"].mark_deleted_for_entity("entity-1") == 1
 
     plugin_dir = tmp_path / "bundle"
-    api_key_loader = lambda: "sk-test"  # noqa: E731
+    api_key_loader = lambda: "sk-test"
     review_bundle = {
         "risk_level": "unknown",
         "summary": "",
@@ -1178,7 +1275,7 @@ def test_review_error_after_delete_does_not_reach_the_timeline(
         (plugin_dir / "SKILL.md").write_text("# Test\nbody " * 30)
     if failure == "config_error":
 
-        def api_key_loader():  # noqa: F811
+        def api_key_loader():
             raise RuntimeError("ANTHROPIC_API_KEY unset")
 
     audit = _audit_for_backend(repos, conn, backend)
@@ -1236,21 +1333,15 @@ def test_update_status_expected_status_is_a_real_compare_and_set(store_repos):
     )
 
     # Wrong expectation: refused, and the row is untouched.
-    assert repos["submissions"].update_status(
-        sub_id, status="pending_llm", expected_status="pending_llm"
-    ) is False
+    assert repos["submissions"].update_status(sub_id, status="pending_llm", expected_status="pending_llm") is False
     assert repos["submissions"].get(sub_id)["status"] == "unpublished"
 
     # Right expectation: exactly one caller wins.
-    assert repos["submissions"].update_status(
-        sub_id, status="pending_llm", expected_status="unpublished"
-    ) is True
+    assert repos["submissions"].update_status(sub_id, status="pending_llm", expected_status="unpublished") is True
     assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
 
     # The same call again now loses — this is what stops the double review.
-    assert repos["submissions"].update_status(
-        sub_id, status="pending_llm", expected_status="unpublished"
-    ) is False
+    assert repos["submissions"].update_status(sub_id, status="pending_llm", expected_status="unpublished") is False
 
     # Without the parameter the existing unconditional behaviour is unchanged.
     assert repos["submissions"].update_status(sub_id, status="approved") is True

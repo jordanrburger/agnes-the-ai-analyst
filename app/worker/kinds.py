@@ -1433,15 +1433,23 @@ def _run_publications_reconcile(payload: dict) -> dict:
     database (Task 8, spec §6, §18). See ``src.artifacts.gc.reconcile``,
     including the ``publications-reconcile`` coordination lease it takes
     internally (a concurrent call is a clean skip, not a race)."""
+    from app.instance_config import publications_limits
     from src.artifacts.gc import reconcile
+    from src.artifacts.queries import MAX_QUERIES
     from src.artifacts.store import publications_object_store
     from src.repositories import design_systems_repo, publications_repo
 
+    grace = _publications_grace_seconds(payload)
     result = reconcile(
         repo=publications_repo(),
         store=publications_object_store(),
-        grace_seconds=_publications_grace_seconds(payload),
+        grace_seconds=grace,
         design_systems_repo=design_systems_repo(),
+        # A live-data refresh uploads its objects before it commits and can
+        # legally run every query of a full manifest to its timeout, so its
+        # not-yet-committed objects are protected for that long plus the
+        # upload grace, then swept as abandoned.
+        data_grace_seconds=grace + MAX_QUERIES * int(publications_limits()["query_timeout_s"]),
     )
     log_safe(
         user_id=None,

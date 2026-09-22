@@ -533,3 +533,81 @@ def test_readers_panel_is_access_analytics(web_client, owner_headers, fake_servi
     assert "Reads are recorded" in text or "records who opened" in text
     for tile in ("pd-reads-total", "pd-reads-unique", "pd-reads-anonymous", "pd-reads-last"):
         assert f'id="{tile}"' in text
+
+
+# ---------------------------------------------------------------------------
+# /artifacts list rebuild — views, search, tags, groups
+# ---------------------------------------------------------------------------
+def test_list_page_has_views_search_and_tag_folders(web_client, owner_headers):
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    for label in ("Mine", "Shared with me", "All I can see"):
+        assert label in text
+    assert "All on instance" not in text, "the instance-wide view is admin-only"
+    assert 'role="search"' in text and 'name="q"' in text
+    assert 'id="art-tagnav-list"' in text and "My tags" in text
+    assert "js/artifacts_list.js" in text
+    # The remembered view is restored before first paint, with storage guarded.
+    assert "agnes.artifacts.view" in text and "catch (_)" in text
+
+
+def test_list_page_admin_gets_the_instance_view(web_client, seeded_app):
+    text = web_client.get("/artifacts", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).text
+    assert "All on instance" in text
+
+
+def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    pub = _make_pub(fake_service, "Board pack")
+    original = fake_repo.list_view
+
+    def with_tags(*args, **kwargs):
+        rows, total = original(*args, **kwargs)
+        for r in rows:
+            r.update(my_tags=["board", "q3"], opens_total=12, opens_unique=5)
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", with_tags)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    for column in ("Owner", "Reach", "Opens", "Age", "Updated", "Head", "Comments", "Proposals"):
+        assert f">{column}<" in text
+    assert f'data-tags-for="{pub["id"]}"' in text and 'data-tag="board"' in text
+    assert "?view=all&amp;tag=board" in text
+    assert "12<small>5 people</small>" in text
+    assert "ago" in text or "just now" in text
+
+
+def test_list_page_empty_shared_view(web_client, owner_headers):
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert "Nothing shared with you yet." in text
+    assert "Group by" in text
+
+
+def test_list_page_groups_shared_rows(web_client, owner_headers, fake_service):
+    fake_service.create(
+        actor={"id": "someone-else"},
+        title="Company update",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="everyone",
+        accept_versions_mode="off",
+        comments_mode="anyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert "Company update" in text
+    assert "data-art-group-toggle" in text and "Everyone (workspace)" in text
+    by_owner = web_client.get("/artifacts?view=shared&group=owner", headers=owner_headers).text
+    assert 'data-art-group="owner"' in by_owner
+
+
+def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
+    r = web_client.get("/artifacts?view=bogus&sort=nope&offset=abc&status=zzz&tag=%20", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'data-art-view="all"' in r.text
+
+
+def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
+    text = web_client.get("/artifacts?q=nothing-matches-this", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert "Clear all" in text
