@@ -40,6 +40,7 @@ from src.mcp_tooling import (
     paginate_text_response,
     progressive_tool,
 )
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -4647,11 +4648,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def list_my_issues(status: str = "open", limit: int = 50) -> dict:
+    async def list_my_issues(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50) -> dict:
         """List the caller's own issue reports, scoped server-side to the caller.
 
         Args:
-            status: open | resolved | all.
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
+                ``awaiting_customer`` is set by the support tracker and means the
+                reporter is the one being waited on; ``active`` covers it and ``open``
+                both, which is why it is the default rather than ``open``.
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/mine`` and ``agnes issue list``; an admin
@@ -4708,11 +4712,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def issue_queue_list(status: str = "open", limit: int = 100) -> dict:
+    async def issue_queue_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
         """List every issue report, across every reporter (admin only).
 
         Args:
-            status: open | resolved | all.
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
             limit: Max rows to return.
 
         Mirrors ``GET /api/admin/issues`` and ``agnes admin issue list``.

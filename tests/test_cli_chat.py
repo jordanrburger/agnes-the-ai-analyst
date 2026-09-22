@@ -1673,9 +1673,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0), "the first line must be queued before the card opens"
 
@@ -1691,9 +1689,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0, count=2), "both lines must be queued before the card opens"
 
@@ -2488,6 +2484,50 @@ class TestReservedLineSurvivesEOF:
         assert posted == [("/api/v1/sessions/s1/questions/ques-1", {"dismissed": True})]
         out = capsys.readouterr().out
         assert "stdin is already closed" in out
+
+
+class TestChatUploadPrintsTheDeliveryWarning:
+    """Devin Review on #2697: the REST body carried `delivery_warning` but
+    `agnes chat upload` in human mode printed only the hint, so a terminal
+    user learned nothing unless they asked for --json."""
+
+    def _upload(self, tmp_path: Path, body: dict) -> str:
+        f = tmp_path / "big.csv"
+        f.write_text("a,b\n1,2\n")
+        with patch.object(chat_mod, "api_post", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["chat", "upload", str(f), "--kind", "data"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_the_warning_is_printed_after_the_hint(self, tmp_path: Path) -> None:
+        out = self._upload(
+            tmp_path,
+            {
+                "filename": "big.csv",
+                "size_bytes": 720004,
+                "workspace_path": "uploads/big.csv",
+                "kind": "data",
+                "hint": "reachable as uploads/big.csv",
+                "delivery_warning": "This file is larger than 640 KB. Start a new conversation to use it.",
+            },
+        )
+        assert "Hint: reachable as uploads/big.csv" in out
+        assert "Warning: This file is larger than 640 KB. Start a new conversation to use it." in out
+        assert out.index("Hint:") < out.index("Warning:")
+
+    def test_no_warning_line_when_the_server_sent_none(self, tmp_path: Path) -> None:
+        out = self._upload(
+            tmp_path,
+            {
+                "filename": "small.csv",
+                "size_bytes": 12,
+                "workspace_path": "uploads/small.csv",
+                "kind": "data",
+                "hint": "h",
+                "delivery_warning": None,
+            },
+        )
+        assert "Warning:" not in out
 
 
 class TestQuestionAnswerDeduplicationAndHint:

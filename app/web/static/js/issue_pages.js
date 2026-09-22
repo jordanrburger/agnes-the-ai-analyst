@@ -52,7 +52,11 @@
   var SHOW_CATEGORY = root.getAttribute("data-category") === "1";
   var LIST_URL = IS_ADMIN ? "/api/admin/issues" : "/api/issues/mine";
 
-  var state = { status: "open" };
+  // "active", not "open": the filter is exact equality server-side, so a
+  // report the tracker moved to `awaiting_customer` would drop out of the
+  // default view: the one state that asks the reporter to reply would be the
+  // one they never see. `active` is every status that is not resolved.
+  var state = { status: "active" };
   var currentDetailId = null;
   //: Which OPENING of the drawer is current. The id alone is not enough to
   //: identify a response's owner: close a report while its GET is in flight
@@ -164,6 +168,73 @@
     target.textContent = text || "";
   }
 
+  // A markdown table is built inside `.data-table-wrap`, whose "there is
+  // more this way" edge fade is wired by js/table_scroll_cue.js at DOM
+  // ready — which is long before any of these wrappers exist, since the
+  // whole thread is built from the API after load. That module exposes
+  // `scan()` for exactly this case. Called once per repaint rather than
+  // once per body: it is a querySelectorAll over the page, and doing it per
+  // comment would make a twenty-comment thread do it twenty times.
+  //
+  // Guarded and wrapped for the reason `renderMarkdownInto` is: the thread
+  // has to render whether or not a decoration's script loaded, and a throw
+  // in here would surface as "Couldn't post the comment" about a comment
+  // the server already stored.
+  function rescanTableCues() {
+    var cue = window.AgnesTableScrollCue;
+    if (!cue || !cue.scan) return;
+    try {
+      cue.scan();
+    } catch (e) {
+      // A cue is a decoration. Nothing about the thread depends on it.
+    }
+  }
+
+  // The reply box is a plain <textarea> in the template, and
+  // js/issue_editor.js may mount a markdown editor over it. Reading, writing
+  // and focusing all go through the editor when one is mounted.
+  //
+  // **Reading used to skip the bridge**, on the grounds that the editor
+  // mirrors every keystroke into `textarea.value` so `submitComment` could
+  // read the property it always did. That made one update listener the only
+  // thing between what the reporter typed and what the tracker received: if
+  // it threw or mis-gated, the box showed the reply on screen and posted
+  // whatever the hidden textarea last held, silently. The editor is
+  // progressive enhancement, which protects against the bundle failing to
+  // MOUNT, not against a mounted editor whose listener is broken. Reading
+  // from the editor makes the mirror a convenience again.
+  //
+  // Read off `window` at call time, for the reason `renderMarkdownInto` is:
+  // the script tags are `defer` in document order, and a 404 on one of them
+  // must leave the box working rather than the page throwing.
+  /** What the reporter actually typed: the editor when one is live. */
+  function commentValue(box) {
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) {
+      var text = editor.getValue();
+      if (text !== null && text !== undefined) return text;
+    }
+    return box ? box.value : "";
+  }
+
+  function setCommentValue(text) {
+    var box = document.getElementById("iss-comment-body");
+    if (!box) return;
+    box.value = text;
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) editor.setValue(text);
+  }
+
+  function focusCommentBox() {
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) {
+      editor.focus();
+      return;
+    }
+    var box = document.getElementById("iss-comment-body");
+    if (box) box.focus();
+  }
+
   // The destination for a link whose URL this page did not choose, or null
   // when there is none to trust. `row.page_url` is the one such value the
   // drawer renders, on both pages this script serves — `renderContext` sits
@@ -187,8 +258,17 @@
     return el("span", { className: "badge" + (accent ? " badge--" + accent : ""), text: text });
   }
 
+  // Three states, and the middle one is the only one that asks the reader to
+  // do something, so it does not hide behind "Open". `awaiting_customer` is
+  // written by the support tracker alone and means support has said the ball
+  // is the reporter's; the wording turns around with the audience, because on
+  // /admin/issues "Waiting for you" would name the wrong person. Anything
+  // unrecognised still reads Open: a status this file has not heard of must
+  // never render as resolved.
   function statusBadge(status) {
-    return badge(status === "resolved" ? "Resolved" : "Open", status === "resolved" ? "success" : "warn");
+    if (status === "resolved") return badge("Resolved", "success");
+    if (status === "awaiting_customer") return badge(IS_ADMIN ? "Waiting on reporter" : "Waiting for you", "info");
+    return badge("Open", "warn");
   }
 
   function getJson(url) {
@@ -519,7 +599,13 @@
     renderComments(row.comments || []);
 
     var commentBox = document.getElementById("iss-comment-body");
-    if (commentBox) commentBox.value = "";
+    setCommentValue("");
+    // The drawer being open is the first moment 490 KB of editor is worth
+    // fetching. `mount` is idempotent, never throws at us, and does nothing
+    // at all if its bundle cannot be had.
+    if (commentBox && window.AgnesIssueEditor) window.AgnesIssueEditor.mount(commentBox);
+
+    rescanTableCues();
   }
 
   function renderContext(row) {
@@ -753,9 +839,9 @@
     var issueId = currentDetailId;
     var generation = detailGeneration;
     var box = document.getElementById("iss-comment-body");
-    var body = (box.value || "").trim();
+    var body = (commentValue(box) || "").trim();
     if (!body) {
-      box.focus();
+      focusCommentBox();
       return;
     }
     var btn = document.getElementById("iss-comment-submit");
@@ -772,10 +858,11 @@
           toast("warn", detailMessage(res.body, "Couldn't post the comment."));
           return;
         }
-        box.value = "";
+        setCommentValue("");
         var empty = document.querySelector("#iss-comments .iss-comments-empty");
         if (empty) empty.remove();
         document.getElementById("iss-comments").appendChild(renderComment(res.body));
+        rescanTableCues();
         if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([res.body]);
         bumpReplyCount(issueId);
       })

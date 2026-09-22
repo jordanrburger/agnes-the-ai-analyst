@@ -1246,6 +1246,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.instance_config import get_data_apps_config
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
+        VISIBILITY_LABELS,
         build_artefact_access_context,
         collection_visibility,
     )
@@ -1269,7 +1270,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         memory_domains_repo,
         metric_repo,
         resource_grants_repo,
-        store_entities_repo,
         user_stack_subscriptions_repo,
         user_store_installs_repo,
         users_repo,
@@ -1290,6 +1290,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         Review on #2529, round 13).
         """
         return not query.only_key or query.section in section_keys
+
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
     # `count_visible_facts_for_collections`) rather than downgraded to a
@@ -1717,6 +1718,25 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
 
+    # Per-entity sharing state, tallied in ONE pass — same shape as
+    # `file_shared_groups` above. `resource_grants` is the live truth of who a
+    # store entity is shared with (`PUT /api/sharing/store_entity/{id}` writes
+    # it and never touches `visibility_status`, which answers a different
+    # question: "was this approved by review"). Deriving the badge from
+    # `visibility_status` alone meant a shared-but-unapproved entry read
+    # "Private" again the moment the page reloaded (TEAG-128), even though the
+    # sharing endpoint itself answered correctly.
+    # Gated like every other sweep read: a single-row lookup on another
+    # section must not pay for every store-entity grant in the instance.
+    store_shared_groups: dict[str, set[str]] = {}
+    if _sweep_needed("skill", "plugin", "agent"):
+        try:
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.STORE_ENTITY.value):
+                key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
+                store_shared_groups.setdefault(g["resource_id"], set()).add(key)
+        except Exception as e:
+            logger.warning("/library: could not resolve store-entity grants: %s", e)
+
     for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
         if not _sweep_needed(_etype):
             continue
@@ -1733,22 +1753,59 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             version = s.get("version") or ""
             meta_bits = [b for b in (s.get("category") or "", f"v{version}" if version else "") if b]
             created = s.get("created_at")
+            _shared_groups = store_shared_groups.get(s["id"])
             if owned:
                 # The caller's own entry reports its real store state, which is
                 # the honest answer for an unpublished one ("In review",
-                # "Private") as well as a published one ("Everyone").
+                # "Private") as well as a published one ("Everyone") — UNLESS
+                # a grant has already published it more narrowly than that:
+                # `PUT /api/sharing/store_entity/{id}` writes `resource_grants`
+                # and deliberately never touches `visibility_status` (a
+                # separate question — review approval, not sharing), so a
+                # `pending`/`hidden` row that also carries a grant used to
+                # read "In review"/"Private" again on every reload even though
+                # the sharing endpoint itself answered correctly (TEAG-128).
+                # The grant is who can see this NOW, so it wins over the
+                # review-state default.
                 #
-                # These rows are read-only in the Library (there is no
-                # access-change endpoint for a store entity yet — see the TODO
-                # on the badge in library.html), and they are exactly why
-                # "cannot change" must NOT be labelled "Shared with you": this
-                # entry is the caller's OWN, so that phrase would be false, and
-                # it would erase "In review" — the one state whose whole value
-                # is being visible at a glance.
-                visibility, visibility_label = _SKILL_VISIBILITY.get(status, ("private", "Private"))
+                # What an owner cannot change here is the ACCESS TIER (there is
+                # no private→everyone endpoint for a store entity yet — #1133,
+                # see the TODO on the badge in library.html); sharing to groups
+                # is the badge's live control on exactly these rows. Either way
+                # the row must NOT be labelled "Shared with you": this entry is
+                # the caller's OWN, so that phrase would be false, and it would
+                # erase "In review" — the one state whose whole value is being
+                # visible at a glance.
+                if status != "approved" and _shared_groups:
+                    visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
+                    visibility_label = VISIBILITY_LABELS[visibility]
+                else:
+                    visibility, visibility_label = _SKILL_VISIBILITY.get(status, ("private", "Private"))
                 owner_label, owner_key = "You", "me"
-                ownership = "shared_by_me" if visibility == "workspace" else "mine"
+                ownership = "shared_by_me" if visibility in ("workspace", "shared") else "mine"
                 origin, origin_label = "built", "Built here"
+            elif status != "approved":
+                # Present only through a grant (628f8c45d): a private entry
+                # someone else shared with this caller's group, or with
+                # Everyone. `visibility_status` still reads "hidden"/"pending"
+                # here — it is the GRANT, not the review state, that let this
+                # caller see the row at all, so the grant decides the badge
+                # rather than the "Someone else's approved entry" default
+                # below (which would have printed "Everyone" for a one-group
+                # grant too).
+                if _shared_groups and EVERYONE_TARGET_ID in _shared_groups:
+                    visibility, visibility_label = "workspace", "Everyone"
+                    origin, origin_label = "shared", "Shared with everyone"
+                else:
+                    # Same vocabulary as every other group-scoped grant on
+                    # this page (e.g. `_add_access_granted_row`) — "Shared
+                    # with you" is the recipient's phrasing of `shared`, where
+                    # the owner's own row instead reads "Specific groups".
+                    visibility, visibility_label = "shared", "Shared with you"
+                    origin, origin_label = "shared", "Shared with you"
+                owner_label = owner_name.get(s.get("owner_user_id"), "Someone")
+                owner_key = s.get("owner_user_id") or ""
+                ownership = "shared_with_me"
             else:
                 # Someone else's approved entry: shared with everyone here.
                 # The label says the SCOPE ("Everyone"), not how the caller came
@@ -2901,7 +2958,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         page_slice = flat_ordered[_offset : _offset + _limit]
         _last = _offset + len(page_slice) - 1
         next_cursor = (
-            encode_key_cursor((_scope, *(str(part) for part in flat_coords[_last]))) if _last + 1 < len(flat_ordered) else None
+            encode_key_cursor((_scope, *(str(part) for part in flat_coords[_last])))
+            if _last + 1 < len(flat_ordered)
+            else None
         )
     else:
         page_slice = flat_ordered[_offset:] if _offset else flat_ordered

@@ -38,6 +38,7 @@ from typing import Literal
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
 from cli.query_hints import missing_table, remote_table_hint
@@ -809,15 +810,29 @@ def report_issue(
 
 
 @tool(read_only=True)
-def list_my_issues(status: str = "open", limit: int = 50) -> dict:
-    """List your own issue reports (status: open | resolved | all).
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+    """List your own issue reports.
+
+    status: active (not resolved, the default) | open | awaiting_customer |
+    resolved | all. ``awaiting_customer`` is set by the support tracker and
+    means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """
-    try:
-        return api_get_json("/api/issues/mine", status=status, limit=limit, headers=_ISSUE_HEADERS)
-    except V2ClientError as exc:
-        raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    # Two tokens rather than a nested retry. This server talks to whichever
+    # instance the CLI is pointed at, so it meets the same version skew
+    # `cli/issue_status_filter` describes: an instance too old for `active`
+    # refuses a token the caller never chose, and only that token is retried.
+    for token in (status, issue_status_filter.FALLBACK):
+        try:
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+        except V2ClientError as exc:
+            retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
+                exc.status_code, exc.body
+            )
+            if not retryable:
+                raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    raise AssertionError("unreachable: the loop returns or raises")
 
 
 @tool(read_only=True)

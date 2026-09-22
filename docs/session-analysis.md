@@ -136,10 +136,16 @@ so a weekly job neither re-fires on every boot nor loses its place.
 Each tick is additionally bounded by `max_conversations_per_run` (see
 [Configuration](#configuration)), by the chat driver's own 240s wall-clock
 budget, and — on the analyst side — by the session-pipeline runner's 150s
-per-tick budget. Running out of budget is not a failure on either side: the
-chat driver leaves its watermark where it was and re-reads the same page next
-tick (the conversations it already finished are cache hits); the analyst
-runner leaves the unvisited sessions unmarked and picks them up next tick.
+per-tick budget. These are now real bounds on the LLM call itself, not just
+on when the driver starts one: the chat driver passes its REMAINING tick
+budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
+not start the call at all), and the analyst driver passes a fixed 120s cap
+per call. Either way, the provider client's own timeout cuts a call already
+in flight at that deadline instead of running to the provider's worst case.
+Running out of budget is not a failure on either side: the chat driver leaves
+its watermark where it was and re-reads the same page next tick (the
+conversations it already finished are cache hits); the analyst runner leaves
+the unvisited sessions unmarked and picks them up next tick.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from

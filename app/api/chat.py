@@ -16,10 +16,20 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
+from app.chat import inbound
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.manager import APPROVAL_DECISIONS, SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
+from app.chat.manager import (
+    APPROVAL_DECISIONS,
+    SENDER_LIMIT_REASONS,
+    ChatManager,
+    ChatShuttingDown,
+    ConcurrencyCapHit,
+    SessionNotFound,
+    UserMessageClaimBusy,
+    UserMessagePersistedButUndelivered,
+)
 from app.chat.message_parts import parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
@@ -63,6 +73,18 @@ from src.repositories import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# TEAG-126 ("submitted prompts silently disappear"): what a client sees when
+# an exception between receiving its ``user_msg`` and persisting it (an
+# ``InboundPublishFailed``, a DB error out of ``append_message``, a
+# ``SandboxCapacityError`` at attach — anything ``reader_loop`` below does
+# not already have a narrower answer for) used to unwind the WS handler and
+# let uvicorn close the socket with no explanation. Fixed copy only — never
+# the exception text, per the security playbook's "no internals to the
+# client" rule; the traceback goes to the server log instead.
+_DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+_DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
+
 
 # Cloud chat is an RBAC resource: denied to everyone by default, granted to a
 # group on /admin/access. Every chat endpoint depends on this gate (the WS
@@ -1738,6 +1760,22 @@ MESSAGES_DEFAULT_PAGE_SIZE = 200
 MESSAGES_MAX_PAGE_SIZE = 500
 
 
+def _own_client_msg_id(m: Any, user: dict) -> str | None:
+    """The submit id the web client sent this user row under (migration
+    0133) — for the caller's OWN rows only. It is what lets a tab that lost
+    its socket mid-submit tell ITS submit from another tab's identical
+    prompt when it asks what landed (chat.js's
+    ``_reconcilePendingSubmitsAfterReload``), and no other reader has a use
+    for it. None on a row from a surface without one, on a row written
+    before the migration, and on the frozen DuckDB backend."""
+    if getattr(m, "role", None) != "user":
+        return None
+    sender = getattr(m, "sender_email", None)
+    if sender and sender != user.get("email"):
+        return None
+    return getattr(m, "client_msg_id", None)
+
+
 def _message_row(m: Any, user: dict) -> dict:
     return {
         "id": m.id,
@@ -1772,6 +1810,7 @@ def _message_row(m: Any, user: dict) -> dict:
         # (POST .../feedback) know which turn a reload's answer belongs
         # to, same as the live frame already carries (§3.2).
         "turn_id": getattr(m, "turn_id", None),
+        "client_msg_id": _own_client_msg_id(m, user),
         # Recomputed on read rather than stored (see app/chat/sources.py):
         # the pair it needs is already here, so this costs no column, no
         # migration step and no DuckDB/Postgres parity surface — and a
@@ -1942,6 +1981,224 @@ async def _flush_gap_replay(ws: WebSocket, gate: GapReplayGate, mgr: ChatManager
     await gate.release(extra_frames=frames)
 
 
+async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any]) -> None:
+    """Put one socket's answer to its own submit on the wire — the ack, the
+    nack, a ``delivery_failed``, a ``runner_not_ready`` — UNSEQUENCED.
+
+    These frames are private to the socket that sent the submit: not turn
+    frames, in no replay buffer, never re-delivered — so a ``seq`` buys them
+    nothing and costs the turn. Stamped, they took a number from the
+    session's counter WITHOUT ``_broadcast``'s per-session ordering lock, so
+    an ack stamped 11 could reach the socket before the turn frame stamped
+    10, and the client's dedup guard (which drops anything at or below the
+    highest seq it has applied) then discarded the turn frame — a ``done``
+    lost that way left the turn indicator spinning (review on #2701,
+    round 9). The client applies a frame without a numeric ``seq`` as-is and
+    its watermark does not move. Unstamped, the answer also needs no
+    coordination backend: the very outage behind an ``InboundPublishFailed``
+    used to make the stamp raise and swallow the answer (round 5).
+    """
+    await ws.send_json(frame)
+
+
+async def _answer_delivery_failed(
+    ws: WebSocket,
+    chat_id: str,
+    *,
+    persisted: bool = False,
+    client_msg_id: str | None = None,
+    message_id: str | None = None,
+) -> None:
+    """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
+    that raised something other than the cases ``reader_loop`` already
+    handles narrowly (a booting sandbox, a sender-limit refusal, the
+    server's own drain) — an ``InboundPublishFailed``, a DB error out of
+    ``append_message``, a ``SandboxCapacityError`` at attach on the docker
+    provider. That used to unwind the WS handler and let uvicorn close the
+    socket, which the client could not tell apart from its message never
+    having reached the tab at all. Answering on the SAME socket instead
+    gives it an explicit "no" it can act on (chat.js's
+    ``_pendingUndeliveredSubmit`` / ``_restoreUndeliveredSubmit`` puts the
+    text back for a retry) instead of silence.
+
+    The traceback goes to the server log; the client gets fixed copy
+    only — never the exception text, per the security playbook's "no
+    internals to the client" rule."""
+    logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+    frame: dict[str, Any] = {
+        "type": "error",
+        "kind": "delivery_failed",
+        # ``persisted`` tells the client whether the row exists: only a
+        # submit that never got that far goes back into the composer for a
+        # retry (a retry of a persisted one would land a second row).
+        "persisted": persisted,
+        "message": _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+    }
+    if client_msg_id:
+        frame["client_msg_id"] = client_msg_id
+    if message_id:
+        frame["message_id"] = message_id
+    await _send_answer_frame(ws, chat_id, frame)
+
+
+#: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
+#: (``SessionNotFound``) or a submit id another producer is still saving under
+#: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
+_DELIVER_RETRY_ATTEMPTS = 60
+_DELIVER_RETRY_SLEEP_S = 0.5
+
+
+async def _deliver_user_msg(
+    ws: WebSocket,
+    mgr: Any,
+    chat_id: str,
+    text: str,
+    *,
+    sender_email: str,
+    client_msg_id: str | None,
+) -> None:
+    """Hand one ``user_msg`` frame to the manager and answer its fate on the
+    SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
+    ``/join`` loop so both classify a failure identically (Devin Review on
+    #2701). Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
+    a sender-limit refusal already put its frame on the socket; the drain's
+    ``ChatShuttingDown`` propagates to the route's close(4512); a failure
+    after the persist says so (``persisted: true``); anything else is a
+    ``delivery_failed`` the client can retry; sixty misses of the sandbox
+    answer ``runner_not_ready`` naming the submit, which was never persisted
+    either; a claim held by another producer is waited out the same way and,
+    unresolved, answered as ``delivery_failed`` too (never as a duplicate:
+    only an existing row is one). A success is acknowledged with ``user_message_ack`` carrying the
+    submit's ``client_msg_id`` — the ONE frame the client may take as proof
+    this submit was persisted (a later ``runner_ready`` or another turn's
+    frames are not). Every one of these answers is private to this socket and
+    goes out unsequenced (``_send_answer_frame``).
+    """
+    waiting_on = "runner"
+    attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    while attempts_left > 0:
+        attempts_left -= 1
+        try:
+            message_id = await mgr.send_user_message(
+                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+            )
+        except SessionNotFound:
+            waiting_on = "runner"
+            await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+            continue
+        except UserMessageClaimBusy:
+            # Another producer holds this submit's claim and its row is not
+            # committed yet — NOT a duplicate to acknowledge (Devin Review on
+            # #2701, round 10). Waited out WITHOUT another send: every send
+            # re-runs the sender-limit accounting, and sixty of them for one
+            # submit ate the sender's hourly quota and ended in a false
+            # refusal (round 11). The poll answers with the row (a real
+            # duplicate, acknowledged as such), a released claim (one fresh
+            # attempt — a real send, accounted once more), or "busy" until
+            # the budget is spent.
+            waiting_on = "claim"
+            state = "busy"
+            while state == "busy" and attempts_left > 0:
+                attempts_left -= 1
+                await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+                state = await mgr.poll_busy_claim(chat_id, client_msg_id)
+            if state == "landed":
+                await _send_answer_frame(
+                    ws, chat_id, {"type": "user_message_ack", "client_msg_id": client_msg_id, "duplicate": True}
+                )
+                return
+            if state == "released":
+                continue
+            break
+        except ChatShuttingDown:
+            # Handled by the route's outer try (closes with the dedicated
+            # 4512, not the retry-scheduling here).
+            raise
+        except UserMessagePersistedButUndelivered as exc:
+            await _answer_delivery_failed(
+                ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
+            )
+            return
+        except inbound.InboundPublishFailed as exc:
+            # The forwarding producer marks the publish failure that came
+            # AFTER its persist (the type itself stays what the Slack bot
+            # catches); unmarked, the row does not exist.
+            persisted_id = getattr(exc, "persisted_message_id", None)
+            await _answer_delivery_failed(
+                ws,
+                chat_id,
+                persisted=persisted_id is not None,
+                client_msg_id=client_msg_id,
+                message_id=persisted_id,
+            )
+            return
+        except RuntimeError as exc:
+            if str(exc) in SENDER_LIMIT_REASONS:
+                # A sender-limit refusal (daily spend, conversation token
+                # budget, message rate). The manager already broadcast the
+                # ``error`` frame to this socket before raising; letting the
+                # exception unwind the handler closed the socket right behind
+                # it, so the reader saw the refusal for an instant and then
+                # "Disconnected — click the conversation again" (TCRD-291).
+                # Nothing was sent, nothing is broken: stay attached — and
+                # name the submit the refusal answered, so the client can
+                # stop tracking exactly that one (a broadcast runner error
+                # carries no such id and must not be taken for an answer).
+                if client_msg_id:
+                    await _send_answer_frame(
+                        ws,
+                        chat_id,
+                        {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
+                    )
+                return
+            # Any OTHER RuntimeError — including SandboxCapacityError at
+            # attach on the docker provider — was never persisted either, so
+            # it gets the same answer as the generic case below.
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+            return
+        except Exception:  # noqa: BLE001 — deliberately broad, see _answer_delivery_failed
+            # TEAG-126 / gap B: anything else between receiving this submit
+            # and persisting it — an InboundPublishFailed, a DB error out of
+            # append_message. Answer on the SAME socket instead of letting
+            # uvicorn close it; the traceback is logged by the helper.
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+            return
+        ack: dict[str, Any] = {"type": "user_message_ack"}
+        if client_msg_id:
+            ack["client_msg_id"] = client_msg_id
+        if message_id:
+            ack["message_id"] = message_id
+        else:
+            # The claim dropped this submit as a duplicate of one already
+            # persisted (a resend of a restored draft whose original landed
+            # after all): acknowledged, but nothing new is on screen for it.
+            ack["duplicate"] = True
+        await _send_answer_frame(ws, chat_id, ack)
+        return
+    # Out of budget — while waiting on the runner or on another producer's claim.
+    if waiting_on == "claim":
+        # The claim never resolved either way within the wait: the submit is
+        # not confirmed persisted, so it is answered as undelivered — the
+        # client marks it "Not sent", and a later Resend under the same id is
+        # judged afresh (the row's unique index keeps it from landing twice).
+        await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+        return
+    # Sent directly on the WS before any LiveSession exists (so it can't go
+    # through ChatManager._broadcast). The submit was never persisted, and
+    # the frame says which submit: without the id the client kept waiting on
+    # an answer that had already come, the composer empty and the text gone
+    # (review on #2701, round 5).
+    not_ready: dict[str, Any] = {
+        "type": "error",
+        "kind": "runner_not_ready",
+        "message": "Runner did not become ready within 30 s.",
+        "persisted": False,
+    }
+    if client_msg_id:
+        not_ready["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, not_ready)
+
+
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
@@ -1985,45 +2242,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    for _ in range(60):  # up to 30 s total at 0.5 s ticks
-                        try:
-                            # Thread sender_email so per-sender budgets (SR-10)
-                            # and departed-participant replay-skip (SR-11) work.
-                            await mgr.send_user_message(
-                                chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
-                            )
-                            break
-                        except SessionNotFound:
-                            await asyncio.sleep(0.5)
-                        except RuntimeError as exc:
-                            if str(exc) not in SENDER_LIMIT_REASONS:
-                                raise
-                            # A sender-limit refusal (daily spend, conversation
-                            # token budget, message rate). The manager already
-                            # broadcast the ``error`` frame to this socket
-                            # before raising; letting the exception unwind the
-                            # handler closed the socket right behind it, so the
-                            # reader saw the refusal for an instant and then
-                            # "Disconnected — click the conversation again"
-                            # (TCRD-291). Nothing was sent, nothing is broken:
-                            # stay attached so the copy can be read and a
-                            # rate-limited sender can simply try again.
-                            break
-                    else:
-                        # Sent directly on the WS before any LiveSession
-                        # exists (so it can't go through
-                        # ChatManager._broadcast) — stamp it here (wave-2F
-                        # task 2).
-                        await ws.send_json(
-                            stamp_frame(
-                                chat_id_v,
-                                {
-                                    "type": "error",
-                                    "kind": "runner_not_ready",
-                                    "message": "Runner did not become ready within 30 s.",
-                                },
-                            )
-                        )
+                    await _deliver_user_msg(
+                        ws, mgr, chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
+                    )
                 elif kind == "cancel":
                     await mgr.cancel(chat_id_v)
                 elif kind == "approval_decision":
@@ -2062,6 +2283,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await reader_loop()
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except ChatShuttingDown:
+        # The lifespan's session drain (#2480) has armed — at attach, or
+        # re-raised from reader_loop's own send retry above. A dedicated
+        # code rather than letting this unwind into uvicorn's generic 1011:
+        # chat.js maps 4512 to "the server is draining, keep the draft, no
+        # silent reconnect" (TEAG-126 / gap B) instead of the ordinary
+        # dropped-connection retry, which would just retry into the same
+        # drain.
+        await ws.close(code=4512, reason="chat_shutting_down")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 
@@ -2131,35 +2361,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    for _ in range(60):
-                        try:
-                            # Thread sender_email so per-sender budgets (SR-10)
-                            # and departed-participant replay-skip (SR-11) work.
-                            await mgr.send_user_message(
-                                session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
-                            )
-                            break
-                        except SessionNotFound:
-                            await asyncio.sleep(0.5)
-                        except RuntimeError as exc:
-                            if str(exc) not in SENDER_LIMIT_REASONS:
-                                raise
-                            # Same as ws_stream's branch above: the refusal
-                            # frame is already on the socket, keep it open.
-                            break
-                    else:
-                        # See ws_stream's identical branch above — stamp for
-                        # the same reason (wave-2F task 2).
-                        await ws.send_json(
-                            stamp_frame(
-                                session_id,
-                                {
-                                    "type": "error",
-                                    "kind": "runner_not_ready",
-                                    "message": "Runner did not become ready within 30 s.",
-                                },
-                            )
-                        )
+                    await _deliver_user_msg(
+                        ws, mgr, session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
+                    )
                 elif kind == "cancel":
                     await mgr.cancel(session_id)
                 elif kind == "approval_decision":
@@ -2216,6 +2420,11 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         await joiner_reader_loop()
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
+    except ChatShuttingDown:
+        # Same dedicated close as ws_stream (TEAG-126): the drain refused a
+        # co-driver's message; chat.js keeps the draft and skips the silent
+        # reconnect instead of retrying straight into the drain.
+        await ws.close(code=4512, reason="chat_shutting_down")
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     finally:

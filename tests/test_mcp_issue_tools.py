@@ -150,7 +150,10 @@ class TestListMyIssues:
 
         assert result == {"data": [], "count": 0, "truncated": None}
         assert get.call_args[0][0] == f"{mod._BASE}/api/issues/mine"
-        assert get.call_args[1]["params"] == {"status": "open", "limit": 50}
+        # `active`, the default, is every status that is not resolved. `open`
+        # would filter on exact equality and hide a report the support tracker
+        # moved to `awaiting_customer` from the caller asking what is outstanding.
+        assert get.call_args[1]["params"] == {"status": "active", "limit": 50}
         assert get.call_args[1]["headers"]["X-Agnes-Client"] == "mcp"
 
 
@@ -278,7 +281,7 @@ def test_stdio_list_my_issues_calls_api_get_json():
         result = stdio_server.list_my_issues()
 
     assert result == {"data": [], "count": 0}
-    get.assert_called_once_with("/api/issues/mine", status="open", limit=50, headers={"X-Agnes-Client": "mcp"})
+    get.assert_called_once_with("/api/issues/mine", status="active", limit=50, headers={"X-Agnes-Client": "mcp"})
 
 
 def test_stdio_get_issue_calls_api_get_json():

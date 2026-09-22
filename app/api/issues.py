@@ -42,7 +42,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.utils import get_data_dir
-from src.models.issue_reports import ISSUE_STATUSES
+from src.models.issue_reports import ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["issues"])
@@ -336,10 +336,20 @@ def _clamp(limit: int) -> int:
 
 
 def _status_or_400(status: str | None) -> str | None:
+    """One filter token in, a repository filter out.
+
+    ``all`` is no filter. ``active`` is every status that is not ``resolved``,
+    which is what the Open tab and the CLI defaults send: the repository
+    filters on exact equality, so ``open`` alone would hide a report the
+    tracker moved to ``awaiting_customer`` from the view its reporter reads.
+    Both are filters rather than stored values, so neither is in
+    ``ISSUE_STATUSES`` and both have to be named here.
+    """
     if status in (None, "", "all"):
         return None
-    if status not in ISSUE_STATUSES:
-        raise _err(400, "invalid_status", f"status must be one of {', '.join(ISSUE_STATUSES)} or all")
+    if status != ISSUE_STATUS_ACTIVE and status not in ISSUE_STATUSES:
+        accepted = ", ".join((*ISSUE_STATUSES, ISSUE_STATUS_ACTIVE))
+        raise _err(400, "invalid_status", f"status must be one of {accepted} or all")
     return status
 
 

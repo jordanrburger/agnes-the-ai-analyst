@@ -109,7 +109,12 @@ caller who never attaches one never downloads it.
 ## Looking up your own reports
 
 **`/me/issues`** lists every report you've filed — status, replies and age
-at a glance — with a filter for open/resolved/all. Opening one shows the
+at a glance — with a filter for open/resolved/all. **Open means every report
+that is not resolved**, which includes one the support tracker has moved to
+`awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
+reporter** in the admin queue) and means support has answered and is waiting
+on you. It is deliberately not a fourth tab, because a filter is the wrong
+place to learn that the ball is yours. Opening one shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
@@ -163,7 +168,8 @@ agnes issue report "Tables render raw markdown while streaming" \
     --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
-agnes issue list [--status open|resolved|all] [--limit N] [--json]
+agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
+                                    # active (the default) = everything not resolved
 agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
 ```
@@ -173,7 +179,7 @@ Any agent (the sandbox's own assistant, or an agent profile) can also answer
 from any other Agnes data:
 
 ```sql
-SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status = 'open';
+SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status <> 'resolved';
 SELECT body FROM agnes_issue_comments WHERE issue_id = 'iss_...';
 ```
 
@@ -192,7 +198,7 @@ second Resolve on an already-closed report surfaces the exact 409 message
 CLI and MCP surface underneath:
 
 ```bash
-agnes admin issue list [--status open|resolved|all] [--limit N] [--json]
+agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
 agnes admin issue show ID
 agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]

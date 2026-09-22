@@ -29,7 +29,7 @@
 {% block toolbar %}
 <div class="fbar" id="iss-filter-bar">
   <div class="fbar-seg" role="tablist" aria-label="Status" id="iss-status-filter">
-    <button type="button" class="fbar-seg__btn is-active" data-status="open" role="tab" aria-selected="true">Open</button>
+    <button type="button" class="fbar-seg__btn is-active" data-status="active" role="tab" aria-selected="true">Open</button>
     <button type="button" class="fbar-seg__btn" data-status="resolved" role="tab" aria-selected="false">Resolved</button>
     <button type="button" class="fbar-seg__btn" data-status="all" role="tab" aria-selected="false">All</button>
   </div>
@@ -92,4 +92,23 @@
 {# issue_markdown.js first: both are `defer`, so document order is execution order. #}
 <script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
+{# The reply box's markdown editor. Last, because issue_pages.js is what
+   calls its `mount` — and optional by construction: if it or the CodeMirror
+   bundle it lazy-loads is missing, the reply box stays the plain textarea it
+   is in this template and no toolbar is ever built. #}
+{#
+  CodeMirror's URL, cache-busted, for js/issue_editor.js to inject on the
+  first drawer open — ~490 KB that a reader who only looks at the list of
+  reports never downloads.
+
+  Stamped HERE rather than in _app_scripts.html, where the other two lazy
+  vendor URLs live, because that partial is on EVERY page and those two have
+  callers on every page. This one has exactly two. It is not merely wasteful
+  there: `/admin/tables` carries a guard that its access-policy box is a
+  plain textarea with no syntax-highlighting dependency, and it looks for the
+  string "codemirror" in the rendered page — which a global stamp puts there
+  on a page that loads no editor at all.
+#}
+<script>window._agCodeMirrorUrl = "{{ static_url('vendor/codemirror.min.js') }}";</script>
+<script defer src="{{ static_url('js/issue_editor.js') }}"></script>
 {% endblock %}

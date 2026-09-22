@@ -376,7 +376,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
                 "but not triaged, or older than the tracker sending categories at all. It is not "
                 "a default, so do not substitute one."
             ),
-            "status": "open | resolved.",
+            "status": (
+                "open | awaiting_customer | resolved. awaiting_customer is set by the support "
+                "tracker and means support is waiting on the reporter, not the other way round; "
+                "it is not resolved, so count it with open when asking what is outstanding."
+            ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
             "source_surface": "web | cli | mcp — where the report was filed from.",

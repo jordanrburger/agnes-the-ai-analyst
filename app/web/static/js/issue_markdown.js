@@ -22,10 +22,19 @@
  * still runs `marked.parse()` over tracker text, still leans on the blocklist,
  * and puts 35 KB of vendored parser on two pages that load none today.
  *
- * The dialect, deliberately small — links, fenced code, inline code, bold,
- * italic, and lists (nested, ordered or not). Everything else, including a
- * construct we recognise but refuse, renders as its own source text, which
- * is both honest and never a surprise.
+ * The dialect is written down ONCE, in docs/superpowers/specs/
+ * 2026-09-21-issue-comment-formatting-design.md, and this file implements
+ * its tier 1 half: paragraph, bold, italic, strikethrough, inline code,
+ * link, code block, bullet and ordered lists (nested), heading, blockquote,
+ * horizontal rule, table and task list. Read that table before adding
+ * anything here — it was defined twice implicitly once already, once by
+ * this parser and once by the emitter on the other side of the push, with
+ * nothing asserting they agreed, and a reporter typing "## Steps" saw the
+ * literal hashes while the agent saw a heading.
+ *
+ * Everything outside the table, including a construct we recognise but
+ * refuse, renders as its own source text, which is both honest and never a
+ * surprise.
  *
  * Decisions worth knowing before you extend it:
  *
@@ -52,6 +61,32 @@
  *    newline render as a break — and what keeps the degraded path
  *    (issue_pages.js falls back to textContent if this file failed to load)
  *    looking exactly like the thread does today.
+ *
+ *  • A HEADING IS ONE VISUAL STEP, whatever its level. `#` through
+ *    `######` all build the same element. An h1 at page scale inside a
+ *    comment card is absurd, and the level the agent picked in the tracker
+ *    carries nothing the reporter needs; collapsing them also keeps the
+ *    drawer's own outline (h2 title, h3 section) intact.
+ *
+ *  • A TASK-LIST GLYPH IS NOT A CONTROL. `- [x]` renders a mark, never a
+ *    checkbox: ticking one here would reach nothing — there is no write
+ *    path back to the tracker for it — and a control that does nothing is
+ *    worse than a mark that says nothing. It carries an aria-label rather
+ *    than leaving a screen reader to read "☐" aloud.
+ *
+ *  • A TABLE IS SCROLLED, NOT SHRUNK. It is wrapped in a container with
+ *    `overflow-x: auto` (issue_pages.css), which is the only honest answer
+ *    at drawer width. No column sizing, no sort, and the GFM alignment
+ *    colons are parsed only far enough to recognise the delimiter row —
+ *    a column that is not right-aligned loses no information, and a
+ *    per-cell style attribute on tracker-authored content is a door this
+ *    file does not open.
+ *
+ *  • BLOCKQUOTES HAVE NO LAZY CONTINUATION. Every line of a quote carries
+ *    its own `>`, which is what the emitter on the other side writes; a
+ *    line without one ends the quote rather than joining it. That also
+ *    means a panel — which arrives as a blockquote led by a bold label —
+ *    survives the trip whole.
  *
  *  • THERE ARE NO BACKSLASH ESCAPES. Backticks are the escape hatch, which
  *    is what the hint under the reply box tells people: a line mixing
@@ -103,7 +138,7 @@
   //
   // One left-to-right pass. Code spans win over everything, which is what
   // makes a glob in backticks survive; then images (refused), links, strong,
-  // em. Anything unclaimed accumulates as literal text.
+  // em, strikethrough. Anything unclaimed accumulates as literal text.
 
   /** How far an unterminated `[`, `(` or emphasis run may be chased before
    *  the construct is declared "not one".
@@ -275,6 +310,39 @@
     return null;
   }
 
+  /** `~~struck~~` at `i`, or null.
+   *
+   *  Its own function rather than a case in `matchEmphasis`, because the
+   *  rules genuinely differ: GFM's tilde run is EXACTLY two — one is not a
+   *  mark and three is not a longer one — so there is no run length to
+   *  carry, no ***x*** analogue, and no word-boundary rule of the sort `_`
+   *  needs. Folding it in would have meant a `marks` value that means
+   *  something different per delimiter.
+   *
+   *  Same bound as everything else here: a run that never closes is chased
+   *  at most MAX_INLINE_SCAN characters and then the source text stands. */
+  function matchStrike(text, i) {
+    // Measured in FULL, never capped — the same fault that made a long
+    // backtick run read as a matching pair would make "~~~~" read as two
+    // marks and swallow what is between them (see matchCodeSpan).
+    if (runLength(text, i, "~", Infinity) !== 2) return null;
+    var from = i + 2;
+    var opener = text.charAt(from);
+    if (!opener || /\s/.test(opener)) return null;
+    var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
+    var search = from;
+    while (search < limit) {
+      var at = text.indexOf("~", search);
+      if (at < 0 || at >= limit) return null;
+      var run = runLength(text, at, "~", Infinity);
+      if (run === 2 && !/\s/.test(text.charAt(at - 1))) {
+        return { text: text.slice(from, at), length: at + 2 - i };
+      }
+      search = at + run;
+    }
+    return null;
+  }
+
   /** `text` -> a list of inline AST nodes. `inLink` suppresses nested
    *  links, which would otherwise build an <a> inside an <a>. */
   function parseInline(text, inLink) {
@@ -347,6 +415,21 @@
           i += emph.length;
           continue;
         }
+      } else if (ch === "~") {
+        var struck = matchStrike(text, i);
+        if (struck) {
+          flush();
+          out.push({ type: "del", children: parseInline(struck.text, inLink) });
+          i += struck.length;
+          continue;
+        }
+        // Whatever the run was, it is literal — and taking it WHOLE is what
+        // keeps a body of nothing but tildes linear, exactly as the backtick
+        // branch above does.
+        var tildes = runLength(text, i, "~", Infinity);
+        buf += text.slice(i, i + tildes);
+        i += tildes;
+        continue;
       }
 
       buf += ch;
@@ -358,21 +441,43 @@
 
   // ── Blocks ────────────────────────────────────────────────────────────
 
-  /** Deepest list nesting the renderer will build.
+  /** Deepest nesting the renderer will build, lists and blockquotes alike.
    *
-   *  `parseList` and `parseBlocks` recurse into each other once per level,
-   *  so without a cap a comment whose indentation nests a few thousand deep
-   *  overflows the JavaScript stack and `render` THROWS — taking the whole
-   *  comment thread with it, on input an external tracker chose. Past the
-   *  cap the deeper lines render as the text they are. Eight is far beyond
-   *  any list a person writes in a support reply. */
-  var MAX_LIST_DEPTH = 8;
+   *  `parseList`, `parseQuote` and `parseBlocks` recurse into each other
+   *  once per level, so without a cap a comment whose indentation nests a
+   *  few thousand deep overflows the JavaScript stack and `render` THROWS —
+   *  taking the whole comment thread with it, on input an external tracker
+   *  chose. Past the cap the deeper lines render as the text they are.
+   *  Eight is far beyond any list or quote a person writes in a support
+   *  reply. Blockquotes count against the SAME budget rather than getting
+   *  their own: what has to stay bounded is the depth of the recursion, and
+   *  `> > > - x` alternates between the two. */
+  var MAX_BLOCK_DEPTH = 8;
 
   var FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
   var ITEM = /^( *)([-*+]|\d{1,9}[.)])( +)(.*)$/;
+  /** A task-list item's marker, GFM's: the space after it is required, so
+   *  "[x]done" is an ordinary bullet whose text happens to start that way. */
+  var TASK = /^\[([ xX])\](?: +|$)/;
+  /** ATX heading only. A space after the hashes is required — otherwise
+   *  every "#2643" in a bug report becomes a heading. The level is not
+   *  captured because it is not used: every level renders alike. */
+  var HEADING = /^ {0,3}#{1,6}(?: |$)/;
+  /** The same opener without the space, so `headingText` strips exactly what
+   *  `HEADING` matched rather than a second spelling of it. */
+  var HEADING_OPEN = /^ {0,3}#{1,6}/;
+  var QUOTE = /^ {0,3}>/;
 
+  /** How many spaces open `line`.
+   *
+   *  A hand loop rather than a leading-spaces regex match: this is called
+   *  for every line by two or three of the block scanners, and the regex
+   *  form allocates a match array and a substring each time to answer a
+   *  question about character codes. */
   function leadingSpaces(line) {
-    return /^ */.exec(line)[0].length;
+    var n = 0;
+    while (line.charCodeAt(n) === 32) n++;
+    return n;
   }
 
   function isFenceOpen(line) {
@@ -380,6 +485,203 @@
     // An info string may not contain a backtick when the fence is backticks,
     // or "`a` and `b`" reads as the opening of a code block.
     return m && !(m[1].charAt(0) === "`" && m[2].indexOf("`") >= 0) ? m : null;
+  }
+
+  /** The heading's own text: the hashes off the front, and a closing run
+   *  off the back ("## Steps ##" is decoration on both sides, not content). */
+  function headingText(line) {
+    var body = line.slice(HEADING_OPEN.exec(line)[0].length).trim();
+    return body.replace(/ +#+$/, "").replace(/^#+$/, "");
+  }
+
+  /** Is the whole line a thematic break?
+   *
+   *  One pass over the characters, rather than `/^ {0,3}([-*_])( *\1){2,} *$/`
+   *  — that shape nests one quantifier inside another, which is how a regex
+   *  over text an external tracker chose goes exponential.
+   *
+   *  It also allocates nothing. The first version stripped the spaces with
+   *  `line.replace(/ /g, "")` and tested the copy, which is a whole-line
+   *  allocation plus up to three regex tests on EVERY line the block
+   *  scanner looks at, to answer a question almost every line settles on
+   *  its first character (measured: 36% of the render time of an ordinary
+   *  comment). */
+  function isThematicBreak(line) {
+    var i = leadingSpaces(line);
+    if (i > 3) return false;
+    var ch = line.charAt(i);
+    if (ch !== "-" && ch !== "*" && ch !== "_") return false;
+    var count = 0;
+    for (; i < line.length; i++) {
+      var c = line.charAt(i);
+      if (c === ch) count++;
+      else if (c !== " ") return false;
+    }
+    return count >= 3;
+  }
+
+  /** One pipe-table row's cells: the optional outer pipes dropped, each cell
+   *  trimmed.
+   *
+   *  There IS a second GFM pipe-table parser in this codebase —
+   *  `app/web/static/js/file_preview.js` has its own `isDelimiterRow` /
+   *  `splitCells` / `tableNode` for previewing a markdown FILE. The two are
+   *  deliberately not shared (that one is a self-contained IIFE on a
+   *  different page, and it accepts a looser delimiter row and honours
+   *  backslash escapes, which this dialect does not have), but a fix to
+   *  either is worth carrying to the other.
+   *
+   *  A `|` inside a cell splits it, and backticks do NOT rescue one — GFM
+   *  escapes it with a backslash and this dialect has no backslash escapes
+   *  (see the header). Splitting first is also what keeps the scan linear. */
+  function tableCells(line) {
+    var t = line.trim();
+    if (t.charAt(0) === "|") t = t.slice(1);
+    if (t.charAt(t.length - 1) === "|") t = t.slice(0, -1);
+    return t.split("|").map(function (cell) {
+      return cell.trim();
+    });
+  }
+
+  /** The delimiter row's cells, or null if this line is not one.
+   *
+   *  It returns the cells rather than a boolean because its only caller
+   *  needs the column COUNT straight afterwards, and splitting an 8 000-
+   *  column row twice to answer two questions about it is work nobody
+   *  asked for.
+   *
+   *  Split-then-test for the same reason isThematicBreak does it: the one
+   *  regex for a repeated group nests quantifiers. */
+  function delimiterCells(line) {
+    if (line.indexOf("-") < 0) return null;
+    var cells = tableCells(line);
+    return cells.every(function (cell) {
+      return /^:?-+:?$/.test(cell);
+    })
+      ? cells
+      : null;
+  }
+
+  /** The header cells of a GFM pipe table starting at `lines[i]`, or null.
+   *
+   *  The header line must carry a `|`, which is what keeps "---" over "---"
+   *  from reading as a one-column table rather than the rule it is. */
+  function tableAt(lines, i) {
+    var head = lines[i];
+    if (leadingSpaces(head) > 3 || head.indexOf("|") < 0) return null;
+    // The delimiter row's own indentation counts too, and for the same
+    // reason the header's does: past three spaces GFM stops reading it as
+    // table syntax. Checking only the header let a four-space-indented line
+    // of dashes under a line with a pipe in it become a delimiter row, so
+    // an empty table appeared and the reader's indented prose vanished into
+    // its syntax.
+    var next = lines[i + 1];
+    var delim = next == null || leadingSpaces(next) > 3 ? null : delimiterCells(next);
+    if (!delim) return null;
+    var header = tableCells(head);
+    // GFM: the two rows have to agree on how many columns there are, or it
+    // is not a table at all.
+    if (header.length !== delim.length) return null;
+    return header;
+  }
+
+  /** Which block construct claims `lines[i]`, or null for ordinary prose.
+   *
+   *  THE precedence order, written once. Four questions are asked of a line
+   *  — which construct does `parseBlocks` build, may a paragraph swallow it,
+   *  does it end a table's body, does it continue a list — and they used to
+   *  be answered by three separate encodings of this list: the branch order
+   *  here, an or-chain beside it, and a hand-written "a rule beats a bullet"
+   *  test inside `parseList`. Two of the three needed repairing by hand in a
+   *  single change, because `- - -` matches the rule pattern AND the item
+   *  pattern, so it was an <hr> at the top of a comment and a nested bullet
+   *  reading "-" three lines into one. A precedence question needs an
+   *  ORDERED answer, and a boolean cannot carry one.
+   *
+   *  `"table"` is the one kind whose test looks at the NEXT line as well,
+   *  which is why `parseTable` accepts it on a body row rather than ending
+   *  there: a table whose body happens to be followed by a second delimiter
+   *  row would otherwise read its own first row as the header of a new
+   *  table, and the reader would get two tables where one was meant, the
+   *  first of them empty. */
+  /** Every character that can OPEN one of the constructs below, as the
+   *  first non-space on a line. A table is the exception and is not here:
+   *  its header needs a `|` somewhere, not at the front. */
+  var BLOCK_OPENERS = "`~#-*_>+0123456789";
+
+  /** `blockAt` without the table question — the five constructs a line
+   *  settles by itself.
+   *
+   *  Split out for `parseTable`, which must not ask it: `tableAt` looks at
+   *  the line AFTER the one it is given, so asking a body row would read
+   *  the row after a second delimiter row as a new table's header and hand
+   *  the reader two tables, the first empty. Asking it there is also the
+   *  expensive half of the loop, for an answer that is then discarded. */
+  function blockAtNoTable(lines, i, nestable) {
+    var line = lines[i];
+    var ch = line.charAt(leadingSpaces(line));
+    // One character answers for ordinary prose, which is most of a comment.
+    // Without this gate a paragraph pays five regex batteries per line —
+    // measured at 43% of the render time of one.
+    if (!ch || BLOCK_OPENERS.indexOf(ch) < 0) return null;
+    if (isFenceOpen(line)) return "fence";
+    if (HEADING.test(line)) return "heading";
+    if (isThematicBreak(line)) return "rule";
+    if (nestable && QUOTE.test(line)) return "quote";
+    if (nestable && ITEM.test(line)) return "item";
+    return null;
+  }
+
+  function blockAt(lines, i, nestable) {
+    var kind = blockAtNoTable(lines, i, nestable);
+    // A table outranks a list item and nothing else, so it is asked only
+    // where it could still win — and last, because it is the one test that
+    // reads a second line.
+    if (kind === null || kind === "item") {
+      if (tableAt(lines, i)) return "table";
+    }
+    return kind;
+  }
+
+  /** The blockquote starting at `start`. Every line carries its own `>`:
+   *  there is no lazy continuation here (see the header). */
+  function parseQuote(lines, start, depth) {
+    var inner = [];
+    var i = start;
+    while (i < lines.length && QUOTE.test(lines[i])) {
+      // One optional space after the marker is the marker's, per CommonMark;
+      // anything beyond it is the quoted content's own indentation.
+      inner.push(lines[i].replace(/^ {0,3}> ?/, ""));
+      i++;
+    }
+    return { node: { type: "quote", children: parseBlocks(inner, depth + 1) }, next: i };
+  }
+
+  function parseTable(lines, start, header, nestable) {
+    var rows = [];
+    var i = start + 2;
+    while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0) {
+      if (blockAtNoTable(lines, i, nestable)) break;
+      var cells = tableCells(lines[i]);
+      var row = [];
+      // GFM: a short row is padded and a long one truncated, so the table is
+      // rectangular whatever arrives and no cell lands under no column.
+      for (var c = 0; c < header.length; c++) {
+        row.push(parseInline(cells[c] == null ? "" : cells[c], false));
+      }
+      rows.push(row);
+      i++;
+    }
+    return {
+      node: {
+        type: "table",
+        header: header.map(function (cell) {
+          return parseInline(cell, false);
+        }),
+        rows: rows,
+      },
+      next: i,
+    };
   }
 
   function parseList(lines, start, depth) {
@@ -403,12 +705,38 @@
       if (next >= lines.length) break;
       var m = ITEM.exec(lines[next]);
       if (!m || /\d/.test(m[2].charAt(0)) !== ordered) break;
+      // Matching ITEM is not enough: the line has to be what the ONE
+      // precedence order says it is. "- - -" matches both patterns, and
+      // asking here rather than re-deciding is what stops it being an <hr>
+      // at the top of a comment and a nested bullet three lines into one.
+      if (blockAt(lines, next, true) !== "item") break;
 
       if (next > i) loose = true;
       i = next;
       var contentIndent = m[1].length + m[2].length + m[3].length;
-      var buf = [m[4]];
+      // A task marker belongs to the ITEM, not to the list: GFM lets a
+      // checklist carry an ordinary bullet among its boxes, and reading the
+      // flag off the first item would then put a glyph on a row that never
+      // had one. `null` means "not a task", which is not the same as
+      // unchecked.
+      var mark = TASK.exec(m[4]);
+      var buf = [mark ? m[4].slice(mark[0].length) : m[4]];
       i++;
+      // A continuation line aligned under the item's TEXT is indented past
+      // `contentIndent` by the width of the marker the first line just lost,
+      // and this renderer keeps indentation verbatim under `pre-wrap` — so
+      // without this the second line of a checklist item hangs four spaces
+      // to the right of the first. Bounded by the marker's own width and
+      // applied after the ordinary strip, so a line indented LESS is still
+      // a continuation and a deliberately indented block inside the item
+      // keeps everything past the marker's worth. The break test below
+      // deliberately uses the UNWIDENED column, so a line indented less is
+      // still a continuation — at the cost of the one place this file's
+      // "indentation is the information" doctrine bends: a continuation
+      // indented fewer than the marker's width past `contentIndent` loses
+      // all of it while a deeper one loses exactly that much, so relative
+      // indentation inside a checklist item is not preserved for that shape.
+      var taskWidth = mark ? mark[0].length : 0;
       while (i < lines.length) {
         if (!lines[i].trim()) {
           var after = i;
@@ -420,10 +748,26 @@
           continue;
         }
         if (leadingSpaces(lines[i]) < contentIndent) break;
-        buf.push(lines[i].slice(contentIndent));
+        var rest = lines[i].slice(contentIndent);
+        buf.push(taskWidth ? rest.slice(Math.min(leadingSpaces(rest), taskWidth)) : rest);
         i++;
       }
-      items.push(parseBlocks(buf, depth + 1));
+      var checked = mark ? mark[1] !== " " : null;
+      var blocks = parseBlocks(buf, depth + 1);
+      if (checked !== null) {
+        // The glyph belongs at the head of the item's own PROSE, not beside
+        // it: a loose list wraps that prose in a <p>, and a block-level <p>
+        // after a sibling span puts the glyph on the line above its own
+        // label. Deciding it here means the renderer never has to ask —
+        // and an item whose first block is not prose at all (a nested list,
+        // a code fence) gets an empty paragraph to carry it, which a tight
+        // list renders as the bare glyph it was before.
+        if (!blocks.length || blocks[0].type !== "paragraph") {
+          blocks.unshift({ type: "paragraph", children: [] });
+        }
+        blocks[0].children.unshift({ type: "task", checked: checked });
+      }
+      items.push({ task: checked, blocks: blocks });
     }
 
     return {
@@ -433,7 +777,7 @@
   }
 
   function parseBlocks(lines, depth) {
-    var nestable = depth < MAX_LIST_DEPTH;
+    var nestable = depth < MAX_BLOCK_DEPTH;
     var blocks = [];
     var i = 0;
 
@@ -443,8 +787,10 @@
         continue;
       }
 
-      var fence = isFenceOpen(lines[i]);
-      if (fence) {
+      var kind = blockAt(lines, i, nestable);
+
+      if (kind === "fence") {
+        var fence = isFenceOpen(lines[i]);
         var body = [];
         i++;
         while (i < lines.length) {
@@ -469,15 +815,49 @@
         continue;
       }
 
-      if (nestable && ITEM.test(lines[i])) {
+      if (kind === "heading") {
+        // Every level builds the same node. The level is dropped here rather
+        // than carried and ignored downstream, so there is one place to look
+        // when someone asks why "# x" and "###### x" look alike.
+        blocks.push({ type: "heading", children: parseInline(headingText(lines[i]), false) });
+        i++;
+        continue;
+      }
+
+      if (kind === "rule") {
+        blocks.push({ type: "rule" });
+        i++;
+        continue;
+      }
+
+      if (kind === "quote") {
+        var quote = parseQuote(lines, i, depth);
+        blocks.push(quote.node);
+        i = quote.next;
+        continue;
+      }
+
+      if (kind === "table") {
+        var table = parseTable(lines, i, tableAt(lines, i), nestable);
+        blocks.push(table.node);
+        i = table.next;
+        continue;
+      }
+
+      if (kind === "item") {
         var list = parseList(lines, i, depth);
         blocks.push(list.node);
         i = list.next;
         continue;
       }
 
-      var para = [];
-      while (i < lines.length && lines[i].trim() && !isFenceOpen(lines[i]) && !(nestable && ITEM.test(lines[i]))) {
+      // Reaching here IS `blockAt(lines, i, nestable) === null` — every
+      // branch above tested it and fell through — so the first line goes in
+      // without asking again. On list-heavy content, where paragraphs are
+      // short and numerous, that duplicated battery was 18% of the render.
+      var para = [lines[i]];
+      i++;
+      while (i < lines.length && lines[i].trim() && !blockAt(lines, i, nestable)) {
         // Indentation is KEPT, verbatim. The container is `pre-wrap`, and a
         // bug report's most common content is a pasted traceback, YAML or
         // log whose shape is the information. Stripping it (the first
@@ -507,6 +887,10 @@
         parent.appendChild(code);
         return;
       }
+      if (node.type === "task") {
+        parent.appendChild(taskMark(node.checked));
+        return;
+      }
       if (node.type === "link") {
         var a = document.createElement("a");
         a.setAttribute("href", node.href);
@@ -519,12 +903,30 @@
         parent.appendChild(a);
         return;
       }
-      if (node.type === "strong" || node.type === "em") {
+      // `del` joins these two rather than getting a branch: for all three
+      // the element name IS the node type.
+      if (node.type === "strong" || node.type === "em" || node.type === "del") {
         var wrap = document.createElement(node.type);
         renderInlineInto(node.children, wrap);
         parent.appendChild(wrap);
       }
     });
+  }
+
+  /** The task-list glyph: a MARK, never an <input type="checkbox">.
+   *
+   *  Ticking a box here would reach nothing — there is no write path back
+   *  to the tracker for it — and a disabled control that still looks
+   *  clickable is a worse lie than a glyph that never did. `role="img"`
+   *  plus a label is what stops a screen reader announcing "ballot box"
+   *  instead of the state the glyph is carrying. */
+  function taskMark(checked) {
+    var mark = document.createElement("span");
+    mark.setAttribute("class", "iss-task-mark");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", checked ? "done" : "not done");
+    mark.textContent = checked ? "\u2611" : "\u2610";
+    return mark;
   }
 
   function renderBlockInto(block, parent) {
@@ -542,12 +944,79 @@
       parent.appendChild(pre);
       return;
     }
+    if (block.type === "heading") {
+      // h4, and only h4, whatever the source level. The drawer's own outline
+      // is h2 (the report title) then h3 (Comments), so a comment's heading
+      // sits exactly one step under the section that holds it — which is
+      // both the right document outline and the one visual step the dialect
+      // asks for.
+      var h = document.createElement("h4");
+      renderInlineInto(block.children, h);
+      parent.appendChild(h);
+      return;
+    }
+    if (block.type === "rule") {
+      parent.appendChild(document.createElement("hr"));
+      return;
+    }
+    if (block.type === "quote") {
+      var quote = document.createElement("blockquote");
+      renderBlocksInto(block.children, quote);
+      parent.appendChild(quote);
+      return;
+    }
+    if (block.type === "table") {
+      // The <table> lives inside a scroller. A drawer is narrow, a table
+      // from a tracker is not, and the alternative to scrolling sideways is
+      // a column squeezed to one character per line.
+      //
+      // Both classes are the CANONICAL ones, not a private pair:
+      // `.data-table-wrap` carries the always-visible scrollbar and the
+      // "there is more this way" edge fade (style-custom.css) that a table
+      // cut mid-column needs most in the narrowest surface in the product,
+      // and it is also what switches `.ds-table`'s sticky header off, which
+      // inside a drawer would otherwise pin to the page header. `.ds-table
+      // --dense` is what chat.js already puts on a markdown-emitted table
+      // (chat.js's renderTables), so the same table reads the same way in
+      // both places. The local class carries nothing but the margin.
+      var wrap = document.createElement("div");
+      wrap.setAttribute("class", "iss-md-table-wrap data-table-wrap");
+      var table = document.createElement("table");
+      table.setAttribute("class", "ds-table ds-table--dense");
+      var thead = document.createElement("thead");
+      var headRow = document.createElement("tr");
+      block.header.forEach(function (cell) {
+        var th = document.createElement("th");
+        renderInlineInto(cell, th);
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      var tbody = document.createElement("tbody");
+      block.rows.forEach(function (row) {
+        var tr = document.createElement("tr");
+        row.forEach(function (cell) {
+          var td = document.createElement("td");
+          renderInlineInto(cell, td);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      parent.appendChild(wrap);
+      return;
+    }
     if (block.type === "list") {
       var list = document.createElement(block.ordered ? "ol" : "ul");
       if (block.ordered && block.start !== 1) list.setAttribute("start", String(block.start));
       block.items.forEach(function (item) {
         var li = document.createElement("li");
-        item.forEach(function (child) {
+        // The glyph itself is already an inline node inside the item's first
+        // paragraph (see parseList) — all that is left here is the class
+        // that takes the bullet off the row carrying one.
+        if (item.task !== null) li.setAttribute("class", "iss-task");
+        item.blocks.forEach(function (child) {
           // A tight list drops the <p> around each item's prose, so a plain
           // bullet list does not get paragraph spacing between every row. A
           // nested list under the item is still a block and still rendered.

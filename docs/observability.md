@@ -272,6 +272,20 @@ session's rate card IS, and which one was available.
   threshold on the read side would recover it. `chat-cost` above is the
   surface that answers cache accounting per turn, for chat sessions.
 
+The same response carries the window's **shape**, not only its totals:
+`trend` (one point per bucket — hourly up to two days, daily up to four
+months, weekly beyond — each priced per model exactly like the total, so the
+series sums to the headline), `duration_seconds` (p50/p95 of active time,
+`None` rather than `0` on an empty window) and `failing_tools` (which tools
+failed, scoped by `session_file` to the sessions the listing is showing, so
+the panel and the table describe the same population — counted from
+`usage_events`, which retention prunes on its own schedule, so a window
+reaching past that horizon ranks only the events still stored while the
+sessions themselves stay in the listing). They ride on the KPI
+response rather than separate endpoints: the page draws them in one render,
+and a second round trip is a second chance for the halves to disagree about
+the window.
+
 Cost is **derived per response, not stored**, so a correction to the price
 table reprices history on the next render with no backfill. The consequence
 is that it cannot be sorted on — sorting runs in SQL, and putting the price
