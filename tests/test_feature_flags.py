@@ -115,7 +115,7 @@ class TestFeatureFlagsRegistry:
             "keboola_multi_project_mode",
             "microsoft_group_sync",
             "kai_broker_mcp_enabled",
-            "facts",
+            "graph",
             "graph_visibility_mode",
             "sharepoint",
             "extraction_facts",
@@ -193,7 +193,7 @@ class TestFeatureFlagsRegistry:
         for flag in ic.FEATURE_FLAGS:
             assert flag.description
 
-    def test_facts_operator_text_does_not_deny_shipped_surfaces(self):
+    def test_graph_operator_text_does_not_deny_shipped_surfaces(self):
         """The `facts` flag ships the read surface across REST/CLI/MCP and the
         REST write surface, but the operator-facing copy is written in three
         places — the `/admin/server-config` field hint, the switch registry
@@ -211,8 +211,8 @@ class TestFeatureFlagsRegistry:
         from app.api.admin import _KNOWN_FIELDS
         from app.switches import SWITCHES
 
-        hint = _KNOWN_FIELDS["facts"]["enabled"]["hint"]
-        switch_desc = next(s for s in SWITCHES if s.name == "facts").description
+        hint = _KNOWN_FIELDS["graph"]["enabled"]["hint"]
+        switch_desc = next(s for s in SWITCHES if s.name == "graph").description
         row = next(
             ln
             for ln in (Path(__file__).resolve().parents[1] / "docs/feature-flags.md").read_text().splitlines()
@@ -334,7 +334,7 @@ class TestServerConfigFeatureFlagsInventory:
             "keboola_multi_project_mode",
             "microsoft_group_sync",
             "kai_broker_mcp_enabled",
-            "facts",
+            "graph",
             "graph_visibility_mode",
             "sharepoint",
             "extraction_facts",

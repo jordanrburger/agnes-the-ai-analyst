@@ -7207,9 +7207,17 @@ const _TOOL_LABELS = {
   // `graph_claims` additionally gets a bespoke RESULT preview instead of the
   // generic JSON/table fallback (see _renderFactClaimsPreview below).
   graph_search: "Searched the knowledge graph",
-  graph_neighbors: "Walked related facts",
+  graph_neighbors: "Walked related nodes",
   graph_edges: "Listed relationships",
   graph_claims: "Read the evidence",
+  // Retired `fact_*` names (2026-09-22 vocabulary alignment). Still callable
+  // over MCP for one release, so a turn replayed from history — or an agent
+  // sandbox that learned the old name — must still get a human-readable head
+  // rather than falling through to the raw tool name.
+  fact_search: "Searched the knowledge graph",
+  fact_neighbors: "Walked related nodes",
+  fact_edges: "Listed relationships",
+  fact_claims: "Read the evidence",
   // Track C7 (@delegation MVP) — the in-sandbox SDK tool
   // `app/chat/runner.py::_delegation_mcp_server` exposes as
   // `mcp__agnes-delegation__delegate_to_agent`; `_plainToolName` strips

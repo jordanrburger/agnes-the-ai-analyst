@@ -513,13 +513,13 @@ def test_a_malformed_transcript_never_costs_the_run():
 def test_mcp_namespaced_names_still_match_a_spec():
     """Live transcripts carry `mcp__<server>__<tool>`, not the bare name the
     tool is defined under. Matching on the raw string reported `entered=False`
-    on a real run that called `mcp__host__fact_search` — a fabricated
+    on a real run that called `mcp__host__graph_search` — a fabricated
     regression, and the failure mode this module exists to avoid. Observed
     against a live instance, not a fixture."""
     calls = [
-        ToolCall(name="mcp__host__fact_search", ordinal=0),
-        ToolCall(name="mcp__host__fact_neighbors", ordinal=1),
-        ToolCall(name="mcp__host__fact_claims", ordinal=2),
+        ToolCall(name="mcp__host__graph_search", ordinal=0),
+        ToolCall(name="mcp__host__graph_neighbors", ordinal=1),
+        ToolCall(name="mcp__host__graph_claims", ordinal=2),
     ]
     r = grade_chain(calls, FACT_CHAIN)
     assert r.entered is True
@@ -529,14 +529,14 @@ def test_mcp_namespaced_names_still_match_a_spec():
 def test_the_sequence_keeps_the_name_as_observed():
     """Normalization is for MATCHING only. The audit trail must still say what
     the transcript said, or a reader cannot tell which server served a tool."""
-    calls = [ToolCall(name="mcp__host__fact_search", ordinal=0)]
-    assert grade_chain(calls, FACT_CHAIN).sequence == ("mcp__host__fact_search",)
+    calls = [ToolCall(name="mcp__host__graph_search", ordinal=0)]
+    assert grade_chain(calls, FACT_CHAIN).sequence == ("mcp__host__graph_search",)
 
 
 def test_namespaced_inline_argument_still_satisfies_a_step():
     calls = [
-        ToolCall(name="mcp__host__fact_search", ordinal=0),
-        ToolCall(name="mcp__host__fact_edges", ordinal=1, arguments={"include_claims": 1}),
+        ToolCall(name="mcp__host__graph_search", ordinal=0),
+        ToolCall(name="mcp__host__graph_edges", ordinal=1, arguments={"include_claims": 1}),
     ]
     assert grade_chain(calls, FACT_CHAIN).completed is True
 

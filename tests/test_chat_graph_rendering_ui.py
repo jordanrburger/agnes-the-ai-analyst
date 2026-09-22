@@ -38,7 +38,7 @@ def _node_run(script: str) -> str:
 # ── tool head: raw id -> human head, the glossary_search precedent ──────────
 
 
-def test_fact_tools_get_human_heads_via_tool_label():
+def test_graph_tools_get_human_heads_via_tool_label():
     """Same mechanism as every other tool label (_TOOL_LABELS), not a
     bespoke branch — `graph_search`/`graph_neighbors`/`graph_claims` render
     through `_toolLabel` exactly like Bash/Read/glossary_search do."""
@@ -53,7 +53,7 @@ def test_fact_tools_get_human_heads_via_tool_label():
     script = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([t, a]) => _toolLabel(t, a))));\n"
     res = json.loads(_node_run(script))
     assert res[0] == "Searched the knowledge graph"
-    assert res[1] == "Walked related facts"
+    assert res[1] == "Walked related nodes"
     assert res[2] == "Read the evidence"
     assert res[3] == "Read the evidence", "mcp__<server>__ prefix must strip the same as any other tool"
 

@@ -15,7 +15,7 @@ for every model the user can read — the one-line catalog; `instructions`
 is the author's own `ai_context.instructions`, truncated),
 semantic_layer.cache_ttl_hours (the TTL `agnes pull` stamps into every
 rendered `semantic/<slug>/…` cache file's header,
-src/semantic/cache_render.py), graph.enabled (True iff the `facts` feature
+src/semantic/cache_render.py), graph.enabled (True iff the `graph` feature
 switch is on for this instance), collections.{entries,total} (the document
 collections the caller can reach — `entries` is RBAC-filtered
 {id,slug,name,description,source,files} capped at PROMPT_COLLECTIONS_LIMIT,
@@ -240,8 +240,8 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
         return []
 
 
-def _facts_enabled() -> bool:
-    """True iff this instance has the `facts` feature switched on.
+def _graph_enabled() -> bool:
+    """True iff this instance has the `graph` feature switched on.
 
     Gates the "Facts — entity and relationship questions" CLAUDE.md section:
     an instance with the feature off must not steer its agent toward tools
@@ -448,7 +448,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "facts": {"enabled": _facts_enabled()},
+        "graph": {"enabled": _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {

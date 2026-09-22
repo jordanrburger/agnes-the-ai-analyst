@@ -112,7 +112,7 @@ LAST thing in the reply, after the `next_actions` block:
 - `document:` — every document or fact-graph subject the answer rests on, one
   per line: the filename as the fact tools give it
   (`Q3_Board_Review.pdf`), or the subject id you passed to
-  `agnes facts claims` (`engagement:acme-rollout`). Use this for anything you
+  `agnes graph claims` (`engagement:acme-rollout`). Use this for anything you
   read rather than queried — a question answered entirely out of documents
   declares `document:` lines and no `table:` at all, which is a complete
   answer to "where did this come from", not a gap.
