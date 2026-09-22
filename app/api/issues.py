@@ -100,8 +100,13 @@ _UPLOAD_CONTENT_TYPE = "application/octet-stream"
 #: they CAN do is send the file the way that has always worked and reaches the
 #: same ticket. No address is named either — this file ships to every
 #: customer and the address is theirs, not this repository's.
+#:
+#: And no claim about how large a file email WOULD take. The obvious sentence
+#: to write there cites a ceiling nobody has measured: it is a per-site
+#: setting no API reports, and the largest anybody has actually put through is
+#: an order of magnitude below the figure that was being repeated.
 _TOO_LARGE_MESSAGE = "that file is too large to attach here"
-_TOO_LARGE_HINT = "email it to support instead — it reaches the same ticket and takes far larger files"
+_TOO_LARGE_HINT = "email it to support instead — it reaches the same ticket"
 
 #: A media type this instance is willing to record. Deliberately narrow: the
 #: value is a query parameter chosen by whoever is uploading, it is stored,
