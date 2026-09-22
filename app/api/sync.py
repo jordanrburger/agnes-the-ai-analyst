@@ -1505,7 +1505,15 @@ def _run_sync(
         run_extractor_subprocess = bool(keboola_configs) and keboola_extract_in_scope
         # Independent of the Keboola predicate — see the custom-connector block
         # below for why.
-        run_custom_connectors = bool(table_configs)
+        #
+        # Devin review on #2624/#2711 (BUG_..._0003): `table_configs` can now
+        # carry `query_mode='remote'` Keboola rows too (folded in above), and
+        # `bool(table_configs)` doesn't distinguish those from `local` ones —
+        # a pass with only a due remote row (no local row at all) used to
+        # launch every mounted custom connector for nothing. The gate is
+        # explicitly "any LOCAL row", per the comment at this block's other
+        # use below — never widen it back to "any row".
+        run_custom_connectors = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
         if not run_extractor_subprocess:
             logger.info(
                 "No local-mode tables to sync for source_type=%s "

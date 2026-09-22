@@ -413,6 +413,45 @@ def test_custom_connectors_run_for_a_pass_with_no_keboola_rows(tmp_path, monkeyp
     assert ran, "a custom connector was skipped because the pass carried no Keboola rows"
 
 
+def test_custom_connectors_do_not_run_for_a_remote_only_pass(tmp_path, monkeypatch):
+    """Devin review on #2624/#2711 (BUG_..._0003): folding `remote` Keboola
+    rows into `table_configs` (#2624) made `bool(table_configs)` true for a
+    pass with no LOCAL row at all — the custom-connector gate must stay tied
+    to "any local row", exactly as its own comment already says, or a
+    due-only-remote-row sweep launches every mounted custom connector for
+    nothing."""
+    connectors_dir = tmp_path / "custom"
+    (connectors_dir / "acme").mkdir(parents=True)
+    (connectors_dir / "acme" / "extractor.py").write_text("")
+    monkeypatch.setenv("CONNECTORS_DIR", str(connectors_dir))
+
+    ran: list = []
+    _harness(
+        tmp_path,
+        monkeypatch,
+        extra_rows=[
+            dict(
+                id="kbc_live",
+                name="kbc_live",
+                source_type="keboola",
+                query_mode="remote",
+                bucket="in.c-foo",
+                source_table="live",
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        sync_module.subprocess,
+        "run",
+        lambda cmd, **kw: ran.append(cmd) or _CompletedStub(),
+    )
+
+    # A scoped trigger naming ONLY the remote row — no local row in this pass.
+    sync_module._run_sync(tables=["kbc_live"])
+
+    assert ran == [], "a remote-only pass launched a custom connector meant to be driven by a local row"
+
+
 class _CompletedStub:
     returncode = 0
     stdout = ""

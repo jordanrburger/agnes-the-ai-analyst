@@ -256,6 +256,44 @@ class TestRunWithNamedConnectionRemoteRow:
         assert conn_a_alias in rows
         assert rows[conn_a_alias][1] == "https://a.keboola.com"
 
+    def test_a_merge_pass_after_a_stack_url_change_replaces_the_old_url(self, output_dir, monkeypatch):
+        """Devin review on #2624/#2711 (BUG_..._0001): `_ensure_remote_attach_
+        row` (the merge-mode path — every synchronous rebuild and every
+        cadence-filtered pass) used to insert an alias's row only when none
+        existed yet, so once a connection's row existed, repointing that
+        connection's `stack_url` (a confirmed connection repoint, not a typo)
+        was never reflected — every later merge kept replaying the OLD url."""
+        from connectors.keboola.extractor import run
+        from connectors.keboola.remote_attach import alias_for_connection
+
+        _fake_attach_multi_alias(monkeypatch, {"in.c-a": ["orders"]})
+        configs = [
+            {
+                "id": "conn_a_orders",
+                "name": "conn_a_orders",
+                "bucket": "in.c-a",
+                "source_table": "orders",
+                "query_mode": "remote",
+                "connection_id": "conn-a",
+            }
+        ]
+
+        # First pass: fresh, establishes the row at the OLD url.
+        run(output_dir, configs, "https://old.keboola.com", "token-a", merge=False)
+        # Second pass: merge mode, same connection, NEW url (a repoint).
+        run(output_dir, configs, "https://new.keboola.com", "token-a-2", merge=True)
+
+        conn = duckdb.connect(str(Path(output_dir) / "extract.duckdb"), read_only=True)
+        try:
+            rows = conn.execute(
+                "SELECT alias, url FROM _remote_attach WHERE alias = ?", [alias_for_connection("conn-a")]
+            ).fetchall()
+        finally:
+            conn.close()
+
+        assert len(rows) == 1, "a repoint must replace the row, never duplicate it"
+        assert rows[0][1] == "https://new.keboola.com", "a merge pass kept replaying the stale pre-repoint url"
+
 
 # ── orchestrator._attach_remote_extensions Keboola credential branch ─────
 

@@ -1054,17 +1054,25 @@ def _ensure_remote_attach_row(
     conn: duckdb.DuckDBPyConnection, keboola_url: str, alias: str = _KBC_GLOBAL_ALIAS
 ) -> None:
     """Merge-mode variant of :func:`_create_remote_attach_table` — creates the
-    table if absent and inserts ``alias``'s row only when no row already
-    claims it.
+    table if absent and (re)writes ``alias``'s row to the CURRENT
+    ``keboola_url``, replacing any earlier row for the same alias.
 
-    Per-``alias`` first-writer-wins (#2624): each connection's remote rows
-    have their OWN alias (see :func:`_create_remote_attach_table`'s
-    docstring), so a second sync pass for the SAME connection does not
-    duplicate its row, while a DIFFERENT connection's group — which now
-    always merges after the first group of a pass, per ``_run_sync``'s
-    per-``connection_id`` dispatch — adds its own row alongside, rather than
-    one shared ``kbc`` row being overwritten or dropped by whichever group
-    ran last.
+    Per-``alias`` isolation (#2624): each connection's remote rows have their
+    OWN alias (see :func:`_create_remote_attach_table`'s docstring), so
+    replacing only THIS alias's row never touches a DIFFERENT connection's —
+    which now always merges after the first group of a pass, per
+    ``_run_sync``'s per-``connection_id`` dispatch, and must survive
+    untouched.
+
+    Devin review on #2624/#2711 (BUG_..._0001): this used to insert only
+    when no row for the alias existed yet ("first-writer-wins"), so once an
+    alias had a row, a later stack-URL change on that same connection
+    (``source_connections.config.stack_url`` repointed to a new project) was
+    never reflected — every merge rebuild kept replaying the OLD url. Since
+    the alias is derived from ``connection_id`` alone (never the url), an
+    unconditional replace-this-alias's-row is exactly as safe as the
+    original first-writer-wins was for cross-alias isolation, and additionally
+    self-heals a duplicate row for the same alias.
     """
     conn.execute("""CREATE TABLE IF NOT EXISTS _remote_attach (
         alias VARCHAR,
@@ -1072,12 +1080,11 @@ def _ensure_remote_attach_row(
         url VARCHAR,
         token_env VARCHAR
     )""")
-    existing = conn.execute("SELECT count(*) FROM _remote_attach WHERE alias = ?", [alias]).fetchone()[0]
-    if not existing:
-        conn.execute(
-            "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
-            [alias, "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
-        )
+    conn.execute("DELETE FROM _remote_attach WHERE alias = ?", [alias])
+    conn.execute(
+        "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
+        [alias, "keboola", keboola_url, "KEBOOLA_STORAGE_TOKEN"],
+    )
 
 
 def _try_attach_extension(
