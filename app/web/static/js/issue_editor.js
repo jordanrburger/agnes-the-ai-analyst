@@ -17,16 +17,18 @@
  *
  * Decisions worth knowing before you extend it:
  *
- *  • THE TEXTAREA IS STILL THE MODEL. CodeMirror mounts NEXT to it and
- *    mirrors every change back into `textarea.value`, so the submit path
- *    in issue_pages.js READS the same property it always did. Two helpers
- *    there — `setCommentValue` and `focusCommentBox` — consult this file
- *    only to know whether an editor is live; everything else (the pinning
- *    of the report id, the generation guard, the reply-count bump) is
- *    untouched. The invariant, stated so the next reader is told the rule
- *    rather than the symptom: NOTHING outside those two helpers may assign
- *    to `#iss-comment-body`.value, because the editor is what is on screen
- *    and a write it does not see leaves the two showing different text.
+ *  • THE TEXTAREA IS THE FALLBACK MODEL, AND THE EDITOR IS THE TRUTH WHILE
+ *    IT IS MOUNTED. CodeMirror mounts NEXT to the textarea and mirrors every
+ *    change back into `textarea.value`, but that mirror is a convenience:
+ *    three helpers in issue_pages.js — `commentValue`, `setCommentValue` and
+ *    `focusCommentBox` — ask this file whether an editor is live and go to
+ *    it when one is. Everything else (the pinning of the report id, the
+ *    generation guard, the reply-count bump) is untouched. The invariant,
+ *    stated as the rule rather than the symptom: NOTHING outside those three
+ *    helpers may read or assign `#iss-comment-body`.value, because the
+ *    editor is what is on screen and a read or write it does not see leaves
+ *    the two showing different text. Reading the mirror directly is how the
+ *    first version of this could post a stale comment.
  *
  *  • THE BUNDLE IS LAZY. 490 KB of vendored CodeMirror is not loaded by
  *    two pages whose list view needs none of it; the script is injected
@@ -295,6 +297,25 @@
     return parentName === "FencedCode";
   }
 
+  /** Constructs js/issue_markdown.js leaves as SOURCE TEXT, whose markers
+   *  must therefore stay visible here.
+   *
+   *  CodeMirror parses more markdown than the thread renders, and `LinkMark`
+   *  and `URL` are shared by links, images and autolinks. Hiding them
+   *  indiscriminately previews `![alt](url)` as the word `alt`, promising a
+   *  picture, and `<https://x>` as a bare link — and the reader gets the raw
+   *  source of both, because the renderer emits images verbatim by decision
+   *  (it will not invent a destination nobody asked to visit) and has no
+   *  autolink rule at all.
+   *
+   *  That is this file's own opening rule read in the other direction: a
+   *  preview richer than the thread is the two surfaces disagreeing about
+   *  the writer's words, exactly as a button for an unrendered construct
+   *  would be. Ordinary `[text](url)` links are unaffected. */
+  function rendererLeavesLiteral(parentName) {
+    return parentName === "Image" || parentName === "Autolink";
+  }
+
   /** Does any cursor or selection touch [from, to]?
    *
    *  The CONSTRUCT is what the caret has to be outside of, not the marker:
@@ -327,6 +348,7 @@
           if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
           var owner = node.node.parent;
           if (owner && marksOwnLine(owner.name)) return;
+          if (owner && rendererLeavesLiteral(owner.name)) return;
           var from = owner ? owner.from : node.from;
           var to = owner ? owner.to : node.to;
           if (selectionTouches(v.state, from, to)) return;

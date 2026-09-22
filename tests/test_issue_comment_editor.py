@@ -406,6 +406,28 @@ def test_issue_pages_reads_the_reply_from_the_editor_not_the_mirror():
     assert 'var body = (box.value || "").trim();' not in src, "the direct read is the bug"
 
 
+def test_the_preview_never_promises_what_the_thread_will_not_render():
+    """CodeMirror parses more markdown than js/issue_markdown.js renders, and
+    `LinkMark`/`URL` are shared by links, images and autolinks. Hiding those
+    indiscriminately previews `![alt](url)` as the word `alt`, promising a
+    picture, and the reader gets the raw source: the renderer emits images
+    verbatim by decision and has no autolink rule at all.
+
+    Same rule as "no button for a construct the renderer does not render",
+    read in the other direction."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    assert "function rendererLeavesLiteral(" in src
+    assert 'parentName === "Image"' in src
+    assert 'parentName === "Autolink"' in src
+    # And it has to be consulted, not merely defined.
+    assert "rendererLeavesLiteral(owner.name)" in src
+
+    renderer = _code_only(
+        (ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js").read_text(encoding="utf-8")
+    )
+    assert "Autolink" not in renderer, "if the renderer grows autolinks, take it out of the literal set"
+
+
 def test_the_editor_exposes_the_document_it_holds():
     """`getValue` returns null when nothing is mounted, which is what lets
     `commentValue` fall back to the textarea without asking twice."""

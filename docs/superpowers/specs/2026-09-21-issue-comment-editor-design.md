@@ -107,13 +107,22 @@ out of the view leaves almost nothing in that category.
 ## The seam with `issue_pages.js`
 
 The textarea stays the model. CodeMirror mounts next to it and mirrors every
-keystroke back into `textarea.value`, so the submit path READS the same
-property it always did — the report-id pinning, the generation guard and the
-reply-count bump are untouched. Only WRITING the box needs a bridge
-(`setCommentValue` / `focusCommentBox`), because clearing a textarea the
-editor is covering would leave the posted comment still on screen. The
-invariant worth stating is the rule rather than the symptom: nothing outside
-those two assigns to that element's `.value`.
+keystroke back into `textarea.value` — but the submit path does **not** trust
+that mirror. Reading, writing and focusing all go through the bridge
+(`commentValue` / `setCommentValue` / `focusCommentBox`); the report-id
+pinning, the generation guard and the reply-count bump are untouched.
+
+**Reading went through the mirror in the first version of this and that was
+wrong.** It made one update listener the only thing between what the reporter
+typed and what the tracker received: if it threw or mis-gated `docChanged`,
+the box showed the reply on screen and posted whatever the hidden textarea
+last held, silently. Progressive enhancement does not cover that, because it
+covers the bundle failing to MOUNT, not a mounted editor whose listener is
+broken. `getValue` reads `view.state`, so a stale mirror costs a wrong
+character counter instead of a comment.
+
+The invariant worth stating is the rule rather than the symptom: nothing
+outside those three touches that element's `.value`.
 
 Clearing the box on a drawer open replaces the whole editor **state**, not
 just the document. The view outlives the drawer and the drawer is reopened
