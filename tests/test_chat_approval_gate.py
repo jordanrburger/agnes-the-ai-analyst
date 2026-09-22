@@ -1373,19 +1373,70 @@ def test_a_plan_is_never_remembered_for_the_session(tmp_path):
     asyncio.run(_run())
 
 
-def test_plan_text_is_capped_on_the_wire(tmp_path):
-    """A plan is agent-authored prose with no length contract of its own and
-    it crosses a WebSocket to every attached client."""
+def test_an_over_long_plan_is_refused_rather_than_truncated(tmp_path):
+    """Showing a truncated plan and then allowing the call in full is not
+    informed approval — the user agrees to the part they were shown and the
+    agent implements the part they were not (Devin review on #2724). The
+    cap refuses instead, so the card and the tool always carry the same
+    document."""
 
     async def _run():
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_plan("first line\n" + "x" * 100_000), None, {}))
+        out = await gate.check(_plan("first line\n" + "x" * 100_000), None, {})
+        assert _decision_of(out) == "deny"
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert str(runner._PLAN_MAX_CHARS) in reason
+        assert "Shorten it" in reason
+        assert emitted == [], "a refused plan must not cost the user a card"
+
+    asyncio.run(_run())
+
+
+def test_a_plan_at_the_limit_is_shown_whole(tmp_path):
+    """The other side of the same rule: what fits is sent verbatim, not
+    sliced, so `plan` on the wire is exactly what the tool would run."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        plan = "first line\n" + "x" * (runner._PLAN_MAX_CHARS - 11)
+        assert len(plan) == runner._PLAN_MAX_CHARS
+        task = asyncio.create_task(gate.check(_plan(plan), None, {}))
         req = await _wait_for_request(emitted)
-        assert len(req["plan"]) == runner._PLAN_MAX_CHARS
+        assert req["plan"] == plan
         assert len(req["command"]) <= 200
         gate.resolve(req["request_id"], "deny")
         await task
+
+    asyncio.run(_run())
+
+
+def test_a_plan_never_reports_a_session_grant_it_did_not_make(tmp_path):
+    """`allow_session` on a card that remembers nothing must not come back
+    as "allowed for session": the user would be told the next plan runs
+    unasked, it will not, and PR C stamps that word onto the tool row
+    (Devin review on #2724)."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("the plan"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "allow_session")
+        assert _decision_of(await task) == "allow"
+        resolved = [f for f in emitted if f["type"] == "approval_resolved"][0]
+        assert resolved["decision"] == "allow", "the frame must say what actually happened"
+        assert gate._session_approved == set()
+
+        # A Bash card, which DOES remember, still reports the grant it made.
+        emitted.clear()
+        task2 = asyncio.create_task(gate.check(_bash("askme"), None, {}))
+        req2 = await _wait_for_request(emitted)
+        gate.resolve(req2["request_id"], "allow_session")
+        await task2
+        assert [f for f in emitted if f["type"] == "approval_resolved"][0]["decision"] == "allow_session"
+        assert gate._session_approved == {"askme"}
 
     asyncio.run(_run())
 

@@ -1122,6 +1122,21 @@ class ApprovalGate:
                 "shown to approve. Write your plan to the plan file as plan mode instructed, "
                 "then call ExitPlanMode again.",
             )
+        if len(plan) > _PLAN_MAX_CHARS:
+            # Truncating for the card while allowing the call in full is
+            # not "informed approval" — it is the user agreeing to the part
+            # they were shown and the agent implementing the part they were
+            # not. The cap has to refuse, not abbreviate, or the displayed
+            # plan and the executed plan are different documents (Devin
+            # review on #2724).
+            return _hook_output(
+                "deny",
+                f"This plan is {len(plan)} characters and the approval card can carry "
+                f"{_PLAN_MAX_CHARS}. It is refused rather than shown truncated, because "
+                "approving a plan the user could only half-read would authorise steps nobody "
+                "saw. Shorten it — or split the work and present the first part on its own — "
+                "then call ExitPlanMode again.",
+            )
         return await self._round_trip(
             _ApprovalRequest(
                 tool_name="ExitPlanMode",
@@ -1138,7 +1153,9 @@ class ApprovalGate:
                 session_key="",
                 copy=_PLAN_COPY,
                 min_timeout_seconds=_PLAN_MIN_TIMEOUT_SECONDS,
-                plan=plan[:_PLAN_MAX_CHARS],
+                # Whole, not sliced: over-length was refused above, so what
+                # the card shows is what the tool will run.
+                plan=plan,
             )
         )
 
@@ -1309,6 +1326,14 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
+        if outcome == "allow_session" and not req.session_key:
+            # This class remembers nothing (a plan sets no key), so
+            # "allowed for session" would be a promise about the next call
+            # that will not be kept — the user is asked again, and the card
+            # that said otherwise has already gone. Report what actually
+            # happened, before the frame clients render and the transcript's
+            # tool row is stamped from (Devin review on #2724).
+            outcome = "allow"
         self._emit(
             {
                 "type": "approval_resolved",
