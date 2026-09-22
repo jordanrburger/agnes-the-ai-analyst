@@ -360,10 +360,11 @@ assert which version it edited — `expected_updated_at`, or `expect_absent`
 when there was no annotation yet — and a write onto a newer one answers
 `409 annotation_changed` with the stored values. `DELETE` takes the same
 assertion as a query parameter. **Sending the field is the assertion** —
-an unparseable value, including `""` and `null`, is a malformed one and
+for either of them. An unparseable version (including `""` and `null`), or
+an `expect_absent` that is not a JSON boolean, is a malformed assertion and
 answers `422` rather than quietly becoming "no assertion", which would turn
-a client that serialized its version wrong into an unconditional overwrite
-reported as success. Sending `expect_absent` *and* a version is refused for
+a client that serialized it wrong into an unconditional overwrite reported
+as success. Sending `expect_absent` *and* a version is refused for
 the same reason: they claim different things, and honouring one discards the
 other. Both conditions ride INSIDE the statement
 (a predicated `UPDATE`/`DELETE`, or `INSERT … ON CONFLICT DO NOTHING`):

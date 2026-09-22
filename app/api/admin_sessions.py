@@ -1145,7 +1145,14 @@ def put_annotation(
     # client that serialized its version wrong got an unconditional write
     # answered `200` — precisely the overwrite the assertion exists to
     # prevent, and silent.
-    expect_absent = bool(body.get("expect_absent"))
+    # BOTH assertions follow that rule, not just the version. `bool(...)`
+    # turned a malformed `expect_absent` — `null`, `0`, `""`, `[]` — into
+    # `False`, which is indistinguishable from not asserting anything. Two
+    # reviewers open an unannotated session, A saves, B's client sends
+    # `"expect_absent": null`, and B replaces A's note with a `200`.
+    if "expect_absent" in body and not isinstance(body["expect_absent"], bool):
+        raise HTTPException(status_code=422, detail="expect_absent must be true or false")
+    expect_absent = body.get("expect_absent") is True
     asserted_version = "expected_updated_at" in body
     expected_at: datetime | None = None
     if asserted_version and expect_absent:

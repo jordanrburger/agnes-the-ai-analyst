@@ -731,6 +731,46 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
         _put(c, token, "stale", "three.jsonl", note="mine")
         assert _put(c, token, "stale", "three.jsonl", note="theirs").status_code == 200
 
+    def test_a_malformed_expect_absent_is_refused_not_coerced(self, seeded_app_both):
+        """The sibling of the version bug, in the same three lines: `bool()`
+        turned `null`, `0`, `""` and `[]` into `False`, which is exactly what
+        "no assertion" looks like. Two reviewers open an unannotated session,
+        A saves, B's client sends `"expect_absent": null`, and B replaces A's
+        note with a 200."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("absent/one.jsonl", "absent-1")
+        assert _put(c, token, "absent", "one.jsonl", note="A got here first").status_code == 200
+
+        for malformed in (None, 0, "", []):
+            resp = _put(c, token, "absent", "one.jsonl", note="B", expect_absent=malformed)
+            assert resp.status_code == 422, f"expect_absent={malformed!r}: {resp.text}"
+        row = next(r for r in _rows(c, token) if r["session_file"] == "absent/one.jsonl")
+        assert row["annotation"]["note"] == "A got here first"
+
+    def test_expect_absent_false_is_a_well_formed_no_assertion(self, seeded_app_both):
+        """`false` is not malformed — it says "I am not claiming absence" —
+        and must keep working like omitting the field."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("absent/two.jsonl", "absent-2")
+        _put(c, token, "absent", "two.jsonl", note="first")
+        assert _put(c, token, "absent", "two.jsonl", note="second",
+                    expect_absent=False).status_code == 200
+
+    def test_expect_absent_true_still_guards_the_first_write(self, seeded_app_both):
+        """The assertion has not been weakened — only malformed values are
+        now refused instead of being read as silence."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("absent/three.jsonl", "absent-3")
+        _put(c, token, "absent", "three.jsonl", note="A")
+        conflict = _put(c, token, "absent", "three.jsonl", note="B", expect_absent=True)
+        assert conflict.status_code == 409, conflict.text
+
     def test_two_contradictory_assertions_are_refused(self, seeded_app_both):
         """`expect_absent` and a version claim different things about the
         same row; honouring one silently discards the other."""
