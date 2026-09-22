@@ -24,7 +24,7 @@ from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
-from cli.commands.admin_publications import admin_publications_app
+from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_semantic_layer import admin_semantic_layer_app
 from cli.commands.admin_semantic_model import admin_semantic_model_app
@@ -64,7 +64,8 @@ admin_app.add_typer(admin_usage_app, name="usage", help="(deprecated alias of `t
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
-admin_app.add_typer(admin_publications_app, name="publications", help="Publications usage, ownership, GC")
+admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
+admin_app.add_typer(admin_artifacts_app, name="publications", help="(deprecated alias of `artifacts`)")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(
     admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"

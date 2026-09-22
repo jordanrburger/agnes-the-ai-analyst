@@ -40,7 +40,7 @@ def test_example_bundles_are_shipped_and_well_formed():
         # Every one must survive the same validator the REST upload path runs,
         # or "import the starter systems" would 422 halfway through.
         from app.instance_config import publications_limits
-        from src.publications.designs import DesignLimits, validate_bundle
+        from src.artifacts.designs import DesignLimits, validate_bundle
 
         validate_bundle(example["bundle"], limits=DesignLimits.from_config(publications_limits()["design_systems"]))
 

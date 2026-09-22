@@ -325,12 +325,12 @@ def _data_apps_nav_enabled() -> bool:
 
 
 def _publications_nav_enabled() -> bool:
-    """Whether the "Publications" rail entry should render (plan Task 11).
+    """Whether the "Artifacts" rail entry should render (plan Task 11).
 
     Same read-live-not-cached rule as `_data_apps_nav_enabled` above: an
     admin flipping `publications.enabled` via /admin/server-config or the
     env var takes effect without a process restart, and the three
-    `/publications*` page routes redirect to `/` on the same condition —
+    `/artifacts*` page routes redirect to `/` on the same condition —
     this only decides whether the ENTRY POINT is drawn.
     """
     try:
@@ -7348,9 +7348,9 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
-        # "Publications" rail entry visibility (plan Task 11) — same
+        # "Artifacts" rail entry visibility (plan Task 11) — same
         # read-live-not-cached rule as can_data_apps above; the hard gate is
-        # each `/publications*` page route's own redirect-to-`/` when the
+        # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_publications": _publications_nav_enabled(),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
@@ -13708,7 +13708,7 @@ async def ask_landing(user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/publications/handoff")
+@router.get("/artifacts/handoff")
 def publications_handoff(
     request: Request,
     share: str = "",
@@ -13719,7 +13719,7 @@ def publications_handoff(
 
     The publications host cannot see the main origin's session — deliberately,
     because it also runs author-controlled HTML (see
-    ``app/publications/reader_auth.py``). So an ``instance``-visibility
+    ``app/artifacts/reader_auth.py``). So an ``instance``-visibility
     publication bounces the reader here, where the session DOES exist:
 
     1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;
@@ -13745,9 +13745,9 @@ def publications_handoff(
 
     from app.coordination.factory import coordination
     from app.instance_config import publications_config
-    from app.publications.access import effective_level
-    from app.publications.reader_auth import HANDOFF_CODE_TTL_SECONDS
-    from src.publications.secrets import handoff_key, new_handoff_code
+    from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS
+    from src.artifacts.secrets import handoff_key, new_handoff_code
 
     config = publications_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
@@ -13760,7 +13760,7 @@ def publications_handoff(
         # Land back here after sign-in so the reader continues into the
         # publication instead of the dashboard. `n` travels along: it is the
         # hash of a cookie the reader host already set, not a secret.
-        nxt = quote(f"/publications/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}", safe="")
+        nxt = quote(f"/artifacts/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
     from src.repositories import publications_repo
@@ -13795,7 +13795,7 @@ def publications_handoff(
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
 # same reasoning `publications_handoff` above already documents for itself).
-# `/publications/design-systems` is registered BEFORE
+# `/artifacts/design-systems` is registered BEFORE
 # `/publications/{publication_id}` for the same reason: a literal segment
 # must win the match race against a variable one declared later, or
 # "design-systems" would be captured as a `publication_id`.
@@ -13804,7 +13804,7 @@ def publications_handoff(
 # (never an internal HTTP call to `/api/publications*`) and spreads
 # `_chrome_ctx(request, user)` — the standard recipe every `base_page.html`
 # leaf uses. `_service()` and `_require_read` are imported from
-# `app.api.publications` and called as PLAIN FUNCTIONS (not through
+# `app.api.artifacts` and called as PLAIN FUNCTIONS (not through
 # `Depends(...)`) so the "redirect to `/` when the switch is off" check can
 # run FIRST, before either one touches a repository — Depends() parameters
 # always resolve before a route's own body runs, which would otherwise let
@@ -13812,8 +13812,8 @@ def publications_handoff(
 # instance, raise the typed 501) ahead of the disabled-feature redirect.
 # Calling them directly does cost the `_require_read` override the
 # `app.dependency_overrides` mechanism the REST API's own tests use for it —
-# tests here instead `monkeypatch.setattr("app.api.publications._require_read", …)`,
-# which the fresh `from app.api.publications import _require_read` inside
+# tests here instead `monkeypatch.setattr("app.api.artifacts._require_read", …)`,
+# which the fresh `from app.api.artifacts import _require_read` inside
 # each route below picks up at call time.
 
 
@@ -13861,19 +13861,19 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
     return rows
 
 
-@router.get("/publications", response_class=HTMLResponse)
+@router.get("/artifacts", response_class=HTMLResponse)
 async def publications_list_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/publications` — mine + shared with me, plus the "New publication"
+    """`/artifacts` — mine + shared with me, plus the "New artifact"
     toolbar action and a tab across to the design-system gallery (spec §19).
     """
     from app.instance_config import publications_config
-    from app.publications.access import _group_ids, human_id
+    from app.artifacts.access import _group_ids, human_id
 
     cfg = publications_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.publications import _service
+    from app.api.artifacts import _service
 
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
@@ -13914,9 +13914,9 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     )
 
 
-@router.get("/publications/design-systems", response_class=HTMLResponse)
+@router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def publications_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/publications/design-systems` — the versioned token/component
+    """`/artifacts/design-systems` — the versioned token/component
     catalogue (spec §12), readable by every signed-in user."""
     from app.instance_config import publications_config
 
@@ -13924,12 +13924,12 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.publications import _service
+    from app.api.artifacts import _service
     from src.repositories import users_repo
 
     from app.api.design_systems import load_example_design_systems
     from app.auth.access import is_user_admin
-    from app.publications.access import human_id
+    from app.artifacts.access import human_id
 
     svc = _service()
     rows = svc.design_systems.list()
@@ -13957,19 +13957,19 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
     )
 
 
-@router.get("/publications/{publication_id}", response_class=HTMLResponse)
+@router.get("/artifacts/{publication_id}", response_class=HTMLResponse)
 async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
-    """`/publications/{id}` — link block, versions/proposals, sharing,
+    """`/artifacts/{id}` — link block, versions/proposals, sharing,
     invitations, trash/restore/purge, rendered by `level` (spec §7, §19)."""
     from app.auth.access import is_user_admin
     from app.instance_config import publications_config
-    from app.publications.access import at_least, human_id
+    from app.artifacts.access import at_least, human_id
 
     cfg = publications_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.publications import _require_read, _service
+    from app.api.artifacts import _require_read, _service
 
     # A PLAIN call, not `Depends(...)` — see the module note above. 404s
     # (never 403s) when the caller cannot see the publication at all, the

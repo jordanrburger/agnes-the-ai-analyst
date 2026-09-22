@@ -442,7 +442,7 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "publications designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
     ),
     (
-        r'src/publications/tokens\.py:\d+:.*f\'"\{name\}"\'',
+        r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
         "publications tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
     ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),

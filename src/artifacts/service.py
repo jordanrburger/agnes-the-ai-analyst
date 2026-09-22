@@ -1,0 +1,1152 @@
+"""``PublicationsService`` — the one place publication state changes.
+
+Spec: ``docs/superpowers/specs/2026-09-15-publications-design.md`` §4-§8,
+§10-§11, §16. Four surfaces call this class and nothing else: the
+main-origin REST API, the reader host, the CLI and the MCP tools. Keeping the
+rules here (rather than in whichever router happened to need them first) is
+what makes "a proposal cannot be promoted twice", "``final`` freezes content"
+and "retention never evicts" true on all four at once.
+
+**Two-phase storage (spec §6).** Publishing crosses two systems that have no
+shared transaction — Postgres and an object store — so the order is fixed:
+
+1. build in memory, enforce ``max_html_bytes``, hash;
+2. *transaction A*: charge the quota counter, allocate the version number,
+   INSERT the row as ``reserved`` with the object keys it WILL use;
+3. upload the blobs;
+4. *transaction B*: flip the row to ``live``/``proposed``, move the head.
+
+Failure after A deletes the uploaded objects and the reserved row on a
+best-effort basis; whatever survives is a ``reserved`` row plus maybe an
+orphan blob, which the worker's expiry and reconcile jobs clean up. The
+direction matters: this can orphan a blob (recoverable, invisible to readers)
+but can never publish a row that points at a blob which is not there.
+
+**Deletion is the mirror.** Row delete and the blob-deletion outbox rows go
+in ONE transaction, so a crash between them can only leave a blob behind,
+never a live row whose content is already gone.
+
+**Authorization.** The route gates (``require_publication_level``) decide
+whether the caller may reach an operation at all. This class decides the
+things only it can see: whether a submitted version becomes ``live`` or
+``proposed`` (``may_submit_version``), whether commenting is open
+(``may_comment``), and the per-row "your own proposal / your own thread"
+cases. ``actor`` dicts may carry a pre-computed ``level`` so a router that
+already resolved it does not pay for a second lookup.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.models.publications import (
+    ACCEPT_VERSIONS_MODES,
+    COMMENTS_MODES,
+    HEAD_MODES,
+    PUBLICATION_AUDIENCES,
+    PUBLICATION_VISIBILITIES,
+)
+from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
+from src.artifacts.diff import FORMATS as DIFF_FORMATS
+from src.artifacts.diff import DiffError, VersionText, compute_diff
+from src.artifacts.errors import (
+    AnchorNotFound,
+    BuildFailed,
+    DesignSystemInvalid,
+    ExternalAccessDenied,
+    Finalized,
+    InsufficientLevel,
+    InvalidContent,
+    InvalidState,
+    NotFound,
+    PublicationError,
+    QuotaExceeded,
+    RetentionFull,
+    StaleHead,
+    StorageFailed,
+    TooLarge,
+)
+from src.artifacts.export_markdown import head_source
+from src.artifacts.secrets import hash_secret, new_guest_secret, verify_secret
+from src.artifacts.selectors import (
+    MAX_REPLIES_PER_THREAD,
+    MAX_THREAD_BYTES,
+    Selector,
+    anchor_present,
+    text_of_html,
+    validate_body,
+)
+
+log = logging.getLogger(__name__)
+
+#: Presigned-download lifetime (spec §6: 120 s). Deliberately NOT a config
+#: key: the URL is handed straight to the caller's browser as a redirect, so
+#: its whole job is to survive one click.
+PRESIGN_TTL_SECONDS = 120
+
+#: Chunk size for streaming a document out of the object store.
+STREAM_CHUNK_BYTES = 1 << 18
+
+#: Bounds on the free-text fields. ``note`` matches the column comment in
+#: spec §5; the title bound keeps a pathological ``<title>`` out of every
+#: listing that renders it.
+MAX_TITLE_CHARS = 500
+MAX_NOTE_CHARS = 500
+MAX_INVITATION_NAME_CHARS = 120
+
+#: Guest-invitation lifetime when ``publications.invitation_ttl_days`` says
+#: nothing at all. A configured ``0`` means zero, not "use the default".
+DEFAULT_INVITATION_TTL_DAYS = 90
+
+#: What a settings patch may touch. Sharing, password, visibility, rotation,
+#: trash and the head each have their own method, because each has a rule a
+#: generic patch cannot express.
+_SETTINGS_FIELDS = frozenset(
+    {"title", "status", "reader_menu", "instance_audience", "accept_versions_mode", "comments_mode"}
+)
+
+#: ``status`` values a settings patch may set. ``trashed`` is reachable only
+#: through :meth:`PublicationsService.trash`, which also stamps
+#: ``trashed_at`` — a patch that set one without the other would produce a
+#: publication that is in the bin with no record of when it got there.
+_SETTABLE_STATUSES = ("draft", "final")
+
+#: ``"<ds_id>@<n>"`` — an id (or slug) and an immutable version number.
+_DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
+
+
+def _utc_day() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def _utc_hour() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H")
+
+
+def _md5(data: bytes) -> str:
+    """Content md5 for the object store's own integrity metadata (not a
+    security digest — ``html_sha256`` is the one that attests content)."""
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()
+
+
+def _one_of(name: str, value: Any, allowed: tuple[str, ...]) -> str:
+    if value not in allowed:
+        raise InvalidContent(f"{name} must be one of {', '.join(allowed)}")
+    return str(value)
+
+
+def _aware(value: Any) -> datetime | None:
+    """A timestamptz from the driver, normalised to aware UTC."""
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+class PublicationsService:
+    def __init__(
+        self,
+        *,
+        repo: Any,
+        comments_repo: Any,
+        store: Any,
+        limits: dict,
+        config: dict,
+        design_systems_repo: Any = None,
+    ) -> None:
+        self.repo = repo
+        self.comments = comments_repo
+        self.store = store
+        self.limits = limits
+        self.config = config
+        # Optional and lazy: only the two design-system provenance checks need
+        # it, and injecting it keeps the service constructible in a test that
+        # has no repository factory wired up.
+        self._design_systems = design_systems_repo
+
+    @property
+    def design_systems(self) -> Any:
+        if self._design_systems is None:
+            from src.repositories import design_systems_repo
+
+            self._design_systems = design_systems_repo()
+        return self._design_systems
+
+    # ------------------------------------------------------------------
+    # content
+    # ------------------------------------------------------------------
+    def _build(self, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
+        """``(document, source bytes, source object name)`` from the input.
+
+        Exactly one of ``html`` / ``markdown``. HTML published WITHOUT a
+        ``markdown_source`` gets no source object at all: the built document
+        IS the author's bytes, verbatim, so a second copy would double the
+        storage of every HTML publication to hold the same 30 MiB twice —
+        :meth:`read_source` serves ``index.html`` for that case instead.
+        """
+        if not isinstance(content, dict):
+            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        has_html, has_markdown = "html" in content, "markdown" in content
+        if has_html == has_markdown:
+            raise InvalidContent("send exactly one of html or markdown")
+        try:
+            if has_html:
+                html = content["html"]
+                if not isinstance(html, str) or not html.strip():
+                    raise InvalidContent("html must be a non-empty string")
+                document = build_from_html(html, title)
+                source = content.get("markdown_source")
+                if isinstance(source, str) and source.strip():
+                    return document, source.encode("utf-8"), "source.md"
+                return document, None, None
+            markdown = content["markdown"]
+            if not isinstance(markdown, str) or not markdown.strip():
+                raise InvalidContent("markdown must be a non-empty string")
+            document = build_from_markdown(markdown, title)
+            return document, markdown.encode("utf-8"), "source.md"
+        except BuildError as exc:
+            raise BuildFailed(str(exc)) from exc
+
+    def _write_version(
+        self,
+        *,
+        publication_id: str,
+        actor: Any,
+        built: tuple[BuiltDocument, bytes | None, str | None],
+        note: str | None,
+        base_version: int | None,
+        design_system_ref: str | None,
+        state: str,
+    ) -> dict:
+        """The two-phase publish, used by both :meth:`create` and
+        :meth:`submit_version`. See the module docstring for the ordering."""
+        document, source_bytes, source_name = built
+        html_bytes = document.html.encode("utf-8")
+        if len(html_bytes) > self.limits["max_html_bytes"]:
+            raise TooLarge(
+                f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
+                hint="split the document, or raise publications.limits.max_html_bytes in /admin/server-config",
+            )
+        self._check_retention(publication_id, state)
+
+        actor_key = self._actor_key(actor)
+        with self.repo.engine.begin() as conn:  # transaction A
+            used = self.repo.bump_counter(conn, "versions", f"{publication_id}:{actor_key}", _utc_day())
+            if used > self.limits["max_versions_per_day"]:
+                # Raising rolls the bump back, so the counter rests AT the cap
+                # and every further attempt today re-tests the same way.
+                raise QuotaExceeded(
+                    f"daily version limit ({self.limits['max_versions_per_day']}) reached for this publication",
+                    hint="try again tomorrow, or raise publications.limits.max_versions_per_day",
+                )
+            number = self.repo.allocate_version_number(conn, publication_id)
+            html_key = f"publications/{publication_id}/v{number}/index.html"
+            source_key = f"publications/{publication_id}/v{number}/{source_name}" if source_name else None
+            self.repo.reserve_version(
+                conn,
+                publication_id,
+                number,
+                author_user_id=self._user_id(actor, required=False),
+                author_agent_id=self._agent_id(actor),
+                title=document.title,
+                note=note,
+                base_version=base_version,
+                source_type=document.source_type,
+                html_key=html_key,
+                source_key=source_key,
+                design_system_ref=design_system_ref,
+            )
+
+        try:  # upload
+            self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
+            if source_key and source_bytes is not None:
+                self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+        except Exception as exc:
+            self._abort_reserved(publication_id, number, html_key, source_key)
+            raise StorageFailed(
+                "could not store the document; nothing was published",
+                hint="the object store rejected the upload — retry, and check publications.object_store",
+            ) from exc
+
+        with self.repo.engine.begin() as conn:  # transaction B
+            self.repo.finalize_version(
+                conn,
+                publication_id,
+                number,
+                state=state,
+                html_bytes=len(html_bytes),
+                source_bytes=len(source_bytes or b""),
+                html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+            )
+            if state == "live":
+                self.repo.recompute_head(conn, publication_id)
+                # The publication's ref is the provenance of its HEAD, so a
+                # live version without a design system clears it rather than
+                # leaving the previous one claiming credit.
+                self.repo.update_settings_in(conn, publication_id, design_system_ref=design_system_ref)
+        return self.repo.get_version(publication_id, number)  # type: ignore[return-value]
+
+    def _abort_reserved(self, publication_id: str, number: int, html_key: str, source_key: str | None) -> None:
+        """Best-effort undo of transaction A. Every failure here is LOGGED
+        and swallowed: the caller is already raising, and the worker's
+        reserved-expiry and reconcile jobs are the durable backstop."""
+        for key in (html_key, source_key):
+            if not key:
+                continue
+            try:
+                self.store.delete_object(key)
+            except Exception:
+                log.exception("publications: cleanup of %s failed; reconcile will collect it", key)
+        try:
+            with self.repo.engine.begin() as conn:
+                self.repo.delete_version(conn, publication_id, number)
+        except Exception:
+            log.exception(
+                "publications: could not delete reserved row %s/v%s; the expiry job will", publication_id, number
+            )
+
+    def _check_retention(self, publication_id: str, state: str) -> None:
+        """Refuse at the cap — never evict (spec §4).
+
+        Counted on its own connection, outside transaction A: the check reads
+        committed state, which is exactly what it wants, and two publishes
+        racing at the cap can overshoot by one. That is a storage-hygiene
+        bound, not a security one, and the alternative (a lock across the
+        whole upload) would serialise every publish on the instance.
+        """
+        if state not in ("live", "proposed"):
+            return
+        cap = self.limits["max_live_versions"] if state == "live" else self.limits["max_proposed_versions"]
+        if len(self.repo.list_versions(publication_id, states=(state,))) >= cap:
+            raise RetentionFull(
+                f"this publication already has {cap} {state} versions",
+                hint="delete an old version (never the head, a pinned or a commented one) or trash the publication",
+            )
+
+    # ------------------------------------------------------------------
+    # create / versions
+    # ------------------------------------------------------------------
+    def create(
+        self,
+        *,
+        actor: Any,
+        title: str | None,
+        content: dict,
+        visibility: str,
+        instance_audience: str,
+        accept_versions_mode: str,
+        comments_mode: str,
+        reader_menu: bool,
+        password: str | None,
+        design_system_ref: str | None,
+    ) -> dict:
+        """Create a publication and its first, ``live`` version."""
+        self._check_visibility(visibility)
+        _one_of("instance_audience", instance_audience, PUBLICATION_AUDIENCES)
+        _one_of("accept_versions_mode", accept_versions_mode, ACCEPT_VERSIONS_MODES)
+        _one_of("comments_mode", comments_mode, COMMENTS_MODES)
+        self._require_design_system(design_system_ref)
+        self._check_title(title)
+        built = self._build(content, title)
+
+        publication = self.repo.create(
+            owner_user_id=self._user_id(actor),
+            title=built[0].title,
+            visibility=visibility,
+            instance_audience=instance_audience,
+            accept_versions_mode=accept_versions_mode,
+            comments_mode=comments_mode,
+            reader_menu=bool(reader_menu),
+            created_by_agent_id=self._agent_id(actor),
+            created_by_context=actor.get("context") if isinstance(actor, dict) else None,
+            design_system_ref=design_system_ref,
+        )
+        if password is not None:
+            self.repo.update_settings(publication["id"], password_hash=self._password_hash(password))
+        # A failure below leaves a publication row with no live version. That
+        # is deliberate: the reserved row (if it survived) is the expiry job's
+        # to clean, and cascade-deleting the parent here would orphan its blob
+        # instead. The owner sees an empty publication and can trash it.
+        self._write_version(
+            publication_id=publication["id"],
+            actor=actor,
+            built=built,
+            note=None,
+            base_version=None,
+            design_system_ref=design_system_ref,
+            state="live",
+        )
+        return self._decorated(self._require(publication["id"]))
+
+    def submit_version(
+        self,
+        *,
+        actor: Any,
+        publication_id: str,
+        content: dict,
+        note: str | None,
+        base_version: int | None,
+        title: str | None,
+        design_system_ref: str | None,
+    ) -> dict:
+        """Add a version — ``live`` for a manager, ``proposed`` for everyone
+        else the publication's ``accept_versions_mode`` lets in."""
+        from app.artifacts.access import may_submit_version
+
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        state = may_submit_version(self._level(actor, publication), publication)
+        if state is None:
+            raise InsufficientLevel(
+                "this publication does not accept versions from you",
+                hint="ask the owner for the contribute level, or to open accept_versions_mode",
+            )
+        self._require_design_system(design_system_ref)
+        self._check_title(title)
+        self._check_note(note)
+        base = self._check_base_version(publication_id, base_version)
+        built = self._build(content, title)
+        return self._write_version(
+            publication_id=publication_id,
+            actor=actor,
+            built=built,
+            note=note,
+            base_version=base,
+            design_system_ref=design_system_ref,
+            state=state,
+        )
+
+    def promote(self, *, actor: Any, publication_id: str, number: int, expected_head: int | None = None) -> dict:
+        """Turn a proposal into the live version, moving the head with it."""
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        version = self._require_version(publication_id, number)
+        if version["state"] != "proposed":
+            raise InvalidState(f"v{number} is {version['state']}, only a proposed version can be promoted")
+        if expected_head is not None and publication["head_version"] != expected_head:
+            raise StaleHead(
+                f"the head moved to v{publication['head_version']} while you were reviewing v{number}",
+                hint="re-read the current head and promote again",
+            )
+        with self.repo.engine.begin() as conn:
+            self.repo.set_version_state(conn, publication_id, number, "live")
+            head = self.repo.recompute_head(conn, publication_id)
+            self.repo.update_settings_in(conn, publication_id, design_system_ref=version["design_system_ref"])
+        promoted = self.repo.get_version(publication_id, number) or {}
+        return {**promoted, "head_version": head}
+
+    def reject_or_withdraw(self, *, actor: Any, publication_id: str, number: int) -> None:
+        """Drop a proposal — a manager rejects any, an author withdraws theirs.
+
+        Deliberately allowed on a ``final`` publication: finalising stops new
+        content arriving, and a proposal left stranded by it should still be
+        clearable — the same reasoning as :meth:`resolve`.
+        """
+        from app.artifacts.access import at_least
+
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        version = self._require_version(publication_id, number)
+        if version["state"] != "proposed":
+            raise InvalidState(f"v{number} is {version['state']}, only a proposed version can be rejected")
+        level = self._level(actor, publication)
+        if not at_least(level, "manage") and version["author_user_id"] != self._user_id(actor, required=False):
+            raise InsufficientLevel("you may only withdraw your own proposal")
+        self._delete_version_rows(publication_id, number, recompute_head=False)
+
+    def delete_live_version(self, *, actor: Any, publication_id: str, number: int) -> None:
+        """Delete a live version — never the head, a pin, the last one, or one
+        an open comment thread is anchored to (spec §4, §10)."""
+        from app.artifacts.access import at_least
+
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        if not at_least(self._level(actor, publication), "manage"):
+            raise InsufficientLevel("only a manager or the owner can delete a live version")
+        version = self._require_version(publication_id, number)
+        if version["state"] != "live":
+            raise InvalidState(f"v{number} is {version['state']}, not live")
+        if publication["head_version"] == number:
+            # This covers the pin too: ``recompute_head`` keeps a live pin
+            # seated as ``head_version``, so a pinned version is never
+            # anything other than the head.
+            hint = (
+                "set the head back to latest first"
+                if publication["head_mode"] == "pinned"
+                else "pin or publish another version first, then delete this one"
+            )
+            raise InvalidState(f"v{number} is the head", hint=hint)
+        if len(self.repo.list_versions(publication_id, states=("live",))) <= 1:
+            raise InvalidState("this is the only live version", hint="trash the publication instead")
+        if self.comments.count_threads_referencing(publication_id, number, open_only=True):
+            raise InvalidState(
+                f"v{number} has open comment threads", hint="resolve or delete the threads on that version first"
+            )
+        self._delete_version_rows(publication_id, number, recompute_head=True)
+
+    def set_head(self, *, actor: Any, publication_id: str, mode: str, number: int | None = None) -> dict:
+        """Pin the head to one version, or follow the latest live one."""
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        _one_of("mode", mode, HEAD_MODES)
+        if mode == "pinned":
+            if number is None:
+                raise InvalidContent("a pinned head needs a version number")
+            version = self._require_version(publication_id, number)
+            if version["state"] != "live":
+                raise InvalidState(f"v{number} is {version['state']}, only a live version can be the head")
+        with self.repo.engine.begin() as conn:
+            self.repo.update_settings_in(
+                conn, publication_id, head_mode=mode, head_version=number if mode == "pinned" else None
+            )
+            self.repo.recompute_head(conn, publication_id)
+        return self._decorated(self._require(publication_id))
+
+    # ------------------------------------------------------------------
+    # settings, sharing, lifecycle
+    # ------------------------------------------------------------------
+    def update_settings(self, *, actor: Any, publication_id: str, **fields: Any) -> dict:
+        """Patch the non-content settings: title, status, modes, reader menu.
+
+        Allowed on a ``final`` publication — finalising freezes CONTENT, and
+        the owner has to be able to reopen it (``status="draft"``) at all.
+        """
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        unknown = set(fields) - _SETTINGS_FIELDS
+        if unknown:
+            raise InvalidContent(f"not a settings field: {', '.join(sorted(unknown))}")
+        if not fields:
+            return self._decorated(publication)
+        patch: dict[str, Any] = {}
+        for name, value in fields.items():
+            if name == "status":
+                patch["status"] = _one_of("status", value, _SETTABLE_STATUSES)
+            elif name == "title":
+                self._check_title(value)
+                patch["title"] = str(value).strip()
+            elif name == "reader_menu":
+                patch["reader_menu"] = bool(value)
+            elif name == "instance_audience":
+                patch["instance_audience"] = _one_of("instance_audience", value, PUBLICATION_AUDIENCES)
+            elif name == "accept_versions_mode":
+                patch["accept_versions_mode"] = _one_of("accept_versions_mode", value, ACCEPT_VERSIONS_MODES)
+            elif name == "comments_mode":
+                patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
+        return self._decorated(self.repo.update_settings(publication_id, **patch))
+
+    def set_visibility(self, *, actor: Any, publication_id: str, visibility: str) -> dict:
+        """Switch between an instance-only and a public link."""
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        self._check_visibility(visibility)
+        return self._decorated(self.repo.update_settings(publication_id, visibility=visibility))
+
+    def set_password(self, *, actor: Any, publication_id: str, password: str | None) -> dict:
+        """Set or clear the reader password. Either way the epoch moves, so
+        every unlock cookie already handed out dies immediately."""
+        self._refuse_if_trashed(self._require(publication_id))
+        return self._decorated(self.repo.update_settings(publication_id, password_hash=self._password_hash(password)))
+
+    def rotate_link(self, *, actor: Any, publication_id: str) -> dict:
+        """Burn the public URL: new ``share_id``, new password epoch, and
+        every open guest invitation revoked (spec §8.3).
+
+        Allowed on a ``final`` or trashed publication on purpose — rotation
+        is the "this link leaked" button and must never be blocked by state.
+        """
+        publication = self._require(publication_id)
+        self.repo.rotate_share_id(publication_id)
+        # Re-writing password_hash to its current value is what bumps
+        # password_epoch (the repository couples the two deliberately), which
+        # is how the old link's unlock cookies stop verifying.
+        self.repo.update_settings(publication_id, password_hash=publication.get("password_hash"))
+        for invitation in self.repo.invitations_for(publication_id):
+            if invitation.get("revoked_at") is None:
+                self.repo.revoke_invitation(publication_id, invitation["id"])
+        return self._decorated(self._require(publication_id))
+
+    def trash(self, *, actor: Any, publication_id: str) -> dict:
+        """Soft-delete: reader URLs stop answering, rows and blobs stay."""
+        publication = self._require(publication_id)
+        if publication["status"] == "trashed":
+            return self._decorated(publication)
+        return self._decorated(
+            self.repo.update_settings(publication_id, status="trashed", trashed_at=datetime.now(UTC))
+        )
+
+    def restore(self, *, actor: Any, publication_id: str) -> dict:
+        """Bring it back out of the bin — as a ``draft``.
+
+        The model keeps ONE status column (spec §5), so trashing a ``final``
+        publication overwrites that status and restoring cannot infer it
+        back; a restored publication is re-finalised with
+        :meth:`update_settings`.
+        """
+        publication = self._require(publication_id)
+        if publication["status"] != "trashed":
+            raise InvalidState("this publication is not in the bin")
+        return self._decorated(self.repo.update_settings(publication_id, status="draft", trashed_at=None))
+
+    def purge(self, *, actor: Any, publication_id: str) -> None:
+        """Destroy it: rows now, blobs through the deletion outbox.
+
+        Both halves in ONE transaction — that is the whole invariant (spec
+        §6). A crash after the commit leaves queued keys the worker drains;
+        a crash before it leaves everything intact.
+        """
+        publication = self._require(publication_id)
+        if publication["status"] != "trashed":
+            raise InvalidState("only a trashed publication can be purged", hint="trash it first, then purge")
+        with self.repo.engine.begin() as conn:
+            keys = self.repo.delete_in(conn, publication_id)
+            self.repo.enqueue_blob_deletions(conn, publication_id, keys)
+
+    # ------------------------------------------------------------------
+    # comments
+    # ------------------------------------------------------------------
+    def open_thread(
+        self,
+        *,
+        actor_or_guest: Any,
+        publication_id: str,
+        version_number: int,
+        selector: dict,
+        body: str,
+    ) -> dict:
+        """Anchor a new thread to a quote in one version.
+
+        The quote is verified SERVER-side against that version's text: the
+        selector arrives from a page that embedded author-controlled script,
+        so "the author's script said this quote is in its document" is not
+        evidence (spec §8.4).
+        """
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        self._require_comment_authority(actor_or_guest, publication)
+        self._check_body(body, "comment")
+        version = self._require_version(publication_id, version_number, servable=True)
+        anchor = Selector.from_dict(selector)
+        if not anchor.exact.strip():
+            raise InvalidContent("selector.exact must not be empty")
+        if not anchor_present(anchor, text_of_html(self.read_html_text(publication_id, version["number"]))):
+            raise AnchorNotFound(
+                "that quote does not occur in this version's text",
+                hint="re-select the passage on the version you are reading",
+            )
+        self._charge_comment(publication_id, actor_or_guest)
+        return self.comments.create_thread(
+            publication_id=publication_id,
+            version_number=version["number"],
+            selector=anchor.to_dict(),
+            body=body,
+            author_user_id=self._user_id(actor_or_guest, required=False),
+            author_guest_id=self._guest_id(actor_or_guest),
+        )
+
+    def reply(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, body: str) -> dict:
+        """Append to a thread, under the per-thread reply and byte caps."""
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        self._require_comment_authority(actor_or_guest, publication)
+        thread = self._require_thread(publication_id, thread_id)
+        self._check_body(body, "reply")
+        if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
+            raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
+        if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
+            raise TooLarge(f"this thread would exceed {MAX_THREAD_BYTES} bytes")
+        self._charge_comment(publication_id, actor_or_guest)
+        return self.comments.add_reply(
+            thread_id,
+            body=body,
+            author_user_id=self._user_id(actor_or_guest, required=False),
+            author_guest_id=self._guest_id(actor_or_guest),
+        )
+
+    def resolve(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, resolved: bool = True) -> dict:
+        """Resolve or reopen a thread. Allowed on a ``final`` publication —
+        finalising stops the conversation growing, not tidying it up."""
+        publication = self._require(publication_id)
+        thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_authority(actor_or_guest, publication, thread)
+        return self.comments.set_resolved(
+            thread_id, resolved=bool(resolved), by=self._user_id(actor_or_guest, required=False)
+        )
+
+    def delete_thread(self, *, actor_or_guest: Any, publication_id: str, thread_id: str) -> None:
+        """Delete a thread and its replies (cascade). Allowed when ``final``."""
+        publication = self._require(publication_id)
+        thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_authority(actor_or_guest, publication, thread)
+        self.comments.delete_thread(thread_id)
+
+    # ------------------------------------------------------------------
+    # guests
+    # ------------------------------------------------------------------
+    def create_invitation(self, *, actor: Any, publication_id: str, name: str) -> dict:
+        """Mint a guest invitation. The secret is returned ONCE and stored
+        only as an argon2 hash — there is no second chance to read it."""
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        if self.config.get("external_access") == "deny":
+            raise ExternalAccessDenied("guest invitations are disabled on this instance")
+        if not isinstance(name, str) or not name.strip():
+            raise InvalidContent("an invitation needs a name")
+        if len(name) > MAX_INVITATION_NAME_CHARS:
+            raise InvalidContent(f"the invitation name is over {MAX_INVITATION_NAME_CHARS} characters")
+        cap = self.limits["max_invitations_per_publication"]
+        if len([i for i in self.repo.invitations_for(publication_id) if self._invitation_open(i)]) >= cap:
+            raise QuotaExceeded(
+                f"this publication already has {cap} open invitations", hint="revoke one you no longer need"
+            )
+        secret = new_guest_secret()
+        # `or DEFAULT` would quietly turn a configured 0 into 90 days — a
+        # silent 90-day guest link where the operator asked for none.
+        configured_ttl = self.config.get("invitation_ttl_days")
+        ttl_days = DEFAULT_INVITATION_TTL_DAYS if configured_ttl is None else max(0, int(configured_ttl))
+        row = self.repo.create_invitation(
+            publication_id,
+            name=name.strip(),
+            secret_hash=hash_secret(secret),
+            created_by=self._user_id(actor),
+            expires_at=datetime.now(UTC) + timedelta(days=ttl_days),
+        )
+        invitation = self._public_invitation(row)
+        invitation["secret"] = secret
+        review_url = self.reader_urls(publication).get("review_url")
+        if review_url:
+            invitation["guest_url"] = f"{review_url}#invite={row['id']}.{secret}"
+        return invitation
+
+    def revoke_invitation(self, *, actor: Any, publication_id: str, invitation_id: str) -> None:
+        self._require(publication_id)
+        if not self.repo.revoke_invitation(publication_id, invitation_id):
+            raise NotFound("no such open invitation")
+
+    def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
+        """Identify a guest, or ``None`` for ANY reason it does not hold.
+
+        One negative answer for unknown / revoked / expired / wrong-secret:
+        the caller is about to serve or refuse a document, and telling a link
+        holder WHICH of those it was is free reconnaissance.
+        """
+        invitation = self.repo.get_invitation(publication_id, invitation_id)
+        if invitation is None or not self._invitation_open(invitation):
+            return None
+        if not verify_secret(invitation.get("secret_hash") or "", secret):
+            return None
+        self.repo.touch_invitation(invitation_id)
+        return self._public_invitation(invitation)
+
+    # ------------------------------------------------------------------
+    # reads
+    # ------------------------------------------------------------------
+    def read_html(self, publication_id: str, number: int | None = None) -> Iterator[bytes]:
+        """Stream one version's built HTML. ``number=None`` means the head.
+
+        The version row is resolved EAGERLY (so a bad id is a clean
+        :class:`~src.artifacts.errors.NotFound` before any response
+        starts) and the bytes lazily. A blob that has gone missing surfaces
+        as ``KeyError`` from the iterator — mid-stream by then, which is why
+        the reconcile job reports ``publication.blob_missing`` rather than
+        leaving it to be discovered by a reader.
+        """
+        version = self._require_version(publication_id, number, servable=True)
+        return self.store.iter_bytes(version["html_key"], STREAM_CHUNK_BYTES)
+
+    def read_html_text(self, publication_id: str, number: int | None = None) -> str:
+        """The built HTML as text — used for diffs, exports and anchor checks."""
+        try:
+            chunks = list(self.read_html(publication_id, number))
+        except KeyError as exc:
+            raise NotFound("the stored document is missing from the object store") from exc
+        return b"".join(chunks).decode("utf-8", "replace")
+
+    def read_source(self, publication_id: str, number: int | None = None) -> tuple[str, str] | None:
+        """``(content_type, text)`` of the retained source, or ``None``.
+
+        HTML published without a ``markdown_source`` has no separate source
+        object — the built document IS the source, so that is what comes
+        back, as ``text/html``.
+        """
+        version = self._require_version(publication_id, number, servable=True)
+        if version.get("source_key"):
+            data = self.store.get_bytes(version["source_key"])
+            if data is not None:
+                return "text/markdown; charset=utf-8", data.decode("utf-8", "replace")
+        if version["source_type"] == "html":
+            return "text/html; charset=utf-8", self.read_html_text(publication_id, version["number"])
+        return None
+
+    def presign_download(self, publication_id: str, number: int | None = None, *, kind: str = "raw") -> str:
+        """A short-lived attachment URL. Never used for inline HTML (spec §6)."""
+        if kind not in ("raw", "source"):
+            raise InvalidContent("kind must be raw or source")
+        version = self._require_version(publication_id, number, servable=True)
+        key = version["html_key"] if kind == "raw" else version.get("source_key")
+        if not key:
+            raise NotFound("this version has no retained source")
+        return self.store.presign_get(key, PRESIGN_TTL_SECONDS)
+
+    def diff(self, publication_id: str, a: int, b: int, fmt: str = "unified") -> tuple[str, str]:
+        """``(content_type, body)`` diffing v``a`` (older) against v``b``."""
+        if fmt not in DIFF_FORMATS:
+            raise InvalidContent(f"diff format must be one of {', '.join(sorted(DIFF_FORMATS))}")
+        try:
+            return compute_diff(
+                self._version_text(publication_id, a),
+                self._version_text(publication_id, b),
+                fmt,
+                self.limits["diff_max_bytes"],
+            )
+        except DiffError as exc:
+            raise TooLarge(
+                str(exc), hint="diff the Markdown sources, or raise publications.limits.diff_max_bytes"
+            ) from exc
+
+    def export_markdown(
+        self, publication_id: str, number: int | None = None, *, client_key: str | None = None
+    ) -> tuple[str, str, str, str]:
+        """``(filename, content_type, body, kind)`` — the author's own
+        Markdown verbatim when we kept it, else a conversion (spec §9).
+
+        ``client_key`` charges the per-publication-per-client hourly export
+        counter; the service cannot know who "the client" is, so the route
+        that does passes it in.
+        """
+        version = self._require_version(publication_id, number, servable=True)
+        if client_key:
+            with self.repo.engine.begin() as conn:
+                used = self.repo.bump_counter(conn, "exports", f"{publication_id}:{client_key}", _utc_hour())
+                if used > self.limits["max_exports_per_hour"]:
+                    raise QuotaExceeded(
+                        f"hourly export limit ({self.limits['max_exports_per_hour']}) reached for this publication"
+                    )
+        return head_source(
+            title=version["title"],
+            html=self.read_html_text(publication_id, version["number"]),
+            markdown_source=self._source_markdown(version),
+        )
+
+    def reader_urls(self, publication: dict) -> dict:
+        """The five reader-host URLs for one publication.
+
+        Empty when ``publications.host`` is unset: a URL built on a blank
+        host would be a broken link that looks like a working one, and the
+        startup guard already refuses that configuration when the feature is
+        enabled.
+        """
+        host = (self.config.get("host") or "").strip()
+        if not host or not publication.get("share_id"):
+            return {}
+        base = f"https://{host}/p/{publication['share_id']}"
+        return {
+            "url": base,
+            "raw_url": f"{base}/raw",
+            "meta_url": f"{base}/meta",
+            "versions_url": f"{base}/versions",
+            "review_url": f"{base}/review",
+        }
+
+    def usage(self) -> dict:
+        """Stored bytes and counts per owner and for the instance (spec §16).
+
+        There are no byte quotas — this is the visibility that replaced them,
+        which is why the bucket name travels with the numbers: an admin
+        reading a total needs to know which bucket to go look at.
+        """
+        report = self.repo.usage()
+        report["bucket"] = getattr(self.store, "bucket", None)
+        return report
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+    def _require(self, publication_id: str) -> dict:
+        publication = self.repo.get(publication_id)
+        if publication is None:
+            raise NotFound("no such publication")
+        return publication
+
+    def _require_version(self, publication_id: str, number: int | None, *, servable: bool = False) -> dict:
+        if number is None:
+            publication = self._require(publication_id)
+            number = publication.get("head_version")
+            if number is None:
+                raise NotFound("this publication has no live version")
+        version = self.repo.get_version(publication_id, int(number))
+        if version is None:
+            raise NotFound(f"no such version: v{number}")
+        if servable and version["state"] == "reserved":
+            # An upload still in flight (or one that never landed): the row
+            # exists to hold its number, the blob may not exist at all.
+            raise NotFound(f"v{number} is not published")
+        return version
+
+    def _require_thread(self, publication_id: str, thread_id: str) -> dict:
+        thread = self.comments.get_thread(thread_id)
+        if thread is None or thread["publication_id"] != publication_id:
+            raise NotFound("no such comment thread")
+        return thread
+
+    def _delete_version_rows(self, publication_id: str, number: int, *, recompute_head: bool) -> None:
+        """Delete one version and queue its blobs, in one transaction."""
+        with self.repo.engine.begin() as conn:
+            row = self.repo.delete_version(conn, publication_id, number)
+            keys = [k for k in (row.get("html_key"), row.get("source_key")) if k]
+            self.repo.enqueue_blob_deletions(conn, publication_id, keys)
+            if recompute_head:
+                self.repo.recompute_head(conn, publication_id)
+
+    def _version_text(self, publication_id: str, number: int) -> VersionText:
+        version = self._require_version(publication_id, number, servable=True)
+        return VersionText(
+            number=version["number"],
+            html=self.read_html_text(publication_id, version["number"]),
+            markdown=self._source_markdown(version),
+        )
+
+    def _source_markdown(self, version: dict) -> str | None:
+        """The retained Markdown for a version, or ``None``.
+
+        A source object only ever holds Markdown (``source.md``) — either the
+        author's own document, or the ``markdown_source`` they published
+        alongside HTML.
+        """
+        if not version.get("source_key"):
+            return None
+        data = self.store.get_bytes(version["source_key"])
+        return data.decode("utf-8", "replace") if data is not None else None
+
+    def _charge_comment(self, publication_id: str, actor_or_guest: Any) -> None:
+        """Charge the hourly comment counter.
+
+        Its own transaction, because a comment has no reserve phase to ride
+        along in: the insert that follows is a single statement in the
+        comments repository. A failed insert therefore leaves the slot spent,
+        which is the safe direction for a rate limit.
+        """
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(
+                conn, "comments", f"{publication_id}:{self._actor_key(actor_or_guest)}", _utc_hour()
+            )
+            if used > self.limits["max_comments_per_hour"]:
+                raise QuotaExceeded(
+                    f"hourly comment limit ({self.limits['max_comments_per_hour']}) reached for this publication"
+                )
+
+    def _require_comment_authority(self, actor_or_guest: Any, publication: dict) -> None:
+        from app.artifacts.access import may_comment
+
+        guest_id = self._guest_id(actor_or_guest)
+        level = None if guest_id else self._level(actor_or_guest, publication)
+        if not may_comment(level, publication, is_guest=bool(guest_id)):
+            raise InsufficientLevel("commenting is not open to you on this publication")
+
+    def _require_thread_authority(self, actor_or_guest: Any, publication: dict, thread: dict) -> None:
+        from app.artifacts.access import at_least
+
+        guest_id = self._guest_id(actor_or_guest)
+        if guest_id:
+            if thread.get("author_guest_id") != guest_id:
+                raise InsufficientLevel("a guest may only resolve or delete their own thread")
+            return
+        if at_least(self._level(actor_or_guest, publication), "manage"):
+            return
+        author = thread.get("author_user_id")
+        if author and author == self._user_id(actor_or_guest, required=False):
+            return
+        raise InsufficientLevel("only the thread's author or a manager may do this")
+
+    def _level(self, actor: Any, publication: dict) -> str | None:
+        """The caller's effective level on this publication.
+
+        An ``actor`` dict may carry a pre-computed ``level``: every write
+        route has already resolved it in ``require_publication_level``, and
+        re-deriving it here would mean a second round of group and grant
+        lookups per request.
+        """
+        from app.artifacts.access import effective_level
+
+        if isinstance(actor, dict):
+            if actor.get("level"):
+                return str(actor["level"])
+            user_id = actor.get("id") or actor.get("user_id")
+            if not user_id:
+                return None  # a guest-only actor has no instance level at all
+            return effective_level({**actor, "id": user_id}, publication)
+        return effective_level(actor, publication)
+
+    def _user_id(self, actor: Any, *, required: bool = True) -> str | None:
+        from app.artifacts.access import human_id
+
+        if isinstance(actor, dict):
+            user_id = actor.get("id") or actor.get("user_id")
+            if user_id:
+                return str(user_id)
+            if required:
+                raise InvalidContent("this operation needs a signed-in user")
+            return None
+        return human_id(actor)
+
+    def _agent_id(self, actor: Any) -> str | None:
+        if isinstance(actor, dict):
+            agent_id = actor.get("agent_id")
+            return str(agent_id) if agent_id else None
+        return str(getattr(actor, "agent_id", "") or "") or None
+
+    def _guest_id(self, actor: Any) -> str | None:
+        if isinstance(actor, dict):
+            guest_id = actor.get("guest_id")
+            return str(guest_id) if guest_id else None
+        return None
+
+    def _actor_key(self, actor: Any) -> str:
+        """The counter key half that identifies WHO is spending the quota."""
+        return self._user_id(actor, required=False) or self._guest_id(actor) or self._agent_id(actor) or "anonymous"
+
+    def _decorated(self, publication: dict) -> dict:
+        return {**self._public(publication), **self.reader_urls(publication)}
+
+    @staticmethod
+    def _public(publication: dict) -> dict:
+        """The publication row without its password hash.
+
+        Every method that returns a publication goes through here: the row
+        travels straight into a JSON response on four surfaces, and a hash
+        that leaves the process once is a hash an offline cracker has.
+        """
+        row = dict(publication)
+        row["has_password"] = bool(row.pop("password_hash", None))
+        return row
+
+    @staticmethod
+    def _public_invitation(row: dict) -> dict:
+        invitation = dict(row)
+        invitation.pop("secret_hash", None)
+        return invitation
+
+    @staticmethod
+    def _invitation_open(invitation: dict) -> bool:
+        if invitation.get("revoked_at") is not None:
+            return False
+        expires_at = _aware(invitation.get("expires_at"))
+        return expires_at is None or expires_at > datetime.now(UTC)
+
+    def _password_hash(self, password: str | None) -> str | None:
+        if password is None:
+            return None
+        if not isinstance(password, str) or not password.strip():
+            # Refused rather than treated as "clear it": an empty string
+            # arriving from a form is a mistake, and silently un-protecting a
+            # document is not the forgiving interpretation of it.
+            raise InvalidContent("the password must not be empty", hint="send null to remove the password")
+        return hash_secret(password)
+
+    def _check_visibility(self, visibility: str) -> None:
+        _one_of("visibility", visibility, PUBLICATION_VISIBILITIES)
+        if visibility == "public" and self.config.get("external_access") == "deny":
+            raise ExternalAccessDenied("public links are disabled on this instance")
+
+    @staticmethod
+    def _check_title(title: Any) -> None:
+        if title is None:
+            return
+        if not isinstance(title, str) or not title.strip():
+            raise InvalidContent("the title must not be empty")
+        if len(title) > MAX_TITLE_CHARS:
+            raise InvalidContent(f"the title is over {MAX_TITLE_CHARS} characters")
+
+    @staticmethod
+    def _check_note(note: Any) -> None:
+        if note is None:
+            return
+        if not isinstance(note, str):
+            raise InvalidContent("the note must be text")
+        if len(note) > MAX_NOTE_CHARS:
+            raise InvalidContent(f"the note is over {MAX_NOTE_CHARS} characters")
+
+    @staticmethod
+    def _check_body(body: Any, what: str) -> None:
+        if not isinstance(body, str):
+            raise InvalidContent(f"the {what} body must be text")
+        try:
+            validate_body(body, what)
+        except ValueError as exc:
+            raise InvalidContent(str(exc)) from exc
+
+    def _check_base_version(self, publication_id: str, base_version: int | None) -> int:
+        """``base_version`` is required on a submit and must name a real version.
+
+        It is what makes a proposal's "outdated" flag meaningful, and a
+        proposal that claims to be based on nothing cannot be reviewed.
+        """
+        if base_version is None:
+            raise InvalidContent("base_version is required", hint="send the version number you started from")
+        self._require_version(publication_id, int(base_version), servable=True)
+        return int(base_version)
+
+    def _require_design_system(self, ref: str | None) -> None:
+        """Validate design-system provenance at submit time, once.
+
+        Checked here and never again (spec §9): the ref is provenance, so a
+        design system that is later deleted leaves the string in place rather
+        than rewriting history or breaking the version that used it.
+        """
+        if ref is None:
+            return
+        if not isinstance(ref, str) or not (match := _DS_REF_RE.match(ref.strip())):
+            raise DesignSystemInvalid(f"{ref!r} is not a '<design-system>@<version>' reference")
+        design_system = self.design_systems.get(match.group("ref"))
+        if design_system is None:
+            raise DesignSystemInvalid(f"no such design system: {match.group('ref')}")
+        if self.design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
+            raise DesignSystemInvalid(f"{ref} has no version {match.group('number')}")
+
+    @staticmethod
+    def _refuse_if_finalized(publication: dict) -> None:
+        if publication["status"] == "final":
+            raise Finalized(
+                "this publication is final: versions, comments and content are frozen",
+                hint="set status back to draft to reopen it",
+            )
+
+    @staticmethod
+    def _refuse_if_trashed(publication: dict) -> None:
+        if publication["status"] == "trashed":
+            raise InvalidState("this publication is in the bin", hint="restore it first")
+
+
+def service() -> PublicationsService:
+    """Build the service from the instance's configuration and repositories.
+
+    Not cached: ``publications_limits()`` and ``publications_config()`` are
+    editable in ``/admin/server-config``, and a service pinned at import time
+    would keep serving yesterday's limits. The object store underneath IS
+    cached, so this stays cheap enough to call per request.
+    """
+    from app.instance_config import publications_config, publications_limits
+    from src.artifacts.store import publications_object_store
+    from src.repositories import design_systems_repo, publication_comments_repo, publications_repo
+
+    return PublicationsService(
+        repo=publications_repo(),
+        comments_repo=publication_comments_repo(),
+        store=publications_object_store(),
+        limits=publications_limits(),
+        config=publications_config(),
+        design_systems_repo=design_systems_repo(),
+    )
+
+
+__all__ = ["PublicationError", "PublicationsService", "service"]

@@ -1291,9 +1291,9 @@ def _publications_grace_seconds(payload: dict) -> int:
 
 def _run_publications_blob_delete(payload: dict) -> dict:
     """``publications-blob-delete`` — drain the two-phase-delete outbox
-    (Task 8, spec §6). See ``src.publications.gc.drain_blob_deletions``."""
-    from src.publications.gc import drain_blob_deletions
-    from src.publications.store import publications_object_store
+    (Task 8, spec §6). See ``src.artifacts.gc.drain_blob_deletions``."""
+    from src.artifacts.gc import drain_blob_deletions
+    from src.artifacts.store import publications_object_store
     from src.repositories import publications_repo
 
     limit = payload.get("limit")
@@ -1313,9 +1313,9 @@ def _run_publications_blob_delete(payload: dict) -> dict:
 def _run_publications_reserved_expire(payload: dict) -> dict:
     """``publications-reserved-expire`` — drop ``'reserved'`` versions whose
     upload never landed (Task 8, spec §6). See
-    ``src.publications.gc.expire_reserved``."""
-    from src.publications.gc import expire_reserved
-    from src.publications.store import publications_object_store
+    ``src.artifacts.gc.expire_reserved``."""
+    from src.artifacts.gc import expire_reserved
+    from src.artifacts.store import publications_object_store
     from src.repositories import publications_repo
 
     result = expire_reserved(
@@ -1336,11 +1336,11 @@ def _run_publications_reserved_expire(payload: dict) -> dict:
 
 def _run_publications_reconcile(payload: dict) -> dict:
     """``publications-reconcile`` — diff the bucket against the metadata
-    database (Task 8, spec §6, §18). See ``src.publications.gc.reconcile``,
+    database (Task 8, spec §6, §18). See ``src.artifacts.gc.reconcile``,
     including the ``publications-reconcile`` coordination lease it takes
     internally (a concurrent call is a clean skip, not a race)."""
-    from src.publications.gc import reconcile
-    from src.publications.store import publications_object_store
+    from src.artifacts.gc import reconcile
+    from src.artifacts.store import publications_object_store
     from src.repositories import design_systems_repo, publications_repo
 
     result = reconcile(
@@ -1950,7 +1950,7 @@ def register_all_kinds() -> None:
             # generous relative to its siblings above since it is the one
             # kind that talks to the object store beyond a handful of
             # DELETEs; the coordination lease inside
-            # `src.publications.gc.reconcile` is what actually prevents two
+            # `src.artifacts.gc.reconcile` is what actually prevents two
             # of these overlapping, not this lease (that one just bounds
             # how long THIS worker holds the job claim).
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,

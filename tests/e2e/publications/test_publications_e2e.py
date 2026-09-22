@@ -20,7 +20,7 @@ authenticates as the seeded admin (``dev@localhost``) with no cookie or
 token needed, so the "publish via the API" steps are a plain
 ``httpx.Client`` against ``http://localhost:<port>``. The READER host
 (``http://hub.localhost:<port>``) is unaffected by that flag — its own
-resolver (``app/publications/reader_auth.py``) never consults
+resolver (``app/artifacts/reader_auth.py``) never consults
 ``LOCAL_DEV_MODE`` — so the handoff, unlock and guest tests below exercise
 the real cookie/redirect machinery, not a bypass.
 """

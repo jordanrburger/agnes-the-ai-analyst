@@ -1361,10 +1361,10 @@ async def publish_session_file(
     of a session file's raw bytes, not a new path into the engine or the
     local filesystem.
     """
-    from app.api.publications import _service, _translate
+    from app.api.artifacts import _service, _translate
     from app.instance_config import publications_config, publications_limits
-    from app.publications.access import human_id
-    from src.publications.errors import PublicationError
+    from app.artifacts.access import human_id
+    from src.artifacts.errors import PublicationError
 
     def _unsupported_type_415(filename: str) -> HTTPException:
         return HTTPException(

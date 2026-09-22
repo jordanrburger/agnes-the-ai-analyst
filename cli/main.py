@@ -70,7 +70,7 @@ from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.search import search_app
 from cli.commands.agent import agent_app
-from cli.commands.publish import publish_app
+from cli.commands.artifact import artifact_app
 from cli.commands.design_system import design_system_app
 
 
@@ -374,7 +374,8 @@ app.add_typer(search_app, name="search")
 app.add_typer(config_app, name="config")
 app.add_typer(agent_app, name="agent")
 app.add_typer(global_app, name="global")
-app.add_typer(publish_app, name="publish")
+app.add_typer(artifact_app, name="artifact")
+app.add_typer(artifact_app, name="publish", help="(deprecated alias of `artifact`)")
 app.add_typer(design_system_app, name="design-system")
 
 

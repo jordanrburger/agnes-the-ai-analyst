@@ -374,22 +374,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="publications",
-        config_keys=("publications", "enabled"),
-        env_var="AGNES_PUBLICATIONS_ENABLED",
+        # Renamed from "publications" (2026-09-22) — `publications.*` /
+        # `AGNES_PUBLICATIONS_*` keep working as a deprecated alias, resolved
+        # by `app.instance_config.publications_config` /
+        # `_artifacts_section` / `_artifacts_env`, not by this registry
+        # entry (which only drives the admin inventory display).
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
         kind="bool",
         default=False,
         effect="restart",
         category="product",
         editable=False,
         lock_reason=(
-            "Publications need a dedicated reader host (`publications.host`, a DNS name "
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
             "under the instance's wildcard) and an object-store bucket "
-            "(`publications.object_store.bucket`); flipping the flag without them fails "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
             "startup. Configure both in instance.yaml and restart."
         ),
         description=(
-            "Publications: self-contained HTML/Markdown documents published at a stable "
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, proposals, inline comments, guests "
             "and design systems. Off by default."
         ),

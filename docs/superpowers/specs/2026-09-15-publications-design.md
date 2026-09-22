@@ -433,7 +433,7 @@ Ported from the Hub's `builder.py` with the git branch removed:
   (manager+) or withdraw (author); live versions deletable by manager+ unless
   head/pinned/only-live/referenced-by-open-thread/final.
 - `PUT …/head` sets `latest` or `pinned:n` (n must be live).
-- Diff (`src/publications/diff.py`, ported): Markdown when both sides have
+- Diff (`src/artifacts/diff.py`, ported): Markdown when both sides have
   source, else HTML; `unified`, `json`, `html` side-by-side; `413` above
   `publications.diff_max_bytes` (2 MiB per side).
 - Retention: `max_live_versions` 50, `max_proposed_versions` 50, enforced as
@@ -452,7 +452,7 @@ and delete stay allowed.
 
 ## 12. Design systems
 
-Ported engine (`src/publications/tokens.py`, `designs.py`, `designkit.py`)
+Ported engine (`src/artifacts/tokens.py`, `designs.py`, `designkit.py`)
 with these Agnes rules: owner is a user, catalogue readable by every
 signed-in user and the gallery public on the host (as the Hub); versions
 immutable, fork records `forked_from`; a bundle's `components[].html/css`

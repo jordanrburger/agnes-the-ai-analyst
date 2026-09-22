@@ -1059,7 +1059,7 @@ def _publication_blocks() -> list[Block]:
     One synthetic block ``"Publications"`` holds every non-trashed
     publication; ``resource_id`` is ``publications.id``. Read (not
     contribute/manage — those levels are set by the owner via Share, see
-    ``app/publications/access.py``) is what a grant here controls.
+    ``app/artifacts/access.py``) is what a grant here controls.
 
     ``ImportError`` (the publications repositories module doesn't exist —
     e.g. mid-build, before the PG-only repo module lands) degrades to no

@@ -9794,7 +9794,7 @@ const ChatAttachments = (() => {
       card.className = "modal-card";
       card.innerHTML =
         '<h3>Publish</h3>' +
-        '<p class="sub">Creates a Publication at a stable link.</p>' +
+        '<p class="sub">Creates an Artifact at a stable link.</p>' +
         '<label for="pub-dlg-title">Title</label>' +
         '<input type="text" id="pub-dlg-title" placeholder="Derived from the content when left blank">' +
         '<label for="pub-dlg-visibility">Visibility</label>' +
@@ -10082,7 +10082,7 @@ const ChatAttachments = (() => {
           if (res.ok) {
             const data = await res.json();
             const link = data.url || "";
-            showToast(link ? "Published — " + link : "Published to your Publications", "ok", { durationMs: 8000 });
+            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
             if (link && navigator.clipboard) {
               try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
             }

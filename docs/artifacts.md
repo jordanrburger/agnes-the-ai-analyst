@@ -173,7 +173,7 @@ versions in v1 — read and comment only.
 
 ## Versions, proposals, review
 
-- `POST /api/artifacts` (alias `/api/publications`) creates the artifact and
+- `POST /api/artifacts` creates the artifact and
   version 1 (`live`).
 - Submitting a new version always names a `base_version`. It lands `live`
   immediately for a manager/owner (moving the head, when `head_mode=

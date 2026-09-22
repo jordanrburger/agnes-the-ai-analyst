@@ -169,8 +169,8 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # Publications (spec 2026-09-15, plan Task 6) -- every route resolves
     # `_service()`, which builds `publications_repo()` (PG-only) FIRST --
     # DuckDB -> typed 501 before anything else runs.
-    "GET /api/publications": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
-    "GET /api/admin/publications/usage": (
+    "GET /api/artifacts": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
+    "GET /api/admin/artifacts/usage": (
         "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py"
     ),
     # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`

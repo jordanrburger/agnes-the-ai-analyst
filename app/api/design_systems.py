@@ -26,9 +26,9 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
-from app.publications.access import human_id
+from app.artifacts.access import human_id
 from src.audit_helpers import log_safe
-from src.publications.designs import BundleError, DesignLimits, validate_bundle
+from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 
 router = APIRouter(prefix="/api/design-systems", tags=["design-systems"])
 
@@ -73,7 +73,7 @@ def _repo() -> Any:
 
 
 def _store_or_503() -> Any:
-    from src.publications.store import PublicationsStoreUnavailable, publications_object_store
+    from src.artifacts.store import PublicationsStoreUnavailable, publications_object_store
 
     try:
         return publications_object_store()
@@ -105,7 +105,7 @@ def _get_or_404(repo: Any, ref: str) -> dict:
 
 def _require_owner(user: Any, row: dict) -> None:
     """Owner or Admin — with the same restricted-principal rule as
-    ``app.publications.access._is_admin``: an ``AgentPrincipal`` (or any
+    ``app.artifacts.access._is_admin``: an ``AgentPrincipal`` (or any
     other ``PRINCIPAL_TYPES`` member) acts as the human it is scoped to for
     OWNERSHIP, but never inherits that human's Admin god-mode (review B-1;
     ``app/auth/access.py::require_admin`` hard-denies principals for the same

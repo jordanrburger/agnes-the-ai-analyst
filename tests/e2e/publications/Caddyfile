@@ -1,5 +1,5 @@
 # Caddyfile — TLS termination for the reader host ONLY, in this compose
-# stack. The instance handoff (app/publications/reader_auth.py,
+# stack. The instance handoff (app/artifacts/reader_auth.py,
 # app/web/router.py::publications_handoff) always redirects the browser to
 # `https://<publications host>/_handoff?c=...` — hardcoded scheme, no port,
 # by design (production serves the reader host on 443 behind Caddy, same as
@@ -18,7 +18,7 @@ hub.localhost {
 
 	# Forwarded-proto is what makes the app's own `secure=request.url.
 	# scheme == "https"` cookie logic (app/api/publications_reader.py,
-	# app/publications/reader_auth.py) mark pub_session / pub_unlock_* /
+	# app/artifacts/reader_auth.py) mark pub_session / pub_unlock_* /
 	# pub_csrf Secure once real TLS terminates in front of it — matching
 	# how the reverse-proxied app already runs in production.
 	reverse_proxy app:8000

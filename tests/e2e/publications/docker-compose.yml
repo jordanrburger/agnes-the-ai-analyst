@@ -122,7 +122,7 @@ services:
       - "8000"
       # Matches the root Dockerfile's production CMD: without these, the
       # `secure=request.url.scheme == "https"` cookie logic in
-      # app/publications/reader_auth.py / app/api/publications_reader.py
+      # app/artifacts/reader_auth.py / app/api/publications_reader.py
       # never sees "https" — uvicorn only trusts X-Forwarded-Proto from a
       # reverse proxy (the `caddy` service below) when told to.
       - --proxy-headers
@@ -144,7 +144,7 @@ services:
       DATA_DIR: /data
       # The main origin's own address, as seen from a BROWSER (not the
       # in-network "app" service name) — the instance handoff
-      # (app/publications/reader_auth.py) redirects the reader host BACK
+      # (app/artifacts/reader_auth.py) redirects the reader host BACK
       # here to redeem a session, so this must be the same host:port a
       # test's browser can actually reach. Published container port
       # matches the compose `ports:` mapping below.
@@ -160,7 +160,7 @@ services:
       # on every request (app/auth/dependencies.py::_get_local_dev_user).
       #
       # Auto-logs in as the seeded dev user on the MAIN origin only — the
-      # reader host's own resolver (app/publications/reader_auth.py) does
+      # reader host's own resolver (app/artifacts/reader_auth.py) does
       # NOT honor this, so the handoff/unlock/guest tests exercise the
       # real logic, not a bypass.
       LOCAL_DEV_MODE: "1"

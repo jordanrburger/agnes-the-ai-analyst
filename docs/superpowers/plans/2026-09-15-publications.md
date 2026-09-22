@@ -14,7 +14,7 @@
 
 - PG-first ratchet (A3): no `src/db.py` step, no DuckDB repository; repos registered `PG`-only in `src/repositories/__init__.py::_REGISTRY`; routes resolve repos through a dependency so DuckDB answers the typed `501 requires_postgres_backend`; each PG-only route listed in `_PG_ONLY_ROUTE_EXEMPTIONS` of `tests/db_pg/test_get_status_parity_sweep.py` and `tests/db_pg/test_mutation_status_parity_sweep.py`.
 - Every new `/api/*` route: a gate (`Depends(get_current_user)` / `require_admin` / `require_resource_access(...)` / the new `require_publication_level(...)` which wraps `get_current_user`), an entry in `tests/test_documentation_api_triple_surface.py::_COHORT` (CLI command + MCP tool) or `_EXEMPT` with a reason, a line in `docs/api-reference.md` §"Publications", an audit posture entry (`src/audit_posture.py::POSTURE` / `READ_POSTURE`), every action in `src/audit_events.py::CATALOG` (or prefix `publication.` / `design_system.` in `DYNAMIC_ACTION_PREFIXES`), writes through `src.audit_helpers.log_safe`.
-- Reader host routes are NOT under `/api/*`; they are gated by their own resolver (`app/publications/reader_auth.py`) and listed in `tests/test_route_auth_guard.py::_EXEMPT` is NOT needed because the guard only walks `/api/*` — add a dedicated test that every reader route passes through `resolve_reader_context`.
+- Reader host routes are NOT under `/api/*`; they are gated by their own resolver (`app/artifacts/reader_auth.py`) and listed in `tests/test_route_auth_guard.py::_EXEMPT` is NOT needed because the guard only walks `/api/*` — add a dedicated test that every reader route passes through `resolve_reader_context`.
 - Vendor-neutral copy everywhere: hosts are `hub.<agnes-host>` / `agnes.example.com`; no customer names.
 - Copy rule: the noun is **Publication**; never "artifact" for a publication in UI strings, docs or tool descriptions ("Publish this chat artifact" is the only sanctioned pairing).
 - Web: `--ds-*` tokens only, page CSS in `{% block head_extra %}`, `base_page.html` for list/detail pages, `_chrome_ctx(request, user)` spread into every template context, `.data-table-wrap` around tables, no native `alert/confirm/prompt`.
@@ -38,7 +38,7 @@
 - Modify: `config/instance.yaml.example` (new `publications:` block after the `distribution:` block, ~line 2290).
 - Modify: `app/startup_guards.py` (add `validate_publications()`), `app/main.py:1099` (call it right after `validate_deployment()`).
 - Modify: `src/object_store.py:95-136` (protocol: `list_keys`, `iter_bytes`), `:148-233` (`S3ObjectStore` implementations), plus a second cache pair for the publications store.
-- Create: `src/publications/__init__.py` (empty docstring module), `src/publications/store.py` (`publications_object_store()`).
+- Create: `src/artifacts/__init__.py` (empty docstring module), `src/artifacts/store.py` (`publications_object_store()`).
 - Test: `tests/test_publications_config.py`, `tests/test_object_store.py` (extend), `tests/test_switches.py` (extend), `tests/test_startup_guards_publications.py`.
 
 **Interfaces:**
@@ -48,7 +48,7 @@
   - `app.instance_config.publications_object_store_config() -> dict | None` (same shape as `distribution_object_store_config()`, env prefix `AGNES_PUBLICATIONS_OBJECT_STORE_*`, default prefix `agnes/publications`).
   - `app.instance_config.publications_limits() -> dict[str, int]` (the nine keys from Global Constraints with their defaults; also reads `publications.design_systems.*` into `publications_limits()["design_systems"]` as a nested dict with the Hub defaults: `max_bundle_bytes` 2097152, `max_per_owner` 20, `max_versions` 50, `max_versions_per_day` 20, `max_tokens` 5000, `max_token_depth` 16, `max_alias_depth` 32, `max_components` 100, `max_component_bytes` 65536, `max_guidance_bytes` 262144, `max_palette` 12, `max_description_chars` 500, `max_font_links` 4, `font_hosts` `["fonts.googleapis.com"]`).
   - `src.object_store.ObjectStore.list_keys(prefix: str) -> Iterator[str]` and `.iter_bytes(key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]` (raises `KeyError(key)` when missing).
-  - `src.publications.store.publications_object_store() -> ObjectStore` (raises `PublicationsStoreUnavailable(RuntimeError)` when not configured; cached; `reset_publications_object_store_cache()` for tests).
+  - `src.artifacts.store.publications_object_store() -> ObjectStore` (raises `PublicationsStoreUnavailable(RuntimeError)` when not configured; cached; `reset_publications_object_store_cache()` for tests).
   - `app.startup_guards.validate_publications() -> None` raising `DeploymentConfigError("publications_misconfigured: …")`.
   - Switch name `publications`, config key `publications.enabled`, env `AGNES_PUBLICATIONS_ENABLED`, `effect="restart"`, `editable=False`, `lock_reason` naming host + bucket.
 
@@ -390,7 +390,7 @@ Run: `.venv/bin/python -m pytest tests/test_object_store.py -q` → all pass.
 
 - [ ] **Step 7: Publications store factory and startup guard**
 
-`src/publications/__init__.py`:
+`src/artifacts/__init__.py`:
 
 ```python
 """Publications — self-contained HTML/Markdown documents published at a
@@ -399,7 +399,7 @@ product decisions #2502). Storage-independent logic lives in this package;
 persistence is in src/repositories/publications_pg.py and friends."""
 ```
 
-`src/publications/store.py`:
+`src/artifacts/store.py`:
 
 ```python
 """The object store that holds publication blobs — mandatory, never a
@@ -513,7 +513,7 @@ Run: `.venv/bin/python -m pytest tests/test_startup_guards_publications.py tests
 - [ ] **Step 8: Commit**
 
 ```bash
-git add app/instance_config.py app/switches.py docs/feature-flags.md config/instance.yaml.example app/startup_guards.py app/main.py src/object_store.py src/publications/__init__.py src/publications/store.py tests/test_publications_config.py tests/test_object_store.py tests/test_switches.py tests/test_startup_guards_publications.py
+git add app/instance_config.py app/switches.py docs/feature-flags.md config/instance.yaml.example app/startup_guards.py app/main.py src/object_store.py src/artifacts/__init__.py src/artifacts/store.py tests/test_publications_config.py tests/test_object_store.py tests/test_switches.py tests/test_startup_guards_publications.py
 git commit -m "feat(publications): config, switch, startup guard, object-store list/stream"
 ```
 
@@ -984,19 +984,19 @@ git commit -m "feat(publications): models, migration 0122, PG-only repositories"
 **Files:**
 - Modify: `app/resource_types.py:36-61` (enum: `PUBLICATION = "publication"`, `DESIGN_SYSTEM = "design_system"`), `:1189` (two `ResourceTypeSpec` entries + `_publication_blocks`, `_design_system_blocks`).
 - Modify: `app/services/library_sharing.py:123-159` (owner resolvers `_publication_owner`, `_design_system_owner`; `SHAREABLE_TYPES` labels `"publication"`, `"design system"`).
-- Create: `app/publications/__init__.py`, `app/publications/access.py`.
+- Create: `app/artifacts/__init__.py`, `app/artifacts/access.py`.
 - Modify: `src/audit_events.py` (CATALOG entries listed below; add `"publication."` and `"design_system."` to `DYNAMIC_ACTION_PREFIXES` is NOT done — every action is explicit).
 - Test: `tests/test_publications_access.py`, existing `tests/test_resource_types.py`-style guards (`scripts/verify_syncmap.py`), `tests/test_audit_catalog.py`.
 
 **Interfaces:**
 - Consumes: `publications_repo()`, `app.auth.access.is_user_admin(user_id)`, `src.repositories.user_groups_repo().group_ids_for_user(user_id)` (existing), `app.auth.session_principal.PRINCIPAL_TYPES`.
 - Produces:
-  - `app.publications.access.LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")`.
-  - `app.publications.access.human_id(user) -> str` (a plain dict → `user["id"]`; `AgentPrincipal` → `caller_user_id or owner_user_id`; `DataAppViewerPrincipal` → `viewer_user_id`; `SessionPrincipal` → the first of `participant_user_ids`; never Admin).
-  - `app.publications.access.effective_level(user, publication: dict) -> str | None` — `"admin"` for Admin (plain dict with `is_admin`), `"owner"` when `publication["owner_user_id"] == human_id(user)`, else max of `publication_grants.level_for_groups` and `"read"` when a `resource_grants(publication, id)` row (or `scope='everyone'`) matches the user's groups, else `"read"` when `visibility == "instance" and instance_audience == "everyone"`, else `None`.
-  - `app.publications.access.at_least(level: str | None, required: str) -> bool`.
-  - `app.publications.access.require_publication_level(required: str)` — FastAPI dependency factory: resolves `get_current_user`, loads the publication by `{publication_id}` path param, computes `effective_level`, raises `404 publication_not_found` when `None`, `403 insufficient_level` otherwise; returns `(user, publication_row, level)`.
-  - `app.publications.access.may_submit_version(level, publication) -> "live" | "proposed" | None` and `may_comment(level, publication, *, is_guest: bool) -> bool` encoding spec §7.
+  - `app.artifacts.access.LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")`.
+  - `app.artifacts.access.human_id(user) -> str` (a plain dict → `user["id"]`; `AgentPrincipal` → `caller_user_id or owner_user_id`; `DataAppViewerPrincipal` → `viewer_user_id`; `SessionPrincipal` → the first of `participant_user_ids`; never Admin).
+  - `app.artifacts.access.effective_level(user, publication: dict) -> str | None` — `"admin"` for Admin (plain dict with `is_admin`), `"owner"` when `publication["owner_user_id"] == human_id(user)`, else max of `publication_grants.level_for_groups` and `"read"` when a `resource_grants(publication, id)` row (or `scope='everyone'`) matches the user's groups, else `"read"` when `visibility == "instance" and instance_audience == "everyone"`, else `None`.
+  - `app.artifacts.access.at_least(level: str | None, required: str) -> bool`.
+  - `app.artifacts.access.require_publication_level(required: str)` — FastAPI dependency factory: resolves `get_current_user`, loads the publication by `{publication_id}` path param, computes `effective_level`, raises `404 publication_not_found` when `None`, `403 insufficient_level` otherwise; returns `(user, publication_row, level)`.
+  - `app.artifacts.access.may_submit_version(level, publication) -> "live" | "proposed" | None` and `may_comment(level, publication, *, is_guest: bool) -> bool` encoding spec §7.
   - Audit actions in `src/audit_events.py::CATALOG` (category `"mutation"` unless noted): `publication.create`, `publication.version.submit`, `publication.version.promote`, `publication.version.reject`, `publication.version.delete`, `publication.head.pin`, `publication.settings.update`, `publication.visibility.update`, `publication.password.set`, `publication.password.clear`, `publication.link.rotate`, `publication.trash`, `publication.restore`, `publication.purge`, `publication.comment.create`, `publication.comment.reply`, `publication.comment.resolve`, `publication.comment.delete`, `publication.invitation.create`, `publication.invitation.revoke`, `publication.share.update`, `publication.ownership.transfer`, `publication.viewer_session` (category `"auth"`), `publication.read` (category `"read"`), `publication.usage` (category `"read"`), `publication.gc` (category `"system"`), `design_system.create`, `design_system.version`, `design_system.fork`, `design_system.update`, `design_system.delete`.
 
 - [ ] **Step 1: Failing access tests**
@@ -1004,7 +1004,7 @@ git commit -m "feat(publications): models, migration 0122, PG-only repositories"
 `tests/test_publications_access.py`:
 
 ```python
-from app.publications import access
+from app.artifacts import access
 
 
 def _pub(**kw):
@@ -1044,7 +1044,7 @@ def test_submit_and_comment_matrix():
 
 Run → FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 2: Implement `app/publications/access.py`**
+- [ ] **Step 2: Implement `app/artifacts/access.py`**
 
 ```python
 """Who may do what to a publication — spec §7 in one place."""
@@ -1222,7 +1222,7 @@ Run: `.venv/bin/python -m pytest tests/test_publications_access.py tests/test_au
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app/resource_types.py app/services/library_sharing.py app/api/sharing.py app/publications/__init__.py app/publications/access.py src/audit_events.py tests/test_publications_access.py tests/test_route_auth_guard.py
+git add app/resource_types.py app/services/library_sharing.py app/api/sharing.py app/artifacts/__init__.py app/artifacts/access.py src/audit_events.py tests/test_publications_access.py tests/test_route_auth_guard.py
 git commit -m "feat(publications): resource types, share levels, access helpers, audit catalog"
 ```
 
@@ -1232,21 +1232,21 @@ git commit -m "feat(publications): resource types, share levels, access helpers,
 
 **Files:**
 - Modify: `pyproject.toml` `server` extra: add `"mdit-py-plugins>=0.4.0"`, `"linkify-it-py>=2.0.0"`, `"markdownify>=1.2.0"`; run `uv lock`; commit `uv.lock`.
-- Create: `src/publications/builder.py`, `src/publications/diff.py`, `src/publications/selectors.py`, `src/publications/export_markdown.py`, `src/publications/tokens.py`, `src/publications/designs.py`, `src/publications/designkit.py`, `src/publications/ids.py`.
+- Create: `src/artifacts/builder.py`, `src/artifacts/diff.py`, `src/artifacts/selectors.py`, `src/artifacts/export_markdown.py`, `src/artifacts/tokens.py`, `src/artifacts/designs.py`, `src/artifacts/designkit.py`, `src/artifacts/ids.py`.
 - Create: `tests/publications/__init__.py`, `tests/publications/test_builder.py`, `test_diff.py`, `test_selectors.py`, `test_export_markdown.py`, `test_tokens.py`, `test_designs.py`, `test_designkit.py`, `test_example_design_systems.py`.
 - Copy: `examples/design-systems/*.json` (10 files) from the Hub to `docs/examples/design-systems/`.
 
 **Interfaces:**
 - Consumes: Hub sources at `/Users/padak/github/kbc_ai_artifact/src/{builder,diff,comments,export,tokens,designs,designkit}.py` and their tests.
 - Produces:
-  - `src.publications.builder.BuiltDocument(html: str, title: str, source_type: str)`; `build_from_html(html, title=None) -> BuiltDocument`; `build_from_markdown(md, title=None, *, static_base: str = "/_static") -> BuiltDocument`; `BuildError`; `DEFAULT_TITLE = "Untitled publication"`. The page template references `{static_base}/highlight.min.js`, `{static_base}/highlight.min.css`, `{static_base}/mermaid.min.js` (UMD build; init with `mermaid.initialize({startOnLoad:true})`), never a CDN.
-  - `src.publications.diff.VersionText(number: int, html: str, markdown: str | None)`; `compute_diff(a: VersionText, b: VersionText, fmt: "unified"|"json"|"html", max_bytes: int) -> tuple[str, str]` (body, content_type); `DiffError`.
-  - `src.publications.selectors.Selector(exact, prefix="", suffix="")` with `to_dict/from_dict`; `MAX_BODY_CHARS=10_000`, `MAX_QUOTE_CHARS=2_000`, `MAX_REPLIES_PER_THREAD=500`, `MAX_THREAD_BYTES=2_000_000`; `validate_body(body, what) -> None`; `text_of_html(html: str) -> str` (tag-stripped, whitespace-normalised) and `anchor_present(selector: Selector, text: str) -> bool` (`exact` occurs in `text` after the same normalisation; used by the server-side anchor check, spec §8.4).
-  - `src.publications.export_markdown.markdown_of_html(html) -> str | None`; `head_source(*, title, html, markdown_source) -> tuple[filename, content_type, body, kind]` with kinds `original|converted|none`; `slugify(text, fallback="")`.
-  - `src.publications.tokens`: the Hub module verbatim (`TokenSet`, `TokenLimits`, `validate_document`, `to_css`, `concrete_value`, `variable_name`, `alias_target`, `TokenError`, `TokenValidationError`).
-  - `src.publications.designs.DesignLimits` dataclass (the fourteen `design_systems.*` keys) with `from_config(cfg: dict) -> DesignLimits`; `validate_bundle(raw, *, limits: DesignLimits) -> tuple[dict, list[dict]]`; `BundleError`; `SLUG_RE`, `ID_PREFIX`, `ROLE_TYPES`, `CHART_LIBRARIES`, `DIAGRAM_LIBRARIES`; plus the executable-content rule: any component `html`/`css` matching `(?i)<script|on\w+\s*=|javascript:|<iframe|<object|<embed|expression\(` yields finding `{"pointer": "/components/N/html", "code": "component_executable"}` → `BundleError`.
-  - `src.publications.designkit`: the Hub module verbatim (`role_css_vars`, `starter_html(bundle, base, dark, *, chartjs_url, mermaid_url)`, `fill_starter`, `style_guide_html(...)`, `is_safe_css_color`, `role_values`).
-  - `src.publications.ids.new_id() -> str` (`token_urlsafe(18)`), `new_design_system_id() -> "ds_" + token_urlsafe(18)`, `prefixed(prefix) -> f"{prefix}_{uuid4().hex[:16]}"`.
+  - `src.artifacts.builder.BuiltDocument(html: str, title: str, source_type: str)`; `build_from_html(html, title=None) -> BuiltDocument`; `build_from_markdown(md, title=None, *, static_base: str = "/_static") -> BuiltDocument`; `BuildError`; `DEFAULT_TITLE = "Untitled publication"`. The page template references `{static_base}/highlight.min.js`, `{static_base}/highlight.min.css`, `{static_base}/mermaid.min.js` (UMD build; init with `mermaid.initialize({startOnLoad:true})`), never a CDN.
+  - `src.artifacts.diff.VersionText(number: int, html: str, markdown: str | None)`; `compute_diff(a: VersionText, b: VersionText, fmt: "unified"|"json"|"html", max_bytes: int) -> tuple[str, str]` (body, content_type); `DiffError`.
+  - `src.artifacts.selectors.Selector(exact, prefix="", suffix="")` with `to_dict/from_dict`; `MAX_BODY_CHARS=10_000`, `MAX_QUOTE_CHARS=2_000`, `MAX_REPLIES_PER_THREAD=500`, `MAX_THREAD_BYTES=2_000_000`; `validate_body(body, what) -> None`; `text_of_html(html: str) -> str` (tag-stripped, whitespace-normalised) and `anchor_present(selector: Selector, text: str) -> bool` (`exact` occurs in `text` after the same normalisation; used by the server-side anchor check, spec §8.4).
+  - `src.artifacts.export_markdown.markdown_of_html(html) -> str | None`; `head_source(*, title, html, markdown_source) -> tuple[filename, content_type, body, kind]` with kinds `original|converted|none`; `slugify(text, fallback="")`.
+  - `src.artifacts.tokens`: the Hub module verbatim (`TokenSet`, `TokenLimits`, `validate_document`, `to_css`, `concrete_value`, `variable_name`, `alias_target`, `TokenError`, `TokenValidationError`).
+  - `src.artifacts.designs.DesignLimits` dataclass (the fourteen `design_systems.*` keys) with `from_config(cfg: dict) -> DesignLimits`; `validate_bundle(raw, *, limits: DesignLimits) -> tuple[dict, list[dict]]`; `BundleError`; `SLUG_RE`, `ID_PREFIX`, `ROLE_TYPES`, `CHART_LIBRARIES`, `DIAGRAM_LIBRARIES`; plus the executable-content rule: any component `html`/`css` matching `(?i)<script|on\w+\s*=|javascript:|<iframe|<object|<embed|expression\(` yields finding `{"pointer": "/components/N/html", "code": "component_executable"}` → `BundleError`.
+  - `src.artifacts.designkit`: the Hub module verbatim (`role_css_vars`, `starter_html(bundle, base, dark, *, chartjs_url, mermaid_url)`, `fill_starter`, `style_guide_html(...)`, `is_safe_css_color`, `role_values`).
+  - `src.artifacts.ids.new_id() -> str` (`token_urlsafe(18)`), `new_design_system_id() -> "ds_" + token_urlsafe(18)`, `prefixed(prefix) -> f"{prefix}_{uuid4().hex[:16]}"`.
 
 - [ ] **Step 1: Dependencies**
 
@@ -1254,7 +1254,7 @@ Edit `pyproject.toml` `server` extra (next to `"markdown-it-py>=3.0"`): add `"md
 
 - [ ] **Step 2: Port `builder.py` with its tests first**
 
-Copy `tests/test_builder.py` classes `TestBuildFromHtml`, `TestBuildFromMarkdown` into `tests/publications/test_builder.py`, replacing `src.builder` with `src.publications.builder`, `BuiltArtifact` with `BuiltDocument`, `"Untitled artifact"` with `"Untitled publication"`, and the CDN-pinning tests with:
+Copy `tests/test_builder.py` classes `TestBuildFromHtml`, `TestBuildFromMarkdown` into `tests/publications/test_builder.py`, replacing `src.builder` with `src.artifacts.builder`, `BuiltArtifact` with `BuiltDocument`, `"Untitled artifact"` with `"Untitled publication"`, and the CDN-pinning tests with:
 
 ```python
 def test_markdown_page_references_only_local_static():
@@ -1263,7 +1263,7 @@ def test_markdown_page_references_only_local_static():
     assert "/_static/highlight.min.js" in doc.html and '<pre class="mermaid">' in doc.html
 ```
 
-Run → FAIL. Port `src/builder.py` functions `build_from_html`, `build_from_markdown`, `_make_markdown`, `_install_mermaid_fence`, `_render_markdown_body`, `_render_page`, `_clean`, `_strip_tags`, `_title_from_html`, `_front_matter_block`, `_title_from_front_matter`, `_title_from_markdown`, `_linkify_available`, `PAGE_TEMPLATE` into `src/publications/builder.py`; exclude every git function (`build_from_git`, `_clone`, `_validate_git_url`, `_inline_images`, …). Replace the five CDN constants with `{static_base}`-relative paths and drop the ESM Mermaid import in favour of the UMD `mermaid.min.js` already vendored. Run → pass.
+Run → FAIL. Port `src/builder.py` functions `build_from_html`, `build_from_markdown`, `_make_markdown`, `_install_mermaid_fence`, `_render_markdown_body`, `_render_page`, `_clean`, `_strip_tags`, `_title_from_html`, `_front_matter_block`, `_title_from_front_matter`, `_title_from_markdown`, `_linkify_available`, `PAGE_TEMPLATE` into `src/artifacts/builder.py`; exclude every git function (`build_from_git`, `_clone`, `_validate_git_url`, `_inline_images`, …). Replace the five CDN constants with `{static_base}`-relative paths and drop the ESM Mermaid import in favour of the UMD `mermaid.min.js` already vendored. Run → pass.
 
 - [ ] **Step 3: Port `diff.py`**
 
@@ -1274,7 +1274,7 @@ Port `tests/test_diff.py` (19 tests) replacing `Envelope(...)` construction with
 `tests/publications/test_selectors.py`:
 
 ```python
-from src.publications.selectors import Selector, anchor_present, text_of_html, validate_body
+from src.artifacts.selectors import Selector, anchor_present, text_of_html, validate_body
 import pytest
 
 
@@ -1290,11 +1290,11 @@ def test_validate_body_limits():
         validate_body("x" * 10_001, "body")
 ```
 
-Implement `src/publications/selectors.py` from the Hub's `Selector`, `_validate_body` (renamed `validate_body`) and limits, plus `text_of_html` (strip `<script>`/`<style>` blocks, then tags, unescape entities, collapse whitespace) and `anchor_present`. Run → pass.
+Implement `src/artifacts/selectors.py` from the Hub's `Selector`, `_validate_body` (renamed `validate_body`) and limits, plus `text_of_html` (strip `<script>`/`<style>` blocks, then tags, unescape entities, collapse whitespace) and `anchor_present`. Run → pass.
 
 - [ ] **Step 5: Export, tokens, designs, designkit, ids**
 
-Port `src/export.py` → `src/publications/export_markdown.py` keeping only `SOURCE_*`, `slugify`, `_slug_core`, `_tidy`, `_build_converter`, `_converter`, `markdown_of_html`, and `head_source` rewritten to keyword args (`title, html, markdown_source`); port the matching subset of `tests/test_export.py` (skip vault tests). Port `src/tokens.py` and `tests/test_tokens.py` verbatim (module path only). Port `src/designkit.py` and `tests/test_designkit.py` verbatim. Port `src/designs.py`'s `validate_bundle`, constants and `BundleError` into `src/publications/designs.py` with `Settings` replaced by `DesignLimits` (fields: `max_bundle_bytes, max_per_owner, max_versions, max_versions_per_day, max_tokens, max_token_depth, max_alias_depth, max_components, max_component_bytes, max_guidance_bytes, max_palette, max_description_chars, max_font_links, font_hosts` and `token_limits() -> TokenLimits`); add the executable-content check and this test:
+Port `src/export.py` → `src/artifacts/export_markdown.py` keeping only `SOURCE_*`, `slugify`, `_slug_core`, `_tidy`, `_build_converter`, `_converter`, `markdown_of_html`, and `head_source` rewritten to keyword args (`title, html, markdown_source`); port the matching subset of `tests/test_export.py` (skip vault tests). Port `src/tokens.py` and `tests/test_tokens.py` verbatim (module path only). Port `src/designkit.py` and `tests/test_designkit.py` verbatim. Port `src/designs.py`'s `validate_bundle`, constants and `BundleError` into `src/artifacts/designs.py` with `Settings` replaced by `DesignLimits` (fields: `max_bundle_bytes, max_per_owner, max_versions, max_versions_per_day, max_tokens, max_token_depth, max_alias_depth, max_components, max_component_bytes, max_guidance_bytes, max_palette, max_description_chars, max_font_links, font_hosts` and `token_limits() -> TokenLimits`); add the executable-content check and this test:
 
 ```python
 def test_component_with_script_is_rejected(limits):
@@ -1305,7 +1305,7 @@ def test_component_with_script_is_rejected(limits):
     assert any(f["code"] == "component_executable" for f in exc.value.findings)
 ```
 
-Copy the ten example JSON files to `docs/examples/design-systems/` and port `tests/test_example_design_systems.py` to load them from there. Create `src/publications/ids.py`. Run: `.venv/bin/python -m pytest tests/publications -q` → pass.
+Copy the ten example JSON files to `docs/examples/design-systems/` and port `tests/test_example_design_systems.py` to load them from there. Create `src/artifacts/ids.py`. Run: `.venv/bin/python -m pytest tests/publications -q` → pass.
 
 - [ ] **Step 6: Commit**
 
@@ -1319,14 +1319,14 @@ git commit -m "feat(publications): port builder, diff, selectors, export, tokens
 ### Task 5: `PublicationsService` (two-phase storage, versions, proposals, comments, guests, passwords, counters)
 
 **Files:**
-- Create: `src/publications/service.py`, `src/publications/errors.py`, `src/publications/secrets.py`.
+- Create: `src/artifacts/service.py`, `src/artifacts/errors.py`, `src/artifacts/secrets.py`.
 - Test: `tests/publications/test_service.py` (uses a `FakeObjectStore` in `tests/publications/fakes.py` and the `pg_engine` fixture; pure unit parts run without PG by faking the repo).
 
 **Interfaces:**
 - Consumes: Task 1 (`publications_object_store`, `publications_limits`, `publications_config`), Task 2 repos, Task 3 access helpers, Task 4 pure modules, `app.auth.jwt.create_access_token/verify_token`, `argon2.PasswordHasher`.
-- Produces `src.publications.errors`: `PublicationError(code: str, status: int, message: str, hint: str | None = None)` with subclasses raised by the service and translated by routers (`not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409, `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422, `invalid_state` 409, `external_access_denied` 403, `password_required` 401, `password_wrong` 403, `design_system_invalid` 422).
-- Produces `src.publications.secrets`: `hash_secret(s) -> str` / `verify_secret(hash, s) -> bool` (argon2), `mint_viewer_cookie(user_id, host, ttl_s=43200) -> str` (`create_access_token(user_id, "", timedelta(seconds=ttl_s), typ="pubview", extra_claims={"aud": host})`), `read_viewer_cookie(value, host) -> str | None`, `mint_unlock_cookie(share_id, epoch) -> str` (`typ="pubunlock"`), `read_unlock_cookie(value, share_id, epoch) -> bool`, `new_handoff_code() -> str`, `handoff_key(code) -> str`.
-- Produces `src.publications.service.PublicationsService` (constructed with `repo`, `comments_repo`, `store`, `limits`, `config`; module-level `service() -> PublicationsService` builds it from the factories):
+- Produces `src.artifacts.errors`: `PublicationError(code: str, status: int, message: str, hint: str | None = None)` with subclasses raised by the service and translated by routers (`not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409, `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422, `invalid_state` 409, `external_access_denied` 403, `password_required` 401, `password_wrong` 403, `design_system_invalid` 422).
+- Produces `src.artifacts.secrets`: `hash_secret(s) -> str` / `verify_secret(hash, s) -> bool` (argon2), `mint_viewer_cookie(user_id, host, ttl_s=43200) -> str` (`create_access_token(user_id, "", timedelta(seconds=ttl_s), typ="pubview", extra_claims={"aud": host})`), `read_viewer_cookie(value, host) -> str | None`, `mint_unlock_cookie(share_id, epoch) -> str` (`typ="pubunlock"`), `read_unlock_cookie(value, share_id, epoch) -> bool`, `new_handoff_code() -> str`, `handoff_key(code) -> str`.
+- Produces `src.artifacts.service.PublicationsService` (constructed with `repo`, `comments_repo`, `store`, `limits`, `config`; module-level `service() -> PublicationsService` builds it from the factories):
   - `create(*, actor, title, content: dict, visibility, instance_audience, accept_versions_mode, comments_mode, reader_menu, password, design_system_ref) -> dict` (content = `{"html": str, "markdown_source": str|None}` or `{"markdown": str}`); returns the publication row with `head_version=1` and reader URLs.
   - `submit_version(*, actor, publication_id, content, note, base_version, title, design_system_ref) -> dict` (state decided by `may_submit_version`; two-phase per spec §6; counters `versions/{pid}:{actor}/{day}`; retention check before reserving).
   - `promote(*, actor, publication_id, number, expected_head=None) -> dict`, `reject_or_withdraw(*, actor, publication_id, number) -> None`, `delete_live_version(*, actor, publication_id, number) -> None`, `set_head(*, actor, publication_id, mode, number=None) -> dict`.
@@ -1411,7 +1411,7 @@ Run → FAIL.
 
 - [ ] **Step 2: Implement the service**
 
-`src/publications/service.py` — the two-phase publish core (every other method follows the same transaction discipline):
+`src/artifacts/service.py` — the two-phase publish core (every other method follows the same transaction discipline):
 
 ```python
 class PublicationsService:
@@ -1493,7 +1493,7 @@ Run: `.venv/bin/python -m pytest tests/publications/test_service.py -q` → pass
 - [ ] **Step 3: Commit**
 
 ```bash
-git add src/publications/service.py src/publications/errors.py src/publications/secrets.py tests/publications/fakes.py tests/publications/test_service.py
+git add src/artifacts/service.py src/artifacts/errors.py src/artifacts/secrets.py tests/publications/fakes.py tests/publications/test_service.py
 git commit -m "feat(publications): service with two-phase storage, versions, comments, guests, passwords"
 ```
 
@@ -1505,7 +1505,7 @@ git commit -m "feat(publications): service with two-phase storage, versions, com
 - Create: `app/api/publications.py`, `app/api/publication_comments.py`, `app/api/design_systems.py`, `app/api/publications_admin.py`.
 - Modify: `app/main.py` (include the four routers near `issues_router`), `app/api/chat_session_files.py` (new `POST /sessions/{chat_id}/files/publish`), `app/api/collections.py` (new `POST /{collection_id}/files/{file_id}/publish`).
 - Modify: `src/audit_posture.py` (`POSTURE`, `READ_POSTURE`), `docs/api-reference.md` (new §"Publications" + inventory rows), `tests/test_documentation_api_triple_surface.py::_COHORT`, `tests/db_pg/test_get_status_parity_sweep.py` and `test_mutation_status_parity_sweep.py` (`_PG_ONLY_ROUTE_EXEMPTIONS`).
-- Test: `tests/test_publications_api.py` (TestClient over `shared_app` with the service faked through `app.api.publications._service` dependency; PG-backed variants in `tests/db_pg/test_publications_api_pg.py`).
+- Test: `tests/test_publications_api.py` (TestClient over `shared_app` with the service faked through `app.api.artifacts._service` dependency; PG-backed variants in `tests/db_pg/test_publications_api_pg.py`).
 
 **Interfaces:**
 - Consumes: Task 5 service, Task 3 `require_publication_level`, `get_current_user`, `require_admin`, `_err` helper convention.
@@ -1575,7 +1575,7 @@ router = APIRouter(prefix="/api/publications", tags=["publications"])
 
 
 def _service():
-    from src.publications.service import service
+    from src.artifacts.service import service
     return service()
 
 
@@ -1638,16 +1638,16 @@ git commit -m "feat(publications): REST API, audit posture, docs inventory"
 ### Task 7: Publications host — middleware, reader router, headers, handoff, unlock, guests, review and versions pages
 
 **Files:**
-- Create: `app/publications/host_middleware.py`, `app/publications/reader_auth.py`, `app/publications/headers.py`, `app/api/publications_reader.py`, `app/publications/pages.py` (ported chrome), `app/web/static/publications/reader-menu.js`, `app/web/static/publications/review-helper.js`, `app/web/static/publications/review.js`, `app/web/static/publications/review.css`, `app/web/static/publications/menu.css`.
+- Create: `app/artifacts/host_middleware.py`, `app/artifacts/reader_auth.py`, `app/artifacts/headers.py`, `app/api/publications_reader.py`, `app/artifacts/pages.py` (ported chrome), `app/web/static/publications/reader-menu.js`, `app/web/static/publications/review-helper.js`, `app/web/static/publications/review.js`, `app/web/static/publications/review.css`, `app/web/static/publications/menu.css`.
 - Modify: `app/main.py:2845` (add `PublicationsHostMiddleware` right after `DataAppSubdomainMiddleware`), `app/web/router.py` (new `GET /publications/handoff`), `app/main.py` (include `publications_reader_router` mounted at internal prefix `/_pub`).
 - Test: `tests/test_publications_host.py`, `tests/test_publications_headers.py`, `tests/test_publications_handoff.py`, `tests/test_publications_unlock_guest.py`.
 
 **Interfaces:**
 - Consumes: Task 5 service and secrets, `app.coordination.coordination()` (`kv_set/kv_delete` single-use), `app.auth.rate_limit.limiter`, `app.web.cover_files.VersionedStaticFiles`, Hub `src/pages.py` functions `artifact_frame_page`→dropped (plain pages), `review_page`, `versions_page`, `visual_diff_page`, `design_systems_page`, `design_system_page`, `reader_menu_html`, `unlock_page`, and the inline JS/CSS constants `_MENU_CSS`, `_MENU_JS`, `_REVIEW_CSS`, `_ANNOTATION_JS`, `_REVIEW_JS` (moved into the static files above, endpoint names rewritten from `/a/{id}` to `/p/{share_id}` and `/api/artifacts` to the reader-host comment routes).
 - Produces:
-  - `app.publications.host_middleware.PublicationsHostMiddleware` — pure ASGI; when `publications_config()["host"]` is set and `Host` (port stripped) equals it, sets `scope["agnes_publications_host"] = True` and rewrites `path` to `"/_pub" + path`; otherwise passes through; a request whose path already starts with `/_pub` on the main host gets `404` (test-enforced).
-  - `app.publications.headers.CONTENT_CSP` (the exact string of spec §8.1), `FRAME_CSP` (same with `frame-ancestors 'self'`), `apply_content_headers(response, *, frame: bool = False) -> None`, `apply_chrome_headers(response) -> None` (main security-header set + `X-Robots-Tag`), and a `PublicationsSecurityHeadersMiddleware`-free design: the router sets headers explicitly and `tests/test_publications_headers.py` walks every route of `publications_reader_router` with a fake service and asserts the header set (content routes) or `noindex` (others).
-  - `app.publications.reader_auth.ReaderContext(publication: dict, actor: dict | None, level: str | None, guest: dict | None, unlocked: bool)` and `resolve_reader_context(request, share_id, *, need: "read"|"meta") -> ReaderContext` implementing spec §8: trashed → 404; `pub_session` cookie → user (`read_viewer_cookie(value, host)`) → `effective_level`; `Authorization: Bearer` PAT → `resolve_token_to_user` → level; `X-Publication-Guest` header / `guest` query → `service().resolve_guest`; password gate: `password_hash` set and actor level < manage and not guest and no valid `pub_unlock_{share_id}` cookie and no matching `X-Publication-Password` → `PasswordRequired` (HTML form for browsers, `401` JSON otherwise); `visibility == "instance"` and no actor/guest → `HandoffRedirect` (HTML) or `401` (JSON). **Never reads the `access_token` cookie** (it may be present when data-apps widened the cookie domain; a test asserts a valid `access_token` alone yields 401/redirect).
+  - `app.artifacts.host_middleware.PublicationsHostMiddleware` — pure ASGI; when `publications_config()["host"]` is set and `Host` (port stripped) equals it, sets `scope["agnes_publications_host"] = True` and rewrites `path` to `"/_pub" + path`; otherwise passes through; a request whose path already starts with `/_pub` on the main host gets `404` (test-enforced).
+  - `app.artifacts.headers.CONTENT_CSP` (the exact string of spec §8.1), `FRAME_CSP` (same with `frame-ancestors 'self'`), `apply_content_headers(response, *, frame: bool = False) -> None`, `apply_chrome_headers(response) -> None` (main security-header set + `X-Robots-Tag`), and a `PublicationsSecurityHeadersMiddleware`-free design: the router sets headers explicitly and `tests/test_publications_headers.py` walks every route of `publications_reader_router` with a fake service and asserts the header set (content routes) or `noindex` (others).
+  - `app.artifacts.reader_auth.ReaderContext(publication: dict, actor: dict | None, level: str | None, guest: dict | None, unlocked: bool)` and `resolve_reader_context(request, share_id, *, need: "read"|"meta") -> ReaderContext` implementing spec §8: trashed → 404; `pub_session` cookie → user (`read_viewer_cookie(value, host)`) → `effective_level`; `Authorization: Bearer` PAT → `resolve_token_to_user` → level; `X-Publication-Guest` header / `guest` query → `service().resolve_guest`; password gate: `password_hash` set and actor level < manage and not guest and no valid `pub_unlock_{share_id}` cookie and no matching `X-Publication-Password` → `PasswordRequired` (HTML form for browsers, `401` JSON otherwise); `visibility == "instance"` and no actor/guest → `HandoffRedirect` (HTML) or `401` (JSON). **Never reads the `access_token` cookie** (it may be present when data-apps widened the cookie domain; a test asserts a valid `access_token` alone yields 401/redirect).
   - Reader routes in `app/api/publications_reader.py` (`APIRouter(prefix="/_pub")`), all of spec §8's table: `/p/{share_id}`, `/raw`, `/source`, `/meta`, `/live`, `/v/{n}`, `/versions`, `/diff/{spec}`, `/comments` (GET/POST), `/comments/{thread_id}/replies`, `/comments/{thread_id}/resolve`, `DELETE /comments/{thread_id}`, `/review`, `/review/frame`, `/export/markdown`, `POST /unlock`, `/guest`, `/ds`, `/ds/{ref}`, `/ds/{ref}/{versions,bundle,tokens,css,starter,guidance}`, `/context`, `/llms.txt`, `/health`, `GET /_handoff`, `GET /_static/{name}` (allowlist: `mermaid.min.js`, `highlight.min.js`, `highlight.min.css` from `app/web/static/vendor/` and the five publication files; anything else 404; immutable cache headers).
   - `GET /publications/handoff?share=&n=` on the main origin (`app/web/router.py`): requires a session (`get_current_user`; unauthenticated → login redirect with `next`), loads the publication by share id, `effective_level` must be ≥ read (else 404), stores `coordination().kv_set(handoff_key(code), json.dumps({"user_id", "share_id", "nonce_hash", "host"}), ttl_s=60)`, redirects to `https://{host}/_handoff?c={code}`.
   - Reader `/_handoff`: `kv_delete` (single use), verify `sha256(pub_hs cookie) == nonce_hash` and `host` match, mint `pub_session` (host-only, `Secure`, `HttpOnly`, `SameSite=Lax`, 12 h), clear `pub_hs`, `log_safe(action="publication.viewer_session")`, redirect to `/p/{share_id}`.
@@ -1726,7 +1726,7 @@ Run → FAIL.
 
 - [ ] **Step 2: Implement middleware, headers, reader auth, router, handoff**
 
-`app/publications/headers.py`:
+`app/artifacts/headers.py`:
 
 ```python
 CONTENT_CSP = (
@@ -1751,9 +1751,9 @@ def apply_content_headers(response, *, frame: bool = False) -> None:
     h["link"] = '</context>; rel="describedby", </llms.txt>; rel="help"'
 ```
 
-`app/publications/host_middleware.py` mirrors `DataAppSubdomainMiddleware` (host compare, path rewrite, no cookie reading). Register in `app/main.py` immediately after `app.add_middleware(DataAppSubdomainMiddleware)`. The reader router is included with `app.include_router(publications_reader_router)`; a tiny dependency `_require_host_scope(request)` on the router raises 404 unless `request.scope.get("agnes_publications_host")`.
+`app/artifacts/host_middleware.py` mirrors `DataAppSubdomainMiddleware` (host compare, path rewrite, no cookie reading). Register in `app/main.py` immediately after `app.add_middleware(DataAppSubdomainMiddleware)`. The reader router is included with `app.include_router(publications_reader_router)`; a tiny dependency `_require_host_scope(request)` on the router raises 404 unless `request.scope.get("agnes_publications_host")`.
 
-`app/publications/reader_auth.py::resolve_reader_context` as described in Interfaces; head route:
+`app/artifacts/reader_auth.py::resolve_reader_context` as described in Interfaces; head route:
 
 ```python
 @router.get("/p/{share_id}", response_class=StreamingResponse)
@@ -1780,7 +1780,7 @@ Move the Hub's inline JS/CSS into the five static files; `review.js` calls `/p/{
 Run: `.venv/bin/python -m pytest tests/test_publications_host.py tests/test_publications_headers.py tests/test_publications_handoff.py tests/test_publications_unlock_guest.py -q` → pass.
 
 ```bash
-git add app/publications/host_middleware.py app/publications/reader_auth.py app/publications/headers.py app/api/publications_reader.py app/publications/pages.py app/web/static/publications app/main.py app/web/router.py tests/test_publications_host.py tests/test_publications_headers.py tests/test_publications_handoff.py tests/test_publications_unlock_guest.py
+git add app/artifacts/host_middleware.py app/artifacts/reader_auth.py app/artifacts/headers.py app/api/publications_reader.py app/artifacts/pages.py app/web/static/publications app/main.py app/web/router.py tests/test_publications_host.py tests/test_publications_headers.py tests/test_publications_handoff.py tests/test_publications_unlock_guest.py
 git commit -m "feat(publications): reader host with sandbox CSP, handoff sessions, unlock, guests, review"
 ```
 
@@ -1789,12 +1789,12 @@ git commit -m "feat(publications): reader host with sandbox CSP, handoff session
 ### Task 8: Worker jobs and scheduler entries
 
 **Files:**
-- Create: `src/publications/gc.py`.
+- Create: `src/artifacts/gc.py`.
 - Modify: `app/worker/kinds.py` (three `register_kind` entries), `app/api/publications_admin.py` (`POST /api/admin/publications/gc`, `require_admin`, enqueues the three kinds), `services/scheduler/__main__.py` (job tuple `("publications-gc", "daily 05:45", "/api/admin/publications/gc", "POST", 900)`), `src/audit_posture.py`.
 - Test: `tests/publications/test_gc.py`, existing `tests/test_worker_kinds.py`-style registry test.
 
 **Interfaces:**
-- Produces `src.publications.gc.drain_blob_deletions(*, repo, store, limit=100) -> dict` (`{"deleted": n, "failed": m}`; idempotent; `attempts += 1`, `last_error` on failure, `done_at` on success), `expire_reserved(*, repo, store, grace_seconds) -> dict`, `reconcile(*, repo, store, grace_seconds) -> dict` (`{"unknown_deleted": n, "missing": [keys]}`; unknown keys under `publications/` or `design-systems/` older than grace → delete; referenced-but-missing → returned and logged as `publication.blob_missing`).
+- Produces `src.artifacts.gc.drain_blob_deletions(*, repo, store, limit=100) -> dict` (`{"deleted": n, "failed": m}`; idempotent; `attempts += 1`, `last_error` on failure, `done_at` on success), `expire_reserved(*, repo, store, grace_seconds) -> dict`, `reconcile(*, repo, store, grace_seconds) -> dict` (`{"unknown_deleted": n, "missing": [keys]}`; unknown keys under `publications/` or `design-systems/` older than grace → delete; referenced-but-missing → returned and logged as `publication.blob_missing`).
 - Job kinds `"publications-blob-delete"`, `"publications-reserved-expire"`, `"publications-reconcile"` (`LIGHT_LANE`, `retry_in_seconds=600`; reconcile takes the lease `publications-reconcile` via `coordination().lease_acquire`).
 
 - [ ] **Step 1: Failing GC tests**
@@ -1810,7 +1810,7 @@ def test_drain_deletes_and_marks_done(repos, store):
 
 def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     store.objects["publications/zzz/v9/index.html"] = b"orphan"
-    monkeypatch.setattr("src.publications.gc._object_age_seconds", lambda store, key: 10_000)
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     out = reconcile(repo=repos, store=store, grace_seconds=900)
     assert out["unknown_deleted"] == 1
 ```
@@ -1820,7 +1820,7 @@ def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
 Implement per Interfaces (`_object_age_seconds` uses `head_md5`-style metadata; when the store cannot answer an age, treat as old only if the key is absent from `all_referenced_keys()` AND from the outbox AND not `reserved`). Register the kinds next to `webhook-deliver`; add the admin trigger route (`POSTURE: "POST /api/admin/publications/gc": "publication.gc"`), the scheduler tuple, the `_COHORT` entry `("admin publications gc", "admin_publications_gc")`. Run tests, then:
 
 ```bash
-git add src/publications/gc.py app/worker/kinds.py app/api/publications_admin.py services/scheduler/__main__.py src/audit_posture.py tests/publications/test_gc.py tests/test_documentation_api_triple_surface.py
+git add src/artifacts/gc.py app/worker/kinds.py app/api/publications_admin.py services/scheduler/__main__.py src/audit_posture.py tests/publications/test_gc.py tests/test_documentation_api_triple_surface.py
 git commit -m "feat(publications): blob-deletion outbox drain, reserved expiry, bucket reconcile"
 ```
 

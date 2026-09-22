@@ -2869,10 +2869,10 @@ async def publish_collection_file(
     ``raw_file`` above: this is a third consumer of a collection file's
     bytes, not a new access path.
     """
-    from app.api.publications import _service, _translate
+    from app.api.artifacts import _service, _translate
     from app.instance_config import publications_config, publications_limits
-    from app.publications.access import human_id
-    from src.publications.errors import PublicationError
+    from app.artifacts.access import human_id
+    from src.artifacts.errors import PublicationError
 
     row = _readable_file_or_404(collection_id, file_id, user)
     if not _document_text_visible(user, collection_id):

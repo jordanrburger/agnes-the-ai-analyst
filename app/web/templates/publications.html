@@ -102,8 +102,8 @@
 <div class="pub-toolbar">
   <div class="pub-toolbar__tabs">
     {{ ds.tabs(items=[
-         {'label': 'Artifacts', 'href': '/publications', 'active': True},
-         {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/publications/design-systems', 'active': False},
+         {'label': 'Artifacts', 'href': '/artifacts', 'active': True},
+         {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/artifacts/design-systems', 'active': False},
        ], aria_label='Artifacts sections') }}
   </div>
   {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
@@ -138,7 +138,7 @@
         <tr>
           <td>
             <div class="pub-title-cell">
-              <a href="/publications/{{ p.id }}">{{ p.title }}</a>
+              <a href="/artifacts/{{ p.id }}">{{ p.title }}</a>
               {% if p.url %}<small>{{ p.url }}</small>{% endif %}
             </div>
           </td>
@@ -219,7 +219,7 @@
       {% endif %}
     {% endfor %}
     {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
-                         hint='Manage them under <a href="/publications/design-systems">Design systems</a>.') }}
+                         hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}

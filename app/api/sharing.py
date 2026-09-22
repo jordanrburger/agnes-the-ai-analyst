@@ -26,7 +26,7 @@ to every authenticated user, so a grant row on one would be read by nothing.
 
 ``publication`` is the one type with a second, finer-grained axis on top of
 the ordinary read grant: ``levels`` (group_id -> ``contribute``|``manage``,
-spec §7, ``app/publications/access.py::LEVEL_ORDER``). It rides the same
+spec §7, ``app/artifacts/access.py::LEVEL_ORDER``). It rides the same
 PUT/GET pair — ``levels`` is accepted and returned only for
 ``resource_type == "publication"``; every other type ignores it. Applying it
 writes ``publication_grants`` (``publications_repo().set_grant`` /

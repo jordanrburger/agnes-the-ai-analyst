@@ -35,16 +35,16 @@ user sees there, and when to send them.
   via the `agnes agent` CLI or the API, not on this page.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
-- `/publications` — every Publication (self-contained HTML/Markdown
+- `/artifacts` — every Artifact (self-contained HTML/Markdown
   document published at a stable link) the user owns or a group of theirs
   can read: visibility, status, head version, open comments/proposals. The
-  toolbar's *New publication* uploads a file or pastes Markdown; its
-  *Design systems* tab opens `/publications/design-systems`, the versioned
+  toolbar's *New artifact* uploads a file or pastes Markdown; its
+  *Design systems* tab opens `/artifacts/design-systems`, the versioned
   token/component-bundle gallery every signed-in user can browse. Rows open
-  `/publications/{id}` — link (copy/rotate/password), visibility & modes,
+  `/artifacts/{id}` — link (copy/rotate/password), visibility & modes,
   versions with promote/reject/pin, proposals, sharing, guest invitations,
   and trash/restore/purge, all rendered by the caller's level. Off by
-  default (`publications.enabled`); the rail entry is hidden and these pages
+  default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
 

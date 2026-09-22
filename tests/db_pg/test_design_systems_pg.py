@@ -1,7 +1,7 @@
 """Design systems + versions — repository contract, on Postgres.
 
 PG-only tables (A3 ratchet), same bootstrap as
-``tests/db_pg/test_publications_pg.py``.
+``tests/db_pg/test_artifacts_pg.py``.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.test_publications_pg import _upgrade
+from tests.db_pg.test_artifacts_pg import _upgrade
 
 
 @pytest.fixture

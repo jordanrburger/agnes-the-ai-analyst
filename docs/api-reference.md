@@ -3126,63 +3126,64 @@ registered on the sandboxed stdio server), `issue_queue_list`,
 `issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
 button + user-menu item, every page.
 
-### `/api/publications` — Publications (spec 2026-09-15)
+### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
 Self-contained HTML/Markdown documents published at a stable link on a
 dedicated reader host, with versions, proposals, inline comments, guests and
-passwords. `app/api/publications.py` (collection + version + invitation
-routes), `app/api/publication_comments.py` (comment threads),
-`app/api/publications_admin.py` (usage + ownership transfer). The reader
-host itself (`/p/{share_id}`, `/ds`, guest unlock, review page) is a
-separate surface — see `docs/publications.md`.
+passwords. `app/api/artifacts.py` (collection + version + invitation
+routes), `app/api/artifact_comments.py` (comment threads),
+`app/api/artifacts_admin.py` (usage + ownership transfer + GC trigger). The
+reader host itself (`/p/{share_id}`, `/ds`, guest unlock, review page) is a
+separate surface — see `docs/artifacts.md`.
 
-- /api/publications
-- /api/publications/{publication_id}
-- /api/publications/{publication_id}/visibility
-- /api/publications/{publication_id}/password
-- /api/publications/{publication_id}/rotate-link
-- /api/publications/{publication_id}/restore
-- /api/publications/{publication_id}/purge
-- /api/publications/{publication_id}/versions
-- /api/publications/{publication_id}/versions/{number}
-- /api/publications/{publication_id}/versions/{number}/promote
-- /api/publications/{publication_id}/head
-- /api/publications/{publication_id}/diff/{spec}
-- /api/publications/{publication_id}/comments
-- /api/publications/{publication_id}/comments/{thread_id}
-- /api/publications/{publication_id}/comments/{thread_id}/replies
-- /api/publications/{publication_id}/comments/{thread_id}/resolve
-- /api/publications/{publication_id}/invitations
-- /api/publications/{publication_id}/invitations/{invitation_id}
-- /api/admin/publications/usage
-- /api/admin/publications/{publication_id}/transfer-ownership
+- /api/artifacts
+- /api/artifacts/{publication_id}
+- /api/artifacts/{publication_id}/visibility
+- /api/artifacts/{publication_id}/password
+- /api/artifacts/{publication_id}/rotate-link
+- /api/artifacts/{publication_id}/restore
+- /api/artifacts/{publication_id}/purge
+- /api/artifacts/{publication_id}/versions
+- /api/artifacts/{publication_id}/versions/{number}
+- /api/artifacts/{publication_id}/versions/{number}/promote
+- /api/artifacts/{publication_id}/head
+- /api/artifacts/{publication_id}/diff/{spec}
+- /api/artifacts/{publication_id}/comments
+- /api/artifacts/{publication_id}/comments/{thread_id}
+- /api/artifacts/{publication_id}/comments/{thread_id}/replies
+- /api/artifacts/{publication_id}/comments/{thread_id}/resolve
+- /api/artifacts/{publication_id}/invitations
+- /api/artifacts/{publication_id}/invitations/{invitation_id}
+- /api/admin/artifacts/usage
+- /api/admin/artifacts/{publication_id}/transfer-ownership
+- /api/admin/artifacts/gc — enqueue the three GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/artifacts/gc.py`, job-kind names predate the rename). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).
 
-**Gates** (spec §7 — `app.publications.access`). `GET`/`POST
-/api/publications` need only a signed-in caller (an `AgentPrincipal` may
+**Gates** (spec §7 — `app.artifacts.access`). `GET`/`POST
+/api/artifacts` need only a signed-in caller (an `AgentPrincipal` may
 publish; it resolves to its owner). Every `/{publication_id}...` route
 depends on `require_publication_level(level)`: owner/Admin short-circuit,
 then the strongest of a `publication_grants` row (`contribute`/`manage`) or
-a plain `resource_grants` read grant/`instance_audience=everyone`. A
-publication the caller cannot see at all answers `404
+a plain `resource_grants` read grant/`instance_audience=everyone`. An
+artifact the caller cannot see at all answers `404
 publication_not_found`, **never** `403` — the same existence non-leak
 `app/api/sharing.py` uses. `visibility`/`password`/`rotate-link`/`purge`
 need `owner`; settings/trash/restore/promote/head/invitations need
 `manage`; versions/comments need `read` plus the service's own
 `may_submit_version`/`may_comment` check (mode `anyone`/`shared`/`off`,
-spec §7 table). `/api/admin/publications/*` is `require_admin`.
+spec §7 table). `/api/admin/artifacts/*` is `require_admin`.
 
-**Body models.** `POST /api/publications` and `POST …/versions` take
+**Body models.** `POST /api/artifacts` and `POST …/versions` take
 `{title?, html?, markdown?, markdown_source?, ...}` — exactly one of
 `html`/`markdown` (400 `invalid_content` otherwise); `markdown_source` is
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
 `base_version` is **required** on `POST …/versions` (what makes a
-proposal's `outdated` flag meaningful). Every response that returns a
-publication carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
+proposal's `outdated` flag meaningful). Every response that returns an
+artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `publications.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset.
 
-**Errors.** `PublicationError` (`src/publications/errors.py`) is the one
+**Errors.** `PublicationError` (`src/artifacts/errors.py`) is the one
 translation every surface (REST, reader host, CLI, MCP) shares:
 `not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409,
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
@@ -3199,8 +3200,8 @@ in a test harness that skips startup validation.
 instance answers `501 requires_postgres_backend` before the request body is
 even parsed.
 
-**CLI** (`cli/commands/publish.py`, plan Task 9) — one subcommand per route
-above: `agnes publish create|update|propose|promote|reject|head|list|show|
+**CLI** (`cli/commands/artifact.py`, plan Task 9) — one subcommand per route
+above: `agnes artifact create|update|propose|promote|reject|head|list|show|
 versions|diff|comments|comment|resolve|share|visibility|password|
 rotate-link|trash|restore|purge|invite|invitations|revoke-invite`. `create`/
 `update`/`propose` take `--html FILE | --markdown FILE` (+
@@ -3208,15 +3209,18 @@ rotate-link|trash|restore|purge|invite|invitations|revoke-invite`. `create`/
 needs `--yes`; `password` prompts hidden; `share` reads the current
 `/api/sharing/publication/{id}` state and reapplies it with the one group
 added/removed (`--group ID --level read|contribute|manage` or `--remove
-ID`). MCP (`publication_*` foundation tools) lands in Task 10.
+ID`). MCP (`artifact_*` foundation tools) lands in Task 10. `agnes publish`
+and the `publication_*`/`admin_publications_gc` MCP tool names remain
+registered as deprecated aliases (each prints/returns a one-line
+deprecation note pointing at the new name).
 
 ### `/api/design-systems` — Design systems (spec §12)
 
 Versioned design-token bundles (DTCG tokens, role aliases, a small
 component library, chart/diagram library choice, Google Fonts allowlist)
-publications can render against. Catalogue readable by every signed-in
+artifacts can render against. Catalogue readable by every signed-in
 user; mutations need the owner or an Admin (403 `insufficient_level`
-otherwise — existence itself is not secret here, unlike a publication).
+otherwise — existence itself is not secret here, unlike an artifact).
 
 - /api/design-systems
 - /api/design-systems/{ref}
@@ -3228,7 +3232,7 @@ otherwise — existence itself is not secret here, unlike a publication).
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
 description?}`); `POST .../versions` validates and stores a bundle
-(`src.publications.designs.validate_bundle`) — a component's `html`/`css`
+(`src.artifacts.designs.validate_bundle`) — a component's `html`/`css`
 containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
 `<object>` or a CSS `expression()` is refused with `422
 component_executable`, everything else that fails validation is `422
@@ -3246,10 +3250,10 @@ by the importing admin with its bundle as version 1. Idempotent by slug:
 the response is `{imported: [slug...], skipped: [slug...]}` and a slug that
 already exists is never touched, so re-running it after a new starter file
 lands imports only that one. It is the Import-starter-systems button on
-`/publications/design-systems` and has no CLI or MCP sibling (`agnes
+`/artifacts/design-systems` and has no CLI or MCP sibling (`agnes
 design-system version` already covers pushing any single bundle).
 
-**Postgres-only** (A3 ratchet), same posture as `/api/publications` above.
+**Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.
 
 **CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
 list [--mine] | show REF | register FILE.json | version REF FILE.json |
@@ -3770,10 +3774,10 @@ window, and when the file continues past it the last page still says
 `POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
 detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,
 refuses anything that is not `.html`/`.htm`/`.md`/`.markdown` (`415`), and
-calls the Publications service to create a new publication whose version 1
-is that file's content — see `/api/publications` above for the response
+calls the Artifacts service to create a new artifact whose version 1
+is that file's content — see `/api/artifacts` above for the response
 shape and error codes. `403` when the caller has no personal account (a
-restricted principal cannot own a publication).
+restricted principal cannot own an artifact).
 
 - /api/collections
 - /api/collections/search
@@ -4928,8 +4932,8 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable — admin-only: disable any registered plugin (not just built-ins) instance-wide. The plugin is then hidden from every served and admin surface for all callers — served feed, browse page, my-stack, synthetic served marketplace, the group Access tab's grant UI, and v2 `/skills` — except the Details modal, where it can be re-enabled. Disabling also clears `is_system`.
 - /api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable — admin-only: re-enable a previously disabled plugin. Does **not** restore a previously-cleared `is_system`. The disabled state persists across restarts / sync re-seed until explicitly re-enabled.
 
-### `/api/admin/publications` — Publications garbage collection
-
-Full `§ Publications` section lands with Task 6's REST surface (`app/api/publications_admin.py` and friends); this row documents Task 8's GC trigger ahead of it, appended rather than folded into a section that does not exist yet.
-
-- /api/admin/publications/gc — admin-only: enqueue the three publications GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/publications/gc.py`). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple). Also `agnes admin publications gc` (plan Task 9) — same route; the CLI group also covers `agnes admin publications usage` and `agnes admin publications transfer ID --to USER`.
+The `/api/admin/artifacts/gc` GC trigger is documented above under
+`§ /api/artifacts — Artifacts`, alongside `agnes admin artifacts gc` (and
+its `agnes admin publications gc` deprecated alias) — the CLI group also
+covers `agnes admin artifacts usage` and `agnes admin artifacts transfer
+ID --to USER`.

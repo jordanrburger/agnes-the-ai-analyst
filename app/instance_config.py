@@ -2414,13 +2414,58 @@ _PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {
 }
 
 
-def publications_config() -> dict:
-    """``publications:`` block — the Publications feature (spec 2026-09-15).
+def _artifacts_section(*path: str, default=None):
+    """``artifacts.<path>`` if set, else the deprecated ``publications.<path>``
+    alias (2026-09-22 rename — see :func:`warn_publications_config_alias`)."""
+    value = get_value("artifacts", *path, default=None)
+    if value is not None:
+        return value
+    return get_value("publications", *path, default=default)
 
-    ``enabled`` is the switch ``publications``; ``host`` is the dedicated
+
+def _artifacts_env(name: str) -> str | None:
+    """``AGNES_ARTIFACTS_<name>`` if set, else the deprecated
+    ``AGNES_PUBLICATIONS_<name>`` alias."""
+    return os.environ.get(f"AGNES_ARTIFACTS_{name}") or os.environ.get(f"AGNES_PUBLICATIONS_{name}")
+
+
+def warn_publications_config_alias() -> bool:
+    """Warn once, at startup, when an instance still configures Artifacts
+    under the old ``publications:``/``AGNES_PUBLICATIONS_*`` names.
+
+    Both keep working — see ``_artifacts_section``/``_artifacts_env`` — so
+    this is purely informational, same shape as
+    :func:`warn_retired_sharepoint_flags`. Returns whether it warned, so a
+    caller (and the test) can assert on the result instead of scraping the
+    log.
+    """
+    using_old_yaml = (
+        get_value("artifacts", default=None) is None and get_value("publications", default=None) is not None
+    )
+    using_old_env = any(
+        os.environ.get(f"AGNES_ARTIFACTS_{name}") is None and os.environ.get(f"AGNES_PUBLICATIONS_{name}") is not None
+        for name in ("ENABLED", "HOST", "EXTERNAL_ACCESS")
+    )
+    if not (using_old_yaml or using_old_env):
+        return False
+    logger.warning(
+        "The Publications feature was renamed Artifacts (2026-09-22). "
+        "This instance still configures it under the deprecated "
+        "`publications:` config block / `AGNES_PUBLICATIONS_*` env vars — "
+        "both keep working, but rename to `artifacts:` / `AGNES_ARTIFACTS_*` "
+        "when convenient."
+    )
+    return True
+
+
+def publications_config() -> dict:
+    """``artifacts:`` block (alias ``publications:``) — the Artifacts
+    feature (spec 2026-09-15, renamed from Publications 2026-09-22).
+
+    ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
     reader hostname (REQUIRED when enabled, see ``validate_publications``).
     """
-    raw = dict(get_value("publications", default={}) or {})
+    raw = dict(_artifacts_section(default={}) or {})
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -2430,13 +2475,13 @@ def publications_config() -> dict:
         "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
         "invitation_ttl_days": int(raw.get("invitation_ttl_days") or 90),
     }
-    env_enabled = os.environ.get("AGNES_PUBLICATIONS_ENABLED")
+    env_enabled = _artifacts_env("ENABLED")
     if env_enabled is not None:
         cfg["enabled"] = coerce_flag_value(env_enabled, default=False)
-    env_host = os.environ.get("AGNES_PUBLICATIONS_HOST")
+    env_host = _artifacts_env("HOST")
     if env_host is not None:
         cfg["host"] = env_host.strip().lower().rstrip(".")
-    env_ext = os.environ.get("AGNES_PUBLICATIONS_EXTERNAL_ACCESS")
+    env_ext = _artifacts_env("EXTERNAL_ACCESS")
     if env_ext in ("allow", "deny"):
         cfg["external_access"] = env_ext
     if cfg["external_access"] not in ("allow", "deny"):
@@ -2447,14 +2492,14 @@ def publications_config() -> dict:
 
 
 def publications_object_store_config() -> dict | None:
-    """Resolved bucket config for publication blobs, or ``None`` when no
+    """Resolved bucket config for artifact blobs, or ``None`` when no
     bucket is configured. Same shape and ``*_env`` indirection as
     ``distribution_object_store_config``; a separate namespace so the
-    publication bucket can differ from the parquet-distribution one."""
+    artifact bucket can differ from the parquet-distribution one."""
 
     def _v(name: str, default=None):
-        return os.environ.get(f"AGNES_PUBLICATIONS_OBJECT_STORE_{name.upper()}") or get_value(
-            "publications", "object_store", name, default=default
+        return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
+            "object_store", name, default=default
         )
 
     bucket = (_v("bucket") or "").strip()
@@ -2474,9 +2519,9 @@ def publications_object_store_config() -> dict | None:
 
 
 def publications_limits() -> dict:
-    raw = dict(get_value("publications", "limits", default={}) or {})
+    raw = dict(_artifacts_section("limits", default={}) or {})
     out: dict = {k: int(raw.get(k, d)) for k, d in _PUBLICATIONS_LIMIT_DEFAULTS.items()}
-    ds_raw = dict(get_value("publications", "design_systems", default={}) or {})
+    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
         k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
         for k, d in _PUBLICATIONS_DS_LIMIT_DEFAULTS.items()

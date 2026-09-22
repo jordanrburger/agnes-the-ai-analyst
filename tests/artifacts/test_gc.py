@@ -1,0 +1,260 @@
+"""Publications garbage collection (Task 8, spec §6 "Reconcile", §18).
+
+PG-side by necessity (every ``publications*``/``design_system*`` table is
+Postgres-only, A3 PG-first ratchet) with a
+:class:`~tests.artifacts.fakes.FakeObjectStore` double for the object
+store — same pattern as ``tests/publications/test_service.py``.
+"""
+
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from src.artifacts.gc import drain_blob_deletions, expire_reserved, reconcile
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+from tests.artifacts.fakes import FakeObjectStore
+
+
+def _ds(repos):
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    return DesignSystemsPgRepository(repos.engine)
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def repos(pg_engine):
+    _upgrade(pg_engine)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, email, created_at) VALUES ('u1', 'a@example.com', now()) ON CONFLICT DO NOTHING"
+            )
+        )
+
+    from src.repositories.publications_pg import PublicationsPgRepository
+
+    return PublicationsPgRepository(pg_engine)
+
+
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
+class _FailingDeleteStore(FakeObjectStore):
+    """A store whose ``delete_object`` always raises — the only way to
+    exercise the outbox's failure/retry path (a real bucket cannot be made
+    to fail on demand)."""
+
+    def delete_object(self, key: str) -> None:
+        raise RuntimeError("boom")
+
+
+def _mk(repo, **over):
+    kwargs = {
+        "owner_user_id": "u1",
+        "title": "Q3",
+        "visibility": "instance",
+        "instance_audience": "shared",
+        "accept_versions_mode": "off",
+        "comments_mode": "anyone",
+        "reader_menu": True,
+    }
+    kwargs.update(over)
+    return repo.create(**kwargs)
+
+
+def _reserve(repo, pub_id, *, state=None):
+    """Reserve a version, returning ``(number, html_key)``. Finalizes to
+    ``state`` when given (``None`` leaves it ``'reserved'``)."""
+    with repo.engine.begin() as conn:
+        n = repo.allocate_version_number(conn, pub_id)
+        html_key = f"publications/{pub_id}/v{n}/index.html"
+        repo.reserve_version(
+            conn,
+            pub_id,
+            n,
+            author_user_id="u1",
+            author_agent_id=None,
+            title="T",
+            note=None,
+            base_version=None,
+            source_type="html",
+            html_key=html_key,
+            source_key=None,
+            design_system_ref=None,
+        )
+        if state is not None:
+            repo.finalize_version(conn, pub_id, n, state=state, html_bytes=10, source_bytes=0, html_sha256="x")
+            repo.recompute_head(conn, pub_id)
+    return n, html_key
+
+
+# -- drain_blob_deletions --------------------------------------------------
+
+
+def test_drain_deletes_and_marks_done(repos, store):
+    store.objects["k1"] = b"x"
+    with repos.engine.begin() as conn:
+        repos.enqueue_blob_deletions(conn, "p1", ["k1"])
+    out = drain_blob_deletions(repo=repos, store=store)
+    assert out == {"deleted": 1, "failed": 0} and "k1" not in store.objects and repos.pending_blob_deletions() == []
+
+
+def test_drain_failed_delete_increments_attempts_and_keeps_row(repos):
+    store = _FailingDeleteStore()
+    store.objects["k1"] = b"x"
+    with repos.engine.begin() as conn:
+        repos.enqueue_blob_deletions(conn, "p1", ["k1"])
+
+    out = drain_blob_deletions(repo=repos, store=store)
+
+    assert out == {"deleted": 0, "failed": 1}
+    pending = repos.pending_blob_deletions()
+    assert len(pending) == 1
+    assert pending[0]["attempts"] == 1
+    assert pending[0]["last_error"] == "boom"
+    assert pending[0]["done_at"] is None
+
+
+def test_drain_is_idempotent_on_already_done_rows(repos, store):
+    store.objects["k1"] = b"x"
+    with repos.engine.begin() as conn:
+        repos.enqueue_blob_deletions(conn, "p1", ["k1"])
+    drain_blob_deletions(repo=repos, store=store)
+
+    # Nothing left pending -- a second drain is a clean no-op.
+    out = drain_blob_deletions(repo=repos, store=store)
+    assert out == {"deleted": 0, "failed": 0}
+
+
+# -- expire_reserved --------------------------------------------------------
+
+
+def test_expire_reserved_deletes_row_and_objects_past_grace(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, html_key = _reserve(repos, pid)
+    store.objects[html_key] = b"partial"
+
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE publication_versions SET reserved_at = now() - interval '1 hour' "
+                "WHERE publication_id = :pid AND number = :n"
+            ),
+            {"pid": pid, "n": n},
+        )
+
+    out = expire_reserved(repo=repos, store=store, grace_seconds=900)
+
+    assert out == {"expired": 1}
+    assert html_key not in store.objects
+    assert repos.get_version(pid, n) is None
+
+
+def test_expire_reserved_leaves_recent_rows_alone(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, html_key = _reserve(repos, pid)
+    store.objects[html_key] = b"partial"
+
+    out = expire_reserved(repo=repos, store=store, grace_seconds=900)
+
+    assert out == {"expired": 0}
+    assert html_key in store.objects
+    assert repos.get_version(pid, n) is not None
+
+
+# -- reconcile ----------------------------------------------------------------
+
+
+def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
+    store.objects["publications/zzz/v9/index.html"] = b"orphan"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 1
+
+
+def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    _live_n, live_key = _reserve(repos, pid, state="live")
+    _reserved_n, reserved_key = _reserve(repos, pid)  # left 'reserved' on purpose
+
+    store.objects[live_key] = b"live"
+    store.objects[reserved_key] = b"still-uploading"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out == {"unknown_deleted": 0, "missing": []}
+    assert live_key in store.objects
+    assert reserved_key in store.objects
+
+
+def test_reconcile_keeps_design_system_bundle_keys(repos, store):
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    ds_repo = DesignSystemsPgRepository(repos.engine)
+    ds = ds_repo.create(slug="acme-ds", name="Acme", description=None, owner_user_id="u1")
+    with ds_repo.engine.begin() as conn:
+        n = ds_repo.allocate_version_number(conn, ds["id"])
+        bundle_key = f"design-systems/{ds['id']}/v{n}/bundle.json"
+        ds_repo.add_version(
+            conn, ds["id"], n, bundle_key=bundle_key, bundle_sha256="x", bundle_bytes=10, author_user_id="u1"
+        )
+    store.objects[bundle_key] = b"{}"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out == {"unknown_deleted": 0, "missing": []}
+    assert bundle_key in store.objects
+
+
+def test_reconcile_skips_pending_outbox_keys(repos, store):
+    """A key already queued for deletion is neither an "unknown orphan" (it
+    IS accounted for) nor deleted a second time here -- drain owns it."""
+    store.objects["publications/p1/v1/index.html"] = b"pending"
+    with repos.engine.begin() as conn:
+        repos.enqueue_blob_deletions(conn, "p1", ["publications/p1/v1/index.html"])
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out == {"unknown_deleted": 0, "missing": []}
+    assert "publications/p1/v1/index.html" in store.objects
+
+
+def test_reconcile_reports_missing_referenced_key(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    _n, html_key = _reserve(repos, pid, state="live")
+    # Deliberately never put the blob in the store -- simulates a lost upload.
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["missing"] == [html_key]
+
+
+def test_reconcile_skips_when_lease_already_held(repos, store):
+    from app.coordination.factory import coordination
+
+    store.objects["publications/zzz/v9/index.html"] = b"orphan"
+    other_holder = "someone-else:1"
+    assert coordination().lease_acquire("publications-reconcile", other_holder, ttl_s=60)
+    try:
+        out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+        assert out == {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+        assert "publications/zzz/v9/index.html" in store.objects  # untouched
+    finally:
+        coordination().lease_release("publications-reconcile", other_holder)

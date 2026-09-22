@@ -5,7 +5,7 @@
  * convention chat.js/library.js use for their multi-purpose scripts):
  *
  *   - /publications                — "New publication" modal
- *   - /publications/design-systems — "New design system" modal
+ *   - /artifacts/design-systems — "New design system" modal
  *   - /publications/{id}           — every state-changing detail-page action
  *
  * Every write is a `fetch` against the REST API (`credentials:
@@ -29,7 +29,7 @@
 
   /** The message worth showing a human from an Artifacts API error body
    *  (`{"detail": {"error": "...", "message": "...", "hint": "..."}}` —
-   *  see `src.publications.errors.PublicationError.as_dict`). */
+   *  see `src.artifacts.errors.PublicationError.as_dict`). */
   async function errorMessage(res, fallback) {
     try {
       const body = await res.json();
@@ -209,7 +209,7 @@
         const res = await postJSON("/api/publications", payload);
         if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the Artifact")); return; }
         const pub = await res.json();
-        window.location.assign("/publications/" + encodeURIComponent(pub.id));
+        window.location.assign("/artifacts/" + encodeURIComponent(pub.id));
       } catch (e) {
         showErr(errEl, "Could not create the Artifact: " + (e && e.message ? e.message : e));
       } finally {
@@ -218,7 +218,7 @@
     });
   })();
 
-  // ── /publications/design-systems — "New design system" ─────────────────
+  // ── /artifacts/design-systems — "New design system" ─────────────────
   (function newDesignSystemDialog() {
     const modal = $("ds-new-modal");
     if (!modal) return;
@@ -263,7 +263,7 @@
     });
   })();
 
-  // ── /publications/design-systems — "Import the starter design systems" ──
+  // ── /artifacts/design-systems — "Import the starter design systems" ──
   // Admin-only one-shot (`POST /api/admin/design-systems/import-examples`);
   // the button is rendered only while some of the shipped systems are
   // missing, and the endpoint is idempotent anyway, so a double click can

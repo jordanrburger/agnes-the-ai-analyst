@@ -775,31 +775,32 @@ POSTURE: dict[str, str] = {
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
-    # -- app.api.publications / publication_comments / design_systems /
-    # publications_admin (spec 2026-09-15, plan Task 6) -------------------
-    "POST /api/publications": "publication.create",
-    "PATCH /api/publications/{publication_id}": "publication.settings.update",
-    "PUT /api/publications/{publication_id}/visibility": "publication.visibility.update",
-    "PUT /api/publications/{publication_id}/password": "publication.password.set",
-    "DELETE /api/publications/{publication_id}/password": "publication.password.clear",
-    "POST /api/publications/{publication_id}/rotate-link": "publication.link.rotate",
-    "DELETE /api/publications/{publication_id}": "publication.trash",
-    "POST /api/publications/{publication_id}/restore": "publication.restore",
-    "DELETE /api/publications/{publication_id}/purge": "publication.purge",
-    "POST /api/publications/{publication_id}/versions": "publication.version.submit",
-    "POST /api/publications/{publication_id}/versions/{number}/promote": "publication.version.promote",
+    # -- app.api.artifacts / app.api.artifact_comments / design_systems /
+    # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
+    # 2026-09-22, action strings/table names are frozen) -------------------
+    "POST /api/artifacts": "publication.create",
+    "PATCH /api/artifacts/{publication_id}": "publication.settings.update",
+    "PUT /api/artifacts/{publication_id}/visibility": "publication.visibility.update",
+    "PUT /api/artifacts/{publication_id}/password": "publication.password.set",
+    "DELETE /api/artifacts/{publication_id}/password": "publication.password.clear",
+    "POST /api/artifacts/{publication_id}/rotate-link": "publication.link.rotate",
+    "DELETE /api/artifacts/{publication_id}": "publication.trash",
+    "POST /api/artifacts/{publication_id}/restore": "publication.restore",
+    "DELETE /api/artifacts/{publication_id}/purge": "publication.purge",
+    "POST /api/artifacts/{publication_id}/versions": "publication.version.submit",
+    "POST /api/artifacts/{publication_id}/versions/{number}/promote": "publication.version.promote",
     # Reject (withdraw a proposal) is the primary/success branch; deleting a
     # LIVE version is the other branch this same route reaches and writes
     # its own real "publication.version.delete" row on that path.
-    "DELETE /api/publications/{publication_id}/versions/{number}": "publication.version.reject",
-    "PUT /api/publications/{publication_id}/head": "publication.head.pin",
-    "POST /api/publications/{publication_id}/comments": "publication.comment.create",
-    "POST /api/publications/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
-    "POST /api/publications/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
-    "DELETE /api/publications/{publication_id}/comments/{thread_id}": "publication.comment.delete",
-    "POST /api/publications/{publication_id}/invitations": "publication.invitation.create",
-    "DELETE /api/publications/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
-    "POST /api/admin/publications/{publication_id}/transfer-ownership": "publication.ownership.transfer",
+    "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.reject",
+    "PUT /api/artifacts/{publication_id}/head": "publication.head.pin",
+    "POST /api/artifacts/{publication_id}/comments": "publication.comment.create",
+    "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
+    "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "DELETE /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.delete",
+    "POST /api/artifacts/{publication_id}/invitations": "publication.invitation.create",
+    "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
+    "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -815,14 +816,14 @@ POSTURE: dict[str, str] = {
     # same action here keeps the posture honest about what the route does.
     "POST /api/admin/design-systems/import-examples": "design_system.create",
     # The chat/Library "Publish" actions -- same effect as POST
-    # /api/publications above (a new publication, version 1), just sourced
+    # /api/artifacts above (a new publication, version 1), just sourced
     # from an existing file instead of an inline body.
     "POST /api/chat/sessions/{chat_id}/files/publish": "publication.create",
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "publication.create",
-    # -- app.api.publications_gc -------------------------------------------
-    "POST /api/admin/publications/gc": "publication.gc",
-    # -- app.api.publications_reader (host) --------------------------------
-    # The publications host (spec 2026-09-15 §8). Paths carry the internal
+    # -- app.api.artifacts_gc -------------------------------------------
+    "POST /api/admin/artifacts/gc": "publication.gc",
+    # -- app.api.artifacts_reader (host) --------------------------------
+    # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
     # on the main origin (every route depends on the host scope tag).
     #
@@ -1665,23 +1666,24 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
-    # -- app.api.publications / publication_comments / design_systems /
-    # publications_admin (spec 2026-09-15, plan Task 6) -------------------
-    "GET /api/publications": "publication.read",
-    "GET /api/publications/{publication_id}": "publication.read",
-    "GET /api/publications/{publication_id}/versions": "publication.read",
-    "GET /api/publications/{publication_id}/versions/{number}": "publication.read",
-    "GET /api/publications/{publication_id}/diff/{spec}": "publication.read",
-    "GET /api/publications/{publication_id}/comments": "publication.read",
-    "GET /api/publications/{publication_id}/invitations": "publication.read",
-    "GET /api/admin/publications/usage": "publication.usage",
+    # -- app.api.artifacts / app.api.artifact_comments / design_systems /
+    # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
+    # 2026-09-22, action strings/table names are frozen) -------------------
+    "GET /api/artifacts": "publication.read",
+    "GET /api/artifacts/{publication_id}": "publication.read",
+    "GET /api/artifacts/{publication_id}/versions": "publication.read",
+    "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
+    "GET /api/artifacts/{publication_id}/diff/{spec}": "publication.read",
+    "GET /api/artifacts/{publication_id}/comments": "publication.read",
+    "GET /api/artifacts/{publication_id}/invitations": "publication.read",
+    "GET /api/admin/artifacts/usage": "publication.usage",
     # No cataloged read action exists for design systems (only their four
     # mutations do -- src.audit_events.CATALOG); the catalogue is readable
     # by every signed-in user (spec section 12) with nothing sensitive in a
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
-    # -- app.api.publications_reader (host) --------------------------------
+    # -- app.api.artifacts_reader (host) --------------------------------
     # Spec §17 decides this whole surface: reader-host page views are
     # `exempt:noise`, counted by statistics rather than by one audit row per
     # anonymous view -- a published link is meant to be read by many people
@@ -1732,15 +1734,15 @@ READ_POSTURE: dict[str, str] = {
     # is written where the outcome is known -- at redemption on the host,
     # above -- because a code that is minted and never redeemed is not a
     # session, and auditing both ends would put two rows on every sign-in.
-    "GET /publications/handoff": "exempt:noise",
+    "GET /artifacts/handoff": "exempt:noise",
     # -- app.web.router publications pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
     # publications*` call would already return, so `ui_support` (same
     # reasoning as every other page-backing list/lookup read above).
-    "GET /publications": "exempt:ui_support",
-    "GET /publications/design-systems": "exempt:ui_support",
-    "GET /publications/{publication_id}": "exempt:ui_support",
+    "GET /artifacts": "exempt:ui_support",
+    "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /artifacts/{publication_id}": "exempt:ui_support",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1957,7 +1959,7 @@ JOB_POSTURE: dict[str, str] = {
     # gc` route enqueues (app/api/publications_gc.py) and the daily
     # scheduler tuple hits the same way. `publications-reconcile` ALSO
     # writes its own more-specific `publication.blob_missing` row per
-    # orphaned key found (src/publications/gc.py); per the "Names a more
+    # orphaned key found (src/artifacts/gc.py); per the "Names a more
     # specific action" bullet above, the generic `job.run` row still fires
     # too for all three.
     "publications-blob-delete": "job.run",
@@ -2149,12 +2151,36 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
-    # Publications (spec 2026-09-15, plan Task 10) -- same posture as the
-    # underlying REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE
-    # above, "-- app.api.publications / ... -- (spec 2026-09-15, plan Task 6)"
-    # sections). `publication_update`/`publication_propose` are two tool
-    # names over the identical `POST .../versions` call, so both reuse
-    # `publication.version.submit`.
+    # Artifacts (spec 2026-09-15, plan Task 10; renamed from Publications
+    # 2026-09-22, action strings frozen) -- same posture as the underlying
+    # REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE above,
+    # "-- app.api.artifacts / ... -- (spec 2026-09-15, plan Task 6)"
+    # sections). `artifact_update`/`artifact_propose` are two tool names
+    # over the identical `POST .../versions` call, so both reuse
+    # `publication.version.submit`. The `publication_*`/
+    # `admin_publications_gc` rows below are deprecated tool-name aliases of
+    # the `artifact_*`/`admin_artifacts_gc` rows above them -- same handler,
+    # same action, kept so an existing caller of the old name still audits.
+    "artifact_create": "publication.create",
+    "artifact_update": "publication.version.submit",
+    "artifact_propose": "publication.version.submit",
+    "artifact_promote": "publication.version.promote",
+    "artifact_get": "publication.read",
+    "artifact_list": "publication.read",
+    "artifact_versions": "publication.read",
+    "artifact_diff": "publication.read",
+    "artifact_comments": "publication.read",
+    "artifact_comment": "publication.comment.create",
+    # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
+    # update` instead of the generic `sharing.state_update` every OTHER
+    # resource type's PUT falls back to (see app/api/sharing.py's module
+    # docstring) -- this tool always calls it with resource_type="publication",
+    # so it reuses that specific action rather than the generic one
+    # `data_app_share` above reuses.
+    "artifact_share": "publication.share.update",
+    "design_system_list": "exempt:ui_support",
+    "design_system_get": "exempt:ui_support",
+    "admin_artifacts_gc": "publication.gc",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",
     "publication_propose": "publication.version.submit",
@@ -2165,15 +2191,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "publication_diff": "publication.read",
     "publication_comments": "publication.read",
     "publication_comment": "publication.comment.create",
-    # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
-    # update` instead of the generic `sharing.state_update` every OTHER
-    # resource type's PUT falls back to (see app/api/sharing.py's module
-    # docstring) -- this tool always calls it with resource_type="publication",
-    # so it reuses that specific action rather than the generic one
-    # `data_app_share` above reuses.
     "publication_share": "publication.share.update",
-    "design_system_list": "exempt:ui_support",
-    "design_system_get": "exempt:ui_support",
     "admin_publications_gc": "publication.gc",
 }
 

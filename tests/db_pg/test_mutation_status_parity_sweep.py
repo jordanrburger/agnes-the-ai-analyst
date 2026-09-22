@@ -161,7 +161,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # this sweep's environment has no publications bucket configured for.
     # Either way the two backends diverge by construction, same shape as
     # `POST /api/facts/search` above.
-    "POST /api/publications": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
+    "POST /api/artifacts": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
     # Design systems (spec §12). `slug`/`name` are required on
     # `DesignSystemCreate`, but `_repo` (design_systems_repo(), PG-only) is
     # a route dependency resolved before Pydantic validation runs -- same

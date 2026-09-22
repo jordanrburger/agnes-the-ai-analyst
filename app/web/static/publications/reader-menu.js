@@ -247,7 +247,7 @@
   if (mode === "anyone" || mode === "shared") {
     item(
       link(base + "/versions?format=html", "Propose a new version"),
-      "Publish your revision with the Publications API or `agnes publish " +
+      "Publish your revision with the Artifacts API or `agnes artifact " +
         "propose`; a manager reviews it before it goes live."
     );
   } else {
@@ -280,7 +280,7 @@
     share_extra
   );
   item(
-    link("/llms.txt", "About publications"),
+    link("/llms.txt", "About artifacts"),
     "One web address for a document, governed by the Agnes account you " +
       "already have."
   );

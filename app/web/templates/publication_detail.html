@@ -13,7 +13,7 @@
    Data comes from `PublicationsService`/the PG-only repos directly
    (`app.web.router.publication_detail_page`) — `level` is resolved ONCE,
    through the exact same `require_publication_level("read")` dependency the
-   REST API uses (`app.api.publications._require_read`), so this page and
+   REST API uses (`app.api.artifacts._require_read`), so this page and
    the API can never disagree about who sees what. Every action below is a
    `fetch` against the Task 6 REST API (`credentials: "same-origin"`, no
    CSRF token needed — see `js/publications.js`); the page itself is a plain
@@ -124,7 +124,7 @@
      type_label='Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions, proposals and inline comments.',
      meta=_meta, owner_name=owner_label,
-     crumbs=[{'href': '/publications', 'label': 'Artifacts', 'back': True}]) %}
+     crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {% if pub.url %}{{ ds.button('Open ↗', variant='primary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
   {% if can_owner %}
   {# A plain element (not `ds.button`'s `attrs=` string) so `pub.title` goes

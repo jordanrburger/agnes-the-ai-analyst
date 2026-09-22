@@ -5,7 +5,7 @@
  * which is injected into an author's document and must carry its own styles.
  *
  * Every colour here is `var(--token)` with no literal: the tokens come from
- * the page's own inline palette (app/publications/pages.py, `_CSS`), which
+ * the page's own inline palette (app/artifacts/pages.py, `_CSS`), which
  * declares both the light values and the `prefers-color-scheme: dark`
  * re-points. Nothing in this file needs a hex, so nothing in it has one.
  */

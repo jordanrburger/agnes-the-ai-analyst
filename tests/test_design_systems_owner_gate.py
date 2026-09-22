@@ -2,7 +2,7 @@
 
 A restricted principal (an ``AgentPrincipal`` and friends) acts as the human
 it is scoped to for OWNERSHIP, but never inherits that human's Admin
-god-mode — the same rule ``app.publications.access._is_admin`` and
+god-mode — the same rule ``app.artifacts.access._is_admin`` and
 ``app.auth.access.require_admin`` apply.
 """
 

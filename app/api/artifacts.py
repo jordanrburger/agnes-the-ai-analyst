@@ -1,0 +1,496 @@
+"""Publications — main-origin REST API (spec §13, plan Task 6).
+
+**Postgres-only** (A3 PG-first ratchet). Every route resolves the service
+through :func:`_service`, which builds ``src.artifacts.service.service()``
+— itself resolving ``publications_repo()`` (PG-only) before anything else, so
+on a DuckDB-backed instance the FIRST thing that happens is
+``RequiresPostgresBackend``, translated by ``app/main.py`` into a typed
+``501`` before any request body is even inspected. When the repo resolves
+fine (Postgres) but the object store is not configured, :func:`_service`
+turns that into a clean ``503`` — never an unhandled 500 either way.
+
+Gates (spec §7 table, ``app.artifacts.access``):
+
+- ``GET/POST /api/publications`` — any signed-in caller (a restricted
+  ``AgentPrincipal`` may publish; ``human_id()`` resolves it to its owner).
+- Everything under ``/{publication_id}`` — ``require_publication_level(...)``,
+  which answers ``404 publication_not_found`` (never ``403``) when the
+  caller cannot see the row at all — the same existence non-leak as
+  ``app/api/sharing.py``.
+- ``/api/admin/publications/*`` lives in ``app/api/publications_admin.py``.
+- Comment routes live in ``app/api/publication_comments.py``.
+
+``PublicationError`` (``src/artifacts/errors.py``) is translated to
+``HTTPException(status_code=exc.status, detail=exc.as_dict())`` at every
+route — one mapping, reused by every surface that calls the service.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.auth.dependencies import get_current_user
+from app.instance_config import publications_config
+from app.artifacts import access as pub_access
+from app.artifacts.access import human_id, require_publication_level
+from src.audit_helpers import log_safe
+from src.artifacts.errors import PublicationError
+
+router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+
+# Built once at import time (ruff B008: a `Depends(...)` default must not be
+# a function CALL) — same pattern as `require_chat_access` in
+# `app/api/chat_session_files.py`.
+_require_read = require_publication_level("read")
+_require_manage = require_publication_level("manage")
+_require_owner = require_publication_level("owner")
+
+
+def _service() -> Any:
+    """Resolve the service AS A DEPENDENCY — see module docstring.
+
+    Not inside the handler body: FastAPI solves dependencies before it
+    validates the request body, so a DuckDB-backed instance answers the
+    typed ``501`` (or an unconfigured bucket the clean ``503``) before any
+    field of the payload is even looked at.
+    """
+    from src.artifacts.service import service
+    from src.artifacts.store import PublicationsStoreUnavailable
+
+    try:
+        return service()
+    except PublicationsStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"error": "storage_unavailable", "message": str(exc)}) from exc
+
+
+def _translate(exc: PublicationError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.as_dict())
+
+
+def _actor(user: Any, *, level: str | None = None) -> dict:
+    """The dict shape every ``PublicationsService`` method takes as ``actor``.
+
+    ``level`` (already resolved by ``require_publication_level``) lets the
+    service skip a second group/grant lookup — see
+    ``PublicationsService._level``.
+    """
+    out: dict[str, Any] = {"id": human_id(user), "agent_id": getattr(user, "agent_id", None)}
+    if level is not None:
+        out["level"] = level
+    return out
+
+
+def _content_of(html: str | None, markdown: str | None, markdown_source: str | None) -> dict:
+    has_html, has_markdown = html is not None, markdown is not None
+    if has_html == has_markdown:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_content", "message": "send exactly one of html or markdown"},
+        )
+    if has_html:
+        out: dict[str, Any] = {"html": html}
+        if markdown_source is not None:
+            out["markdown_source"] = markdown_source
+        return out
+    return {"markdown": markdown}
+
+
+class PublicationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=500)
+    html: str | None = None
+    markdown: str | None = None
+    markdown_source: str | None = None
+    visibility: Literal["instance", "public"] | None = None
+    instance_audience: Literal["everyone", "shared"] | None = None
+    accept_versions_mode: Literal["off", "anyone", "shared"] | None = None
+    comments_mode: Literal["anyone", "shared", "off"] | None = None
+    reader_menu: bool | None = None
+    password: str | None = None
+    design_system: str | None = None
+
+    def content(self) -> dict:
+        return _content_of(self.html, self.markdown, self.markdown_source)
+
+
+class VersionSubmit(BaseModel):
+    html: str | None = None
+    markdown: str | None = None
+    markdown_source: str | None = None
+    title: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=500)
+    base_version: int
+    design_system: str | None = None
+
+    def content(self) -> dict:
+        return _content_of(self.html, self.markdown, self.markdown_source)
+
+
+class SettingsUpdate(BaseModel):
+    title: str | None = None
+    status: Literal["draft", "final"] | None = None
+    reader_menu: bool | None = None
+    instance_audience: Literal["everyone", "shared"] | None = None
+    accept_versions_mode: Literal["off", "anyone", "shared"] | None = None
+    comments_mode: Literal["anyone", "shared", "off"] | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class VisibilityUpdate(BaseModel):
+    visibility: Literal["instance", "public"]
+
+
+class PasswordUpdate(BaseModel):
+    password: str
+
+
+class HeadUpdate(BaseModel):
+    mode: Literal["latest", "pinned"]
+    number: int | None = None
+
+
+class InvitationCreate(BaseModel):
+    name: str = Field(max_length=120)
+
+
+class PromoteBody(BaseModel):
+    expected_head: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# collection (no publication_id yet)
+# ---------------------------------------------------------------------------
+@router.get("")
+async def list_publications(
+    status: Literal["draft", "final", "trashed"] | None = None,
+    q: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Publications the caller owns, plus those a group of theirs can read."""
+    uid = human_id(user)
+    groups = pub_access._group_ids(uid)
+    rows = svc.repo.list_for_user(uid, group_ids=groups, status=status, q=q, limit=limit)
+    return {"data": [svc._decorated(row) for row in rows]}
+
+
+@router.post("", status_code=201)
+async def create_publication(
+    body: PublicationCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
+    cfg = publications_config()
+    try:
+        pub = svc.create(
+            actor=_actor(user),
+            title=body.title,
+            content=body.content(),
+            visibility=body.visibility or cfg["default_visibility"],
+            instance_audience=body.instance_audience or "shared",
+            accept_versions_mode=body.accept_versions_mode or "off",
+            comments_mode=body.comments_mode or "anyone",
+            reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+            password=body.password,
+            design_system_ref=body.design_system,
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.create",
+        resource=pub["id"],
+        params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
+    )
+    return pub
+
+
+# ---------------------------------------------------------------------------
+# one publication
+# ---------------------------------------------------------------------------
+@router.get("/{publication_id}")
+async def get_publication(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    _user, pub, _level = ctx
+    return svc._decorated(pub)
+
+
+@router.patch("/{publication_id}")
+async def update_publication_settings(
+    body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    user, pub, level = ctx
+    fields = body.fields()
+    try:
+        updated = svc.update_settings(actor=_actor(user, level=level), publication_id=pub["id"], **fields)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.settings.update", resource=pub["id"], params=fields)
+    return updated
+
+
+@router.put("/{publication_id}/visibility")
+async def set_visibility(
+    body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
+) -> dict:
+    user, pub, level = ctx
+    try:
+        updated = svc.set_visibility(
+            actor=_actor(user, level=level), publication_id=pub["id"], visibility=body.visibility
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.visibility.update",
+        resource=pub["id"],
+        params={"visibility": body.visibility},
+    )
+    return updated
+
+
+@router.put("/{publication_id}/password")
+async def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        updated = svc.set_password(actor=_actor(user, level=level), publication_id=pub["id"], password=body.password)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.password.set", resource=pub["id"], params={})
+    return updated
+
+
+@router.delete("/{publication_id}/password", status_code=204)
+async def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
+    user, pub, level = ctx
+    try:
+        svc.set_password(actor=_actor(user, level=level), publication_id=pub["id"], password=None)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.password.clear", resource=pub["id"], params={})
+
+
+@router.post("/{publication_id}/rotate-link")
+async def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        updated = svc.rotate_link(actor=_actor(user, level=level), publication_id=pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.link.rotate", resource=pub["id"], params={})
+    return updated
+
+
+@router.delete("/{publication_id}", status_code=204)
+async def trash_publication(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+    user, pub, level = ctx
+    try:
+        svc.trash(actor=_actor(user, level=level), publication_id=pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.trash", resource=pub["id"], params={})
+
+
+@router.post("/{publication_id}/restore")
+async def restore_publication(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        updated = svc.restore(actor=_actor(user, level=level), publication_id=pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.restore", resource=pub["id"], params={})
+    return updated
+
+
+@router.delete("/{publication_id}/purge", status_code=204)
+async def purge_publication(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
+    user, pub, level = ctx
+    try:
+        svc.purge(actor=_actor(user, level=level), publication_id=pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="publication.purge", resource=pub["id"], params={})
+
+
+# ---------------------------------------------------------------------------
+# versions
+# ---------------------------------------------------------------------------
+@router.post("/{publication_id}/versions", status_code=201)
+async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        v = svc.submit_version(
+            actor=_actor(user, level=level),
+            publication_id=pub["id"],
+            content=body.content(),
+            note=body.note,
+            base_version=body.base_version,
+            title=body.title,
+            design_system_ref=body.design_system,
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.version.submit",
+        resource=pub["id"],
+        params={"number": v["number"], "state": v["state"]},
+    )
+    return {**v, **svc.reader_urls(pub)}
+
+
+@router.get("/{publication_id}/versions")
+async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    from app.artifacts.access import at_least
+
+    user, pub, level = ctx
+    uid = human_id(user)
+    states = ("live", "proposed") if at_least(level, "manage") else ("live",)
+    versions = svc.repo.list_versions(pub["id"], states=states)
+    if not at_least(level, "contribute"):
+        versions = [v for v in versions if v["state"] == "live" or v.get("author_user_id") == uid]
+    for v in versions:
+        v["outdated"] = bool(
+            v["state"] == "proposed"
+            and v.get("base_version") is not None
+            and v["base_version"] < (pub.get("head_version") or 0)
+        )
+    return {"data": versions, "head_version": pub.get("head_version")}
+
+
+@router.get("/{publication_id}/versions/{number}")
+async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    from src.artifacts.errors import NotFound
+
+    _user, pub, _level = ctx
+    version = svc.repo.get_version(pub["id"], number)
+    if version is None:
+        raise _translate(NotFound(f"no such version: v{number}"))
+    return version
+
+
+@router.post("/{publication_id}/versions/{number}/promote")
+async def promote_version(
+    number: int,
+    body: PromoteBody,
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> dict:
+    user, pub, level = ctx
+    try:
+        promoted = svc.promote(
+            actor=_actor(user, level=level), publication_id=pub["id"], number=number, expected_head=body.expected_head
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user), action="publication.version.promote", resource=pub["id"], params={"number": number}
+    )
+    return {**promoted, **svc.reader_urls(pub)}
+
+
+@router.delete("/{publication_id}/versions/{number}", status_code=204)
+async def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
+    user, pub, level = ctx
+    try:
+        version = svc.repo.get_version(pub["id"], number)
+        if version is not None and version["state"] == "proposed":
+            svc.reject_or_withdraw(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
+            action = "publication.version.reject"
+        else:
+            svc.delete_live_version(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
+            action = "publication.version.delete"
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action=action, resource=pub["id"], params={"number": number})
+
+
+@router.put("/{publication_id}/head")
+async def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        updated = svc.set_head(
+            actor=_actor(user, level=level), publication_id=pub["id"], mode=body.mode, number=body.number
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.head.pin",
+        resource=pub["id"],
+        params={"mode": body.mode, "number": body.number},
+    )
+    return updated
+
+
+@router.get("/{publication_id}/diff/{spec}")
+async def diff_versions(
+    spec: str,
+    fmt: Literal["unified", "json", "html"] = "unified",
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+):
+    from fastapi.responses import PlainTextResponse, Response
+
+    _user, pub, _level = ctx
+    a_raw, sep, b_raw = spec.partition("..")
+    if not sep or not a_raw.isdigit() or not b_raw.isdigit():
+        raise HTTPException(
+            status_code=400, detail={"error": "invalid_content", "message": "diff spec must be '<a>..<b>'"}
+        )
+    try:
+        content_type, body = svc.diff(pub["id"], int(a_raw), int(b_raw), fmt)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    if content_type.startswith("application/json"):
+        return Response(content=body, media_type=content_type)
+    return PlainTextResponse(content=body, media_type=content_type)
+
+
+# ---------------------------------------------------------------------------
+# invitations
+# ---------------------------------------------------------------------------
+@router.get("/{publication_id}/invitations")
+async def list_invitations(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    _user, pub, _level = ctx
+    return {"data": [svc._public_invitation(i) for i in svc.repo.invitations_for(pub["id"])]}
+
+
+@router.post("/{publication_id}/invitations", status_code=201)
+async def create_invitation(
+    body: InvitationCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    user, pub, level = ctx
+    try:
+        invitation = svc.create_invitation(actor=_actor(user, level=level), publication_id=pub["id"], name=body.name)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.invitation.create",
+        resource=pub["id"],
+        params={"invitation_id": invitation["id"]},
+    )
+    return invitation
+
+
+@router.delete("/{publication_id}/invitations/{invitation_id}", status_code=204)
+async def revoke_invitation(
+    invitation_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> None:
+    user, pub, level = ctx
+    try:
+        svc.revoke_invitation(actor=_actor(user, level=level), publication_id=pub["id"], invitation_id=invitation_id)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.invitation.revoke",
+        resource=pub["id"],
+        params={"invitation_id": invitation_id},
+    )
+
+
+__all__ = ["PublicationCreate", "VersionSubmit", "router"]

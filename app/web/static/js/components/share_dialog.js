@@ -181,7 +181,7 @@
           label.appendChild(pendingHint);
         }
         // Publications: a level select next to the checkbox, above the
-        // plain read grant it rides on (app/publications/access.py::
+        // plain read grant it rides on (app/artifacts/access.py::
         // LEVEL_ORDER). Not `is_everyone` — a level is a per-group
         // refinement, and "everyone" already carries only plain read.
         if (isPublication && !g.is_everyone) {

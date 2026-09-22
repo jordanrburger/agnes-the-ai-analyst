@@ -55,7 +55,7 @@ KNOWN_UNLINKED = {
     # Reached from the page whose job it is: /publications owns the
     # Publications rail entry, and its own toolbar tab strip is where the
     # Design systems gallery lives — a second rail row would duplicate it.
-    "/publications/design-systems": "cross-linked from /publications' tab strip; a nav row would duplicate it",
+    "/artifacts/design-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
 }
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.

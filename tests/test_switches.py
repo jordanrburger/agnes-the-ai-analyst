@@ -443,8 +443,8 @@ class TestBackwardCompatibility:
 
 
 def test_publications_switch_is_locked_and_restart_effect():
-    s = get_switch("publications")
-    assert s.config_keys == ("publications", "enabled")
-    assert s.env_var == "AGNES_PUBLICATIONS_ENABLED"
+    s = get_switch("artifacts")
+    assert s.config_keys == ("artifacts", "enabled")
+    assert s.env_var == "AGNES_ARTIFACTS_ENABLED"
     assert s.default is False and s.kind == "bool" and s.effect == "restart"
-    assert s.editable is False and "publications.host" in s.lock_reason
+    assert s.editable is False and "artifacts.host" in s.lock_reason

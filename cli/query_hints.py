@@ -80,7 +80,7 @@ def issue_not_found_hint() -> str:
 
 
 def publication_not_found_hint(ref: str) -> str:
-    """Hint for a `404 not_found` from `agnes publish ...` (Task 9 CLI).
+    """Hint for a `404 not_found` from `agnes artifact ...` (Task 9 CLI).
 
     `require_publication_level` answers `404`, never `403`, for a
     publication the caller cannot see at all (existence non-leak, same rule
@@ -89,7 +89,7 @@ def publication_not_found_hint(ref: str) -> str:
     pattern as `facts_not_found_hint` above.
     """
     return (
-        f"No publication {ref}. List yours with `agnes publish list`; a share id "
+        f"No publication {ref}. List yours with `agnes artifact list`; a share id "
         "from a link is not the API id — ask the owner for the publication id."
     )
 

@@ -325,29 +325,25 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
-    # Publications (spec 2026-09-15, plan Task 6). One cohort row per PATH
-    # (`_live_surface_paths` collapses methods), matching the MCP foundation
-    # tool list of spec §15: publication_create/update/propose/promote/get/
-    # list/versions/diff/comments/comment/share, design_system_list/get.
-    # The CLI (`agnes publish ...` / `agnes design-system ...`, Task 9) and
-    # the MCP tools themselves (Task 10) are NOT implemented by this task —
-    # `test_cli_subcommands_registered` / `test_mcp_tools_registered` stay
-    # red for these rows until those two tasks land; this row's job today is
-    # only to keep `test_new_endpoints_are_classified` honest about intent.
-    "/api/publications": ("publish list", "publication_list"),
-    "/api/publications/{publication_id}": ("publish show", "publication_get"),
-    "/api/publications/{publication_id}/versions": ("publish propose", "publication_propose"),
-    "/api/publications/{publication_id}/versions/{number}/promote": ("publish promote", "publication_promote"),
-    "/api/publications/{publication_id}/diff/{spec}": ("publish diff", "publication_diff"),
-    "/api/publications/{publication_id}/comments": ("publish comments", "publication_comments"),
+    # Artifacts (spec 2026-09-15, plan Task 6; renamed from Publications
+    # 2026-09-22). One cohort row per PATH (`_live_surface_paths` collapses
+    # methods), matching the MCP foundation tool list of spec §15:
+    # artifact_create/update/propose/promote/get/list/versions/diff/
+    # comments/comment/share, design_system_list/get. The CLI (`agnes
+    # artifact ...` / `agnes design-system ...`, Task 9) and the MCP tools
+    # themselves (Task 10) shipped in the same plan.
+    "/api/artifacts": ("artifact list", "artifact_list"),
+    "/api/artifacts/{publication_id}": ("artifact show", "artifact_get"),
+    "/api/artifacts/{publication_id}/versions": ("artifact propose", "artifact_propose"),
+    "/api/artifacts/{publication_id}/versions/{number}/promote": ("artifact promote", "artifact_promote"),
+    "/api/artifacts/{publication_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
+    "/api/artifacts/{publication_id}/comments": ("artifact comments", "artifact_comments"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
-    # Publications GC (Task 8, spec §6, §18) — REST landed here; CLI
-    # (`agnes admin publications gc`, Task 9) and MCP (`admin_publications_gc`,
-    # Task 10) land in later tasks of the same plan. This entry is
-    # deliberately red until both follow-on tasks register their surface —
-    # the cohort is the ratchet that keeps them honest, not a note-to-self.
-    "/api/admin/publications/gc": ("admin publications gc", "admin_publications_gc"),
+    # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
+    # 2026-09-22) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
+    # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
+    "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
 }
 
 
@@ -2251,55 +2247,55 @@ _EXEMPT: dict[str, str] = {
     # matching MCP foundation tool (the 13-tool list is read/propose/share
     # only). REST-only for classification purposes until Task 9's CLI
     # lands; no agent-facing MCP lever is planned for any of these.
-    "/api/publications/{publication_id}/visibility": (
-        "agnes publish visibility (Task 9 CLI); no MCP tool — spec §15's foundation "
+    "/api/artifacts/{publication_id}/visibility": (
+        "agnes artifact visibility (Task 9 CLI); no MCP tool — spec §15's foundation "
         "tools cover read/propose/share only, not the owner-only settings"
     ),
-    "/api/publications/{publication_id}/password": (
-        "agnes publish password (Task 9 CLI); no MCP tool, same reasoning as visibility above"
+    "/api/artifacts/{publication_id}/password": (
+        "agnes artifact password (Task 9 CLI); no MCP tool, same reasoning as visibility above"
     ),
-    "/api/publications/{publication_id}/rotate-link": (
-        "agnes publish rotate-link (Task 9 CLI); no MCP tool — burning a public link is "
+    "/api/artifacts/{publication_id}/rotate-link": (
+        "agnes artifact rotate-link (Task 9 CLI); no MCP tool — burning a public link is "
         "an owner action, not something an agent should be able to trigger"
     ),
-    "/api/publications/{publication_id}/restore": (
-        "agnes publish restore (Task 9 CLI); no MCP tool for the trash/restore lifecycle"
+    "/api/artifacts/{publication_id}/restore": (
+        "agnes artifact restore (Task 9 CLI); no MCP tool for the trash/restore lifecycle"
     ),
-    "/api/publications/{publication_id}/purge": (
-        "agnes publish purge (Task 9 CLI); irreversible delete, deliberately no MCP tool"
+    "/api/artifacts/{publication_id}/purge": (
+        "agnes artifact purge (Task 9 CLI); irreversible delete, deliberately no MCP tool"
     ),
-    "/api/publications/{publication_id}/versions/{number}": (
-        "agnes publish show <n> / reject (Task 9 CLI); no MCP tool for a single version or "
-        "for reject — publication_versions (the /versions list path, already in _COHORT) "
+    "/api/artifacts/{publication_id}/versions/{number}": (
+        "agnes artifact show <n> / reject (Task 9 CLI); no MCP tool for a single version or "
+        "for reject — artifact_versions (the /versions list path, already in _COHORT) "
         "is the MCP-visible read"
     ),
-    "/api/publications/{publication_id}/head": (
-        "agnes publish head (Task 9 CLI); no MCP tool — pinning the head is a manager setting"
+    "/api/artifacts/{publication_id}/head": (
+        "agnes artifact head (Task 9 CLI); no MCP tool — pinning the head is a manager setting"
     ),
-    "/api/publications/{publication_id}/comments/{thread_id}/replies": (
-        "agnes publish comment --thread <id> (Task 9 CLI); no separate MCP tool — "
-        "publication_comment (spec §15) covers opening a new thread only"
+    "/api/artifacts/{publication_id}/comments/{thread_id}/replies": (
+        "agnes artifact comment --thread <id> (Task 9 CLI); no separate MCP tool — "
+        "artifact_comment (spec §15) covers opening a new thread only"
     ),
-    "/api/publications/{publication_id}/comments/{thread_id}/resolve": (
-        "agnes publish resolve (Task 9 CLI); no MCP tool for resolving a thread"
+    "/api/artifacts/{publication_id}/comments/{thread_id}/resolve": (
+        "agnes artifact resolve (Task 9 CLI); no MCP tool for resolving a thread"
     ),
-    "/api/publications/{publication_id}/comments/{thread_id}": (
-        "agnes publish comment delete (Task 9 CLI); no MCP tool for deleting a thread"
+    "/api/artifacts/{publication_id}/comments/{thread_id}": (
+        "agnes artifact comment delete (Task 9 CLI); no MCP tool for deleting a thread"
     ),
-    "/api/publications/{publication_id}/invitations": (
-        "agnes publish invite (Task 9 CLI); guest invitations are a human workflow, "
+    "/api/artifacts/{publication_id}/invitations": (
+        "agnes artifact invite (Task 9 CLI); guest invitations are a human workflow, "
         "deliberately no MCP tool"
     ),
-    "/api/publications/{publication_id}/invitations/{invitation_id}": (
-        "agnes publish invite --revoke (Task 9 CLI); same reasoning as the invitations "
+    "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
+        "agnes artifact invite --revoke (Task 9 CLI); same reasoning as the invitations "
         "list above"
     ),
-    "/api/admin/publications/usage": (
-        "agnes admin publications usage (Task 9 CLI, admin-only); no MCP tool — storage "
+    "/api/admin/artifacts/usage": (
+        "agnes admin artifacts usage (Task 9 CLI, admin-only); no MCP tool — storage "
         "visibility is an operator surface, not an agent one"
     ),
-    "/api/admin/publications/{publication_id}/transfer-ownership": (
-        "agnes admin publications transfer-ownership (Task 9 CLI, admin-only); no MCP "
+    "/api/admin/artifacts/{publication_id}/transfer-ownership": (
+        "agnes admin artifacts transfer-ownership (Task 9 CLI, admin-only); no MCP "
         "tool, same reasoning as usage above"
     ),
     "/api/design-systems/{ref}/versions": (

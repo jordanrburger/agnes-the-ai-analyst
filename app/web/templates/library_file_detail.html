@@ -317,7 +317,7 @@
         card.className = 'modal-card';
         card.innerHTML =
           '<h3>Publish</h3>' +
-          '<p class="sub">Creates a Publication at a stable link.</p>' +
+          '<p class="sub">Creates an Artifact at a stable link.</p>' +
           '<label for="lfd-pub-title">Title</label>' +
           '<input type="text" id="lfd-pub-title" placeholder="Derived from the content when left blank">' +
           '<label for="lfd-pub-visibility">Visibility</label>' +
@@ -391,7 +391,7 @@
             var data = await res.json();
             var link = data.url || '';
             if (window.appToast) {
-              window.appToast({ kind: 'success', msg: link ? 'Published — ' + link : 'Published to your Publications' });
+              window.appToast({ kind: 'success', msg: link ? 'Published — ' + link : 'Published to your Artifacts' });
             }
             if (link && navigator.clipboard) {
               try { await navigator.clipboard.writeText(link); } catch (e) { /* clipboard denied */ }

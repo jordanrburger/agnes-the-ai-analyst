@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.publications.fakes import FakeObjectStore
+from tests.artifacts.fakes import FakeObjectStore
 
 
 def _auth(token: str) -> dict:
@@ -22,7 +22,7 @@ def _auth(token: str) -> dict:
 @pytest.fixture
 def fake_store(monkeypatch) -> FakeObjectStore:
     store = FakeObjectStore()
-    monkeypatch.setattr("src.publications.store.publications_object_store", lambda: store)
+    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
     return store
 
 

@@ -1,4 +1,11 @@
-"""SQLAlchemy models behind Publications (PG-ONLY, A3 ratchet — no src/db.py step).
+"""SQLAlchemy models behind Artifacts (PG-ONLY, A3 ratchet — no src/db.py step).
+
+Product naming note (2026-09-22): the feature these tables back was renamed
+"Publications" -> "Artifacts" everywhere a user or agent sees it — routes,
+CLI, MCP tools, web pages. Table names, column names, this module's path,
+the migration id (``0122_publications``) and every class name below are
+schema and stay frozen under the old name; only the product-facing surface
+changed. See ``changelog.d/artifacts.md`` and ``docs/artifacts.md``.
 
 Spec: docs/superpowers/specs/2026-09-15-publications-design.md §5.
 
