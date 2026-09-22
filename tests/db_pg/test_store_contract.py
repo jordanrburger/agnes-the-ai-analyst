@@ -218,6 +218,7 @@ def test_access_tier_change_via_real_handler_round_trip(store_repos, monkeypatch
     from fastapi import BackgroundTasks
 
     from app.api.store import _apply_access_tier_change
+    from src.store_guardrails import InlineResult
 
     repos, _, backend = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
@@ -229,6 +230,21 @@ def test_access_tier_change_via_real_handler_round_trip(store_repos, monkeypatch
     # existing API-level TestClient coverage in test_store_api.py.
     monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
     monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+    # This contract test drives the DB-level transitions the real handler
+    # produces on both backends — it is not exercising the guardrail
+    # pipeline itself (see test_store_api.py's live-bundle re-check
+    # coverage for that), and `_make_entity` never bakes a real bundle on
+    # disk, so the inline re-check the handler now runs before a
+    # private->everyone transition is stubbed to a clean pass.
+    monkeypatch.setattr(
+        "app.api.store.run_inline_checks",
+        lambda *a, **k: InlineResult(
+            manifest={"status": "pass"},
+            static_security={"status": "pass"},
+            content={"status": "pass"},
+            quality={"status": "pass"},
+        ),
+    )
 
     user = {"id": "user-1", "email": "alice@x.com"}
     subs = repos["submissions"]

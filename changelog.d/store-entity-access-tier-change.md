@@ -25,3 +25,13 @@
   `private_entity_cannot_be_org_published`, same conflict `PUT
   /api/store/entities/{id}/publisher` already uses) instead of leaving a
   hidden-but-organization-published row.
+- **The Library's Sharing badge no longer offers "make private" on an
+  organization-published item** — that action always fails with 409
+  `private_entity_cannot_be_org_published`, so the badge now explains why
+  instead of wiring a doomed click.
+- **Going private → everyone now re-runs inline guardrail checks against
+  the entity's live bundle** before re-entering review, instead of
+  assuming an old bundle that passed at upload still passes under
+  whatever rules are current — a bundle that no longer clears them is
+  rejected the same way a fresh upload would be, with no visibility
+  change and no submission created.

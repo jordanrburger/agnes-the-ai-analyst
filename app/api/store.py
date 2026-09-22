@@ -714,6 +714,32 @@ def _apply_access_tier_change(
     # private -> everyone.
     from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
 
+    # The bundle on disk may be unchanged since upload, but the RULES that
+    # judge it are not fixed in time — a deny-list pattern or manifest
+    # requirement added since the original (private) upload must still
+    # catch a bundle that passed back then. Re-run inline checks against
+    # the entity's LIVE plugin dir before either releasing a deferred
+    # review or minting a fresh submission, so a bundle that no longer
+    # passes current rules is rejected the same way a fresh upload would
+    # be — never silently forwarded to LLM review (and potentially
+    # straight to `approved`) on the strength of a stale verdict.
+    plugin_dir = _plugin_dir(entity_id)
+    inline = run_inline_checks(
+        plugin_dir,
+        type_=entity["type"],
+        description=entity.get("description"),
+    )
+    _reject_inline_or_continue(
+        conn=conn,
+        user=user,
+        inline=inline,
+        plugin_dir=plugin_dir,
+        cleanup_paths=[],  # the live bundle stays — nothing staged to clean up
+        type_=entity["type"],
+        name=entity["name"],
+        context="access_change",
+    )
+
     guardrails_enabled = get_guardrails_enabled()
     provider_ready = get_guardrails_llm_provider_ready()
     hold_for_review = guardrails_enabled
@@ -738,7 +764,6 @@ def _apply_access_tier_change(
     else:
         from src.store_guardrails.bundle_meta import compute_bundle_meta
 
-        plugin_dir = _plugin_dir(entity_id)
         bundle_meta = compute_bundle_meta(plugin_dir)
         sub_id = subs_repo.create(
             submitter_id=user["id"],

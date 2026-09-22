@@ -448,6 +448,24 @@
                         aria-label="Sharing: {{ c.visibility_label }}. Change who can see {{ c.title }}">
                   {{ _vis_icon }}{{ c.visibility_label }}{{ _chevron }}
                 </button>
+                {% elif c.publisher_kind == 'organization' %}
+                {# An organization-published entity cannot take the
+                   everyone -> private action below: `PUT
+                   /api/store/entities/{id}` rejects `access=private` on it
+                   with 409 `private_entity_cannot_be_org_published` (the
+                   publisher attribution has to change first, and that's a
+                   separate, admin-only workflow this control does not
+                   offer). Wiring the click anyway would just trade a clear
+                   reason for a guaranteed error after the fact, so this
+                   wears the SAME muted `--fixed` tint with none of the
+                   editable affordances (no button, no `data-share-info`,
+                   no chevron/hover) and a tooltip that names the reason
+                   instead. #}
+                <span class="lib-vis lib-vis--{{ c.visibility }} lib-vis--fixed" data-vis-chip="{{ c.id }}"
+                      data-tip="{{ c.visibility_label }} — published as {{ c.owner_label }}. Change publisher attribution first to make {{ c.title }} private"
+                      aria-label="Sharing: {{ c.visibility_label }}. Published as {{ c.owner_label }}. Change publisher attribution first to make {{ c.title }} private">
+                  {{ _vis_icon }}{{ c.visibility_label }}
+                </span>
                 {% else %}
                 {# An APPROVED store entity is already readable by everyone here.
                    `PUT /api/store/entities/{id}` now accepts `access` (issue

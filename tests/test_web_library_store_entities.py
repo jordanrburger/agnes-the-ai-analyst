@@ -84,7 +84,7 @@ def _install(entity_id: str, user_id: str) -> None:
 
 def _row(text: str, title: str) -> str | None:
     """The one table row whose data-title is ``title``."""
-    m = re.search(r'<tr class="lib-row[^"]*"[^>]*data-title="' + re.escape(title) + r'".*?</tr>', text, re.S)
+    m = re.search(r'<tr class="lib-row[^"]*"[^>]*data-title="' + re.escape(title) + r'".*?</tr>', text, re.DOTALL)
     return m.group(0) if m else None
 
 
@@ -461,6 +461,49 @@ def test_org_marker_is_not_gated_by_the_unverified_flag(seeded_app, monkeypatch)
     row = _row(text, "Org Skill Flag Off")
     assert row, "approved org skill must appear in library"
     assert "ds-trust--org" in row
+
+
+# ---------------------------------------------------------------------------
+# Sharing badge — an organization-published item offers no doomed
+# "make private" action
+# ---------------------------------------------------------------------------
+
+
+def test_org_published_owned_entity_offers_no_make_private_control(seeded_app):
+    """`PUT /api/store/entities/{id}` rejects `access=private` on an
+    organization-published entity with 409
+    `private_entity_cannot_be_org_published` — so the owner's Sharing badge
+    must not wire up the `makeSkillPrivate` action (`data-share-info`) that
+    would only ever land on that error. It still renders as a badge, just a
+    non-actionable one that explains why, consistent with how a "Shared
+    with you" row is read-only elsewhere on this page."""
+    eid = _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Org Owned Skill", status="approved")
+    _set_publisher_kind(eid, "organization")
+
+    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(text, "Org Owned Skill")
+    assert row, "the caller's own approved org-published skill must appear in their Library"
+    assert f'data-share-info="{eid}"' not in row, "an org-published row must not wire the doomed make-private action"
+    assert "makeSkillPrivate" not in row
+    # Still explains itself rather than going silent: same muted badge
+    # family (`--fixed`) as the other non-actionable Sharing states, with a
+    # tooltip naming the reason instead of a generic post-click error.
+    assert "lib-vis--fixed" in row
+    assert "change publisher attribution first" in row.lower()
+
+
+def test_org_published_unowned_entity_keeps_shared_with_you_reading(seeded_app):
+    """Someone else's org-published item is unaffected: it still reads as
+    the ordinary read-only 'Shared with you' state, not the new
+    owner-only explanation."""
+    eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Org Someone Elses", status="approved")
+    _set_publisher_kind(eid, "organization")
+
+    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(text, "Org Someone Elses")
+    assert row, "an approved org-published skill must appear in every eligible Library"
+    assert f'data-share-info="{eid}"' not in row
+    assert "makeSkillPrivate" not in row
 
 
 class TestLibraryDraftsBand:

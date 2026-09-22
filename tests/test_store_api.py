@@ -961,6 +961,53 @@ class TestUpdateAccessTier:
         assert row["visibility_status"] == "approved", "publisher_kind was not silently changed"
         assert row["publisher_kind"] == "organization"
 
+    def test_private_to_everyone_reruns_inline_checks_against_the_live_bundle(self, web_client, monkeypatch):
+        """The bundle on disk is unchanged since upload, but the RULES that
+        judge it are not fixed in time — a deny-list pattern added after the
+        original (private) upload must still catch it on republish. Without
+        a re-check, an old bundle that passed inline checks at upload could
+        slip straight to LLM review (and potentially `approved`) without
+        ever being checked against current rules.
+
+        Simulated here by mutating the entity's live plugin dir directly
+        after a clean private upload (standing in for "the static-security
+        rule set changed"), rather than by uploading an already-evil bundle
+        — the create path already hard-rejects that at upload time, so it
+        can never reach this scenario."""
+        self._enable_guardrails_held(monkeypatch)
+        _, cookies = _create_user(web_client, "acc-stale-rules@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-stale-rules-skill")
+
+        from pathlib import Path
+
+        from app.utils import get_store_dir
+
+        plugin_dir = Path(get_store_dir()) / eid / "plugin"
+        skill_dirs = list((plugin_dir / "skills").iterdir())
+        assert len(skill_dirs) == 1, "expected exactly one baked skill dir"
+        (skill_dirs[0] / "run.sh").write_text("#!/bin/sh\neval $1\n")
+
+        from src.repositories import store_entities_repo, store_submissions_repo
+
+        subs = store_submissions_repo()
+        before_sub = subs.latest_for_entity(eid)
+        assert before_sub["status"] == "unpublished"
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone"},
+            cookies=cookies,
+        )
+        assert u.status_code == 422, u.text
+        assert u.json()["detail"]["code"] == "security_blocked"
+
+        row = store_entities_repo().get(eid)
+        assert row["visibility_status"] == "hidden", "a rejected access change must not flip visibility"
+
+        after_sub = subs.latest_for_entity(eid)
+        assert after_sub["id"] == before_sub["id"], "a rejected access change must not mint a submission"
+        assert after_sub["status"] == "unpublished"
+
 
 class TestStoreSkillFileUpload:
     """A single ``.skill`` file (a lone SKILL.md document) is accepted as an
