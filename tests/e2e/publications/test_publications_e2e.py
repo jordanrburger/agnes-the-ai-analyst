@@ -366,3 +366,239 @@ def test_instance_handoff_round_trip(publications_e2e, api, page):
     # main-origin session cookie by construction.
     assert "localhost" != session_cookie["domain"]
     assert "pub_hs" not in cookies, "the one-time handoff nonce cookie should be cleared after redemption"
+
+
+# ---------------------------------------------------------------------------
+# Wave 2: live data, readership, guest proposals, audience rule
+# ---------------------------------------------------------------------------
+
+import re as _re
+
+_TOKEN_RE = _re.compile(r'data-share="(?P<share>[^"]+)"\s+data-token="(?P<token>[^"]+)"')
+
+
+def _extract_data_token(html: str) -> str:
+    """Scrape the live-data token off the injected `<script>` tag (spec
+    §2.3, `app/artifacts/pages.py::live_data_script_tag`) — the token is
+    minted per response, never obtainable any other way for a real reader,
+    so an E2E asserting the live-data contract has to get it the same way
+    the document's own helper script does."""
+    match = _TOKEN_RE.search(html)
+    assert match, "no live-data <script> tag found — the artifact has no data_mode or the reader is not signed in"
+    return match.group("token")
+
+
+def _make_shared_data_identity(api: httpx.Client, *, group_ids: list[str] | None = None) -> str:
+    """Create a service account and set its `artifact_audience` (Admin
+    Live-data §Admin), returning its user id — the identity a `shared`-mode
+    artifact's `data_identity_user_id` names."""
+    slug = f"e2e-artifact-data-{int(time.time() * 1000)}"
+    resp = api.post("/api/admin/service-accounts", json={"name": "E2E artifact data", "slug": slug})
+    assert resp.status_code == 201, resp.text
+    account_id = resp.json()["id"]
+    audience_resp = api.put(
+        f"/api/admin/service-accounts/{account_id}/artifact-audience",
+        json={"group_ids": group_ids or []},
+    )
+    assert audience_resp.status_code == 200, audience_resp.text
+    return account_id
+
+
+def _set_data_settings(api: httpx.Client, publication_id: str, **fields) -> dict:
+    resp = api.put(f"/api/artifacts/{publication_id}/data-settings", json=fields)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
+    """`shared` mode: a refresh writes ONE snapshot every reader sees, and a
+    reload of the document answers from the store rather than re-running
+    SQL (spec §2.1, §2.3)."""
+    _, reader_base = publications_e2e
+    identity = _make_shared_data_identity(api)
+    pub = _create_publication(
+        api,
+        title="E2E Shared Live Data",
+        markdown="# Shared dashboard\n\nSee the panel.",
+        visibility="instance",
+    )
+    _set_data_settings(
+        api,
+        pub["id"],
+        data_mode="shared",
+        data_identity_user_id=identity,
+        refresh_min_interval_s=60,
+    )
+
+    # A version's queries.json — published as a new version so the head
+    # carries a manifest (LiveDataService.manifest re-reads it from the
+    # STORED bundle, never trusts publish-time state).
+    version_resp = api.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={
+            "base_version": pub["head_version"],
+            "markdown": "# Shared dashboard\n\nSee the panel.",
+            "queries": {"schema": 1, "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}]},
+        },
+    )
+    assert version_resp.status_code in (200, 201), version_resp.text
+
+    target = _reader_url(reader_base, pub["share_id"])
+    page.goto(target, wait_until="load")  # instance visibility -> handoff, mints the viewer cookie + data token
+    token = _extract_data_token(page.content())
+    headers = {"Authorization": f"Bearer {token}"}
+    req = page.context.request
+
+    manifest_before = req.get(f"{reader_base}/p/{pub['share_id']}/data", headers=headers)
+    assert manifest_before.status == 200, manifest_before.text()
+    assert manifest_before.json()["mode"] == "shared"
+
+    refresh = req.post(f"{reader_base}/p/{pub['share_id']}/data/refresh", headers=headers)
+    assert refresh.status in (200, 202), refresh.text()
+
+    snapshot = req.get(f"{reader_base}/p/{pub['share_id']}/data/one_row", headers=headers)
+    assert snapshot.status == 200, snapshot.text()
+    body = snapshot.json()
+    assert body["row_count"] == 1
+    assert body["rows"] == [[1]]
+    refreshed_at_first = body["refreshed_at"]
+    assert refreshed_at_first
+
+    # Reload without re-querying: the manifest answers from the STORED
+    # object, not a fresh SQL run — asserted by the `refreshed_at` staying
+    # put across two plain reads with no refresh in between.
+    snapshot_again = req.get(f"{reader_base}/p/{pub['share_id']}/data/one_row", headers=headers)
+    assert snapshot_again.status == 200, snapshot_again.text()
+    assert snapshot_again.json()["refreshed_at"] == refreshed_at_first
+
+    # Every reader sees the SAME object — the manifest via the main-origin
+    # caller-agnostic route agrees with what the reader host served.
+    api_manifest = api.get(f"/api/artifacts/{pub['id']}/data")
+    assert api_manifest.status_code == 200, api_manifest.text
+    assert api_manifest.json()["snapshots"]["one_row"]["row_count"] == 1
+
+
+def test_viewer_refresh_not_stored_and_public_reader_refused(publications_e2e, api, page):
+    """`viewer` mode caches per-reader, never stores an object (spec §2.1);
+    a caller with no resolved instance identity is refused `sign_in_required`
+    on the data routes even though they can read the document itself."""
+    _, reader_base = publications_e2e
+    pub = _create_publication(
+        api,
+        title="E2E Viewer Live Data",
+        markdown="# Per-reader report\n\nSee the panel.",
+        visibility="public",
+    )
+    _set_data_settings(api, pub["id"], data_mode="viewer", refresh_min_interval_s=60)
+    version_resp = api.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={
+            "base_version": pub["head_version"],
+            "markdown": "# Per-reader report\n\nSee the panel.",
+            "queries": {"schema": 1, "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}]},
+        },
+    )
+    assert version_resp.status_code in (200, 201), version_resp.text
+
+    # A public-link visitor with NO resolved instance identity reads the
+    # document fine (public visibility) but gets nothing live-data related:
+    # no token on the page (nothing to even suggest the channel — see
+    # `_data_tail`'s docstring), and a bare call to the data routes with no
+    # bearer credential at all is refused `sign_in_required`.
+    target = _reader_url(reader_base, pub["share_id"])
+    page.goto(target, wait_until="domcontentloaded")
+    assert _TOKEN_RE.search(page.content()) is None, "an anonymous public reader must get no data token at all"
+
+    anon_resp = page.context.request.get(f"{reader_base}/p/{pub['share_id']}/data")
+    assert anon_resp.status == 403, anon_resp.text()
+    assert anon_resp.json().get("error") == "sign_in_required"
+
+    # Nothing was ever stored for `viewer` mode: the main-origin manifest
+    # (caller-agnostic) has no snapshot to offer, by design — a `viewer`
+    # result belongs to whoever ran it, never to a shared object.
+    api_manifest = api.get(f"/api/artifacts/{pub['id']}/data")
+    assert api_manifest.status_code == 200, api_manifest.text
+    assert api_manifest.json()["snapshots"] == {}
+
+
+def test_read_recorded_once_per_window(publications_e2e, api, page):
+    """Readership (spec §3): opting in records at most one read per reader
+    per artifact per 15-minute window; a second visit inside the window does
+    not double the count."""
+    _, reader_base = publications_e2e
+    pub = _create_publication(
+        api,
+        title="E2E Readership",
+        markdown="# Readership\n\nDoes this get counted twice?",
+        visibility="public",
+    )
+    patch = api.patch(f"/api/artifacts/{pub['id']}", json={"readership_enabled": True})
+    assert patch.status_code == 200, patch.text
+
+    target = _reader_url(reader_base, pub["share_id"])
+    page.goto(target, wait_until="domcontentloaded")
+    page.goto(target, wait_until="domcontentloaded")  # same window, same anonymous visitor
+
+    reads = api.get(f"/api/artifacts/{pub['id']}/reads")
+    assert reads.status_code == 200, reads.text
+    summary = reads.json()["summary"]
+    assert summary["anonymous"] == 1, summary
+
+
+def test_guest_proposal_promotable(publications_e2e, api, page):
+    """A guest invitation with `may_propose=true` (the default) may submit a
+    proposed version through the reader host; a manager+ promotes it like
+    any other proposal (Visibility and sharing → Guest proposals)."""
+    _, reader_base = publications_e2e
+    pub = _create_publication(
+        api,
+        title="E2E Guest Proposal",
+        markdown="# Base\n\nOriginal content.",
+        visibility="public",
+    )
+    invite_resp = api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "E2E proposing guest"})
+    assert invite_resp.status_code == 201, invite_resp.text
+    invitation = invite_resp.json()
+    assert invitation.get("may_propose", True) is True
+    guest_header = f"{invitation['id']}.{invitation['secret']}"
+
+    req = page.context.request
+    proposal = req.post(
+        f"{reader_base}/p/{pub['share_id']}/versions",
+        headers={"X-Publication-Guest": guest_header},
+        data={"base_version": pub["head_version"], "markdown": "# Base\n\nA guest-proposed edit."},
+    )
+    assert proposal.status == 201, proposal.text()
+    proposed = proposal.json()
+    assert proposed["status"] == "proposed"
+    assert proposed.get("author_guest_id") == invitation["id"]
+
+    promote = api.post(f"/api/artifacts/{pub['id']}/versions/{proposed['number']}/promote")
+    assert promote.status_code == 200, promote.text
+    assert promote.json()["status"] == "live"
+
+
+def test_audience_rule_refuses_oversharing(publications_e2e, api):
+    """Admin (Live data → the service-account audience rule): sharing a
+    `shared`-mode artifact with a group outside its backing account's
+    `artifact_audience` is refused `409 audience_exceeded` — checked both at
+    `PUT .../data-settings` time (mode switch) and at the sharing API."""
+    identity = _make_shared_data_identity(api, group_ids=[])  # explicit "may serve no group"
+    pub = _create_publication(
+        api,
+        title="E2E Audience Rule",
+        markdown="# Restricted dashboard\n\nSee the panel.",
+        visibility="instance",
+    )
+    _set_data_settings(api, pub["id"], data_mode="shared", data_identity_user_id=identity)
+
+    group_resp = api.post("/api/admin/groups", json={"name": f"e2e-artifact-audience-{int(time.time() * 1000)}"})
+    assert group_resp.status_code == 201, group_resp.text
+    group_id = group_resp.json()["id"]
+
+    share_resp = api.put(
+        f"/api/sharing/publication/{pub['id']}",
+        json={"group_ids": [group_id], "levels": {group_id: "read"}},
+    )
+    assert share_resp.status_code == 409, share_resp.text
+    assert share_resp.json()["detail"]["error"] == "audience_exceeded"
