@@ -429,6 +429,32 @@ class TestFetchGuards:
         assert posted == []
         assert "fetch limit" in repo.get_attachment(row["id"], "26793")["fetch_error"]
 
+    def test_an_empty_file_is_stored_rather_than_retried_for_ever(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        """`""` is the valid base64 encoding of an empty file, and a declared
+        size of zero is accepted, so a truthiness test on the encoded string
+        would classify a legitimately empty attachment as corruption."""
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        empty = _attachment(id="26799", filename="notes.txt", media_type="text/plain", size=0)
+        assert _push(c, [_change(row["id"], [empty])]).status_code == 200
+
+        import app.services.support_sender as sender
+        from src.repositories import issue_reports_repo
+
+        monkeypatch.setattr(sender, "_post", lambda *a, **k: {"data_base64": ""})
+        repo = issue_reports_repo()
+        ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
+        assert sender.fetch_attachment(ref) is True
+
+        stored = repo.get_attachment(row["id"], "26799")
+        assert stored["stored_path"] and stored["fetch_error"] is None
+        got = c.get(f"/api/issues/{row['id']}/attachments/26799", headers=_auth(tok))
+        assert got.status_code == 200 and got.content == b""
+
     def test_a_send_that_never_left_does_not_burn_the_backoff(
         self, state_backend, seeded_app_both, monkeypatch
     ):
@@ -453,11 +479,17 @@ class TestFetchGuards:
         assert again["attempts"] == 0
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
 
-    def test_the_drain_stops_at_its_deadline_between_files(
+    def test_the_drain_stops_at_its_deadline_BETWEEN_files(
         self, state_backend, seeded_app_both, monkeypatch
     ):
         """Each fetch is a whole file against a 30 s timeout, so a batch
-        entered just before the deadline would run minutes past it."""
+        entered just before the deadline would run minutes past it.
+
+        **Between, not before.** One attempt is always allowed however little
+        budget is left, because a retry interval short enough to make the
+        budget smaller than the margin would otherwise strand every queued
+        file for ever. So an expired deadline takes exactly one row and leaves
+        the rest queued, rather than taking none."""
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _file_report(c, tok)
@@ -469,9 +501,42 @@ class TestFetchGuards:
         monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
         calls = []
         monkeypatch.setattr(sender, "fetch_attachment", lambda r: calls.append(r) or True)
-        # A deadline already in the past: nothing may be fetched at all.
-        assert sender.fetch_pending_attachments(deadline=sender.time.monotonic() - 1) == 0
-        assert calls == []
+        assert sender.fetch_pending_attachments(deadline=sender.time.monotonic() - 1) == 1
+        assert len(calls) == 1
+
+
+class TestDrainPacing:
+    """The deadline must bound the drain without preventing it."""
+
+    def test_a_short_retry_interval_still_fetches_something(self, monkeypatch):
+        """**A budget smaller than the safety margin used to strand every
+        file.** The worker gives a tick `retry_interval * 0.6` and the drain
+        leaves `_TIMEOUT_SECONDS` of room, so an interval of 50 s or less
+        produced a budget below the margin: every tick broke before its first
+        fetch and the queue never drained. One attempt is always allowed."""
+        import app.services.support_sender as sender
+
+        monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
+        rows = [{"id": f"ica_{n}"} for n in range(3)]
+        monkeypatch.setattr(sender, "_repo", lambda: type("R", (), {"list_pending_attachments": staticmethod(lambda **k: rows)})())
+        calls = []
+        monkeypatch.setattr(sender, "fetch_attachment", lambda r: calls.append(r["id"]) or True)
+
+        # 18 s of budget against a 30 s margin: the old test was true on entry.
+        budget = sender.time.monotonic() + 18
+        assert sender.fetch_pending_attachments(deadline=budget) == 1
+        assert calls == ["ica_0"], "exactly one, and never zero"
+
+    def test_a_drain_already_running_yields_rather_than_piling_up(self, monkeypatch):
+        """Selecting does not claim, so two drains would fetch the same rows."""
+        import app.services.support_sender as sender
+
+        monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
+        assert sender._ATTACHMENT_DRAIN_LOCK.acquire(blocking=False)
+        try:
+            assert sender.fetch_pending_attachments() == 0
+        finally:
+            sender._ATTACHMENT_DRAIN_LOCK.release()
 
 
 class TestStoragePath:

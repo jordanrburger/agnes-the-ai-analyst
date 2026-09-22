@@ -922,13 +922,16 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
             len(encoded),
             declared,
         )
-        repo.mark_attachment_error(
-            attachment_id, error=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit"
-        )
+        repo.mark_attachment_error(attachment_id, error=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
         return False
 
+    # **Every string is decoded, including the empty one.** `""` is the valid
+    # base64 encoding of an empty file, and `_size` accepts a declared zero, so
+    # a truthiness test here would classify a legitimately empty attachment as
+    # corruption and back it off for ever. A missing or non-string value is
+    # still refused.
     data = None
-    if isinstance(encoded, str) and encoded:
+    if isinstance(encoded, str):
         try:
             data = base64.b64decode(encoded, validate=True)
         except (ValueError, TypeError):
@@ -948,9 +951,7 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
             len(data),
             _MAX_FETCH_BYTES,
         )
-        repo.mark_attachment_error(
-            attachment_id, error=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit"
-        )
+        repo.mark_attachment_error(attachment_id, error=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
         return False
 
     stored_path = _store_attachment_bytes(str(row["issue_id"]), external_id, data)
@@ -992,14 +993,25 @@ def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float
             return 0
 
         fetched = 0
-        for row in rows:
+        for position, row in enumerate(rows):
             # **Checked per row, and against the time a fetch actually takes.**
             # Each one is a whole file against `_TIMEOUT_SECONDS`, so a plain
             # `>= deadline` test would start a fetch with a millisecond left
             # and overrun by the full timeout -- and the tick budget exists
             # precisely so one tick finishes before the next is due. Leaving
             # room for the worst case is what makes the budget honest.
-            if deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
+            #
+            # **Never before the first row, though**, or a short retry interval
+            # strands every attachment for ever. The worker gives a tick
+            # `retry_interval * 0.6`, and `retry_interval_seconds` accepts any
+            # positive value, so an interval of 50 s or less produces a budget
+            # smaller than the margin: the test would be true on entry, every
+            # tick would break before fetching anything, and the queue would
+            # never drain. Guaranteeing one attempt costs at most one
+            # timeout's overrun, and `_ATTACHMENT_DRAIN_LOCK` is what keeps
+            # that from compounding -- a tick that overlaps the previous one's
+            # drain returns immediately rather than fetching in parallel.
+            if position and deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
                 logger.info("support attachment fetch stopped at its deadline; the rest stays queued")
                 break
             if fetch_attachment(row):
