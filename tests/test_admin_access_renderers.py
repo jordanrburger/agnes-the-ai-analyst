@@ -715,8 +715,8 @@ class TestTheCorpusFilePreviewNoteNamesTheTotal:
     def test_bundle_table_note_reads_items_total(self):
         js = access_js()
         # The block that computes `truncatedNote` must read `items_total`
-        # from the same truncated block it flags `filesTruncated` from.
-        idx = js.index("filesTruncated = true")
+        # from the corpus_file blocks it flags `filesTruncated` from.
+        idx = js.index('if (t.type_key === "corpus_file") {')
         window = js[idx : idx + 400]
         assert "items_total" in window
 
@@ -728,43 +728,56 @@ class TestTheCorpusFilePreviewNoteNamesTheTotal:
 
 
 class TestMultipleTruncatedCollectionsSumTheirTotals:
-    """Devin review on #2732: the first cut of item 5 read `items_total` from
-    the LAST truncated `corpus_file` block only, overwriting rather than
-    summing — with two truncated collections (A: 340 files, B: 100), the
-    overview note could read "100 total" and the picker "340 total", both
-    wrong for a 440-file reality.
+    """Devin review on #2732 (two rounds):
 
-    These tests execute the ACTUAL accumulation line lifted verbatim out of
+    Round 1 — the first cut of item 5 read `items_total` from the LAST
+    truncated `corpus_file` block only, overwriting rather than summing —
+    with two truncated collections (A: 340 files, B: 100), the note could
+    read "100 total" for a 440-file reality.
+
+    Round 2 — the round-1 fix still filtered the sum to truncated blocks
+    only. The note describes the file count across the WHOLE overview once
+    ANY one collection truncates, so a complete (non-truncated) collection
+    sitting beside a truncated one must still be counted in. Fixture below:
+    A truncated at 340, B complete at 60 files (not truncated) → 400 total,
+    not 340.
+
+    These tests execute the ACTUAL accumulation block lifted verbatim out of
     `admin_access.js` (not a reimplementation, which could drift from the
     real code) against a two-block fixture, proving the sum rather than just
     the presence of `items_total`."""
 
-    def _accumulator_line(self, anchor: str) -> str:
-        js = access_js()
-        idx = js.index(anchor)
-        window = js[idx : idx + 400]
-        line = next(ln for ln in window.splitlines() if "items_total" in ln and "+" in ln)
-        return line.strip()
+    _FIXTURE = """
+const blocks = [
+  { items_truncated: true, items_total: 340 },
+  { items_truncated: false, items_total: 60 },
+];
+"""
 
     def test_bundle_table_note_sums_across_blocks(self):
-        line = self._accumulator_line("filesTruncated = true")
+        js = access_js()
+        start = js.index('if (t.type_key === "corpus_file") {')
+        # Closing brace of that if-block sits right before the loop's own
+        # closing brace — grab up to the first blank-ish `        }` after it.
+        end = js.index("\n        }\n", start) + len("\n        }")
+        block = js[start:end]
         node = shutil.which("node")
         if not node:
             pytest.skip("node not available")
         script = f"""
 let filesTotal = null;
-const blocks = [
-  {{ items_truncated: true, items_total: 340 }},
-  {{ items_truncated: true, items_total: 100 }},
-];
+let filesTruncated = false;
+const t = {{ type_key: "corpus_file" }};
+{self._FIXTURE}
 for (const b of blocks) {{
-  {line}
+  {block}
 }}
-console.log(JSON.stringify(filesTotal));
+console.log(JSON.stringify({{ filesTotal, filesTruncated }}));
 """
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
-        assert json.loads(out.stdout) == 440
+        result = json.loads(out.stdout)
+        assert result == {"filesTotal": 400, "filesTruncated": True}
 
     def test_picker_subtitle_sums_across_blocks(self):
         js = access_js()
@@ -777,11 +790,11 @@ console.log(JSON.stringify(filesTotal));
         script = f"""
 const fileBlocksForTotal = [
   {{ items_truncated: true, items_total: 340 }},
-  {{ items_truncated: true, items_total: 100 }},
+  {{ items_truncated: false, items_total: 60 }},
 ];
 {reduce_stmt}
 console.log(JSON.stringify(truncatedTotal));
 """
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
-        assert json.loads(out.stdout) == 440
+        assert json.loads(out.stdout) == 400
