@@ -168,6 +168,28 @@
     target.textContent = text || "";
   }
 
+  // A markdown table is built inside `.data-table-wrap`, whose "there is
+  // more this way" edge fade is wired by js/table_scroll_cue.js at DOM
+  // ready — which is long before any of these wrappers exist, since the
+  // whole thread is built from the API after load. That module exposes
+  // `scan()` for exactly this case. Called once per repaint rather than
+  // once per body: it is a querySelectorAll over the page, and doing it per
+  // comment would make a twenty-comment thread do it twenty times.
+  //
+  // Guarded and wrapped for the reason `renderMarkdownInto` is: the thread
+  // has to render whether or not a decoration's script loaded, and a throw
+  // in here would surface as "Couldn't post the comment" about a comment
+  // the server already stored.
+  function rescanTableCues() {
+    var cue = window.AgnesTableScrollCue;
+    if (!cue || !cue.scan) return;
+    try {
+      cue.scan();
+    } catch (e) {
+      // A cue is a decoration. Nothing about the thread depends on it.
+    }
+  }
+
   // The destination for a link whose URL this page did not choose, or null
   // when there is none to trust. `row.page_url` is the one such value the
   // drawer renders, on both pages this script serves — `renderContext` sits
@@ -533,6 +555,8 @@
 
     var commentBox = document.getElementById("iss-comment-body");
     if (commentBox) commentBox.value = "";
+
+    rescanTableCues();
   }
 
   function renderContext(row) {
@@ -789,6 +813,7 @@
         var empty = document.querySelector("#iss-comments .iss-comments-empty");
         if (empty) empty.remove();
         document.getElementById("iss-comments").appendChild(renderComment(res.body));
+        rescanTableCues();
         if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([res.body]);
         bumpReplyCount(issueId);
       })
