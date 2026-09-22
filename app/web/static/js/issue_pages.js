@@ -191,16 +191,32 @@
   }
 
   // The reply box is a plain <textarea> in the template, and
-  // js/issue_editor.js may mount a markdown editor over it. That editor
-  // mirrors every keystroke back into `textarea.value`, so READING the reply
-  // needs no bridge at all — `submitComment` reads the same property it
-  // always did. Only writing to it and focusing it do, which is what these
-  // two are: clearing a textarea the editor is covering would leave the
-  // comment that was just posted still on screen.
+  // js/issue_editor.js may mount a markdown editor over it. Reading, writing
+  // and focusing all go through the editor when one is mounted.
+  //
+  // **Reading used to skip the bridge**, on the grounds that the editor
+  // mirrors every keystroke into `textarea.value` so `submitComment` could
+  // read the property it always did. That made one update listener the only
+  // thing between what the reporter typed and what the tracker received: if
+  // it threw or mis-gated, the box showed the reply on screen and posted
+  // whatever the hidden textarea last held, silently. The editor is
+  // progressive enhancement, which protects against the bundle failing to
+  // MOUNT, not against a mounted editor whose listener is broken. Reading
+  // from the editor makes the mirror a convenience again.
   //
   // Read off `window` at call time, for the reason `renderMarkdownInto` is:
   // the script tags are `defer` in document order, and a 404 on one of them
   // must leave the box working rather than the page throwing.
+  /** What the reporter actually typed: the editor when one is live. */
+  function commentValue(box) {
+    var editor = window.AgnesIssueEditor;
+    if (editor && editor.active()) {
+      var text = editor.getValue();
+      if (text !== null && text !== undefined) return text;
+    }
+    return box ? box.value : "";
+  }
+
   function setCommentValue(text) {
     var box = document.getElementById("iss-comment-body");
     if (!box) return;
@@ -823,7 +839,7 @@
     var issueId = currentDetailId;
     var generation = detailGeneration;
     var box = document.getElementById("iss-comment-body");
-    var body = (box.value || "").trim();
+    var body = (commentValue(box) || "").trim();
     if (!body) {
       focusCommentBox();
       return;

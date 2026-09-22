@@ -382,12 +382,55 @@ def test_the_toolbar_is_not_in_the_template():
 
 
 def test_issue_pages_writes_the_reply_box_through_the_bridge():
-    """`.value` is READ directly — every keystroke is mirrored back into the
-    textarea — but WRITING it has to reach the editor too, or the box still
-    shows the comment that was just posted."""
+    """Writing has to reach the editor, or the box still shows the comment
+    that was just posted."""
     src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
     assert 'document.getElementById("iss-comment-body").value = ""' not in src
     assert src.count("setCommentValue(") >= 3, "the clear on render, the clear on success, and the definition"
+
+
+def test_issue_pages_reads_the_reply_from_the_editor_not_the_mirror():
+    """**The one that can cost a comment.** The editor mirrors every keystroke
+    into `textarea.value`, and submit used to read that property. That made a
+    single update listener the only thing between what the reporter typed and
+    what the tracker received: throw in it, or mis-gate `docChanged`, and the
+    box shows the reply on screen while the hidden textarea's stale value is
+    posted — silently, with nothing logged and nothing for the reporter to
+    see.
+
+    Progressive enhancement does not cover this. It covers the bundle failing
+    to MOUNT, not a mounted editor whose listener is broken. So submit asks
+    the editor."""
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    assert "commentValue(box)" in src, "submit must go through the bridge"
+    assert 'var body = (box.value || "").trim();' not in src, "the direct read is the bug"
+
+
+def test_the_editor_exposes_the_document_it_holds():
+    """`getValue` returns null when nothing is mounted, which is what lets
+    `commentValue` fall back to the textarea without asking twice."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    assert "getValue: function ()" in src
+    assert "view ? view.state.doc.toString() : null" in src
+
+
+def test_a_stale_mirror_no_longer_costs_the_comment():
+    """The property this whole bridge exists for, driven rather than asserted
+    about. `commentValue` is pure over its two inputs, so node can run it with
+    a deliberately WRONG textarea beside a live editor: the editor wins."""
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    start = src.index("function commentValue(box)")
+    body = src[start : src.index("\n  function ", start + 10)]
+    def run(active: str) -> str:
+        return _node_run(
+            "const window = { AgnesIssueEditor: { active: () => %s, getValue: () => 'what they typed' } };\n"
+            % active
+            + body
+            + "\nprocess.stdout.write(commentValue({ value: 'a stale mirror' }));\n"
+        )
+
+    assert run("true") == "what they typed", "a live editor must win over the mirror"
+    assert run("false") == "a stale mirror", "with no editor the textarea IS the model"
 
 
 # ── The vendored bundle and its recipe ────────────────────────────────────

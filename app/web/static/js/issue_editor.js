@@ -636,11 +636,28 @@
 
   global.AgnesIssueEditor = {
     mount: mount,
-    /** Is an editor live? issue_pages.js asks before WRITING `.value`;
-     *  reading it needs no bridge, because every keystroke is mirrored
-     *  back into the textarea as it is typed. */
+    /** Is an editor live? issue_pages.js asks before reading or writing. */
     active: function () {
       return !!view;
+    },
+    /**
+     * The document, from the editor itself.
+     *
+     * **The mirror is a convenience; this is the source of truth.** The
+     * update listener copies every keystroke into `textarea.value`, and
+     * `submitComment` used to read that property directly. That made one
+     * untested listener the only thing standing between what the reporter
+     * typed and what Jira received: if it ever threw or mis-gated on
+     * `docChanged`, the box would show the reply on screen and post whatever
+     * the hidden textarea last held, silently, with no error anywhere.
+     *
+     * Progressive enhancement does not cover that. It protects against the
+     * bundle failing to MOUNT, not against a mounted editor whose listener
+     * is broken. So the read goes to `view.state` and a stale mirror costs a
+     * wrong character counter instead of a lost comment.
+     */
+    getValue: function () {
+      return view ? view.state.doc.toString() : null;
     },
     /** Replace the document — the clear after a comment posts. */
     setValue: function (text) {
