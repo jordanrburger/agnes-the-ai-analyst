@@ -134,13 +134,23 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         assert reader_client.get(f"/_static/{name}").status_code == 404, name
 
 
+def _without_ai_snippet(body: bytes) -> bytes:
+    from app.artifacts import pages
+
+    snippet = pages.ai_head_snippet(SHARE, 1).encode()
+    assert body.count(snippet) == 1
+    return body.replace(snippet, b"")
+
+
 def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_state):
     """Spec §8.5: the reader menu is appended to the RESPONSE, never to the
     stored object, so ``/raw`` stays the publisher's bytes."""
     stored = reader_state["service"].html
     assert reader_client.get(f"/p/{SHARE}/raw").content == stored
     head = reader_client.get(f"/p/{SHARE}").content
-    assert head.startswith(stored)
+    # The AI-assistant snippet is spliced into the RESPONSE after <html>
+    # (tests/test_artifacts_ai_discovery.py); without it, the stored bytes.
+    assert _without_ai_snippet(head).startswith(stored)
     assert b'src="/_static/reader-menu.js"' in head
     assert f'data-share="{SHARE}"'.encode() in head
 
@@ -148,12 +158,12 @@ def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_st
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
     reader_state["publication"]["reader_menu"] = False
     head = reader_client.get(f"/p/{SHARE}").content
-    assert head == reader_state["service"].html
+    assert _without_ai_snippet(head) == reader_state["service"].html
 
 
 def test_review_frame_appends_only_the_helper_bound_to_this_origin(reader_client, reader_state):
     body = reader_client.get(f"/p/{SHARE}/review/frame").content
-    assert body.startswith(reader_state["service"].html)
+    assert _without_ai_snippet(body).startswith(reader_state["service"].html)
     assert b'src="/_static/review-helper.js"' in body
     # The helper posts selections to `data-origin` and to nothing else, so a
     # nested embedding on another origin cannot receive them.

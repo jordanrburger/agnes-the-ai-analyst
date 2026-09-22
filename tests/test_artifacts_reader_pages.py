@@ -70,7 +70,10 @@ def _rendered_pages() -> dict[str, str]:
 @pytest.mark.parametrize("name", sorted(_rendered_pages()))
 def test_no_page_keeps_a_hub_route_or_noun(name):
     """``/a/{id}`` and ``/api/artifacts`` are the Hub's; neither survives."""
-    body = _rendered_pages()[name]
+    # The AI-assistant snippet is the one place the product noun "Artifact"
+    # is REQUIRED (it names the MCP tools and the CLI an assistant uses), so
+    # it is taken out before the Hub-port copy rule is checked.
+    body = _rendered_pages()[name].replace(pages.ai_head_snippet(SHARE), "")
     assert "/a/" not in body, f"{name} still links a Hub /a/ route"
     assert "/api/artifacts" not in body
     assert "artifact" not in body.lower(), f"{name} still says 'artifact'"
@@ -288,7 +291,15 @@ def test_the_six_publication_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("publications/")}
-    assert ours == {"reader-menu.js", "agnes-artifact.js", "review-helper.js", "review.js", "review.css", "menu.css"}
+    assert ours == {
+        "reader-menu.js",
+        "agnes-artifact.js",
+        "gate.js",
+        "review-helper.js",
+        "review.js",
+        "review.css",
+        "menu.css",
+    }
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative
 

@@ -40,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1023,6 +1024,18 @@ class PublicationsService:
         self.repo.touch_invitation(invitation_id)
         return self._public_invitation(invitation)
 
+    def resolve_guest_session(self, publication_id: str, invitation_id: str) -> dict | None:
+        """The guest behind a reader-host guest cookie, or ``None``.
+
+        No secret here: the cookie is the signed proof that this browser
+        presented it once (``POST /p/{share_id}/guest/session``). What is
+        re-checked on every request is that the invitation is still open.
+        """
+        invitation = self._guest_invitation(publication_id, invitation_id)
+        if invitation is None:
+            return None
+        return self._public_invitation(invitation)
+
     def _guest_invitation(self, publication_id: str, guest_id: str) -> dict | None:
         """The still-open invitation behind a ``service_actor`` guest id.
 
@@ -1190,10 +1203,45 @@ class PublicationsService:
         return recorded
 
     def reads_summary(self, publication_id: str) -> dict:
-        """``{summary, recent}`` for the manage-only Readers panel."""
+        """``{summary, recent, readers}`` for the manage-only Access analytics panel.
+
+        ``readers`` is one named row per reader (see :meth:`_named_readers`);
+        ``recent`` stays the raw per-window list scripts already consume.
+        """
         self._require(publication_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
-        return {"summary": self.reads.summary(publication_id), "recent": self.reads.list(publication_id, limit=limit)}
+        return {
+            "summary": self.reads.summary(publication_id),
+            "recent": self.reads.list(publication_id, limit=limit),
+            "readers": self._named_readers(publication_id, self.reads.readers(publication_id, limit=limit)),
+        }
+
+    def _named_readers(self, publication_id: str, rows: list[dict]) -> list[dict]:
+        """Put a person on each reader row: a user's name and email, a
+        guest's invitation name, "Anonymous" for a public-link visitor. A
+        user who no longer exists keeps their id as the name rather than
+        turning into a blank row."""
+        from src.repositories import users_repo
+
+        guest_names = {str(i["id"]): i.get("name") for i in self.repo.invitations_for(publication_id)}
+        users = users_repo()
+        user_cache: dict[str, dict | None] = {}
+        named = []
+        for row in rows:
+            entry = dict(row)
+            if row.get("anonymous"):
+                entry.update(kind="anonymous", name="Anonymous", email=None)
+            elif row.get("user_id"):
+                uid = str(row["user_id"])
+                if uid not in user_cache:
+                    user_cache[uid] = users.get_by_id(uid)
+                user = user_cache[uid] or {}
+                entry.update(kind="user", name=user.get("name") or user.get("email") or uid, email=user.get("email"))
+            else:
+                gid = str(row.get("guest_id") or "")
+                entry.update(kind="guest", name=guest_names.get(gid) or "Guest", email=None)
+            named.append(entry)
+        return named
 
     # ------------------------------------------------------------------
     # change webhooks (wave 2 Task 5, spec §3)
@@ -1235,7 +1283,13 @@ class PublicationsService:
             secret_hash=secret_hash,
             events=list(dict.fromkeys(events)),
             created_by=self._user_id(actor),
+            # The check above is the cheap early answer; the repo re-checks
+            # under a per-artifact lock so two concurrent creates cannot
+            # both take the last slot.
+            cap=cap,
         )
+        if row is None:
+            raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
         row["secret"] = secret
         return row
 
@@ -1253,6 +1307,55 @@ class PublicationsService:
         self._require(publication_id)
         if not self.webhooks.delete(publication_id, webhook_id):
             raise NotFound("no such webhook")
+
+    @staticmethod
+    def _webhook_sender():
+        from app.chat.webhook_delivery import post_signed_once
+
+        return post_signed_once
+
+    def send_test_webhook(self, *, publication_id: str, webhook_id: str) -> dict:
+        """Deliver ONE ``kinds: ["test"]`` notification now and report how
+        the receiver answered: ``{status_code, ok, error, duration_ms}``.
+
+        Synchronous on purpose — the owner is looking at a button and wants
+        the receiver's status code, not a queued job. It rides the same
+        SSRF re-validation, address pinning and signing key as a real
+        delivery (``app.chat.webhook_delivery.post_signed_once``), so a
+        passing test means real deliveries reach the receiver too. It never
+        touches the failure counter: checking a receiver is not a delivery,
+        and a failing test must not push the webhook toward auto-disable.
+        Sent to an inactive webhook as well — that is exactly when an owner
+        wants to find out whether the receiver is back.
+        """
+        self._require(publication_id)
+        webhook = next((w for w in self.webhooks.list(publication_id) if w.get("id") == webhook_id), None)
+        if webhook is None:
+            raise NotFound("no such webhook")
+        publication = self.repo.get(publication_id)
+        body = {
+            "event": "artifact.changed",
+            "artifact_id": publication_id,
+            "url": self.reader_urls(publication).get("url") if publication else None,
+            "kinds": ["test"],
+            "ts": datetime.now(UTC).isoformat(),
+            "event_id": prefixed("evt"),
+        }
+        send = self._webhook_sender()
+        started = time.monotonic()
+        status_code: int | None = None
+        error: str | None = None
+        try:
+            status_code = int(send(webhook["url"], webhook["secret_hash"], body))
+        except ValueError as exc:
+            error = f"webhook url refused: {exc}"
+        except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer, never a 500
+            error = str(exc) or type(exc).__name__
+        duration_ms = int((time.monotonic() - started) * 1000)
+        ok = status_code is not None and 200 <= status_code < 300
+        if status_code is not None and not ok:
+            error = f"the receiver answered HTTP {status_code}"
+        return {"status_code": status_code, "ok": ok, "error": error, "duration_ms": duration_ms}
 
     def notify_changed(self, publication_id: str, kind: str) -> None:
         """Fan out one ``artifact.changed`` notification to every active

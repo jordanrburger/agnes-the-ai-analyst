@@ -175,6 +175,10 @@ def test_summary_counts_distinct_readers_not_rows(repos, pg_engine):
     assert summary["anonymous"] == 1
     assert summary["last_read_at"] is not None
     assert summary["by_version"] == {1: 1, 2: 3}
+    # `total` counts every recorded open, anonymous ones included;
+    # `unique_readers` is the CLI's name for `readers`.
+    assert summary["total"] == 4
+    assert summary["unique_readers"] == 2
 
 
 def test_summary_of_an_artifact_with_no_reads_is_zeroed_not_empty(repos):
@@ -182,10 +186,30 @@ def test_summary_of_an_artifact_with_no_reads_is_zeroed_not_empty(repos):
     pub = _mk(pubs)
     assert reads.summary(pub["id"]) == {
         "readers": 0,
+        "unique_readers": 0,
         "anonymous": 0,
+        "total": 0,
         "last_read_at": None,
         "by_version": {},
     }
+
+
+def test_readers_groups_opens_per_reader_newest_first(repos, pg_engine):
+    """One row per reader for the Access analytics table: how often they
+    opened it, when last, and which version they last saw."""
+    pubs, reads = repos
+    pub = _mk(pubs)
+    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+    _age(pg_engine, pub["id"], seconds=901)
+    reads.record(publication_id=pub["id"], version_number=2, user_id="u1")
+
+    rows = reads.readers(pub["id"])
+    assert [(r["user_id"], r["anonymous"], r["opens"], r["version_number"]) for r in rows] == [
+        ("u1", False, 2, 2),
+        (None, True, 1, 1),
+    ]
+    assert rows[0]["last_read_at"] >= rows[1]["last_read_at"]
 
 
 def test_deleting_the_artifact_cascades_its_reads(repos):
@@ -232,4 +256,43 @@ def test_concurrent_reads_in_one_window_count_once(repos):
     for t in threads:
         t.join()
     assert results.count(True) <= 1
+    assert len(reads.list(pub["id"])) == 1
+
+
+def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
+    """The boundary race: a concurrent read whose uncommitted row sits in the
+    PREVIOUS window slot. The unique index cannot catch it (different slot)
+    and the sliding NOT EXISTS cannot see it (uncommitted), so only the
+    per-(artifact, reader) advisory lock makes the second read wait and then
+    count as already-read. Simulated by a transaction that holds that lock
+    with its row in flight, exactly as a concurrent ``record`` would."""
+    import threading
+    import time
+
+    pubs, reads = repos
+    pub = _mk(pubs)
+    results: list[bool] = []
+    with pg_engine.connect() as held:
+        tx = held.begin()
+        held.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(CAST(:pid AS TEXT) || ':' || 'u:u1'))"),
+            {"pid": pub["id"]},
+        )
+        held.execute(
+            sa.text(
+                "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, guest_id, anonymous, "
+                "source, read_at, window_bucket) VALUES ('ard_held', :pid, 1, 'u1', NULL, false, 'page', "
+                "now(), to_timestamp(floor(extract(epoch FROM now()) / 900) * 900) - interval '900 seconds')"
+            ),
+            {"pid": pub["id"]},
+        )
+        worker = threading.Thread(
+            target=lambda: results.append(reads.record(publication_id=pub["id"], version_number=1, user_id="u1"))
+        )
+        worker.start()
+        time.sleep(0.5)
+        assert worker.is_alive(), "record() must wait for the in-flight read of the same reader"
+        tx.commit()
+    worker.join(timeout=10)
+    assert results == [False]
     assert len(reads.list(pub["id"])) == 1

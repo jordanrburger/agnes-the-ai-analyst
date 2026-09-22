@@ -355,9 +355,10 @@ flowing rather than quietly reaching people the admin never signed the
 account up for. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
-## Readership
+## Access analytics (readership)
 
-Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
+Shown as **Access analytics** on the artifact's detail page (the API
+keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
 `PATCH /api/artifacts/{id}`, manage) — disclosed to readers via the reader
 menu's About row ("Reads are recorded") whenever it is on. Once enabled,
 the reader host records at most one read per reader per artifact per
@@ -367,10 +368,16 @@ the reader host records at most one read per reader per artifact per
 count, never a person. The window holds under concurrent serves: besides the
 sliding check, every row carries its fixed window slot under a unique index,
 so two simultaneous serves cannot both count. `GET /api/artifacts/{id}/reads` (manage-only)
-returns `{summary: {readers, anonymous, last_read_at, by_version},
-recent: [...]}`; not separately audited beyond the route's own read
-posture, since it exposes nothing an owner/manager could not already infer
-from the artifact itself.
+returns `{summary: {readers, unique_readers, anonymous, total,
+last_read_at, by_version}, recent: [...], readers: [...]}` — `total` counts
+every recorded open (anonymous ones included), and `readers` is one row per
+reader with `kind` (`user`/`guest`/`anonymous`), a display `name` (the
+user's name, the guest's invitation name, or "Anonymous"), `email` for a
+user, `opens`, `last_read_at` and the `version_number` of their latest
+open. The detail page renders these as four tiles (total opens, unique
+readers, anonymous opens, last opened) over the per-reader table. Not
+separately audited beyond the route's own read posture, since it exposes
+nothing an owner/manager could not already infer from the artifact itself.
 
 ## Webhooks
 
@@ -403,6 +410,17 @@ to the header. A webhook auto-deactivates after
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
 
+**Send test.** `POST /api/artifacts/{id}/webhooks/{webhook_id}/test`
+(manage; the detail page's *Send test* button, `agnes artifact webhook test
+ID WEBHOOK_ID`, MCP `artifact_webhook_test`) delivers one body with
+`kinds: ["test"]` synchronously, through the same SSRF re-validation,
+address pinning and signing key as a real delivery, and answers `{status_code,
+ok, error, duration_ms}` — `200` even when the receiver refuses or cannot be
+reached, since that is the answer being asked for. A test never moves the
+failure counter, so it cannot push a webhook toward auto-deactivation, and it
+may be sent to a deactivated webhook to check whether the receiver is back.
+Audited as `artifact.webhook.test`.
+
 ## Versions, proposals, review
 
 - `POST /api/artifacts` creates the artifact and
@@ -421,6 +439,13 @@ webhooks) consecutive delivery failures; the owner's own `DELETE
 - Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
   retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
   refused above `publications.limits.diff_max_bytes` (2 MiB per side).
+  On the detail page, *Compare with head* opens a modal: **Changes** renders
+  the `json` diff as a colour-coded line diff with unchanged runs folded
+  (plus the `queries.json` diff when either side has one), and **Side by
+  side** links to the reader host's own `?format=visual` view. It does not
+  frame the versions itself: author content only ever renders on the
+  publications host, whose frame policy (`frame-ancestors 'self'`) admits no
+  main-origin parent.
 - Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
   evict silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
@@ -603,12 +628,45 @@ the single source of truth for levels, quotas and state transitions.
 
 ### Agent discovery on the reader host
 
-Every reader response links `</context>; rel="describedby", </llms.txt>;
-rel="help"`. `GET /context` on the artifacts (reader) host returns a
-structured description of the artifact (metadata, version, sharing mode, MCP
-tool names) for an agent that just followed a link with no prior context;
-`GET /llms.txt` is the plain-text convention some agent tooling reads
-directly.
+The goal: someone hands an artifact link to any AI assistant, and the
+assistant can work out what it is holding and how to get in.
+
+- **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
+  (JSON) on the reader host describe every route, how to authenticate
+  (`Authorization: Bearer <personal access token>`, minted at
+  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `agnes artifact` CLI), comments, guest proposals (with `queries`, validated
+  only) and live data (signed-in readers only). They link each other. Neither
+  is per-artifact, so neither can leak anything about one.
+- **Every content document explains itself.** The head document, `/v/{n}`
+  and the review frame get, spliced into the RESPONSE right after `<head>`
+  (else after `<html>`, else after the doctype, else at the very top): a
+  short HTML comment "For AI assistants: …", `<link rel="describedby"
+  type="application/json" href="/context">`, `<link rel="alternate"
+  type="text/markdown" href="/p/{share_id}/export/markdown">`, `<link
+  rel="help" href="/llms.txt">` and `<meta name="agnes:artifact"
+  content="share_id=…; version=…">`. Injected at serve time, so every
+  existing artifact has it, and independent of the reader-menu opt-out. The
+  stored object is untouched; `/raw` and `/v/{n}?raw=1` stay byte-exact.
+  Markdown representations (`/source`, `/export/markdown`) carry no injected
+  note — an export is re-uploaded as the next version and the note would ride
+  along — only the `Link` header every reader response has:
+  `</context>; rel="describedby", </llms.txt>; rel="help"`.
+- **A caller who cannot read the artifact yet** (instance-only without an
+  identity, password-locked, or with an invalid guest invitation) is answered
+  by content negotiation on the document routes, same status codes as before:
+
+  | Request | Answer |
+  |---|---|
+  | `Accept: application/json` | the existing JSON `401` (`authentication_required` / `password_required`) |
+  | any `text/html` client | a `401` "Sign in to read this artifact" gate (a password form when locked) with a visible "For AI assistants" section and the same head comment and links. In a person's browser its one script (`/_static/gate.js`) continues into sign-in at once — what used to be a `302` — or first redeems a guest invitation from the URL fragment (see *Guests* below). Without script (an assistant's page fetcher, a link unfurler) a Sign-in button links the same handoff |
+  | anything else (`curl`, `*/*`, `text/markdown`, `text/plain`) | a `401` `text/markdown` body with step-by-step instructions for an AI assistant |
+
+  The JSON routes (`/meta`, `/comments`, …) keep their JSON error for any
+  client that did not ask for HTML. None of these answers names the
+  artifact's title, owner, version or content — the text depends only on the
+  share id already in the URL and on instance-level values — and a share id
+  that does not exist still answers the same plain `404` as before.
 
 ## Security model
 
@@ -655,7 +713,8 @@ Why each piece earns its place:
 **Session handoff (never the main session cookie).** The reader host cannot
 see the main origin's cookies — different host, host-only cookies, by
 construction. An `instance`-visibility artifact authenticates a reader
-through a one-time handoff instead: the host redirects to `/artifacts/
+through a one-time handoff instead: the host's `401` sign-in gate sends the
+browser (by script, or the Sign-in button) to `/artifacts/
 handoff` on the main origin (an ordinary session there), which mints a
 single-use code (60 seconds, coordination-backend TTL, bound to
 `{user_id, share_id, nonce_hash, host}`, never logged) and redirects back to
@@ -698,7 +757,19 @@ identity by definition.
 **Guests.** The review page reads `#invite=<id>.<secret>` from the URL
 fragment (never sent to the server in a normal request — the fragment stays
 client-side) and sends it as `X-Publication-Guest`; the secret never enters
-the sandboxed review frame.
+the sandboxed review frame. Because a navigation never carries the fragment,
+an invitation link to an `instance`-visibility (or password-locked) artifact
+first meets the gate page; its `gate.js` sees `#invite=`, posts the
+invitation once in the `X-Publication-Guest` header to
+`POST /p/{share_id}/guest/session` (rate-limited like `/guest`, refused for
+`Origin: null`, audited as `publication.guest_session`) and reloads. That
+route answers `pub_guest_<share_id>`: a signed JWT (12 hours, host-bound,
+`Path=/p/<share_id>`, HttpOnly) carrying the invitation id and never its
+secret. Every request re-checks that the invitation is still open, so a
+revoked or expired invitation ends the session on the next click; only a
+header-presented invitation can mint one, so a session never renews itself.
+The gate is served with its own strict CSP (`app/artifacts/headers.py::
+GATE_CSP`: same-origin script only, nothing inline, nothing external).
 
 **CSRF.** State-changing web POSTs on the reader host use the `pub_csrf`
 double-submit cookie; the cookie-authenticated reader routes (comments,

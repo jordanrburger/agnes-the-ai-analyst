@@ -604,6 +604,32 @@ async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), s
     )
 
 
+@router.post("/{publication_id}/webhooks/{webhook_id}/test")
+async def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
+
+    ``200`` whether or not the receiver accepted it — ``{status_code, ok,
+    error, duration_ms}`` is the result being asked for, and a refused or
+    unreachable receiver is part of that answer rather than an API error.
+    Runs in the threadpool: the delivery is a blocking HTTP call bounded by
+    the delivery timeout.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    user, pub, _level = ctx
+    try:
+        result = await run_in_threadpool(svc.send_test_webhook, publication_id=pub["id"], webhook_id=webhook_id)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.webhook.test",
+        resource=pub["id"],
+        params={"webhook_id": webhook_id, "ok": result["ok"], "status_code": result["status_code"]},
+    )
+    return result
+
+
 # ---------------------------------------------------------------------------
 # live data (wave 2, Task 4, spec §2.1/§2.3/§6)
 # ---------------------------------------------------------------------------

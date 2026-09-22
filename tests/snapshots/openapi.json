@@ -48078,6 +48078,73 @@
         ]
       }
     },
+    "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": {
+      "post": {
+        "description": "Send one ``kinds: [\"test\"]`` delivery now; answer how the receiver took it.\n\n``200`` whether or not the receiver accepted it \u2014 ``{status_code, ok,\nerror, duration_ms}`` is the result being asked for, and a refused or\nunreachable receiver is part of that answer rather than an API error.\nRuns in the threadpool: the delivery is a blocking HTTP call bounded by\nthe delivery timeout.",
+        "operationId": "send_webhook_test_api_artifacts__publication_id__webhooks__webhook_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Webhook Test Api Artifacts  Publication Id  Webhooks  Webhook Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Webhook Test",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/attachments/{source}/{attachment_id}/download": {
       "get": {
         "description": "Stream one connector-catalogued attachment binary.\n\nOutcomes a client can tell apart:\n\n- 404 ``unknown_attachment_source`` \u2014 ``{source}`` has no declaration\n  (decided before any catalogue or filesystem work).\n- 403 \u2014 caller lacks read access to the source's catalogue table.\n- 404 ``attachment_not_found`` \u2014 no catalogue row with this id, OR the\n  row exists but the caller's table access policy hides it (K3):\n  deliberately the SAME code/shape as the miss so a policy-hidden row\n  is indistinguishable from an absent one.\n- 404 ``attachment_not_stored`` \u2014 the row exists but the server holds\n  no bytes (over-size skip, transform-time miss, or removed since);\n  fall back to the upstream system's own API for these.\n- 503 ``attachment_unreadable`` \u2014 the row exists and points at a file\n  the server cannot OPEN (permissions/I/O) \u2014 a malfunction, logged,\n  never disguised as a miss.\n- 200 \u2014 the bytes, with the original filename in Content-Disposition.",

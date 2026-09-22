@@ -854,6 +854,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_data_settings",
     "artifact_reads",
     "artifact_webhook_add",
+    "artifact_webhook_test",
     "design_system_list",
     "design_system_get",
     "admin_artifacts_gc",
@@ -6954,6 +6955,7 @@ def register_foundation_tools(
         data_identity_user_id: str | None = None,
         refresh_min_interval_s: int | None = None,
         remote_allowed: bool | None = None,
+        public_snapshot_allowed: bool | None = None,
     ) -> dict:
         """Read (no arguments beyond the id) or change an artifact's live-data settings — owner or manager only.
 
@@ -6970,6 +6972,7 @@ def register_foundation_tools(
             data_identity_user_id:    Service account id backing ``"shared"`` mode.
             refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
             remote_allowed:           Whether queries may touch ``query_mode='remote'`` tables.
+            public_snapshot_allowed:  Whether public-link visitors get the ``"shared"`` snapshot.
 
         Returns ``{"data_mode", "data_identity_user_id",
         "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed",
@@ -6986,6 +6989,8 @@ def register_foundation_tools(
             fields["refresh_min_interval_s"] = refresh_min_interval_s
         if remote_allowed is not None:
             fields["remote_allowed"] = remote_allowed
+        if public_snapshot_allowed is not None:
+            fields["public_snapshot_allowed"] = public_snapshot_allowed
         async with httpx.AsyncClient() as c:
             if fields:
                 r = await c.put(
@@ -7047,6 +7052,32 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/webhooks",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def artifact_webhook_test(publication_id: str, webhook_id: str) -> dict:
+        """Send one test delivery to an artifact's change webhook now — owner or manager only.
+
+        The receiver gets a normal signed ``artifact.changed`` body with
+        ``kinds: ["test"]``. The answer says how it responded; a refused or
+        unreachable receiver is reported in ``error``, not raised. A test
+        never counts toward the webhook's failure/auto-disable counter.
+
+        Args:
+            publication_id: The artifact's id.
+            webhook_id:     The webhook's id (``artifact webhook list``).
+
+        Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
+        ``POST /api/artifacts/{id}/webhooks/{webhook_id}/test`` and
+        ``agnes artifact webhook test``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
                 headers=headers_fn(),
                 timeout=30,
             )

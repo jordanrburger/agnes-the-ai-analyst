@@ -829,6 +829,7 @@ POSTURE: dict[str, str] = {
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
     "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
+    "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -884,6 +885,12 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "publication.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "publication.unlock",
+    # A guest invitation link opened in a browser: the secret lives in the URL
+    # fragment, which a navigation never sends, so the gate page exchanges it
+    # once for a path-scoped guest cookie. A real, attributable effect (the
+    # invitation id) — the handler writes the row, since a guest has no user
+    # id for the fallback middleware to attribute it to.
+    "POST /_pub/p/{share_id}/guest/session": "publication.guest_session",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",
@@ -2322,6 +2329,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_refresh": "publication.data.refresh",
     "artifact_reads": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
+    "artifact_webhook_test": "artifact.webhook.test",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",

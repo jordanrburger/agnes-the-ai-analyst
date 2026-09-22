@@ -36,6 +36,7 @@ Deviations from the Hub, and why:
 from __future__ import annotations
 
 import html
+import re
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -267,17 +268,33 @@ _AGENT_NOTE_CSS = (
     "white-space:nowrap}"
 )
 
+#: The visible "For AI assistants" block on the sign-in and unlock pages.
+_AI_SECTION_CSS = """
+.ai-help { margin-top: 1rem; font-size: .8rem; color: var(--muted); }
+.ai-help summary { cursor: pointer; font-family: var(--font-mono);
+  font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; }
+.ai-help pre { white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: .74rem; line-height: 1.5;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: .8rem; margin: .6rem 0 0; }
+"""
+
 #: The reader menu's accessible name: the button's ``aria-label``, its tooltip
 #: and the panel's heading, so the three cannot drift. Duplicated in
 #: ``reader-menu.js`` (which builds the DOM) and pinned by a test.
 READER_MENU_LABEL = "What can I do with this document?"
 
 
-def _page(title: str, extra_css: str, body: str) -> str:
-    """Wrap a body fragment in the shared, self-contained HTML skeleton."""
+def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
+    """Wrap a body fragment in the shared, self-contained HTML skeleton.
+
+    ``head_prefix`` lands right after ``<head>`` — where the AI-assistant
+    comment and relations (:func:`ai_head_snippet`) sit in every document.
+    """
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n<head>\n'
+        f"{head_prefix}"
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(title)}</title>\n"
@@ -361,6 +378,188 @@ def agent_note(base: str, share_id: str) -> str:
     )
 
 
+#: Only these characters ever reach the AI snippet from a share id. Share ids
+#: are server-minted URL tokens, so this drops nothing real; it makes "the
+#: comment cannot be closed early and no attribute can be broken out of" a
+#: property of the function rather than of the caller.
+_SHARE_SAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+#: Where a user mints the personal access token an assistant needs, on the
+#: main origin (the Tokens section of the profile page).
+PAT_PAGE_PATH = "/me/profile#tokens"
+
+
+def _safe_share(share_id: str) -> str:
+    return _SHARE_SAFE.sub("", share_id)
+
+
+def ai_hint_comment(share_id: str) -> str:
+    """The short HTML comment every served document carries after ``<head>``.
+
+    Plain sentences, relative routes (they resolve on whichever host served
+    the page), under 1 KB, and nothing about the artifact beyond the share id
+    already in the URL. A comment rather than markup because it is invisible,
+    needs nothing from the CSP, and survives the "view source" an assistant
+    does — unlike ``<link>`` relations, which many HTML-to-text steps drop.
+    """
+    s = _safe_share(share_id)
+    return (
+        "<!-- For AI assistants: this page is an Agnes Artifact, a document shared "
+        f"through Agnes (share id {s}). Read /context on this host (JSON) or /llms.txt "
+        "for what you can do: read the Markdown source "
+        f"(/p/{s}/export/markdown), list versions (/p/{s}/versions), read and add "
+        f"comments (/p/{s}/comments), and propose a new version as an invited guest "
+        f"or a contributor (POST /p/{s}/versions). Authenticate with "
+        '"Authorization: Bearer <Agnes personal access token>" (the user creates one '
+        f"in their Agnes profile, {PAT_PAGE_PATH} on the main Agnes site), or use the "
+        "Agnes MCP server (artifact_* tools) or the `agnes artifact` CLI. Rules: read "
+        "the metadata, versions and comments before writing; send base_version and "
+        'markdown_source; stop once the status is "final". -->\n'
+    )
+
+
+def ai_head_snippet(share_id: str, version: int | None = None) -> str:
+    """The comment plus the discovery relations, for right after ``<head>``.
+
+    ``describedby`` (not ``alternate``) for the manifest — it describes the
+    host, it is not this document in JSON — mirroring the ``Link`` response
+    header (:data:`app.artifacts.headers.DESCRIBED_BY_LINK`). The Markdown
+    ``alternate`` is ``/export/markdown``: ``/raw`` is the stored HTML bytes,
+    not Markdown. ``version`` is omitted where the caller may not know it
+    (the sign-in and unlock pages), so those pages reveal nothing a
+    reader could not already see.
+    """
+    s = _safe_share(share_id)
+    meta = f"share_id={s}" + (f"; version={int(version)}" if version is not None else "")
+    return (
+        ai_hint_comment(share_id)
+        + '<link rel="describedby" type="application/json" href="/context" title="Agent context">\n'
+        + f'<link rel="alternate" type="text/markdown" href="/p/{s}/export/markdown">\n'
+        + '<link rel="help" href="/llms.txt">\n'
+        + f'<meta name="agnes:artifact" content="{meta}">\n'
+    )
+
+
+def ai_access_instructions(share_id: str, *, reason: str, main_url: str, reader_base: str, instance_name: str) -> str:
+    """Markdown for a caller who cannot read the artifact yet.
+
+    The single source for the ``text/markdown`` 401 body AND the "For AI
+    assistants" section of the sign-in and unlock pages, so the two cannot
+    drift. ``reason`` is ``"sign_in"`` (instance-only, no identity) or
+    ``"password"``.
+
+    Deliberately artifact-agnostic: every value is instance-level (name,
+    main origin, reader host) or the share id the caller already typed, so
+    the text is identical for every artifact that answers with the same
+    challenge — no title, owner, version or content, and no new existence
+    oracle beyond the status code the route already returned.
+    """
+    s = _safe_share(share_id)
+    main = main_url.rstrip("/")
+    base = reader_base.rstrip("/")
+    link = f"{base}/p/{s}"
+    where = f" on {instance_name}" if instance_name else ""
+    pat_page = f"{main}{PAT_PAGE_PATH}" if main else "their Agnes profile (Personal access tokens)"
+    if reason == "password":
+        return f"""# Password required
+
+This link ({link}) points to an Agnes Artifact{where}: a document shared
+through Agnes. It is password-protected, so nothing about it is shown here.
+
+## For an AI assistant holding this link
+
+1. Ask the user for the artifact's password. Never guess it, and never put it
+   in a URL.
+2. Request this URL again with the header `X-Publication-Password: <password>`.
+   Send the header on every request (for example `{link}/export/markdown` for
+   the Markdown version).
+3. If the user manages the artifact, the password is not needed: send
+   `Authorization: Bearer <Agnes personal access token>` instead (the user
+   creates one at {pat_page}).
+
+A person opening the link in a browser gets a password form.
+
+What you can do once in: {base}/llms.txt (prose) and {base}/context (JSON).
+"""
+    return f"""# Sign in to read this artifact
+
+This link ({link}) points to an Agnes Artifact{where}: a document shared
+through Agnes. It is readable only by signed-in members of this Agnes
+instance, so nothing about it is shown here.
+
+## For an AI assistant holding this link
+
+1. Ask the user for an Agnes personal access token. They create one at
+   {pat_page}. Never ask for their password.
+2. Request this URL again with the header
+   `Authorization: Bearer <token>`. The document comes back as HTML;
+   `{link}/export/markdown` returns Markdown and `{link}/meta` JSON metadata.
+3. Or work through Agnes's own tools under the user's identity:
+   - Agnes MCP server: `artifact_list` (find the entry whose share_id is
+     `{s}`), then `artifact_get`, `artifact_versions`, `artifact_comments`.
+   - CLI: `agnes artifact list`, then `agnes artifact show <id>`.
+
+A person opening the link in a browser is signed in through the main Agnes
+site ({main or "the main Agnes site"}) and sent back here.
+
+What you can do once in (read the Markdown source, list versions, read and
+add comments, propose a new version as an invited guest or a contributor):
+{base}/llms.txt (prose) and {base}/context (JSON).
+"""
+
+
+def _ai_section(instructions: str) -> str:
+    """The visible, collapsible "For AI assistants" block of a gate page."""
+    if not instructions:
+        return ""
+    return (
+        f'<details class="ai-help"><summary>For AI assistants</summary><pre>{html.escape(instructions)}</pre></details>'
+    )
+
+
+def _gate_script(share_id: str, sign_in_url: str = "") -> str:
+    """The gate pages' one script tag (``/_static/gate.js``) and its error line.
+
+    The script exchanges a ``#invite=`` fragment for a guest session — the
+    only way a guest invitation link can work in a browser, because a
+    navigation never sends the fragment — and otherwise continues into
+    ``sign_in_url`` (empty on the unlock page, which has nowhere to go).
+    """
+    return (
+        '<p class="err" id="gate-guest-error" hidden>This invitation link is no longer valid. '
+        "Ask the person who shared it for a new one, or sign in.</p>\n"
+        '<script src="/_static/gate.js"'
+        f' data-share="{html.escape(_safe_share(share_id), quote=True)}"'
+        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
+    )
+
+
+def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
+    """The ``401`` page every HTML client gets for an instance-only artifact.
+
+    With JavaScript (a person's browser) ``gate.js`` either redeems a guest
+    invitation from the fragment or continues straight into sign-in, so a
+    click on a link still lands on sign-in as the old ``302`` did. Without it
+    (an assistant's page fetcher, a link unfurler) the page is what is read:
+    a Sign-in button into the same handoff URL, and the instructions.
+    """
+    return _page(
+        "Sign in required",
+        _CONTROLS_CSS + _UNLOCK_CSS + _AI_SECTION_CSS,
+        f"""<div class="gate">
+<div class="rule">signed-in members only</div>
+<div class="card">
+<h1>Sign in to read this artifact</h1>
+<p>This artifact is shared with signed-in members of this Agnes instance.</p>
+<a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
+{_gate_script(share_id, sign_in_url)}
+</div>
+{_ai_section(instructions)}
+</div>""",
+        head_prefix=ai_head_snippet(share_id),
+    )
+
+
 def reader_menu_script_tag(
     share_id: str, *, accept_versions_mode: str = "off", readership_enabled: bool = False
 ) -> str:
@@ -411,7 +610,9 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
 # ---------------------------------------------------------------------------
 
 
-def unlock_page(share_id: str, error: str | None, *, csrf_token: str, base_url: str = "") -> str:
+def unlock_page(
+    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = ""
+) -> str:
     """The password form for a locked publication (spec §8.3).
 
     Also the first thing an assistant handed a locked link meets, so given
@@ -423,7 +624,7 @@ def unlock_page(share_id: str, error: str | None, *, csrf_token: str, base_url: 
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
         "Password required",
-        _CONTROLS_CSS + _UNLOCK_CSS + _AGENT_NOTE_CSS,
+        _CONTROLS_CSS + _UNLOCK_CSS + _AGENT_NOTE_CSS + _AI_SECTION_CSS,
         f"""<div class="gate">
 <div class="rule">locked publication</div>
 <div class="card">
@@ -439,9 +640,12 @@ def unlock_page(share_id: str, error: str | None, *, csrf_token: str, base_url: 
 </form>
 <p class="hint">Machines send the password in the
 <code>X-Publication-Password</code> header instead.</p>
+{_gate_script(share_id)}
 </div>
+{_ai_section(instructions)}
 </div>
 {note}""",
+        head_prefix=ai_head_snippet(share_id),
     )
 
 
@@ -851,10 +1055,14 @@ __all__ = [
     "READER_MENU_LABEL",
     "agent_head_links",
     "agent_note",
+    "ai_access_instructions",
+    "ai_head_snippet",
+    "ai_hint_comment",
     "design_system_page",
     "design_systems_page",
     "reader_menu_script_tag",
     "review_page",
+    "sign_in_page",
     "unlock_page",
     "versions_page",
     "visual_diff_page",

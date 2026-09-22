@@ -65,6 +65,7 @@ from src.artifacts.secrets import (
     DATA_TOKEN_TYPE,
     nonce_hash,
     read_data_token,
+    read_guest_cookie,
     read_unlock_cookie,
     read_viewer_session,
 )
@@ -82,6 +83,11 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 #: unlocked publications coexist in one browser, and part of the signed
 #: payload so the name is routing rather than authorization.
 UNLOCK_COOKIE_PREFIX = "pub_unlock_"
+
+#: A browser's guest session on one artifact (``pub_guest_<share_id>``),
+#: minted by ``POST /p/{share_id}/guest/session`` in exchange for the
+#: invitation the link's fragment carries. Path-scoped to ``/p/<share_id>``.
+GUEST_COOKIE_PREFIX = "pub_guest_"
 
 #: Double-submit CSRF token for the host's own form POSTs (the unlock form).
 CSRF_COOKIE = "pub_csrf"
@@ -101,6 +107,10 @@ HANDOFF_CODE_TTL_SECONDS = 60
 
 def unlock_cookie_name(share_id: str) -> str:
     return f"{UNLOCK_COOKIE_PREFIX}{share_id}"
+
+
+def guest_cookie_name(share_id: str) -> str:
+    return f"{GUEST_COOKIE_PREFIX}{share_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -352,11 +362,22 @@ def _credentials(request: Request, publication: dict, *, allow_guest: bool) -> _
         return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
 
     if allow_guest:
+        from src.artifacts.service import service
+
         credential = _guest_credential(request)
         if credential is not None:
-            from src.artifacts.service import service
-
             guest = service().resolve_guest(publication["id"], credential[0], credential[1])
+            if guest is not None:
+                return _Credentials(guest=guest)
+        # A browser's guest session: the invitation it exchanged once, re-checked
+        # for being still open on every request (revocation is immediate).
+        invitation_id = read_guest_cookie(
+            request.cookies.get(guest_cookie_name(publication["share_id"])) or "",
+            str(publication["share_id"]),
+            host,
+        )
+        if invitation_id:
+            guest = service().resolve_guest_session(publication["id"], invitation_id)
             if guest is not None:
                 return _Credentials(guest=guest)
     return _Credentials()

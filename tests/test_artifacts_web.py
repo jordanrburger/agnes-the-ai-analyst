@@ -431,3 +431,105 @@ def test_admin_service_accounts_page_has_artifact_audience_column(seeded_app):
     assert "Artifact audience" in r.text
     assert 'id="sa-audience-modal"' in r.text
     assert "data-sa-audience" in r.text
+
+
+# ---------------------------------------------------------------------------
+# Detail-page redesign (PO feedback, 2026-09-22)
+# ---------------------------------------------------------------------------
+def test_header_offers_open_and_copy_link_to_every_reader(web_client, viewer_headers, fake_service):
+    """Open + copy link sit in the header for anyone who can read — not
+    only for managers, and not below the fold in a Links panel."""
+    pub = _make_pub(fake_service, "Readable doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-open"' in text and 'target="_blank"' in text
+    assert 'id="pd-copy-link"' in text
+    assert f'data-copy="https://hub.agnes.example.com/p/{pub["share_id"]}"' in text
+
+
+def test_versions_open_a_comparison_modal_not_a_raw_diff_tab(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Compared doc")
+    fake_service.submit_version(
+        actor={"id": "analyst1", "level": "owner"},
+        publication_id=pub["id"],
+        content={"markdown": "# Two"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "Diff vs head" not in text
+    # The older version gets a Compare action aimed at the head.
+    assert 'data-pub-action="compare"' in text
+    assert 'id="pd-compare-modal"' in text
+    # Two tabs: the rendered versions side by side, and the line diff.
+    assert 'id="pd-compare-tab-side"' in text and 'id="pd-compare-tab-changes"' in text
+    assert "Side by side" in text and "Changes" in text
+
+
+def test_data_mode_is_three_plain_language_choices(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Mode doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    for value, label in (
+        ("none", "No live data"),
+        ("shared", "Same data for everyone"),
+        ("viewer", "Each reader sees their own"),
+    ):
+        assert f'name="pd-data-mode" value="{value}"' in text
+        assert label in text
+    # The jargon the PO flagged is gone from the choices.
+    assert "Shared — one backing account for every reader" not in text
+
+
+def test_data_panel_explains_a_missing_backing_account(web_client, owner_headers, fake_service, monkeypatch):
+    monkeypatch.setattr("app.web.router._artifact_backing_accounts", list)
+    pub = _make_pub(fake_service, "No-account doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "Ask an admin to allow a technical account for artifacts" in text
+    assert 'id="pd-data-identity"' not in text
+
+
+def test_data_panel_lists_backing_accounts_with_their_groups(web_client, owner_headers, fake_service, monkeypatch):
+    monkeypatch.setattr(
+        "app.web.router._artifact_backing_accounts",
+        lambda: [{"id": "svc1", "name": "Reporting bot", "email": "bot@example.com", "audience_names": ["Sales"]}],
+    )
+    pub = _make_pub(fake_service, "Account doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-data-identity"' in text
+    assert "Reporting bot" in text and "Sales" in text
+
+
+def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Cadence doc")
+    fake_service.repo.update_settings(pub["id"], refresh_min_interval_s=120)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    for value in ("900", "3600", "21600", "86400"):
+        assert f'value="{value}"' in text
+    assert "Every 15 minutes" in text and "Every 6 hours" in text
+    assert 'value="120" selected' in text
+
+
+def test_remote_tables_option_only_when_the_instance_has_remote_tables(
+    web_client, owner_headers, fake_service, monkeypatch
+):
+    pub = _make_pub(fake_service, "Remote doc")
+    monkeypatch.setattr("app.web.router._any_remote_table_registered", lambda: False)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-data-remote"' not in text
+
+    monkeypatch.setattr("app.web.router._any_remote_table_registered", lambda: True)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-data-remote"' in text
+    assert "Allow queries on warehouse tables that are queried live" in text
+    assert "Allow remote (BigQuery/Databricks) tables" not in text
+
+
+def test_readers_panel_is_access_analytics(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Analytics doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "Access analytics" in text
+    assert 'id="pd-readership-enabled"' in text
+    assert "Reads are recorded" in text or "records who opened" in text
+    for tile in ("pd-reads-total", "pd-reads-unique", "pd-reads-anonymous", "pd-reads-last"):
+        assert f'id="{tile}"' in text

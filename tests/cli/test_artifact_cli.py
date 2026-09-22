@@ -331,8 +331,10 @@ def test_data_shows_manifest(runner, api):
         "/api/artifacts/p1/data",
         httpx.Response(
             200,
+            # The real GET /data shape: the manifest calls it ``mode``
+            # (``data_mode`` is the data-settings route's name).
             json={
-                "data_mode": "shared",
+                "mode": "shared",
                 "queries": [{"name": "rev"}],
                 "snapshots": {"rev": {"refreshed_at": "2026-09-22T00:00:00Z", "row_count": 3}},
             },
@@ -399,6 +401,18 @@ def test_data_settings_update(runner, api):
     }
 
 
+def test_data_settings_public_snapshot_switch(runner, api):
+    api.route(
+        "PUT",
+        "/api/artifacts/p1/data-settings",
+        httpx.Response(200, json={"data_mode": "shared", "public_snapshot_allowed": False}),
+    )
+    result = runner.invoke(app, ["artifact", "data-settings", "p1", "--no-public-snapshot"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"public_snapshot_allowed": False}
+    assert "public_snapshot_allowed=False" in result.output
+
+
 def test_reads_summary(runner, api):
     api.route(
         "GET",
@@ -445,6 +459,30 @@ def test_webhook_remove(runner, api):
     result = runner.invoke(app, ["artifact", "webhook", "remove", "p1", "wh1"])
     assert result.exit_code == 0, result.output
     assert "removed" in result.output
+
+
+def test_webhook_test_reports_the_receiver_status(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/webhooks/wh1/test",
+        httpx.Response(200, json={"status_code": 204, "ok": True, "error": None, "duration_ms": 31}),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "test", "p1", "wh1"])
+    assert result.exit_code == 0, result.output
+    assert "HTTP 204" in result.output
+
+
+def test_webhook_test_exits_nonzero_when_the_receiver_fails(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/webhooks/wh1/test",
+        httpx.Response(
+            200, json={"status_code": 500, "ok": False, "error": "the receiver answered HTTP 500", "duration_ms": 9}
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "test", "p1", "wh1"])
+    assert result.exit_code == 1
+    assert "HTTP 500" in result.output
 
 
 def test_invite_no_propose(runner, api):

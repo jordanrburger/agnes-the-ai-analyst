@@ -1821,6 +1821,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    "publication.guest_session": AuditEvent(
+        "publication.guest_session",
+        "auth",
+        "A browser exchanged an artifact guest invitation for a guest session cookie on the publications host.",
+    ),
     "publication.unlock": AuditEvent(
         "publication.unlock",
         "auth",
@@ -1843,6 +1848,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.webhook.delete": AuditEvent(
         "artifact.webhook.delete", "mutation", "A change webhook was deleted from an artifact."
+    ),
+    "artifact.webhook.test": AuditEvent(
+        "artifact.webhook.test",
+        "mutation",
+        "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
     ),
     "publication.gc": AuditEvent(
         "publication.gc",

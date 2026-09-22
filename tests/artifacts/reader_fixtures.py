@@ -181,6 +181,12 @@ class FakeService:
     def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
         return self.guests.get((invitation_id, secret))
 
+    def resolve_guest_session(self, publication_id: str, invitation_id: str) -> dict | None:
+        for (inv_id, _secret), guest in self.guests.items():
+            if inv_id == invitation_id:
+                return guest
+        return None
+
     def reader_urls(self, publication: dict) -> dict:
         return {"url": f"{BASE_URL}/p/{publication['share_id']}"}
 

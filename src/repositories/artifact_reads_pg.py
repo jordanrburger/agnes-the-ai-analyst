@@ -12,7 +12,9 @@ Readership is opt-in per artifact and disclosed on the page. Two properties
 shape this module:
 
 - **One row per reader per artifact per window** (15 minutes by default).
-  :meth:`record` does it in ONE statement with two guards. The sliding
+  :meth:`record` does it in ONE transaction with three guards: a
+  per-(artifact, reader) advisory lock serializes the check-and-insert
+  (so reads straddling a window-slot boundary cannot both pass). The sliding
   window is an ``INSERT … SELECT … WHERE NOT EXISTS``; that alone still
   races under READ COMMITTED (two concurrent serves both see no row), so
   every row also carries ``window_bucket`` — ``read_at`` floored to a fixed
@@ -67,7 +69,21 @@ class ArtifactReadsPgRepository:
         window onto the one anonymous row.
         """
         read_id = prefixed("ard")
+        reader_key = f"u:{user_id}" if user_id else (f"g:{guest_id}" if guest_id else "anon")
         with self._engine.begin() as conn:
+            # Serialize this reader's reads of this artifact. The unique
+            # ``window_bucket`` index only catches two concurrent inserts that
+            # floor into the SAME slot; two reads straddling a slot boundary
+            # (10:14:59.999 / 10:15:00.001) land in different slots and both
+            # pass a NOT EXISTS that cannot see the other's uncommitted row.
+            # Under this transaction-scoped lock the second waits, and its
+            # INSERT — a new statement, so a new READ COMMITTED snapshot —
+            # sees the first one's committed row. The index stays as the
+            # second guard.
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(CAST(:pid AS TEXT) || ':' || CAST(:rk AS TEXT)))"),
+                {"pid": publication_id, "rk": reader_key},
+            )
             inserted = conn.execute(
                 sa.text(
                     """
@@ -139,6 +155,7 @@ class ArtifactReadsPgRepository:
                         SELECT
                           COUNT(DISTINCT COALESCE(user_id, guest_id)) FILTER (WHERE NOT anonymous) AS readers,
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
+                          COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
                         FROM artifact_reads WHERE publication_id = :pid
                         """
@@ -159,9 +176,56 @@ class ArtifactReadsPgRepository:
                 .mappings()
                 .all()
             )
+        readers = int(row["readers"] or 0)
         return {
-            "readers": int(row["readers"] or 0),
+            "readers": readers,
+            # The CLI's name for the same number (`agnes artifact reads`).
+            "unique_readers": readers,
             "anonymous": int(row["anonymous"] or 0),
+            # Every recorded open, anonymous ones included — one per reader
+            # per window, so "opens" rather than raw page hits.
+            "total": int(row["total"] or 0),
             "last_read_at": row["last_read_at"],
             "by_version": {int(r["version_number"]): int(r["reads"]) for r in per_version},
         }
+
+    def readers(self, publication_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """One row per reader, most recent first — the Access analytics table.
+
+        ``opens`` counts that reader's recorded windows; ``version_number``
+        is the version of their LATEST open. Every anonymous read shares one
+        identity (both ids NULL), so they fold into a single "Anonymous" row
+        rather than into as many rows as there were windows.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT user_id, guest_id, anonymous,
+                               COUNT(*) AS opens,
+                               MAX(read_at) AS last_read_at,
+                               (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
+                          FROM artifact_reads
+                         WHERE publication_id = :pid
+                         GROUP BY user_id, guest_id, anonymous
+                         ORDER BY MAX(read_at) DESC
+                         LIMIT :lim
+                        """
+                    ),
+                    {"pid": publication_id, "lim": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [
+            {
+                "user_id": r["user_id"],
+                "guest_id": r["guest_id"],
+                "anonymous": bool(r["anonymous"]),
+                "opens": int(r["opens"]),
+                "last_read_at": r["last_read_at"],
+                "version_number": int(r["version_number"]),
+            }
+            for r in rows
+        ]

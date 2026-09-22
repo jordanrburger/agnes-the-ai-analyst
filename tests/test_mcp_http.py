@@ -717,6 +717,7 @@ class TestToolRegistration:
             "artifact_data_settings",
             "artifact_reads",
             "artifact_webhook_add",
+            "artifact_webhook_test",
             "design_system_list",
             "design_system_get",
             "admin_artifacts_gc",

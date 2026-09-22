@@ -32,7 +32,11 @@ class _FakeWebhooks:
         self.rows: dict[str, dict] = {}
         self._n = 0
 
-    def create(self, publication_id: str, *, url: str, secret_hash: str, events: list, created_by: str) -> dict:
+    def create(
+        self, publication_id: str, *, url: str, secret_hash: str, events: list, created_by: str, cap=None
+    ) -> dict | None:
+        if cap is not None and len(self.list(publication_id)) >= cap:
+            return None
         self._n += 1
         row = {
             "id": f"awh_{self._n}",
@@ -244,3 +248,122 @@ def test_signing_key_lets_a_receiver_verify_with_only_the_secret_it_was_shown():
     actual = sign(row["secret_hash"], body)
 
     assert hmac.compare_digest(actual, expected)
+
+
+# ---------------------------------------------------------------------------
+# "Send test" — one synchronous delivery (detail-page redesign)
+# ---------------------------------------------------------------------------
+class _RecordingSender:
+    def __init__(self, *, status: int = 204, raises: Exception | None = None) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+        self._status = status
+        self._raises = raises
+
+    def __call__(self, url: str, secret: str, payload: dict) -> int:
+        self.calls.append((url, secret, payload))
+        if self._raises is not None:
+            raise self._raises
+        return self._status
+
+
+def _with_sender(monkeypatch, sender: _RecordingSender) -> None:
+    monkeypatch.setattr(PublicationsService, "_webhook_sender", staticmethod(lambda: sender))
+
+
+def _one_webhook(events: list[str] | None = None) -> tuple[PublicationsService, _FakeWebhooks, dict]:
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=events or ["version"]
+    )
+    return svc, webhooks, row
+
+
+def test_send_test_webhook_delivers_once_with_the_test_kind(monkeypatch):
+    svc, _webhooks, row = _one_webhook()
+    sender = _RecordingSender(status=204)
+    _with_sender(monkeypatch, sender)
+
+    result = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+
+    assert result["ok"] is True and result["status_code"] == 204 and result["error"] is None
+    assert isinstance(result["duration_ms"], int) and result["duration_ms"] >= 0
+    assert len(sender.calls) == 1
+    url, secret, body = sender.calls[0]
+    assert url == "https://example.com/hook"
+    # Signed exactly like a real delivery: with the stored hash, never a plaintext.
+    assert secret == row["secret_hash"]
+    assert body["event"] == "artifact.changed" and body["kinds"] == ["test"]
+    assert body["artifact_id"] == "pub_1" and "event_id" in body
+
+
+def test_send_test_webhook_reports_a_non_2xx_answer(monkeypatch):
+    svc, _webhooks, row = _one_webhook()
+    _with_sender(monkeypatch, _RecordingSender(status=500))
+
+    result = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+
+    assert result["ok"] is False and result["status_code"] == 500
+    assert "500" in result["error"]
+
+
+def test_send_test_webhook_reports_a_refused_or_failed_send(monkeypatch):
+    svc, _webhooks, row = _one_webhook()
+
+    _with_sender(monkeypatch, _RecordingSender(raises=ValueError("resolves to a private address")))
+    refused = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    assert refused["ok"] is False and refused["status_code"] is None
+    assert "refused" in refused["error"]
+
+    _with_sender(monkeypatch, _RecordingSender(raises=TimeoutError("timed out")))
+    failed = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    assert failed["ok"] is False and failed["status_code"] is None and "timed out" in failed["error"]
+
+
+def test_send_test_webhook_never_moves_the_failure_counter(monkeypatch):
+    """A test ping is the owner checking a receiver — it must not count
+    toward the auto-disable threshold real deliveries use."""
+    svc, webhooks, row = _one_webhook()
+    _with_sender(monkeypatch, _RecordingSender(status=500))
+
+    svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+
+    assert webhooks.rows[row["id"]]["failures"] == 0
+    assert webhooks.rows[row["id"]]["active"] is True
+
+
+def test_send_test_webhook_is_scoped_to_its_artifact(monkeypatch):
+    svc, _webhooks, row = _one_webhook()
+    sender = _RecordingSender()
+    _with_sender(monkeypatch, sender)
+
+    with pytest.raises(NotFound):
+        svc.send_test_webhook(publication_id="pub_1", webhook_id="awh_missing")
+    with pytest.raises(NotFound):
+        svc.send_test_webhook(publication_id="other", webhook_id=row["id"])
+    assert sender.calls == []
+
+
+def test_post_signed_once_is_the_hardened_transport(monkeypatch):
+    """The sender the service uses validates + pins the address and posts
+    through the same transport as every real delivery."""
+    from app.chat import webhook_delivery
+
+    seen: dict = {}
+
+    def _validate(url: str) -> str:
+        seen["validated"] = url
+        return "203.0.113.7"
+
+    def _post(url: str, secret: str, pinned_ip: str, payload: dict) -> int:
+        seen["post"] = (url, secret, pinned_ip, payload)
+        return 202
+
+    monkeypatch.setattr(webhook_delivery, "validate_and_resolve", _validate)
+    monkeypatch.setattr(webhook_delivery, "_post_status_to_pinned_ip", _post)
+
+    status = webhook_delivery.post_signed_once("https://example.com/hook", "k", {"a": 1})
+
+    assert status == 202
+    assert seen["validated"] == "https://example.com/hook"
+    assert seen["post"] == ("https://example.com/hook", "k", "203.0.113.7", {"a": 1})

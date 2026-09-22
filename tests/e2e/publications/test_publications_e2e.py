@@ -339,6 +339,19 @@ def test_guest_comment_and_forged_selection_rejected(publications_e2e, api, page
 # ---------------------------------------------------------------------------
 
 
+def _goto_through_sign_in_gate(page, target: str) -> None:
+    """Open an instance-only artifact the way a person does.
+
+    The reader host answers a browser with the ``401`` sign-in gate, whose
+    ``gate.js`` continues into the handoff at once (a ``302`` could not: the
+    server never sees a ``#invite=`` fragment). ``commit`` rather than
+    ``load`` because the script navigates away while the gate is loading;
+    the gate is the only page carrying ``#gate-guest-error``.
+    """
+    page.goto(target, wait_until="commit")
+    page.wait_for_function("() => document.readyState === 'complete' && !document.getElementById('gate-guest-error')")
+
+
 def test_instance_handoff_round_trip(publications_e2e, api, page):
     _, reader_base = publications_e2e
     pub = _create_publication(
@@ -359,7 +372,7 @@ def test_instance_handoff_round_trip(publications_e2e, api, page):
     # shape `reader_urls()` builds — this hits the `caddy` TLS terminator
     # in front of the same app, not a different one, so only the path is
     # asserted, not the exact scheme/port.
-    page.goto(target, wait_until="load")
+    _goto_through_sign_in_gate(page, target)
 
     assert page.url.endswith(f"/p/{pub['share_id']}"), f"handoff did not land back on the clean URL: {page.url}"
     assert "hub.localhost" in page.url
@@ -452,7 +465,7 @@ def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
     assert version_resp.status_code in (200, 201), version_resp.text
 
     target = _reader_url(reader_base, pub["share_id"])
-    page.goto(target, wait_until="load")  # instance visibility -> handoff, mints the viewer cookie + data token
+    _goto_through_sign_in_gate(page, target)  # instance visibility -> handoff, mints the viewer cookie + data token
     token = _extract_data_token(page.content())
     headers = {"Authorization": f"Bearer {token}"}
     req = page.context.request

@@ -158,6 +158,9 @@ class LiveDataService:
                 "row_count": None,
                 "truncated": False,
                 "last_error": None,
+                # When a refresh last TRIED this query — differs from
+                # `refreshed_at` exactly when the latest attempt failed.
+                "last_attempt_at": None,
             }
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
@@ -168,6 +171,7 @@ class LiveDataService:
                     row_count=row.get("row_count"),
                     truncated=bool(row.get("truncated")),
                     last_error=row.get("last_error"),
+                    last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
@@ -257,19 +261,30 @@ class LiveDataService:
         mode = publication.get("data_mode") or "none"
         interval = self._interval(publication)
         last: datetime | None = None
+        # The cadence only throttles a manifest that is WHOLE. When any
+        # current query has no successful result, or its last attempt failed,
+        # a refresh may run now: otherwise one succeeding sibling would stamp
+        # the artifact fresh and hold the failed query empty or stale for a
+        # full interval. Such retries stay bounded by the daily refresh cap
+        # (``_charge_daily``), which every run is charged against.
         if mode == "shared":
-            # From the last SUCCESSFUL refresh of the CURRENT query set: a
-            # failed attempt keeps the old ``refreshed_at`` (so a retry after
-            # a warehouse outage is not blocked for a whole interval), and a
-            # new head's query set has no data yet, so it may run at once.
-            stamps = [
-                stamp
-                for stamp in (_aware(r.get("refreshed_at")) for r in self._current_rows(publication).values())
-                if stamp is not None
-            ]
+            manifest = self.manifest(publication)
+            rows = self._current_rows(publication, manifest)
+            if any(
+                (row := rows.get(name)) is None or row.get("last_error") or row.get("refreshed_at") is None
+                for name in manifest.names
+            ):
+                return None
+            # From the last SUCCESSFUL refresh of the CURRENT query set.
+            stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
             last = max(stamps) if stamps else None
         elif mode == "viewer" and viewer:
             cached = self._viewer_cached(publication, viewer)
+            results = (cached or {}).get("results") or {}
+            if cached and any(
+                (res := results.get(name)) is None or res.get("error") for name in self.manifest(publication).names
+            ):
+                return None
             last = _aware_iso((cached or {}).get("refreshed_at"))
         if last is None:
             return None
@@ -406,18 +421,23 @@ class LiveDataService:
         for query in manifest.queries:
             try:
                 result = self._run(query, viewer)
+                entry = {
+                    "columns": list(result.columns),
+                    "rows": [list(r) for r in result.rows],
+                    "row_count": len(result.rows),
+                    "truncated": bool(result.truncated),
+                    "error": None,
+                }
+                # Same per-query cap as shared mode: the result is cached and
+                # returned whole, so an oversized one becomes that query's
+                # error before it is held, cached or returned.
+                self._assert_result_size(json.dumps(entry, default=str).encode("utf-8"))
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
                 results[query.name] = {"columns": [], "rows": [], "row_count": 0, "truncated": False, "error": message}
                 continue
-            results[query.name] = {
-                "columns": list(result.columns),
-                "rows": [list(r) for r in result.rows],
-                "row_count": len(result.rows),
-                "truncated": bool(result.truncated),
-                "error": None,
-            }
+            results[query.name] = entry
         payload = {"refreshed_at": datetime.now(UTC).isoformat(), "results": results}
         # Cached, never stored: a viewer-mode result belongs to one reader,
         # and an object in the bucket is one bug away from belonging to all

@@ -627,3 +627,56 @@ def test_viewer_mode_runs_under_the_viewer_row_whose_groups_resolve_live(svc, re
     live.refresh_viewer(pub, viewer=VIEWER)
     assert {c["user"]["id"] for c in runner.calls} == {"u2"}
     assert {c["user"]["email"] for c in runner.calls} == {"b@example.com"}
+
+
+# -- second review round -------------------------------------------------
+
+
+def test_a_viewer_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runner, cache, limits):
+    """Viewer mode applies the same per-query byte cap as shared mode: the
+    oversized query becomes that query's error, the others still return."""
+    limits["max_result_bytes"] = 200
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert "limit" in out["results"]["revenue"]["error"]
+    assert out["results"]["revenue"]["rows"] == []
+    assert out["results"]["regions"]["rows"] == [[1]]
+    # The oversized rows never reached the cache either.
+    assert all(len(v) < 1000 for v in cache.values.values())
+
+
+def test_a_failed_query_is_retried_even_when_a_sibling_succeeded(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
+    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+    # revenue succeeded just now, regions failed: the cadence must not hold
+    # regions empty for the whole hour.
+    assert live.can_refresh(pub) is True
+
+    del runner.results["SELECT 2 AS n FROM orders"]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is True and out["results"]["regions"]["error"] is None
+    # Once the whole manifest has succeeded, the cadence applies again.
+    assert live.can_refresh(pub) is False
+
+
+def test_a_failed_viewer_query_is_retried_inside_the_cadence(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.can_refresh(pub, VIEWER) is True
+    del runner.results["SELECT 1 AS n FROM orders"]
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.can_refresh(pub, VIEWER) is False
+
+
+def test_retrying_a_failed_query_is_still_bounded_by_the_daily_cap(svc, repos, live, runner, limits):
+    limits["max_refreshes_per_day"] = 2
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+    live.refresh_shared(pub, actor_user_id="u1")
+    with pytest.raises(PublicationError) as err:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert err.value.code == "refresh_quota_exhausted"
