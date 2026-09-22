@@ -1458,7 +1458,9 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     from src.repositories import jobs_repo
 
     row = jobs_repo().get(job_id)
-    payload = (row or {}).get("payload") or {}
+    # The repo decodes the column as ``payload_json``; ``payload`` is what
+    # the in-memory fakes hand back.
+    payload = (row or {}).get("payload_json") or (row or {}).get("payload") or {}
     if row is None or str(payload.get("publication_id") or "") != ctx.publication_id:
         raise NotFound("no such refresh job")
     return _data_json(

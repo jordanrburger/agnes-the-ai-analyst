@@ -7,6 +7,8 @@ mirroring the shape of the cloud-chat suite in ``tests/e2e/``:
 
   * ``AGNES_E2E_PUBLICATIONS=1`` — required to build/boot the docker-compose
     stack. Without it every test here skips.
+  * ``AGNES_E2E_PUBLICATIONS_REUSE=1`` — run against a stack that is
+    already up: no rebuild before, no ``down -v`` after.
   * Playwright + a Chromium binary must be installed::
 
         pip install -e ".[dev]"
@@ -113,12 +115,18 @@ def publications_e2e() -> Iterator[tuple[str, str]]:
         )
 
     compose_args = ["docker", "compose", "-f", str(_COMPOSE_FILE)]
-    subprocess.run([*compose_args, "up", "-d", "--build"], check=True)
+    # AGNES_E2E_PUBLICATIONS_REUSE=1 runs against a stack someone already
+    # brought up (no rebuild, no teardown) — for a developer iterating
+    # against the same stack they are testing by hand.
+    reuse = bool(os.environ.get("AGNES_E2E_PUBLICATIONS_REUSE"))
+    if not reuse:
+        subprocess.run([*compose_args, "up", "-d", "--build"], check=True)
     try:
         _wait_for_health(_MAIN_BASE, _HEALTH_TIMEOUT_SECONDS)
         yield _MAIN_BASE, _READER_BASE
     finally:
-        subprocess.run([*compose_args, "down", "-v"], check=False)
+        if not reuse:
+            subprocess.run([*compose_args, "down", "-v"], check=False)
 
 
 @pytest.fixture(scope="session")
@@ -162,7 +170,7 @@ def page(chrome):
 
 
 def _create_publication(api_client: httpx.Client, **kwargs) -> dict:
-    resp = api_client.post("/api/publications", json=kwargs)
+    resp = api_client.post("/api/artifacts", json=kwargs)
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -287,7 +295,7 @@ def test_guest_comment_and_forged_selection_rejected(publications_e2e, api, page
         visibility="public",
         comments_mode="shared",
     )
-    invite_resp = api.post(f"/api/publications/{pub['id']}/invitations", json={"name": "E2E guest"})
+    invite_resp = api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "E2E guest"})
     assert invite_resp.status_code == 201, invite_resp.text
     invitation = invite_resp.json()
     guest_header = f"{invitation['id']}.{invitation['secret']}"
@@ -438,7 +446,7 @@ def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
         json={
             "base_version": pub["head_version"],
             "markdown": "# Shared dashboard\n\nSee the panel.",
-            "queries": {"schema": 1, "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}]},
+            "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}],
         },
     )
     assert version_resp.status_code in (200, 201), version_resp.text
@@ -455,6 +463,16 @@ def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
 
     refresh = req.post(f"{reader_base}/p/{pub['share_id']}/data/refresh", headers=headers)
     assert refresh.status in (200, 202), refresh.text()
+    job_id = refresh.json().get("job_id")
+    if job_id:  # shared mode: the worker runs the queries, so poll the job first
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            job = req.get(f"{reader_base}/p/{pub['share_id']}/data/jobs/{job_id}", headers=headers)
+            assert job.status == 200, job.text()
+            if job.json()["status"] in ("done", "failed"):
+                break
+            time.sleep(1)
+        assert job.json()["status"] == "done", job.text()
 
     snapshot = req.get(f"{reader_base}/p/{pub['share_id']}/data/one_row", headers=headers)
     assert snapshot.status == 200, snapshot.text()
@@ -495,7 +513,7 @@ def test_viewer_refresh_not_stored_and_public_reader_refused(publications_e2e, a
         json={
             "base_version": pub["head_version"],
             "markdown": "# Per-reader report\n\nSee the panel.",
-            "queries": {"schema": 1, "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}]},
+            "queries": [{"name": "one_row", "sql": "SELECT 1 AS x"}],
         },
     )
     assert version_resp.status_code in (200, 201), version_resp.text
@@ -570,12 +588,12 @@ def test_guest_proposal_promotable(publications_e2e, api, page):
     )
     assert proposal.status == 201, proposal.text()
     proposed = proposal.json()
-    assert proposed["status"] == "proposed"
+    assert proposed["state"] == "proposed"
     assert proposed.get("author_guest_id") == invitation["id"]
 
-    promote = api.post(f"/api/artifacts/{pub['id']}/versions/{proposed['number']}/promote")
+    promote = api.post(f"/api/artifacts/{pub['id']}/versions/{proposed['number']}/promote", json={})
     assert promote.status_code == 200, promote.text
-    assert promote.json()["status"] == "live"
+    assert promote.json()["state"] == "live"
 
 
 def test_audience_rule_refuses_oversharing(publications_e2e, api):
