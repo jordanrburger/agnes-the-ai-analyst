@@ -91,10 +91,21 @@
  *    means a panel — which arrives as a blockquote led by a bold label —
  *    survives the trip whole.
  *
- *  • THERE ARE NO BACKSLASH ESCAPES. Backticks are the escape hatch, which
- *    is what the hint under the reply box tells people: a line mixing
- *    `*.csv` and `**` loses asterisks to emphasis parsing in CommonMark
- *    itself, so wrapping it in code is the only fix any renderer can offer.
+ *  • THERE ARE NO BACKSLASH ESCAPES. Backticks are the escape hatch, and
+ *    the only one. With raw HTML, which this file refuses outright, it is
+ *    the whole of what separates this renderer from CommonMark: `foo *\**`
+ *    renders the backslash rather than an escaped asterisk.
+ *
+ *  • EMPHASIS IS COMMONMARK'S, delimiter runs and all: flanking,
+ *    nearest-opener matching and the rule of three (`flanking`,
+ *    `processEmphasis`). It was a forward scan from each opener until
+ *    2026-09-22, and that got 45 of 114 spec and glob cases wrong — a
+ *    closer matched the FIRST opener rather than the nearest, punctuation
+ *    flanking did not exist, and neither did the rule of three, so
+ *    `use **\/*.csv as the glob` rendered as `use *<em>\/</em>.csv`. Every
+ *    one of those was also the writer's preview disagreeing with the
+ *    reader's thread: the reply box (js/issue_editor.js) parses with
+ *    CodeMirror's own GFM grammar, which had these right all along.
  */
 (function (global) {
   "use strict";
@@ -207,6 +218,24 @@
    *  emphasis needs another rule anyway. */
   var MAX_INLINE_SCAN = 1000;
 
+  /** Deepest an emphasis run may nest inside another.
+   *
+   *  `renderInlineInto` walks the tree recursively, so nesting depth is stack
+   *  depth, and the tree is built from text an external tracker chose. "*a "
+   *  three thousand times followed by " b*" three thousand times is a legal
+   *  18 KB comment nesting three thousand deep, and rendering it threw
+   *  `RangeError: Maximum call stack size exceeded`. `renderMarkdownInto`
+   *  (issue_pages.js) catches that and falls back to plain text, so ONE such
+   *  run costs the whole comment its formatting.
+   *
+   *  The forward scan this file used before capped nesting as a side effect
+   *  of capping how far an opener would look. Delimiter runs do not scan, so
+   *  the bound has to be said out loud. Past it the delimiters stay literal,
+   *  which is what this renderer does with everything it declines and the
+   *  same answer MAX_BLOCK_DEPTH gives a list nested too deep. Twelve is far
+   *  beyond the two levels `***bold italic***` needs. */
+  var MAX_INLINE_DEPTH = 12;
+
   /** Content of a code span, CommonMark's stripping rules cut to size. */
   function stripCodeSpan(value) {
     var v = value.replace(/\n/g, " ");
@@ -295,55 +324,122 @@
     return { label: text.slice(start + 1, labelEnd), href: dest, length: destEnd + 1 - start };
   }
 
-  /** `*em*` / `**strong**` / `***both***` / the `_` spellings, at `i`, or
-   *  null. `marks` on the result is how many delimiters matched: 1 em,
-   *  2 strong, 3 em wrapping strong.
+  /** CommonMark's delimiter-run flanking rules, which decide whether a run
+   *  of `*` or `_` may open emphasis, close it, both, or neither.
    *
-   *  Delimiters are matched as RUNS, not as single characters. That is the
-   *  difference between this and the naive version: in "*.csv and **" the
-   *  naive one closes the emphasis on the SECOND asterisk of the trailing
-   *  run, because the character before it is an asterisk rather than a
-   *  space. Reading the run as a unit sees it is preceded by a space, so it
-   *  cannot close, and the whole line stays literal — the same answer
-   *  CommonMark gives. */
-  function matchEmphasis(text, i) {
-    var ch = text.charAt(i);
-    // An underscore inside a word never opens emphasis, or every
-    // snake_case_identifier in a bug report turns into italics.
-    if (ch === "_" && /[0-9A-Za-z]/.test(text.charAt(i - 1) || "")) return null;
-    // The OPENING run decides how many delimiters are in play. Taking only
-    // the first two made "***bold***" open one asterisk late and leave one
-    // behind: `<strong>*bold</strong>*` on screen.
-    // Read at most three: nothing above three changes the answer, and a
-    // body of 32 000 asterisks would otherwise scan to the end once per
-    // character (measured at 8 s before this bound).
-    var marks = runLength(text, i, ch, 3);
-    var from = i + marks;
-    var opener = text.charAt(from);
-    if (!opener || /\s/.test(opener)) return null;
-    // A run longer than three opens nothing. Saying so here rather than
-    // discovering it in the search loop is what keeps a body of nothing but
-    // asterisks linear — each position answers in constant time instead of
-    // scanning its whole window.
-    if (opener === ch) return null;
-    var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
-    var search = from;
-    while (search < limit) {
-      var at = text.indexOf(ch, search);
-      if (at < 0 || at >= limit) return null;
-      var runEnd = at + runLength(text, at, ch, Infinity);
-      var closes =
-        runEnd - at >= marks &&
-        at > from &&
-        !/\s/.test(text.charAt(at - 1)) &&
-        !(ch === "_" && /[0-9A-Za-z]/.test(text.charAt(at + marks) || ""));
-      if (!closes) {
-        search = runEnd;
+   *  `before` and `after` are the characters either side of the WHOLE run,
+   *  empty at the ends of the text — which count as whitespace, exactly as
+   *  the spec says a line boundary does.
+   *
+   *  This replaced a forward scan that asked "is there a closer after this
+   *  opener", and the difference is not a detail. That scan matched the
+   *  FIRST closer it could rather than the nearest opener to each closer,
+   *  knew nothing of punctuation flanking, and had no rule of three — so
+   *  `use **\/*.csv as the glob` came out `use *<em>\/</em>.csv`, text the
+   *  writer never typed and the reply box's own preview never showed. 45 of
+   *  114 spec and glob cases disagreed with CommonMark before this. */
+  function flanking(ch, before, after) {
+    var afterWs = after === "" || /\s/.test(after);
+    var beforeWs = before === "" || /\s/.test(before);
+    var afterPunct = !afterWs && PUNCT.test(after);
+    var beforePunct = !beforeWs && PUNCT.test(before);
+    var left = !afterWs && (!afterPunct || beforeWs || beforePunct);
+    var right = !beforeWs && (!beforePunct || afterWs || afterPunct);
+    if (ch === "_") {
+      // An underscore inside a word never opens or closes, or every
+      // snake_case_identifier in a bug report turns into italics.
+      return { canOpen: left && (!right || beforePunct), canClose: right && (!left || afterPunct) };
+    }
+    return { canOpen: left, canClose: right };
+  }
+
+  /** What CommonMark counts as punctuation for flanking: the WHOLE ASCII
+   *  punctuation set (`!`-`/`, `:`-`@`, `[`-backtick, `{`-`~`), plus the
+   *  Unicode ranges a tracker's own text actually carries — typographic
+   *  quotes, dashes, ellipsis. A renderer with no Unicode general-category
+   *  table cannot honestly go further than that.
+   *
+   *  Written as ranges rather than a hand-listed set, because a hand-listed
+   *  set is what got it wrong: the first version of this line left out nine
+   *  characters, and `set x=_value_ in the config` then rendered literally
+   *  where CommonMark italicises `value`. Nine omissions were 89 mismatches
+   *  in an 8 000-case fuzz against the reference implementation. */
+  var PUNCT = /[!-\/:-@\[-`\{-~¡§«¶·»¿‐-‧‰-⁞]/;
+
+  /** CommonMark's "process emphasis": walk the delimiter runs left to right
+   *  and, for each one that can close, match it against the NEAREST opener
+   *  that can pair with it.
+   *
+   *  `delims` is in document order, each entry holding the text node that
+   *  carries its literal characters. A matched pair takes one or two
+   *  characters off each end, wraps everything between them in an `em` or
+   *  `strong`, and kills the delimiters it swallowed. Whatever is never
+   *  matched keeps its characters and renders as the text it is, which is
+   *  what this renderer does with everything it declines.
+   *
+   *  `openersBottom` is the spec's own bound on the backward search: once a
+   *  closer of a given shape has failed to find an opener, no later closer
+   *  of that shape needs to look further back than this one did. Without it
+   *  a body of nothing but asterisks re-scans the whole list per closer. */
+  function processEmphasis(delims, wrapNodes, tooDeep) {
+    var openersBottom = {};
+    var closerIdx = 0;
+    while (closerIdx < delims.length) {
+      var closer = delims[closerIdx];
+      if (!closer.canClose || closer.length === 0) {
+        closerIdx++;
         continue;
       }
-      return { marks: marks, text: text.slice(from, at), length: at + marks - i };
+      var key = closer.ch + (closer.canOpen ? "o" : "-") + (closer.origLength % 3);
+      var bottom = openersBottom[key] == null ? -1 : openersBottom[key];
+      var openerIdx = closerIdx - 1;
+      var opener = null;
+      while (openerIdx > bottom) {
+        var cand = delims[openerIdx];
+        if (cand.length > 0 && cand.ch === closer.ch && cand.canOpen) {
+          // The rule of three: when either delimiter of a pair could also
+          // play the other role, a combined run length divisible by three
+          // forbids the match unless BOTH are. It is the rule that keeps
+          // `use **\/*.csv as the glob` literal.
+          var oddMatch =
+            (closer.canOpen || cand.canClose) &&
+            (closer.origLength + cand.origLength) % 3 === 0 &&
+            !(closer.origLength % 3 === 0 && cand.origLength % 3 === 0);
+          if (!oddMatch) {
+            opener = cand;
+            break;
+          }
+        }
+        openerIdx--;
+      }
+      if (!opener) {
+        openersBottom[key] = closerIdx - 1;
+        // A run that cannot open either will never be anyone's opener, so
+        // it is done: skipping it here is what stops the next closer
+        // walking back over it again.
+        if (!closer.canOpen) closer.length = 0;
+        closerIdx++;
+        continue;
+      }
+      if (tooDeep(opener.node, closer.node)) {
+        // Declined, not deferred: recording it as "no opener found" is what
+        // stops the next closer walking back over the same range again.
+        openersBottom[key] = closerIdx - 1;
+        closerIdx++;
+        continue;
+      }
+      var useStrong = opener.length >= 2 && closer.length >= 2;
+      var used = useStrong ? 2 : 1;
+      wrapNodes(opener.node, closer.node, useStrong ? "strong" : "em");
+      // Everything between the pair is now inside it, so it can no longer
+      // pair with anything outside.
+      for (var k = openerIdx + 1; k < closerIdx; k++) delims[k].length = 0;
+      opener.length -= used;
+      closer.length -= used;
+      opener.node.value = opener.node.value.slice(used);
+      closer.node.value = closer.node.value.slice(used);
+      if (closer.length === 0) closerIdx++;
     }
-    return null;
   }
 
   /** `~~struck~~` at `i`, or null.
@@ -380,17 +476,73 @@
   }
 
   /** `text` -> a list of inline AST nodes. `inLink` suppresses nested
-   *  links, which would otherwise build an <a> inside an <a>. */
+   *  links, which would otherwise build an <a> inside an <a>.
+   *
+   *  The nodes are built as a DOUBLY-LINKED LIST and flattened at the end,
+   *  because emphasis is resolved in a second pass over them: a matched
+   *  pair has to wrap an arbitrary range that was already emitted, and
+   *  splicing that range out of an array would move every index the
+   *  delimiter list is holding. The list is private to this function, and
+   *  `prev`/`next` never leave it. */
   function parseInline(text, inLink) {
-    var out = [];
+    var head = { type: "sentinel" };
+    var tail = head;
+    var delims = [];
     var buf = "";
     var i = 0;
 
+    function push(node) {
+      node.prev = tail;
+      node.next = null;
+      tail.next = node;
+      tail = node;
+      return node;
+    }
+
     function flush() {
       if (buf) {
-        out.push({ type: "text", value: buf });
+        push({ type: "text", value: buf });
         buf = "";
       }
+    }
+
+    /** Move everything strictly between `from` and `to` into one `tag` node,
+     *  left where the range was.
+     *
+     *  The links come off each child on the way in, and a delimiter an
+     *  earlier pair emptied is dropped rather than carried: `***foo* bar**`
+     *  resolves inner-first, so by the time the outer pair wraps the range it
+     *  holds a text node with nothing in it. `flatten` only sees the top
+     *  level, so this is the one place that can drop those. */
+    function wrapNodes(from, to, tag) {
+      var wrapper = { type: tag, children: [], depth: rangeDepth(from, to) + 1 };
+      var node = from.next;
+      while (node && node !== to) {
+        var next = node.next;
+        delete node.prev;
+        delete node.next;
+        delete node.depth;
+        if (node.type !== "text" || node.value !== "") wrapper.children.push(node);
+        node = next;
+      }
+      wrapper.prev = from;
+      wrapper.next = to;
+      from.next = wrapper;
+      to.prev = wrapper;
+    }
+
+    /** How deep the deepest node strictly between `from` and `to` already
+     *  nests. Only a node still at the top level of the list carries `depth`;
+     *  one moved inside a wrapper loses it, because its parent's own depth
+     *  accounts for it from then on. */
+    function rangeDepth(from, to) {
+      var max = 0;
+      var node = from.next;
+      while (node && node !== to) {
+        if (node.depth > max) max = node.depth;
+        node = node.next;
+      }
+      return max;
     }
 
     while (i < text.length) {
@@ -400,7 +552,7 @@
         var span = matchCodeSpan(text, i);
         if (span) {
           flush();
-          out.push({ type: "code", value: stripCodeSpan(span.value) });
+          push({ type: "code", value: stripCodeSpan(span.value) });
           i += span.length;
           continue;
         }
@@ -422,7 +574,7 @@
           var minted = mintedAttachmentPath(img.href);
           if (minted) {
             flush();
-            out.push({ type: "image", src: minted, alt: img.label });
+            push({ type: "image", src: minted, alt: img.label });
           } else {
             buf += text.slice(i, i + 1 + img.length);
           }
@@ -444,7 +596,7 @@
           var href = safeUrl(link.href) || mintedAttachmentPath(link.href);
           if (href) {
             flush();
-            out.push({ type: "link", href: href, children: parseInline(link.label, true) });
+            push({ type: "link", href: href, children: parseInline(link.label, true) });
           } else {
             // Refused: the source text stands where the anchor would have.
             buf += text.slice(i, i + link.length);
@@ -453,21 +605,27 @@
           continue;
         }
       } else if (ch === "*" || ch === "_") {
-        var emph = matchEmphasis(text, i);
-        if (emph) {
-          flush();
-          var inner = parseInline(emph.text, inLink);
-          if (emph.marks === 1) out.push({ type: "em", children: inner });
-          else if (emph.marks === 2) out.push({ type: "strong", children: inner });
-          else out.push({ type: "em", children: [{ type: "strong", children: inner }] });
-          i += emph.length;
-          continue;
-        }
+        // The run is emitted as the literal text it is and recorded; whether
+        // it turns into emphasis is decided after the whole line is scanned,
+        // by processEmphasis. Nothing scans forward from here.
+        var runLen = runLength(text, i, ch, Infinity);
+        var flank = flanking(ch, text.charAt(i - 1), text.charAt(i + runLen));
+        flush();
+        delims.push({
+          node: push({ type: "text", value: text.slice(i, i + runLen) }),
+          ch: ch,
+          length: runLen,
+          origLength: runLen,
+          canOpen: flank.canOpen,
+          canClose: flank.canClose,
+        });
+        i += runLen;
+        continue;
       } else if (ch === "~") {
         var struck = matchStrike(text, i);
         if (struck) {
           flush();
-          out.push({ type: "del", children: parseInline(struck.text, inLink) });
+          push({ type: "del", children: parseInline(struck.text, inLink) });
           i += struck.length;
           continue;
         }
@@ -484,6 +642,25 @@
       i++;
     }
     flush();
+    processEmphasis(delims, wrapNodes, function (from, to) {
+      return rangeDepth(from, to) + 1 > MAX_INLINE_DEPTH;
+    });
+    return flatten(head);
+  }
+
+  /** The linked list above as the plain array the rest of the file expects,
+   *  dropping the links and any delimiter node emphasis emptied out. */
+  function flatten(head) {
+    var out = [];
+    var node = head.next;
+    while (node) {
+      var next = node.next;
+      delete node.prev;
+      delete node.next;
+      delete node.depth;
+      if (node.type !== "text" || node.value !== "") out.push(node);
+      node = next;
+    }
     return out;
   }
 

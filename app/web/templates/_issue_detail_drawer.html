@@ -102,23 +102,26 @@
         <div class="iss-comments" id="iss-comments"></div>
 
         {#
-          One hint, both sides of the thread — the dialect js/issue_markdown.js
-          renders is the same whoever typed it. Backticks earn their place in a
-          one-liner: a line mixing *.csv and **/ loses four asterisks to
-          emphasis parsing in CommonMark itself (GitHub renders it the same
-          way), so no renderer can rescue it and wrapping it in code is the
-          only fix there is.
+          NO HINT LINE UNDER THE BOX. There was one, naming the constructs the
+          dialect renders, and js/issue_editor.js's toolbar now offers every
+          one of them with a tooltip — so the line restated what the buttons
+          already say, directly under the loudest thing in the control.
+
+          It also carried a warning about globs losing their asterisks to
+          emphasis parsing. That went with it, and the example it gave is why:
+          `*.csv` next to `**/` is measurably NOT one of the lines that lose
+          anything, here or in CommonMark. A warning whose own example is
+          wrong is worse than none.
         #}
-        {% set reply_hint = "Markdown works here: links, **bold**, lists, `code`. Wrap globs like `*.csv` in backticks so the asterisks survive." %}
         <div class="iss-reply">
           {% if is_admin_queue %}
           {{ ds.drawer_field(id="iss-comment-body", label="Reply", type="textarea",
-                              placeholder="Reply to the reporter…", hint=reply_hint,
+                              placeholder="Reply to the reporter…",
                               attrs='maxlength="8000" rows="3"') }}
           {{ ds.button('Send reply', variant='secondary', id='iss-comment-submit') }}
           {% else %}
           {{ ds.drawer_field(id="iss-comment-body", label="Add a comment", type="textarea",
-                              placeholder="Add more detail, or answer a question…", hint=reply_hint,
+                              placeholder="Add more detail, or answer a question…",
                               attrs='maxlength="8000" rows="3"') }}
           {{ ds.button('Post comment', variant='secondary', id='iss-comment-submit') }}
           {% endif %}
