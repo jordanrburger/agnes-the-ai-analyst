@@ -35616,6 +35616,181 @@
         ]
       }
     },
+    "/api/admin/sessions/views": {
+      "get": {
+        "description": "This caller's saved filter sets, by name.\n\n`session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance\nanswers the typed `501` and the page hides the control \u2014 the same way it\nhides the annotation filters it cannot serve.",
+        "operationId": "list_views_api_admin_sessions_views_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Views",
+        "tags": [
+          "admin-sessions"
+        ]
+      },
+      "post": {
+        "description": "Save the current filter set under a name, replacing one of the same name.\n\nSaving over a name is deliberate: the operator who types a name they\nalready used means \"make this the view I meant\", and a second `Failed`\nthe dropdown cannot tell apart would be worse than an overwrite.",
+        "operationId": "save_view_api_admin_sessions_views_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save View",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/views/{view_id}": {
+      "delete": {
+        "description": "Drop one of this caller's saved views.",
+        "operationId": "delete_view_api_admin_sessions_views__view_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete View",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
     "/api/admin/sessions/{username}/{session_file}/annotation": {
       "delete": {
         "description": "Remove the annotation entirely \u2014 not the same as clearing its fields.\n\nA row with every field empty still says \"somebody looked at this and\ndecided nothing\"; deleting it says nobody has been here.\n\nTakes the same optional version assertion the write does, for the same\nreason: a dialog opened before somebody else wrote should not be able\nto delete what they wrote. A caller that asserts nothing still deletes\nunconditionally \u2014 `agnes admin sessions annotate --remove` is a\ndeliberate act, not a stale form.",

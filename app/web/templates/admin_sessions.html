@@ -305,6 +305,20 @@ remain in the table above either way.">Failing tools in this window</h3>
       {{ ds.dropdown(id='sx-tag-dd', target='sx-tag', aria_label='Filter by tag',
                      options=[{'value': '', 'label': 'Any'}]) }}
     </div>
+    <div class="obs-filter" id="sx-rating-cell" hidden>
+      <label for="sx-rating">Rating</label>
+      <select id="sx-rating" class="obs-select ds-dropdown-native">
+        <option value="">Any</option>
+        <option value="good">Good</option>
+        <option value="bad">Bad</option>
+      </select>
+      {{ ds.dropdown(id='sx-rating-dd', target='sx-rating', aria_label='Filter by rating',
+                     options=[
+                       {'value': '', 'label': 'Any'},
+                       {'value': 'good', 'label': 'Good'},
+                       {'value': 'bad', 'label': 'Bad'},
+                     ]) }}
+    </div>
     <div class="obs-filter">
       <label class="obs-checkbox">
         <input type="checkbox" id="sx-errors" />
@@ -315,7 +329,15 @@ remain in the table above either way.">Failing tools in this window</h3>
       <label for="sx-q">Search (id, summary or transcript)</label>
       <input id="sx-q" type="search" placeholder="revenue reconciliation…" />
     </div>
+    <div class="obs-filter" id="sx-view-cell" hidden>
+      <label for="sx-view">Saved view</label>
+      <select id="sx-view" class="obs-select ds-dropdown-native"><option value="">None</option></select>
+      {{ ds.dropdown(id='sx-view-dd', target='sx-view', aria_label='Apply a saved view',
+                     options=[{'value': '', 'label': 'None'}]) }}
+    </div>
     <div class="obs-filter-actions">
+      {{ ds.button('Save view', variant='secondary', size='sm',
+                   type='button', id='sx-view-save', attrs='hidden') }}
       {{ ds.button('Reset', variant='secondary', size='sm',
                    type='button', id='sx-reset') }}
     </div>
@@ -356,6 +378,22 @@ remain in the table above either way.">Failing tools in this window</h3>
         <span class="sx-annot-spacer"></span>
         {{ ds.button('Cancel', variant='secondary', size='sm', type='button', id='sx-annot-cancel') }}
         {{ ds.button('Save', variant='primary', size='sm', type='button', id='sx-annot-save') }}
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sx-view-dlg" class="sx-annot">
+    <form method="dialog" class="sx-annot-form">
+      <h2>Save this view</h2>
+      <p class="sx-annot-file" id="sx-view-summary"></p>
+      <label for="sx-view-name">Name</label>
+      <input id="sx-view-name" type="text" maxlength="80" placeholder="Failed sessions, last 7 days" />
+      <p class="sx-annot-error" id="sx-view-error" hidden></p>
+      <div class="sx-annot-actions">
+        {{ ds.button('Delete this view', variant='secondary', size='sm', type='button', id='sx-view-delete') }}
+        <span class="sx-annot-spacer"></span>
+        {{ ds.button('Cancel', variant='secondary', size='sm', type='button', id='sx-view-cancel') }}
+        {{ ds.button('Save', variant='primary', size='sm', type='button', id='sx-view-confirm') }}
       </div>
     </form>
   </dialog>
@@ -403,6 +441,9 @@ remain in the table above either way.">Failing tools in this window</h3>
       // API bounds its length and the recovery below clears it if the
       // instance cannot serve annotation filters at all.
       tag:         (p.get('tag') || '').slice(0, 40),
+      // Whitelisted like `review`: the two values the annotation editor can
+      // record, and nothing else reaches the API.
+      rating:      ['good', 'bad'].includes(p.get('rating')) ? p.get('rating') : '',
       // The window anchor the API takes on /list, /kpis AND /facets. The page
       // has no control for it yet, but it is read here and sent on all three
       // so a deep link (or a future control) can never leave the dropdowns
@@ -423,6 +464,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.outcome) p.set('outcome', state.outcome);
     if (state.review) p.set('review', state.review);
     if (state.tag) p.set('tag', state.tag);
+    if (state.rating) p.set('rating', state.rating);
     if (state.anchor !== 'uploaded') p.set('anchor', state.anchor);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
@@ -435,7 +477,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   const winSel = $('sx-window'), fUser = $('sx-user'), fModel = $('sx-model');
   const fSource = $('sx-source'), fOutcome = $('sx-outcome');
   const fErr = $('sx-errors'), fQ = $('sx-q'), fReset = $('sx-reset');
-  const fReview = $('sx-review'), fTag = $('sx-tag');
+  const fReview = $('sx-review'), fTag = $('sx-tag'), fRating = $('sx-rating');
   const thead = $('sx-thead'), tbody = $('sx-rows');
   const rowCount = $('sx-row-count'), prevBtn = $('sx-prev'), nextBtn = $('sx-next');
   const narrative = $('sx-narrative');
@@ -470,6 +512,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   setSelect(winSel, String(state.window));
   setSelect(fOutcome, state.outcome);
   setSelect(fReview, state.review);
+  setSelect(fRating, state.rating);
   fErr.checked = state.only_errors;
   fQ.value = state.q;
 
@@ -483,6 +526,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.outcome) p.set('outcome', state.outcome);
     if (state.review) p.set('review', state.review);
     if (state.tag) p.set('tag', state.tag);
+    if (state.rating) p.set('rating', state.rating);
     if (state.only_errors) p.set('only_errors', 'true');
     if (state.q) p.set('q', state.q);
     return p;
@@ -530,13 +574,16 @@ remain in the table above either way.">Failing tools in this window</h3>
       outcomesAvailable = false;
       dropped = true;
     }
-    if (state.review || state.tag) {
+    if (state.review || state.tag || state.rating) {
       state.review = '';
       state.tag = '';
+      state.rating = '';
       setSelect(fReview, '');
       setSelect(fTag, '');
+      setSelect(fRating, '');
       $('sx-review-cell').hidden = true;
       $('sx-tag-cell').hidden = true;
+      $('sx-rating-cell').hidden = true;
       annotationsAvailable = false;
       dropped = true;
     }
@@ -978,13 +1025,16 @@ remain in the table above either way.">Failing tools in this window</h3>
     annotationsAvailable = !!meta.available;
     $('sx-review-cell').hidden = !annotationsAvailable;
     $('sx-tag-cell').hidden = !annotationsAvailable;
-    if (!annotationsAvailable && (state.review || state.tag)) {
+    $('sx-rating-cell').hidden = !annotationsAvailable;
+    if (!annotationsAvailable && (state.review || state.tag || state.rating)) {
       // Same reasoning as the outcome branch below: the rows in hand were
       // selected by a filter the page is about to stop showing.
       state.review = '';
       state.tag = '';
+      state.rating = '';
       setSelect(fReview, '');
       setSelect(fTag, '');
+      setSelect(fRating, '');
       writeUrl();
       refreshOnFilter();
       return true;
@@ -1284,8 +1334,8 @@ remain in the table above either way.">Failing tools in this window</h3>
         // no-op: user is already in the facet dropdown
         fUser.focus(); return;
       } else {
-        Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', only_errors:false, q:'' });
-        [fUser, fModel, fSource, fOutcome, fReview, fTag].forEach(sel => setSelect(sel, ''));
+        Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', rating:'', only_errors:false, q:'' });
+        [fUser, fModel, fSource, fOutcome, fReview, fTag, fRating].forEach(sel => setSelect(sel, ''));
         fErr.checked = false; fQ.value = '';
       }
       state.offset = 0; writeUrl(); refreshAll();
@@ -1299,6 +1349,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   fOutcome.addEventListener('change', () => { state.outcome = fOutcome.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fReview.addEventListener('change', () => { state.review = fReview.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fTag.addEventListener('change', () => { state.tag = fTag.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fRating.addEventListener('change', () => { state.rating = fRating.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fErr.addEventListener('change',   () => { state.only_errors = fErr.checked; state.offset = 0; writeUrl(); refreshOnFilter(); });
   let qDebounce;
   fQ.addEventListener('input', () => {
@@ -1306,8 +1357,8 @@ remain in the table above either way.">Failing tools in this window</h3>
     qDebounce = setTimeout(() => { state.q = fQ.value.trim(); state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
-    Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', only_errors:false, q:'', offset:0 });
-    [fUser, fModel, fSource, fOutcome, fReview, fTag].forEach(sel => setSelect(sel, ''));
+    Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', rating:'', only_errors:false, q:'', offset:0 });
+    [fUser, fModel, fSource, fOutcome, fReview, fTag, fRating].forEach(sel => setSelect(sel, ''));
     fErr.checked = false; fQ.value = '';
     writeUrl(); refreshAll();
   });
@@ -1538,9 +1589,197 @@ remain in the table above either way.">Failing tools in this window</h3>
   $('sx-annot-remove').addEventListener('click', removeAnnotation);
   $('sx-annot-cancel').addEventListener('click', () => { annotDlg.close(); annotEditing = null; });
 
+  // -- saved views ------------------------------------------------------
+  //
+  // A named filter set, per user, in its OWN store
+  // (`/api/admin/sessions/views`). Not a scope inside the audit page's saved
+  // views: that table has one unique (user, name), so encoding the page in
+  // the name lets an audit view called `sessions:Failed` and a sessions view
+  // called `Failed` collide on one row.
+  //
+  // Postgres-only, and it degrades the way every other Postgres-only control
+  // on this page does — the cell leaves the page rather than offering a
+  // dropdown that can never be filled.
+  const VIEW_KEYS = ['window', 'anchor', 'username', 'model', 'source', 'outcome',
+                     'review', 'tag', 'rating', 'only_errors', 'q', 'sort'];
+  // What a key falls back to when a saved view does not carry it. Applying a
+  // view lands on exactly what was saved: a view holding only `outcome` must
+  // not inherit the two-hour window and the sort the operator happened to
+  // have open, or the same view shows different rows to different people.
+  const VIEW_DEFAULTS = {
+    window: 10080, anchor: 'uploaded', sort: 'started_at:desc',
+    username: '', model: '', source: '', outcome: '', review: '', tag: '',
+    rating: '', only_errors: false, q: '',
+  };
+  let savedViews = [];
+  let viewsAvailable = true;
+  const fView = $('sx-view'), viewDlg = $('sx-view-dlg');
+
+  function currentView() {
+    // Deliberately not `offset`: a view that opens on page 3 of a list
+    // nobody has seen page 1 of is a bug report waiting to happen.
+    const out = {};
+    VIEW_KEYS.forEach(k => { if (state[k] !== '' && state[k] != null && state[k] !== false) out[k] = state[k]; });
+    return out;
+  }
+
+  function describeView(q) {
+    const bits = [];
+    if (q.window) bits.push(winLabel(q.window));
+    ['username', 'model', 'source', 'outcome', 'review', 'tag', 'rating'].forEach(k => {
+      if (q[k]) bits.push(k + ': ' + q[k]);
+    });
+    if (q.only_errors) bits.push('errors only');
+    if (q.q) bits.push('search: ' + q.q);
+    return bits.join(' · ') || 'no filters';
+  }
+
+  async function loadViews() {
+    try {
+      const d = await get('/api/admin/sessions/views');
+      savedViews = d.views || [];
+      viewsAvailable = true;
+    } catch (e) {
+      // A 501 is this instance saying it has no Postgres app-state, which is
+      // permanent for the page's lifetime — hide the control rather than
+      // leave an empty dropdown and a Save button that always fails. Any
+      // other error is transient: keep the control, just without a list.
+      savedViews = [];
+      viewsAvailable = !(e && e.status === 501);
+    }
+    $('sx-view-cell').hidden = !viewsAvailable;
+    $('sx-view-save').hidden = !viewsAvailable;
+    const current = fView.value;
+    while (fView.options.length > 1) fView.remove(1);
+    savedViews.forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.id;
+      o.textContent = v.name;
+      fView.appendChild(o);
+    });
+    setSelect(fView, current && savedViews.some(v => v.id === current) ? current : '');
+    syncFacetDropdown(fView);
+  }
+
+  function applyView(id) {
+    const view = savedViews.find(v => v.id === id);
+    if (!view) return;
+    const q = view.query || {};
+    // Every key the view does not carry goes back to its DEFAULT, not to
+    // whatever the operator had set beforehand — including `window`,
+    // `anchor` and `sort`, which a view created through the API may well
+    // omit. "Apply" means "show me what I saved", nothing more.
+    VIEW_KEYS.forEach(k => { state[k] = (k in q) ? q[k] : VIEW_DEFAULTS[k]; });
+    state.offset = 0;
+    state.window = parseInt(state.window, 10) || VIEW_DEFAULTS.window;
+    setSelect(winSel, String(state.window));
+    setSelect(fUser, state.username);
+    setSelect(fModel, state.model);
+    setSelect(fSource, state.source);
+    setSelect(fOutcome, state.outcome);
+    setSelect(fReview, state.review);
+    setSelect(fTag, state.tag);
+    setSelect(fRating, state.rating);
+    fErr.checked = !!state.only_errors;
+    fQ.value = state.q || '';
+    writeUrl();
+    refreshAll();
+  }
+
+  // The server knows why a save was refused — the name is too long, this
+  // user is at the cap, the instance has no Postgres. Showing "the name may
+  // already be taken" for all of them is wrong on its face (a repeated name
+  // REPLACES the view, it is never an error) and hides the one detail that
+  // says what to do next.
+  async function viewError(resp, fallback) {
+    try {
+      const body = await resp.json();
+      const detail = body && body.detail;
+      if (typeof detail === 'string' && detail) return detail;
+      if (detail && typeof detail.message === 'string') return detail.message;
+    } catch (e) { /* no JSON body — fall through */ }
+    return fallback;
+  }
+
+  async function saveView() {
+    const name = $('sx-view-name').value.trim();
+    const err = $('sx-view-error');
+    if (!name) { err.textContent = 'Give the view a name.'; err.hidden = false; return; }
+    try {
+      const resp = await fetch('/api/admin/sessions/views', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, query: currentView() }),
+      });
+      if (!resp.ok) {
+        err.textContent = await viewError(resp, 'Could not save this view.');
+        err.hidden = false;
+        return;
+      }
+      const saved = await resp.json();
+      err.hidden = true;
+      viewDlg.close();
+      await loadViews();
+      setSelect(fView, saved.id || '');
+    } catch (e) {
+      err.textContent = 'Could not save this view.';
+      err.hidden = false;
+    }
+  }
+
+  async function deleteView() {
+    const id = fView.value;
+    const err = $('sx-view-error');
+    if (!id) { err.textContent = 'Pick a saved view first.'; err.hidden = false; return; }
+    try {
+      const resp = await fetch('/api/admin/sessions/views/' + encodeURIComponent(id),
+                               { method: 'DELETE', credentials: 'same-origin' });
+      if (!resp.ok) {
+        err.textContent = await viewError(resp, 'Could not delete this view.');
+        err.hidden = false;
+        return;
+      }
+      viewDlg.close();
+      setSelect(fView, '');
+      await loadViews();
+    } catch (e) {
+      err.textContent = 'Could not delete this view.';
+      err.hidden = false;
+    }
+  }
+
+  fView.addEventListener('change', () => { if (fView.value) applyView(fView.value); });
+
+  // Touch any filter by hand and the picker stops claiming a view is applied
+  // — the control would otherwise name a saved view beside results that are
+  // no longer that view, which is the same "the control contradicts the rows
+  // next to it" problem `setSelect` exists to prevent.
+  //
+  // `applyView` repaints these through `setSelect`, which assigns `.value`
+  // and fires no `change`, so applying a view cannot clear its own selection.
+  function dropViewSelection() { if (fView.value) setSelect(fView, ''); }
+  [winSel, fUser, fModel, fSource, fOutcome, fReview, fTag, fRating, fErr]
+    .forEach(el => el.addEventListener('change', dropViewSelection));
+  fQ.addEventListener('input', dropViewSelection);
+  fReset.addEventListener('click', dropViewSelection);
+  thead.addEventListener('click', e => { if (e.target.closest('th[data-sort]')) dropViewSelection(); });
+  document.querySelectorAll('.obs-kpi').forEach(b => b.addEventListener('click', dropViewSelection));
+  $('sx-view-save').addEventListener('click', () => {
+    $('sx-view-name').value = '';
+    $('sx-view-error').hidden = true;
+    $('sx-view-summary').textContent = describeView(currentView());
+    $('sx-view-delete').hidden = !fView.value;
+    viewDlg.showModal();
+  });
+  $('sx-view-confirm').addEventListener('click', saveView);
+  $('sx-view-delete').addEventListener('click', deleteView);
+  $('sx-view-cancel').addEventListener('click', () => viewDlg.close());
+
   function refreshOnFilter() { loadKpis().catch(()=>{}); loadTable().catch(()=>{}); }
   function refreshAll() { loadKpis().catch(()=>{}); loadFacets().catch(()=>{}); loadTable().catch(()=>{}); }
   refreshAll();
+  loadViews();
 })();
 </script>
 {% endblock %}

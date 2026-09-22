@@ -175,3 +175,4 @@
 0127_issue_comment_send_backoff
 0128_issue_comment_queue_index
 0129_session_annotations
+0130_session_saved_views

@@ -83,6 +83,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
         "resolve; see src/repositories/session_facets_pg.py"
     ),
+    "POST /api/admin/sessions/views": (
+        "saving a named filter set writes `session_saved_views`, a PG-only table "
+        "(0130_session_saved_views, A3 ratchet)"
+    ),
     "POST /api/admin/semantic-model/coverage/tags": (
         "coverage tagging writes `resource_source_tags`, a PG-only table (F4.1)"
     ),

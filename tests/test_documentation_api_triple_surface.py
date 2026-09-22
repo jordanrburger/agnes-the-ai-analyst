@@ -914,6 +914,21 @@ _EXEMPT: dict[str, str] = {
         "reviewed can empty the review queue without anybody reading anything "
         "(same reasoning as the store's publish/verify verbs)"
     ),
+    # Saved views on the sessions browser (stage 4 of #2649, second half).
+    # A named filter set is a habit of ONE person working in ONE console —
+    # it holds nothing an analyst or an agent could act on elsewhere, and
+    # the filters it names are on a page neither can reach.
+    "/api/admin/sessions/views": (
+        "admin-console convenience behind /admin/sessions: one admin's own "
+        "named filter sets for a page only admins can open. Nothing to script "
+        "and nothing for an agent to invoke — the state it stores is which "
+        "filters a person likes, and applying it needs the page"
+    ),
+    "/api/admin/sessions/views/{view_id}": (
+        "admin-console convenience behind /admin/sessions: deletes one of the "
+        "caller's own saved filter sets (same reasoning as the collection "
+        "above)"
+    ),
     "/api/admin/sessions/search": (
         "admin-console cross-user transcript search behind /admin/sessions: "
         "returns snippets of other users' conversation text for a "

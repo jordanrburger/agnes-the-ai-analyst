@@ -27,15 +27,22 @@ from services.session_pipeline.lib import parse_jsonl_text
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
+from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_USER
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
     session_annotations_repo,
+    session_saved_views_repo,
     session_facets_repo,
     usage_repo,
     users_repo,
 )
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
+from src.repositories.session_saved_views_pg import SavedViewLimitReached
+# The columns the listing can actually sort by — borrowed from the repository
+# that does the sorting rather than restated here, so a saved `sort` cannot
+# name a column the query would quietly fall back from.
+from src.repositories.usage_pg import _SESSION_SORT_KEYS as SESSION_SORT_KEYS
 from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
@@ -1242,6 +1249,180 @@ def delete_annotation(
         # Whether there was anything to remove belongs in the audit row, not
         # in a body: a DELETE answers 204 here (tests/test_api_design_rules.py),
         # and "already gone" is success either way.
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Saved views — a named filter set, per user
+# ---------------------------------------------------------------------------
+#
+# Its own table rather than a scope inside the audit page's
+# `user_observability_views`: that table has one `UNIQUE (user_id, name)`
+# namespace, so encoding the page in the name makes an audit view somebody
+# already called `sessions:Failed` and a sessions view called `Failed` the
+# same row — and the second save replaces the first. See
+# ``src/models/session_saved_views.py``.
+
+
+#: The filter keys a saved view may carry — the page's own state, minus
+#: `offset`. An allowlist rather than "store whatever arrives": a view holding
+#: a key nothing applies is invisible until somebody notices the results do
+#: not match the name, which is precisely the failure saved views exist to
+#: remove. `tests/test_admin_sessions_saved_view_page.py` pins this list
+#: against the page's `VIEW_KEYS` and against the query the page actually
+#: sends, so a filter cannot be advertised here and dropped there.
+SAVED_VIEW_KEYS: tuple[str, ...] = (
+    "window",
+    "anchor",
+    "username",
+    "model",
+    "source",
+    "outcome",
+    "review",
+    "tag",
+    "rating",
+    "only_errors",
+    "q",
+    "sort",
+)
+
+
+#: What each saved key may hold. Mirrors `/list`'s own `Query(pattern=...)`
+#: validation, and `tests/test_admin_sessions_saved_view_page.py` asserts the
+#: two stay in step. Validated on the way IN rather than on the way out: an
+#: unvalidated value reaches the list request unchanged, `/list` answers 422,
+#: and every loader on the page swallows that — so a single bad view leaves
+#: the page on "Loading…" with nothing saying why. The same reasoning the
+#: page's own URL whitelist already uses for a hand-edited link.
+_SAVED_VIEW_ENUMS: dict[str, tuple[str, ...]] = {
+    "anchor": ("started", "uploaded"),
+    "source": ("chat", "cli"),
+    "outcome": ("succeeded", "failed", "unknown"),
+    "review": ("needs_review", "reviewed", "unreviewed"),
+    "rating": RATINGS,
+}
+
+
+def _validate_view_query(query: dict) -> None:
+    """Refuse a filter set the page could not apply. Raises 422."""
+    unknown = sorted(k for k in query if k not in SAVED_VIEW_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported filter(s) in query: {', '.join(unknown)}",
+        )
+    for key, allowed in _SAVED_VIEW_ENUMS.items():
+        if key in query and query[key] not in allowed:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{key} must be one of: {', '.join(allowed)}",
+            )
+    if "window" in query:
+        window = query["window"]
+        if not isinstance(window, int) or isinstance(window, bool) or not (1 <= window <= 525600):
+            raise HTTPException(
+                status_code=422, detail="window must be a number of minutes between 1 and 525600"
+            )
+    if "only_errors" in query and not isinstance(query["only_errors"], bool):
+        raise HTTPException(status_code=422, detail="only_errors must be true or false")
+    for key in ("username", "model", "tag", "q"):
+        if key in query and not isinstance(query[key], str):
+            raise HTTPException(status_code=422, detail=f"{key} must be a string")
+    if "tag" in query and len(query["tag"]) > MAX_TAG_LENGTH:
+        raise HTTPException(status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters")
+    if "sort" in query:
+        sort = query["sort"]
+        column, _, direction = str(sort).partition(":")
+        # A sort the repository does not know silently falls back to
+        # `started_at`, so an unchecked one gives a view a name it does not
+        # keep rather than an error anybody would see.
+        if column not in SESSION_SORT_KEYS or direction not in ("asc", "desc"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"sort must be one of {', '.join(sorted(SESSION_SORT_KEYS))} with :asc or :desc",
+            )
+
+
+def _view_for_response(row: dict) -> dict:
+    return {
+        "id": row.get("id"),
+        "name": row.get("name"),
+        "query": row.get("query") or {},
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+@router.get("/views")
+def list_views(user: dict = Depends(require_admin)):
+    """This caller's saved filter sets, by name.
+
+    `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
+    answers the typed `501` and the page hides the control — the same way it
+    hides the annotation filters it cannot serve.
+    """
+    store = session_saved_views_repo()  # raises RequiresPostgresBackend -> 501
+    return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
+
+
+@router.post("/views")
+def save_view(
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Save the current filter set under a name, replacing one of the same name.
+
+    Saving over a name is deliberate: the operator who types a name they
+    already used means "make this the view I meant", and a second `Failed`
+    the dropdown cannot tell apart would be worse than an overwrite.
+    """
+    store = session_saved_views_repo()
+    name = (body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="name is required")
+    if len(name) > MAX_VIEW_NAME_LENGTH:
+        raise HTTPException(
+            status_code=422, detail=f"name must be at most {MAX_VIEW_NAME_LENGTH} characters"
+        )
+    query = body.get("query")
+    if query is None:
+        query = {}
+    if not isinstance(query, dict):
+        raise HTTPException(status_code=422, detail="query must be an object")
+    # Only keys the page can actually apply, holding only values it can
+    # apply them with. A view carrying `offset` or an invented key would
+    # silently do nothing on load, which is the failure mode saved views
+    # exist to remove.
+    _validate_view_query(query)
+    try:
+        saved = store.upsert(
+            user.get("id") or "", name, query, limit=MAX_VIEWS_PER_USER
+        )
+    except SavedViewLimitReached:
+        raise HTTPException(
+            status_code=409,
+            detail=f"you already have {MAX_VIEWS_PER_USER} saved views; delete one before adding another",
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_saved",
+        resource=f"session_views/{saved.get('id')}",
+        params={"name": name, "filters": sorted(query)},
+    )
+    return _view_for_response(saved)
+
+
+@router.delete("/views/{view_id}", status_code=204)
+def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+    """Drop one of this caller's saved views."""
+    store = session_saved_views_repo()
+    removed = store.delete(user.get("id") or "", view_id)
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_deleted",
+        resource=f"session_views/{view_id}",
         params={"existed": removed},
     )
     return Response(status_code=204)

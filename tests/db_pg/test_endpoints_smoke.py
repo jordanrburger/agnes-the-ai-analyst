@@ -1542,6 +1542,9 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/search",
         "PUT /api/admin/sessions/{username}/{session_file}/annotation",
         "DELETE /api/admin/sessions/{username}/{session_file}/annotation",
+        "GET /api/admin/sessions/views",
+        "POST /api/admin/sessions/views",
+        "DELETE /api/admin/sessions/views/{view_id}",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1571,6 +1574,32 @@ class TestAdminSessionsSmoke:
     def test_sessions_annotation_delete(self, seeded_app_both):
         r = seeded_app_both["client"].delete(
             "/api/admin/sessions/d/s.jsonl/annotation", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (204, 501), r.text
+
+    def test_sessions_saved_views_list(self, seeded_app_both):
+        """PG answers with the caller's views; the frozen DuckDB backend
+        refuses with a typed 501 rather than a crash."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_saved_view_save(self, seeded_app_both):
+        r = seeded_app_both["client"].post(
+            "/api/admin/sessions/views",
+            headers=_admin_headers(seeded_app_both),
+            json={"name": "smoke", "query": {"window": 1440}},
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_saved_view_delete(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/api/admin/sessions/views/does-not-exist", headers=_admin_headers(seeded_app_both)
         )
         assert r.status_code in (204, 501), r.text
 

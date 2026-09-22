@@ -1156,6 +1156,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin recorded a human judgment on a session (tags, note, review state, rating).",
     ),
+    "admin.session_view_saved": AuditEvent(
+        "admin.session_view_saved",
+        "mutation",
+        "An admin saved a named filter set on the sessions browser.",
+    ),
+    "admin.session_view_deleted": AuditEvent(
+        "admin.session_view_deleted",
+        "mutation",
+        "An admin deleted a saved sessions-browser view.",
+    ),
     "admin.session_annotation_cleared": AuditEvent(
         "admin.session_annotation_cleared",
         "mutation",

@@ -1347,10 +1347,21 @@ leaves it alone — so rating a session never drops somebody else's tags.
 Postgres-only (`session_annotations`, 0129); a DuckDB instance answers the
 typed `501`.
 
+`GET`/`POST /views` and `DELETE /views/{view_id}` keep one admin's named
+filter sets for this page. Saving a name that already exists **replaces**
+that view. A view stores only the filters the page can apply (never the page
+offset), and applying one lands on exactly what was saved — a key the view
+omits goes back to its default, not to whatever the operator had open. Its
+own table rather than a scope inside the audit page's saved views, whose one
+`UNIQUE (user_id, name)` cannot tell the two pages apart. Postgres-only
+(`session_saved_views`, 0130); a DuckDB instance answers the typed `501`.
+
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
 - /api/admin/sessions/list
 - /api/admin/sessions/search
+- /api/admin/sessions/views
+- /api/admin/sessions/views/{view_id}
 - /api/admin/sessions/{username}/{session_file}/annotation
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
