@@ -14089,8 +14089,9 @@ def publications_handoff(
     """
     import json as _json
 
-    from app.artifacts.access import effective_level
-    from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS
+    from html import escape as html_escape
+
+    from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
     from app.coordination.factory import coordination
     from app.instance_config import publications_config
     from src.artifacts.secrets import handoff_key, new_handoff_code
@@ -14114,8 +14115,32 @@ def publications_handoff(
     publication = publications_repo().get_by_share_id(share)
     if publication is None or publication.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
-    if effective_level(user, publication) is None:
+    if reader_level(user, publication) is None:
         raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+
+    # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
+    # cross-site redirect from the reader host: an admin who is viewing as
+    # someone would silently be handed a session as THEMSELVES. Only an
+    # admin can be in view-as, so for an admin's cross-site arrival bounce
+    # once through a same-origin page (`b=1` stops a loop): the browser then
+    # sends the Strict cookie, and the branch below sees the ticket.
+    from app.auth import view_as as _view_as
+
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").lower()
+    if (
+        request.query_params.get("b") != "1"
+        and sec_fetch_site in ("cross-site", "same-site")
+        and _view_as.active_ticket() is None
+        and is_user_admin(str(user["id"]))
+    ):
+        again = f"/artifacts/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}&b=1"
+        bounce = HTMLResponse(
+            '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+            f'<meta http-equiv="refresh" content="0;url={html_escape(again, quote=True)}">'
+            f'<p><a href="{html_escape(again, quote=True)}">Continue</a></p>',
+        )
+        bounce.headers["cache-control"] = "no-store"
+        return bounce
 
     ticket_payload = {
         "user_id": str(user["id"]),
@@ -14127,8 +14152,6 @@ def publications_handoff(
     # reader session it produces must stay as read-only as the mode itself
     # and must not outlive it. The reader host mints a `view_as` session
     # that expires with the ticket and refuses every write.
-    from app.auth import view_as as _view_as
-
     ticket = _view_as.active_ticket()
     if ticket is not None and ticket.target_user_id == str(user["id"]):
         expires_at = _view_as.ticket_expires_at(request.cookies.get(_view_as.VIEW_AS_COOKIE))

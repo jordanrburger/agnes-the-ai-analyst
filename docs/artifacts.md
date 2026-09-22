@@ -786,6 +786,10 @@ stays unchanged for the main origin and every other route.
 
 **Admin view-as.** A handoff made while the main-origin session is in admin
 view-as answers as the viewed-as person, so an admin can see what they see.
+The view-as ticket cookie is `SameSite=Strict` and so never rides the
+cross-site redirect from the reader host; an admin's cross-site arrival at
+`/artifacts/handoff` is therefore bounced once through a same-origin page,
+which the browser follows with the ticket.
 The reader session it mints is marked read-only and expires with the view-as
 ticket (never the 12-hour ceiling): reads and live-data reads work, and
 every reader-host write — comments, versions, a refresh of a `shared`

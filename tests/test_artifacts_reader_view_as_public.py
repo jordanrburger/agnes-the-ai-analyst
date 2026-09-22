@@ -161,3 +161,48 @@ def test_the_handoff_without_view_as_mints_an_ordinary_session(shared_app, seede
     main = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
     _handoff(reader, main)
     assert read_viewer_session(reader.cookies[VIEWER_COOKIE], HOST) == (ANALYST, False)
+
+
+def test_an_admin_arriving_cross_site_is_bounced_once_through_the_main_origin(
+    shared_app, seeded_app, reader, reader_state
+):
+    """The view-as ticket is ``SameSite=Strict``: it never rides the
+    cross-site redirect from the reader host, so an admin in view-as would
+    silently get a session as themselves. An admin's cross-site arrival is
+    bounced once through a same-origin page, which a browser follows WITH
+    the Strict cookie."""
+    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    admin = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["admin_token"]})
+    cross = {"Sec-Fetch-Site": "cross-site"}
+    first = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc", headers=cross, follow_redirects=False)
+    assert first.status_code == 200
+    assert 'http-equiv="refresh"' in first.text
+    assert f"/artifacts/handoff?share={SHARE}&amp;n=abc&amp;b=1" in first.text
+    assert first.headers["cache-control"] == "no-store"
+    again = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc&b=1", headers=cross, follow_redirects=False)
+    assert again.status_code == 302
+
+
+def test_a_non_admin_is_never_bounced(shared_app, seeded_app, reader, reader_state):
+    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    analyst = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
+    response = analyst.get(
+        f"/artifacts/handoff?share={SHARE}&n=abc", headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False
+    )
+    assert response.status_code == 302
+
+
+def test_an_admin_in_view_as_is_not_bounced(shared_app, seeded_app, reader, reader_state):
+    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    response = _view_as_main_client(shared_app, seeded_app).get(
+        f"/artifacts/handoff?share={SHARE}&n=abc", headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False
+    )
+    assert response.status_code == 302
+
+
+def test_a_signed_in_reader_without_a_grant_may_hand_off_into_a_public_link(
+    shared_app, seeded_app, reader, reader_state
+):
+    reader_state["publication"].update(visibility="public", owner_user_id="somebody-else")
+    viewer = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["viewer_token"]})
+    assert viewer.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False).status_code == 302

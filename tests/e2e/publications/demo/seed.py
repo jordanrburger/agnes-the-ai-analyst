@@ -253,7 +253,7 @@ def upsert_artifact(c, state: dict, title: str, content: dict, create_extra: dic
 def share(c, art_id: str, levels: dict[str, str]) -> None:
     """`levels` maps group id -> read | contribute | manage. On the wire,
     read is implied by `group_ids`; the `levels` map carries only the
-    elevated ones (the API answers `invalid_level` for "read")."""
+    elevated ones (`read` is accepted too, and simply shares the group)."""
     elevated = {g: lvl for g, lvl in levels.items() if lvl != "read"}
     dc.expect(
         c.put(
@@ -486,7 +486,7 @@ def main() -> None:
     rows = [
         ("a. Finance dashboard", page(finance), finance["url"], "alice (Finance); bob is refused"),
         ("b. Sales rep view", page(sales), sales["url"], "bob, then carol (each sees own rows)"),
-        ("c. Public report", page(public), public["url"], "anonymous; bob; alice hits a known 404"),
+        ("c. Public report", page(public), public["url"], "anonymous; bob (EU only); alice (all)"),
         ("d. Guest review", page(guest), guest_link or guest["review_url"], "nobody: the guest link"),
         ("e. Access analytics + webhook", page(analytics), analytics["url"], "any user; owner reads stats"),
         ("f. Over-sharing guard", page(overshare), overshare["url"], "dev@localhost (admin)"),

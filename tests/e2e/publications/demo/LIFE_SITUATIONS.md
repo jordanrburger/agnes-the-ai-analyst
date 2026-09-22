@@ -172,10 +172,8 @@ on passages, and propose an edited version, which the owner then accepts or reje
 - [ ] Turn off "may propose" on the invitation: the guest can still comment but can no
       longer propose.
 - [ ] Guest cannot see data: guests never receive a live-data token (see c).
-- [ ] **Known limitation:** the seed makes this artifact public. On an instance-only
-      artifact the invitation does not work in a browser today: the invitation sits in
-      the part of the link after `#`, which the browser never sends, so the first
-      request looks anonymous and is sent to the sign-in page.
+- [ ] The seed makes this artifact public, but an invitation works on an instance-only
+      artifact too: switch it to instance-only and open the guest link again.
 
 ## e. Access analytics and webhook: who read it, and tell another system
 
@@ -241,9 +239,10 @@ not cleared for.
 
 ---
 
-## Known issues on this build (2026-09-22)
+## Known issues on this build (2026-09-23)
 
-Found while building this demo and reported to the app team. The checklists above
-describe the intended behaviour; until these are fixed, expect the differences below.
-
-1. **A guest invitation only works on a public artifact** in a browser (situation d).
+None known. The issues found while building this demo (live data not loading in a
+browser, signed-in readers refused on a public link, view-as sessions that could
+write, Refresh resolving before the new snapshot landed, guest links on instance-only
+artifacts) are fixed. If something above does not behave as described, that is a
+new bug.
