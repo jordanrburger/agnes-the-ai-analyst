@@ -500,7 +500,9 @@ class UsersPgRepository:
         sql = """
             SELECT id, email, name, artifact_audience_group_ids
               FROM users
-             WHERE kind = :kind AND active AND artifact_audience_group_ids IS NOT NULL
+             WHERE kind = :kind AND active
+               AND artifact_audience_group_ids IS NOT NULL
+               AND jsonb_array_length(artifact_audience_group_ids::jsonb) > 0
              ORDER BY email
         """
         with self._engine.connect() as conn:
