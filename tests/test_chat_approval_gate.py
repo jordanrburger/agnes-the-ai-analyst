@@ -1667,15 +1667,35 @@ _SANDBOX_TOOL_INVENTORY = (
 
 
 def test_the_table_classifies_every_tool_the_sandbox_actually_offers():
-    """The fail-closed default is only affordable if the table covers what
-    the shipped image exposes today. An unclassified tool here is not a
-    theoretical future builtin — it is a card every user gets on every call
-    to it, starting the moment this lands."""
+    """No tool that works today may start asking.
+
+    The fail-closed default is only affordable if the table covers what the
+    shipped image exposes. An unclassified name here is not a theoretical
+    future builtin — it is a card every user gets on every call to it,
+    starting the moment this lands.
+    """
     assert runner._unclassified_tools({"tools": list(_SANDBOX_TOOL_INVENTORY)}) == []
     # …and the four that must NOT be ungated are all in that inventory, so
     # this is a live assertion rather than a statement about names nobody
     # ships.
     assert {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"} <= set(_SANDBOX_TOOL_INVENTORY)
+
+
+def test_nothing_is_pre_approved_that_the_agent_cannot_even_reach():
+    """UNGATED is exactly "what runs unasked today", not a wishlist.
+
+    Equality, not containment, and deliberately so. Padding the set from
+    the CLI's tool SCHEMAS (which list far more than a session offers) was
+    the first cut of this table, and it pre-approves tools nobody has
+    looked at: the moment a feature switch or a newer CLI makes one
+    reachable, it would run unasked on the strength of a guess made months
+    earlier. Anything not reachable today must ask on its first call
+    instead, which is the prompt to classify it deliberately.
+    """
+    specifically_gated = {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
+    assert set(runner._UNGATED_BUILTIN_TOOLS) == set(_SANDBOX_TOOL_INVENTORY) - specifically_gated
+    # The table as a whole is then exactly the inventory — no more, no less.
+    assert set(runner._BUILTIN_GATES) == set(_SANDBOX_TOOL_INVENTORY)
 
 
 def test_a_plan_gets_a_minimum_window_even_when_commands_get_less(tmp_path):

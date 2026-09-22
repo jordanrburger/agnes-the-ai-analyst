@@ -350,89 +350,57 @@ class ToolGate(StrEnum):
     UNKNOWN = "unknown"
 
 
-#: Every builtin the sandbox CLI exposes that takes no human decision.
+#: Every builtin the sandbox CLI exposes to the agent that takes no human
+#: decision — i.e. exactly today's behaviour, written down.
 #:
-#: Seeded from the inventory the sandbox image's CLI actually reports (the
-#: `init` system message's `tools`, read live out of
-#: `agnes-chat-sandbox:latest`), widened with the rest of the tool schemas
-#: that CLI ships (`sdk-tools.d.ts`) and the names a newer CLI adds, so
-#: that rebuilding the image onto a newer `claude-code` does not start
-#: raising cards for tools that were never gated. Everything here is a row
-#: in `_BUILTIN_GATES` below; nothing here is a judgment that the tool is
-#: safe, only that Agnes has never asked a human about it.
+#: Derived from the inventory the CLI actually reports for a session opened
+#: the way `_build_options` opens one (`ClaudeSDKClient`,
+#: `permission_mode="bypassPermissions"`, `setting_sources=["user",
+#: "project", "local"]`, the shipped workspace mounted at the cwd), read
+#: live out of `agnes-chat-sandbox:latest`. NOT from the CLI's tool
+#: SCHEMAS, which list many more: a schema the session does not offer is a
+#: tool the agent cannot call, and listing it here would pre-approve
+#: something nobody has ever looked at.
+#:
+#: That is the whole rule for editing this set: a name belongs here only
+#: once it is a tool the agent can actually reach AND someone has decided
+#: it needs no human. A tool that shows up later — a newer CLI, a feature
+#: switched on — asks on its first call and is named in the sandbox log at
+#: connect, which is the prompt to come back and classify it. Nothing here
+#: is a claim that the tool is harmless (`Write` and `Edit` are here): only
+#: that Agnes has never asked a human about it, and this change does not
+#: start.
 _UNGATED_BUILTIN_TOOLS = frozenset(
     {
-        # Files and search.
+        # Files.
         "Edit",
-        "Glob",
-        "Grep",
-        "LS",
-        "MultiEdit",
         "NotebookEdit",
-        "NotebookRead",
         "Read",
         "Write",
-        # Shell side-channels. `Bash` itself is COMMAND; these only read or
-        # end a shell the file hook already had its say about.
-        "BashOutput",
-        "KillBash",
-        "KillShell",
-        # Sub-agents and tasks. A subagent's OWN tool calls come back
-        # through this same gate, so `Task` is not a hole.
-        "Agent",
-        "Task",
-        "TaskCreate",
-        "TaskGet",
-        "TaskList",
-        "TaskOutput",
-        "TaskStop",
-        "TaskUpdate",
         # Web.
         "WebFetch",
         "WebSearch",
-        # Bookkeeping the model does for itself.
-        "TodoWrite",
-        "ReportFindings",
-        "SendFeedback",
-        # Skills, commands and tool discovery.
+        # Sub-agents and tasks. A subagent's OWN tool calls come back
+        # through this same gate, so `Task` is not a hole.
+        "Task",
+        "TaskStop",
+        # Skills.
         "Skill",
-        "SlashCommand",
-        "ToolSearch",
-        # MCP resource plumbing (resources, not tools — a tool call from a
-        # server is `mcp__…` and routes to MCP above).
-        "ListMcpResources",
-        "ListMcpResourcesTool",
-        "Mcp",
-        "ReadMcpResource",
-        "ReadMcpResourceDir",
-        "ReadMcpResourceDirTool",
-        "ReadMcpResourceTool",
-        # Scheduling, messaging and the rest of the newer surface. All of
-        # these ran unasked before this table existed; listing them keeps
-        # that true rather than quietly changing it under #2693's banner.
-        "Artifact",
-        "ArtifactComments",
-        "ArtifactData",
+        # Scheduling, messaging and worktrees. All of these ran unasked
+        # before this table existed; listing them keeps that true rather
+        # than quietly changing it under #2693's banner.
         "CronCreate",
         "CronDelete",
         "CronList",
         "DesignSync",
-        "EndConversation",
         "EnterWorktree",
         "ExitWorktree",
-        "FetchInboxMessage",
         "ListAgents",
         "Monitor",
-        "Projects",
         "PushNotification",
-        "REPL",
-        "ReadNotifications",
-        "RemoteTrigger",
+        "ReportFindings",
         "ScheduleWakeup",
         "SendMessage",
-        "SendUserFile",
-        "ShareOnboardingGuide",
-        "ShowOnboardingRolePicker",
         "Workflow",
     }
 )

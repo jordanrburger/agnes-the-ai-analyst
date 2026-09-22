@@ -13,9 +13,10 @@
 - **The chat approval gate now sees every tool call.** One catch-all
   `PreToolUse` matcher replaces the `Bash` + `mcp__*` patterns, and a table
   (`_BUILTIN_GATES` in `app/chat/runner.py`) says which gate owns each tool.
-  Ungated builtins (`Read`, `Write`, `Edit`, `WebFetch`, …) still run unasked
-  and still never pay for a file-hook subprocess; `Bash` and MCP behaviour is
-  byte-for-byte unchanged. A builtin the table does not classify — one a newer
+  Every builtin the sandbox CLI offers today keeps the behaviour it has:
+  `Read`, `Write`, `Edit`, `WebFetch` and the rest still run unasked and still
+  never pay for a file-hook subprocess, and `Bash` and MCP are byte-for-byte
+  unchanged. Nothing that works today starts asking. A builtin the table does not classify — one a newer
   CLI adds — raises a card instead of running unasked, and is named in the
   sandbox log at connect. With approvals switched off
   (`chat.approvals_enabled: false`) `EnterPlanMode` is refused at the door
