@@ -2477,9 +2477,16 @@ _TOOL_LABELS: dict[str, str] = {
     "WebFetch": "Fetching a page",
     "TodoWrite": "Planning steps",
     "graph_search": "Searched the knowledge graph",
-    "graph_neighbors": "Walked related facts",
+    "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
     "graph_claims": "Read the evidence",
+    # Retired `fact_*` names (2026-09-22 vocabulary alignment). Still callable
+    # over MCP for one release, so a replayed transcript must still get a
+    # human-readable head rather than the raw tool name.
+    "fact_search": "Searched the knowledge graph",
+    "fact_neighbors": "Walked related nodes",
+    "fact_edges": "Listed relationships",
+    "fact_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",
 }
 
