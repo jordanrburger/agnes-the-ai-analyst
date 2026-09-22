@@ -390,22 +390,24 @@ class PublicationsPgRepository:
         html_key: str,
         source_key: str | None,
         design_system_ref: str | None,
+        author_guest_id: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys."""
         conn.execute(
             sa.text(
                 """
                 INSERT INTO publication_versions
-                  (publication_id, number, state, author_user_id, author_agent_id, title, note, base_version,
-                   source_type, html_key, source_key, design_system_ref)
+                  (publication_id, number, state, author_user_id, author_guest_id, author_agent_id, title, note,
+                   base_version, source_type, html_key, source_key, design_system_ref)
                 VALUES
-                  (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds)
+                  (:pid, :n, 'reserved', :author, :guest, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds)
                 """
             ),
             {
                 "pid": publication_id,
                 "n": number,
                 "author": author_user_id,
+                "guest": author_guest_id,
                 "agent": author_agent_id,
                 "title": title,
                 "note": note,
@@ -704,7 +706,14 @@ class PublicationsPgRepository:
         return [dict(r) for r in rows]
 
     def create_invitation(
-        self, publication_id: str, *, name: str, secret_hash: str, created_by: str, expires_at: datetime
+        self,
+        publication_id: str,
+        *,
+        name: str,
+        secret_hash: str,
+        created_by: str,
+        expires_at: datetime,
+        may_propose: bool = True,
     ) -> dict[str, Any]:
         invitation_id = f"pin_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
@@ -713,8 +722,8 @@ class PublicationsPgRepository:
                     sa.text(
                         """
                         INSERT INTO publication_invitations
-                          (id, publication_id, name, secret_hash, created_by, expires_at)
-                        VALUES (:id, :pid, :name, :hash, :by, :exp)
+                          (id, publication_id, name, secret_hash, created_by, expires_at, may_propose)
+                        VALUES (:id, :pid, :name, :hash, :by, :exp, :may_propose)
                         RETURNING *
                         """
                     ),
@@ -725,12 +734,28 @@ class PublicationsPgRepository:
                         "hash": secret_hash,
                         "by": created_by,
                         "exp": expires_at,
+                        "may_propose": may_propose,
                     },
                 )
                 .mappings()
                 .one()
             )
         return dict(row)
+
+    def update_invitation(self, publication_id: str, invitation_id: str, *, may_propose: bool) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE publication_invitations SET may_propose = :may_propose "
+                        "WHERE publication_id = :pid AND id = :id RETURNING *"
+                    ),
+                    {"may_propose": may_propose, "pid": publication_id, "id": invitation_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def get_invitation(self, publication_id: str, invitation_id: str) -> dict[str, Any] | None:
         """Scoped to its publication on purpose: a guest link is only ever

@@ -370,10 +370,52 @@
     });
   }
 
+  function viewedVersionNumber() {
+    var match = /[?&]v=(\d+)/.exec(location.search);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  /* Surfaces a guest proposal's author and, when it edited queries.json, a
+   * link to the diff — spec §4. Informational only: nothing here decides
+   * whether the proposal can be promoted. */
+  function showProposalInfo(versions) {
+    var wanted = viewedVersionNumber() || headVersion;
+    var node = $("rv-proposal-author");
+    var qnode = $("rv-proposal-queries");
+    if (!wanted || !versions) { return; }
+    var version = null;
+    for (var i = 0; i < versions.length; i++) {
+      if (versions[i].number === wanted) { version = versions[i]; break; }
+    }
+    if (!version) { return; }
+    if (node) {
+      if (version.state === "proposed" && version.author) {
+        node.textContent = "Proposed by " + version.author +
+          (version.is_guest_proposal ? " (guest)" : "");
+        node.hidden = false;
+      } else {
+        node.hidden = true;
+      }
+    }
+    if (qnode) {
+      if (version.queries_changed && version.base_version != null) {
+        while (qnode.firstChild) { qnode.removeChild(qnode.firstChild); }
+        var link = document.createElement("a");
+        link.href = PATH + "/diff/" + version.base_version + ".." + version.number + "?format=json";
+        link.textContent = "queries.json changed — view diff";
+        qnode.appendChild(link);
+        qnode.hidden = false;
+      } else {
+        qnode.hidden = true;
+      }
+    }
+  }
+
   function loadVersions() {
     return call("/versions").then(function (data) {
       headVersion = data ? data.head_version : null;
       $("rv-head").textContent = headVersion ? "commenting on v" + headVersion : "no live version";
+      showProposalInfo(data && data.versions);
     }, function (err) {
       setError($("rv-error"), err.message);
     });

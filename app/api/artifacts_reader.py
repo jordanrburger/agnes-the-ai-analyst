@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -389,7 +390,14 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     }
 
 
-def _version_payload(row: dict, head_version: int | None) -> dict:
+def _version_payload(
+    row: dict,
+    head_version: int | None,
+    *,
+    names: dict[str, str] | None = None,
+    by_number: dict[int, dict] | None = None,
+) -> dict:
+    base_row = (by_number or {}).get(row.get("base_version")) if row.get("base_version") is not None else None
     return {
         "number": row["number"],
         "state": row["state"],
@@ -400,6 +408,13 @@ def _version_payload(row: dict, head_version: int | None) -> dict:
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
         "created_at": str(row.get("created_at") or ""),
+        "author": _author_label(row, names or {}) if row.get("author_user_id") or row.get("author_guest_id") else None,
+        "is_guest_proposal": bool(row.get("author_guest_id")),
+        # A guest proposal's ``queries.json`` never runs — spec §4 — so this
+        # is purely informational: does the review page need the "queries
+        # changed" badge and its diff link?
+        "queries_changed": bool(row.get("queries_hash"))
+        and (base_row is None or base_row.get("queries_hash") != row.get("queries_hash")),
     }
 
 
@@ -586,6 +601,22 @@ def context() -> Response:
         },
         "routes": _route_catalogue(),
         "help": [{"href": route, "title": title} for route, title in pages.HELP_DOCUMENTS],
+        "guest_proposals": {
+            "description": (
+                "A guest invitation with may_propose=true (the default) may submit a "
+                "proposed version through POST /p/{share_id}/versions with the same "
+                "body as the main API's version submit, including base_version. The "
+                "proposal is never live until a manager promotes it, never runs its "
+                "queries.json (validated only) and never changes data settings."
+            ),
+            "endpoint": "POST /p/{share_id}/versions",
+            "authentication": "X-Publication-Guest: <invitation_id>.<secret>",
+            "refused_when": [
+                "the invitation has may_propose=false",
+                "the invitation is revoked or expired",
+                "the publication is finalized or trashed",
+            ],
+        },
         "contribute": {
             "description": (
                 "The full surface an assistant needs to read or contribute to an "
@@ -962,7 +993,9 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             except NotFound:
                 continue
         visible.append(row)
-    payload = [_version_payload(row, head) for row in visible]
+    names = _author_names(ctx.publication_id, visible)
+    by_number = {r["number"]: r for r in rows}
+    payload = [_version_payload(row, head, names=names, by_number=by_number) for row in visible]
 
     response: Response
     if format == "html":
@@ -985,12 +1018,60 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 "head_mode": ctx.publication["head_mode"],
                 "status": ctx.publication["status"],
                 "may_submit": at_least(ctx.level, "contribute")
-                or str(ctx.publication["accept_versions_mode"]) == "anyone",
+                or str(ctx.publication["accept_versions_mode"]) == "anyone"
+                or (ctx.is_guest and bool((ctx.guest or {}).get("may_propose", True))),
                 "versions": payload,
             }
         )
     apply_chrome_headers(response)
     return response
+
+
+@router.post("/p/{share_id}/versions", status_code=201, dependencies=[Depends(_require_host_scope)])
+async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Add a version through the reader host — a signed-in contributor's
+    proposal/live version, or a guest's proposal when their invitation has
+    ``may_propose`` (spec §4). Same body as the main API's
+    ``POST /api/artifacts/{id}/versions``; the service decides live vs.
+    proposed vs. refused, including the guest branch."""
+    from app.api.artifacts import _content_of
+
+    body = await _json_body(request)
+    base_version = body.get("base_version")
+    if base_version is None:
+        raise PublicationError("invalid_body", 400, "base_version is required")
+    content = _content_of(body.get("html"), body.get("markdown"), body.get("markdown_source"))
+    v = _service().submit_version(
+        actor=ctx.service_actor,
+        publication_id=ctx.publication_id,
+        content=content,
+        note=body.get("note"),
+        base_version=int(base_version),
+        title=body.get("title"),
+        design_system_ref=body.get("design_system"),
+    )
+    _audit_version_submit(ctx, v)
+    response = JSONResponse(jsonable_encoder({**v, **_service().reader_urls(ctx.publication)}), status_code=201)
+    apply_chrome_headers(response)
+    return response
+
+
+def _audit_version_submit(ctx: ReaderContext, version: dict) -> None:
+    """One audit row per version submitted on the host — says what the
+    fallback middleware cannot: which version, its resulting state, and
+    whether the writer was a guest (see ``_audit_comment`` for why)."""
+    log_safe(
+        user_id=(ctx.actor or {}).get("id"),
+        action="publication.version.submit",
+        resource=f"publication:{ctx.share_id}",
+        params={
+            "number": version["number"],
+            "state": version["state"],
+            "guest": ctx.is_guest,
+            "guest_id": (ctx.guest or {}).get("id") if ctx.is_guest else None,
+            "surface": "reader_host",
+        },
+    )
 
 
 @router.get("/p/{share_id}/diff/{spec}", dependencies=[Depends(_require_host_scope)])

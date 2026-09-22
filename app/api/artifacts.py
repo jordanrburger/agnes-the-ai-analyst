@@ -32,12 +32,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
-from app.instance_config import publications_config
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_publication_level
-from src.audit_helpers import log_safe
+from app.auth.dependencies import get_current_user
+from app.instance_config import publications_config
 from src.artifacts.errors import PublicationError
+from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -155,6 +155,11 @@ class HeadUpdate(BaseModel):
 
 class InvitationCreate(BaseModel):
     name: str = Field(max_length=120)
+    may_propose: bool = True
+
+
+class InvitationUpdate(BaseModel):
+    may_propose: bool
 
 
 class PromoteBody(BaseModel):
@@ -464,14 +469,42 @@ async def create_invitation(
 ) -> dict:
     user, pub, level = ctx
     try:
-        invitation = svc.create_invitation(actor=_actor(user, level=level), publication_id=pub["id"], name=body.name)
+        invitation = svc.create_invitation(
+            actor=_actor(user, level=level), publication_id=pub["id"], name=body.name, may_propose=body.may_propose
+        )
     except PublicationError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
         action="publication.invitation.create",
         resource=pub["id"],
-        params={"invitation_id": invitation["id"]},
+        params={"invitation_id": invitation["id"], "may_propose": body.may_propose},
+    )
+    return invitation
+
+
+@router.patch("/{publication_id}/invitations/{invitation_id}")
+async def update_invitation(
+    invitation_id: str,
+    body: InvitationUpdate,
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> dict:
+    user, pub, level = ctx
+    try:
+        invitation = svc.update_invitation(
+            actor=_actor(user, level=level),
+            publication_id=pub["id"],
+            invitation_id=invitation_id,
+            may_propose=body.may_propose,
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="publication.invitation.update",
+        resource=pub["id"],
+        params={"invitation_id": invitation_id, "may_propose": body.may_propose},
     )
     return invitation
 

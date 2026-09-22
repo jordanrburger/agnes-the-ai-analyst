@@ -142,6 +142,10 @@ class FakeService:
         self.closed: list[str] = []
         self.store = _FakeStore()
         self.guests: dict[tuple[str, str], dict] = {}
+        self.submit_version_calls: list[dict] = []
+        self.submit_version_error: Exception | None = None
+        self.next_version_number = 2
+        self.next_version_state = "proposed"
 
     def read_html(self, publication_id: str, number: int | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
@@ -169,6 +173,22 @@ class FakeService:
 
     def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
         return self.guests.get((invitation_id, secret))
+
+    def reader_urls(self, publication: dict) -> dict:
+        return {"url": f"{BASE_URL}/p/{publication['share_id']}"}
+
+    # -- version writes (wave 2 spec §4: guest proposals) -------------
+    def submit_version(self, **kwargs) -> dict:
+        if self.submit_version_error is not None:
+            raise self.submit_version_error
+        self.submit_version_calls.append(kwargs)
+        return {
+            "number": self.next_version_number,
+            "state": self.next_version_state,
+            "title": kwargs.get("title") or "untitled",
+            "author_user_id": (kwargs["actor"] or {}).get("id"),
+            "author_guest_id": (kwargs["actor"] or {}).get("guest_id"),
+        }
 
     # -- comment writes ---------------------------------------------
     def open_thread(self, **kwargs) -> dict:

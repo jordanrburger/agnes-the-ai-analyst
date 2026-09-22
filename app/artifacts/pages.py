@@ -435,8 +435,15 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     badges = _badge(state, "proposed" if state == "proposed" else "live")
     if is_head:
         badges += _badge("head", "head")
+    if version.get("is_guest_proposal"):
+        badges += _badge("guest", "proposed")
+    if version.get("queries_changed"):
+        badges += _badge("queries changed", "proposed")
 
     bits = []
+    author = version.get("author")
+    if author:
+        bits.append(html.escape(str(author)))
     if created:
         bits.append(html.escape(created))
     if isinstance(size, int):
@@ -447,8 +454,11 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     note_html = f'<p class="vrow-note">{html.escape(str(note))}</p>' if note else ""
     links = [f'<a href="/p/{share_id}/v/{number}">view v{number}</a>']
     if older is not None:
-        links.append(f'<a href="/p/{share_id}/diff/{older}..{number}?format=html">diff v{older}..v{number}</a>')
-        links.append(f'<a href="/p/{share_id}/diff/{older}..{number}?format=visual">visual</a>')
+        diff_href = f"/p/{share_id}/diff/{older}..{number}"
+        links.append(f'<a href="{diff_href}?format=html">diff v{older}..v{number}</a>')
+        links.append(f'<a href="{diff_href}?format=visual">visual</a>')
+        if version.get("queries_changed"):
+            links.append(f'<a href="{diff_href}?format=json">queries diff</a>')
 
     return (
         f'<li class="vrow{" is-head" if is_head else ""}">'
@@ -574,6 +584,8 @@ def review_page(
 <p class="rv-hint" id="rv-identity">{who}</p>
 <p class="rv-hint" id="rv-guest-name" hidden></p>
 {'<p class="rv-hint">A guest invitation grants a voice, not a key.</p>' if guest_hint else ""}
+<p class="rv-hint" id="rv-proposal-author" hidden></p>
+<p class="rv-hint" id="rv-proposal-queries" hidden></p>
 <h2>comment</h2>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>

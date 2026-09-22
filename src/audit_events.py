@@ -1787,6 +1787,9 @@ CATALOG: dict[str, AuditEvent] = {
     "publication.invitation.create": AuditEvent(
         "publication.invitation.create", "mutation", "A guest invitation was created for a publication."
     ),
+    "publication.invitation.update": AuditEvent(
+        "publication.invitation.update", "mutation", "A guest invitation's settings (e.g. may_propose) changed."
+    ),
     "publication.invitation.revoke": AuditEvent(
         "publication.invitation.revoke", "mutation", "A guest invitation was revoked."
     ),

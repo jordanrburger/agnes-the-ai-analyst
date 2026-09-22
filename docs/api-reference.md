@@ -3438,7 +3438,7 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/comments/{thread_id}/replies
 - /api/artifacts/{publication_id}/comments/{thread_id}/resolve
 - /api/artifacts/{publication_id}/invitations
-- /api/artifacts/{publication_id}/invitations/{invitation_id}
+- /api/artifacts/{publication_id}/invitations/{invitation_id} — `PATCH` (may_propose) and `DELETE` (revoke)
 - /api/admin/artifacts/usage
 - /api/admin/artifacts/{publication_id}/transfer-ownership
 - /api/admin/artifacts/gc — enqueue the three GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/artifacts/gc.py`, job-kind names predate the rename). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).
@@ -3466,7 +3466,12 @@ can return the author's own source instead of a converted one.
 proposal's `outdated` flag meaningful). Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `publications.host` — callers never compose reader URLs by hand;
-they are omitted (`{}`) when the host is unset.
+they are omitted (`{}`) when the host is unset. `POST …/invitations` takes
+`{name, may_propose?}` (default `true`); `PATCH …/invitations/{id}` takes
+`{may_propose}`. The reader host's `POST /p/{share_id}/versions` (spec
+§4, `docs/artifacts.md` → "Guest proposals") takes the same body as
+`POST …/versions` and accepts either a signed-in contributor or a guest
+whose invitation has `may_propose` via `X-Publication-Guest`.
 
 **Errors.** `PublicationError` (`src/artifacts/errors.py`) is the one
 translation every surface (REST, reader host, CLI, MCP) shares:
