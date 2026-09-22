@@ -884,6 +884,12 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "publication.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "publication.unlock",
+    # A guest invitation link opened in a browser: the secret lives in the URL
+    # fragment, which a navigation never sends, so the gate page exchanges it
+    # once for a path-scoped guest cookie. A real, attributable effect (the
+    # invitation id) — the handler writes the row, since a guest has no user
+    # id for the fallback middleware to attribute it to.
+    "POST /_pub/p/{share_id}/guest/session": "publication.guest_session",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",

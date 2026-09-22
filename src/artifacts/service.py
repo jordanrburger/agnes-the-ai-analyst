@@ -1023,6 +1023,18 @@ class PublicationsService:
         self.repo.touch_invitation(invitation_id)
         return self._public_invitation(invitation)
 
+    def resolve_guest_session(self, publication_id: str, invitation_id: str) -> dict | None:
+        """The guest behind a reader-host guest cookie, or ``None``.
+
+        No secret here: the cookie is the signed proof that this browser
+        presented it once (``POST /p/{share_id}/guest/session``). What is
+        re-checked on every request is that the invitation is still open.
+        """
+        invitation = self._guest_invitation(publication_id, invitation_id)
+        if invitation is None:
+            return None
+        return self._public_invitation(invitation)
+
     def _guest_invitation(self, publication_id: str, guest_id: str) -> dict | None:
         """The still-open invitation behind a ``service_actor`` guest id.
 

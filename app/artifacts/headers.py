@@ -75,6 +75,15 @@ ROBOTS = "noindex, nofollow"
 DESCRIBED_BY_LINK = '</context>; rel="describedby", </llms.txt>; rel="help"'
 
 
+#: The two gate pages (sign-in, unlock): Agnes's own markup, one same-origin
+#: script (``/_static/gate.js``), inline styles, a same-origin form and one
+#: same-origin ``fetch``. Nothing inline may run and nothing external loads.
+GATE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; "
+    "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+)
+
+
 def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     """The §8.1 policy, with the reader host named EXPLICITLY as a source.
 
@@ -177,6 +186,7 @@ __all__ = [
     "CONTENT_CSP",
     "DESCRIBED_BY_LINK",
     "FRAME_CSP",
+    "GATE_CSP",
     "PERMISSIONS_POLICY",
     "ROBOTS",
     "apply_chrome_headers",

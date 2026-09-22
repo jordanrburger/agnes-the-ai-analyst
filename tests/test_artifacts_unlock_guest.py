@@ -63,7 +63,7 @@ def test_locked_publication_shows_the_form_to_a_browser(locked_client):
 
 
 def test_locked_publication_answers_401_json_to_a_machine(locked_client):
-    response = locked_client.get(f"/p/{SHARE}")
+    response = locked_client.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
     assert response.status_code == 401
     assert response.json()["error"] == "password_required"
     # The hint names the header the resolver actually reads, so a machine can
@@ -123,9 +123,7 @@ def test_wrong_password_reshows_the_form_and_grants_nothing(locked_client):
 
 def test_unlock_requires_the_csrf_token(locked_client):
     locked_client.get(f"/p/{SHARE}", headers=_browser())
-    response = locked_client.post(
-        f"/p/{SHARE}/unlock", data={"password": SECRET}, follow_redirects=False
-    )
+    response = locked_client.post(f"/p/{SHARE}/unlock", data={"password": SECRET}, follow_redirects=False)
     assert response.status_code == 403
     assert response.json()["error"] == "csrf_failed"
 
@@ -146,7 +144,9 @@ def test_an_unlock_cookie_for_another_publication_does_not_transfer(locked_clien
     assert locked_client.get(f"/p/{SHARE}").status_code == 401
 
 
-def test_a_manager_bypasses_the_password(shared_app, seeded_app, publications_on, reader_state, locked, tmp_path, monkeypatch):
+def test_a_manager_bypasses_the_password(
+    shared_app, seeded_app, publications_on, reader_state, locked, tmp_path, monkeypatch
+):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     locked["owner_user_id"] = "analyst1"
     client = TestClient(shared_app, base_url=BASE_URL)
@@ -225,8 +225,8 @@ def _guest(secret: str = "s3cret") -> dict:
 
 def test_a_guest_reads_an_instance_publication(reader_client, invited):
     assert reader_client.get(f"/p/{SHARE}", headers=_guest()).status_code == 200
-    # Without the header, the same link is a handoff redirect.
-    assert reader_client.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 302
+    # Without the header, the same link is the sign-in gate.
+    assert reader_client.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 401
 
 
 def test_guest_identity_route_reports_the_invitation(reader_client, invited):
@@ -252,9 +252,12 @@ def test_a_wrong_or_revoked_guest_secret_is_one_indistinguishable_no(reader_clie
 def test_a_bad_guest_secret_on_an_instance_publication_looks_like_no_secret(reader_client, invited):
     """And on an INSTANCE publication the visibility gate answers first, so a
     bad invitation is indistinguishable from bringing none at all."""
-    anonymous = reader_client.get(f"/p/{SHARE}").json()
-    refused = reader_client.get(f"/p/{SHARE}", headers=_guest("wrong")).json()
+    as_json = {"Accept": "application/json"}
+    anonymous = reader_client.get(f"/p/{SHARE}", headers=as_json).json()
+    refused = reader_client.get(f"/p/{SHARE}", headers={**as_json, **_guest("wrong")}).json()
     assert refused["error"] == anonymous["error"] == "authentication_required"
+    # The Markdown instructions an agent gets are byte-identical too.
+    assert reader_client.get(f"/p/{SHARE}", headers=_guest("wrong")).text == reader_client.get(f"/p/{SHARE}").text
 
 
 def test_guest_secret_is_not_accepted_from_the_query_string(reader_client, invited):
@@ -262,7 +265,8 @@ def test_guest_secret_is_not_accepted_from_the_query_string(reader_client, invit
     A query parameter would land in access logs and Referer headers, so the
     resolver does not read one at all."""
     response = reader_client.get(f"/p/{SHARE}?guest=pin_1.s3cret", headers=_browser(), follow_redirects=False)
-    assert response.status_code == 302
+    assert response.status_code == 401
+    assert "Sign in to read this artifact" in response.text
 
 
 def test_a_guest_may_comment_and_the_row_records_it(reader_client, invited, reader_state):
