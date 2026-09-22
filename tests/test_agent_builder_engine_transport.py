@@ -182,3 +182,26 @@ def test_the_directive_is_sent_and_never_shown():
     block = _block(PAGE, "function sendEngineTurn(text) {")
     assert "conv.push({ role: 'user', text: text });" in block, "the pane shows the typed text alone"
     assert "conv.push({ role: 'user', text: text + directive" not in block
+
+
+def test_a_turn_that_reports_nothing_says_so():
+    """A turn can end with no reply AND no error.
+
+    Seen twice on a live instance out of memory: the kernel killed the
+    sandbox mid-turn, the socket closed, "Thinking…" vanished and nothing
+    took its place — a page that looks idle and an owner who cannot tell a
+    dead turn from a slow one. The service reports what it knows; when it
+    knows nothing, the page says that much.
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
+    assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
+    assert "ended without an answer" in block
+
+
+def test_a_turn_the_owner_stops_is_not_reported_as_silent():
+    """Stop is an answer of its own — the notice above is for a turn that
+    stopped on its own."""
+    stop = _block(PAGE, "if (t.getAttribute('data-ag-stop') === 'create'", 400)
+    assert "turnAnswered = true;" in stop
+    assert stop.index("turnAnswered = true;") < stop.index("builderEngine.cancel();")

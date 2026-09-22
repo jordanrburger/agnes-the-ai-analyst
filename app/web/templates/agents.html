@@ -1540,7 +1540,7 @@
         profile_context: { agent_id: a.id, config: agentPayload(a), plugin_candidates: pluginCandidates() }
       };
     },
-    onAssistant: function (raw) { return engineReply(raw); },
+    onAssistant: function (raw) { turnAnswered = true; return engineReply(raw); },
     /* The tool the profile tells the model to use. Its argument IS the
        patch; it goes through the same server-side sanitizer as a trailer
        (engine-reply with `patch`), and the panel fills while the model is
@@ -1559,6 +1559,17 @@
       if (convBusy && !be.busy && !be.question && !be.approval) {
         convBusy = false;
         if (be.err) convErr = be.err;
+        /* A turn can also end having reported NOTHING — no reply, no error.
+           Seen twice on a live instance whose memory ran out: the kernel
+           killed the sandbox mid-turn, the socket closed, and "Thinking…"
+           simply vanished, leaving a page that looked idle and an owner with
+           no way to tell a dead turn from a slow one. The service reports
+           what it knows; when it knows nothing, saying so is the honest
+           answer. */
+        else if (!turnAnswered) {
+          convErr = 'That turn ended without an answer — the assistant stopped before it replied. ' +
+            'Nothing was changed; try again.';
+        }
       }
       renderConvPane();
     },
@@ -1567,6 +1578,7 @@
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
   var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
   /* The merge baseline for the turn in flight: what was dispatched, updated
@@ -2090,7 +2102,7 @@
     // opening turn.
     var directive = startersApply() ? OPENING_DIRECTIVE : '';
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = '';
+    convBusy = true; convErr = null; convDraft = ''; turnAnswered = false;
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
@@ -2348,6 +2360,10 @@
          with kind `stopped`; the catch hands the message back like any
          other failure. */
       if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
+        // A turn the owner ended is accounted for, whether or not the engine
+        // gets a last word in — the "ended without an answer" notice below is
+        // for a turn that stopped on its own.
+        turnAnswered = true;
         builderEngine.cancel();
         return;
       }
