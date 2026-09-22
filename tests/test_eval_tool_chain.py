@@ -746,6 +746,43 @@ def test_two_personas_that_sanitise_alike_still_get_their_own_file(tmp_path):
     assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
 
 
+def test_a_persona_named_like_a_generated_slug_does_not_steal_its_path(tmp_path):
+    """The two forms must not share a namespace. `sales/eu` encodes to
+    `sales-eu-8a1a4e26`, and a persona literally NAMED that is safe — so
+    without the guard it passed through verbatim onto the same file and one
+    of the two runs vanished."""
+    from scripts.eval.records import iter_records, persona_slug
+
+    collider = persona_slug("sales/eu")
+    assert persona_slug(collider) != collider
+
+    for persona in ("sales/eu", collider):
+        rec = _record("A4", _calls("fact_search"))
+        write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
+
+    assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
+
+
+def test_the_slug_is_injective_over_awkward_persona_names():
+    """One assertion for the property itself, rather than one example of it."""
+    from scripts.eval.records import persona_slug
+
+    personas = [
+        "principal",
+        "sales-eu",
+        "sales/eu",
+        "sales eu",
+        "sales_eu",
+        "sales-eu-8a1a4e26",
+        "a" * 50,
+        "a" * 51,
+        "",
+        "///",
+    ]
+    slugs = [persona_slug(p) for p in personas]
+    assert len(set(slugs)) == len(personas), dict(zip(personas, slugs, strict=True))
+
+
 def test_a_plain_persona_name_is_not_decorated(tmp_path):
     """The digest is for names that needed changing; the common case stays
     readable for whoever is reading the run directory."""

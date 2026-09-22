@@ -132,21 +132,36 @@ _UNSAFE_IN_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 #: Longest readable persona component kept verbatim. Past it the slug is
 #: truncated and disambiguated by the digest below, same as an unsafe name.
 _MAX_PERSONA_CHARS = 40
+#: The shape `persona_slug` gives a transformed name. An input that already
+#: looks like this is transformed too, so the verbatim and digested ranges
+#: stay disjoint -- see that function for why it matters.
+_DECORATED_RE = re.compile(r"-[0-9a-f]{8}$")
 
 
 def persona_slug(persona: str) -> str:
-    """A filesystem-safe component that is UNIQUE per persona.
+    """A filesystem-safe component that is INJECTIVE over personas.
 
     Sanitising alone is many-to-one -- `sales/eu` and `sales eu` both reduce to
     `sales-eu`, so two configured personas shared one artifact path and the
     second run overwrote the first, which is the very collision the persona
-    component was added to stop. A persona that is already short and safe is
-    used verbatim (the common case: `principal` stays `principal`); anything
-    the sanitiser or the length cap had to change carries a digest of the
-    ORIGINAL string, so two personas can only collide by being equal.
+    component was added to stop.
+
+    A persona that is already short, safe, and not itself shaped like a
+    decorated slug is used verbatim, so the common case stays readable for
+    whoever is reading the run directory: `principal` stays `principal`.
+    Everything else carries an 8-hex digest of the ORIGINAL string.
+
+    The `_DECORATED_RE` clause is what makes that injective rather than merely
+    unlikely. Without it the two forms share one namespace: `sales/eu` encodes
+    to `sales-eu-8a1a4e26`, and a persona literally NAMED `sales-eu-8a1a4e26`
+    is safe, so it would pass through verbatim onto the same path (#2722
+    review). Sending any decorated-LOOKING input down the digest branch keeps
+    the ranges disjoint -- a verbatim result never ends in `-<8 hex>`, while a
+    digested one always does -- so equal slugs imply equal digests and equal
+    sanitised text, which implies equal personas.
     """
     safe = _UNSAFE_IN_FILENAME.sub("-", persona)
-    if safe == persona and len(safe) <= _MAX_PERSONA_CHARS:
+    if safe == persona and len(safe) <= _MAX_PERSONA_CHARS and not _DECORATED_RE.search(safe):
         return safe
     digest = hashlib.sha256(persona.encode("utf-8")).hexdigest()[:8]
     return f"{safe[:_MAX_PERSONA_CHARS]}-{digest}"
