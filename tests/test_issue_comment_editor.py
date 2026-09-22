@@ -71,7 +71,7 @@ def _node_run(script: str) -> str:
 # why there is none), `test_issue_markdown_rendering.py` carries the meta-test
 # proving it is not so eager that it swallows a real assignment, and a second
 # copy is how one of the two ends up handling a case the other does not.
-from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only, render, tags  # noqa: E402
+from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only, render, tags, text_of  # noqa: E402
 
 
 # ── The editing rules ─────────────────────────────────────────────────────
@@ -243,6 +243,49 @@ def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, en
     after, _ = _applied("bold", doc, start, end)
     assert after == expected
     assert tags(render(after)).count("strong") == 2, render(after)
+
+
+@pytest.mark.parametrize(
+    "action_id,doc,start,end,expected",
+    [
+        ("bold", "make **this** bold", 7, 11, "make this bold"),
+        ("bold", "make **this** bold", 5, 13, "make this bold"),
+        ("italic", "make *this* bold", 6, 10, "make this bold"),
+        ("code", "make `this` bold", 6, 10, "make this bold"),
+        ("bold", "***x***", 3, 4, "*x*"),
+        ("italic", "***x***", 3, 4, "**x**"),
+        # Not a toggle: italic inside bold ADDS italic.
+        ("italic", "**x**", 2, 3, "***x***"),
+        ("bold", "*x*", 1, 2, "***x***"),
+    ],
+)
+def test_an_inline_button_pressed_again_takes_its_mark_back_off(
+    action_id: str, doc: str, start: int, end: int, expected: str
+):
+    """The list buttons already toggle, because a reporter who clicks Bullet
+    twice means "no bullets". The inline ones wrapped a second time, giving
+    `****this****`, so the only way to un-bold a word was to find and delete
+    four hidden characters. The mark comes off when the selection sits
+    exactly inside it (or covers it), and a different mark still nests."""
+    after, selected = _applied(action_id, doc, start, end)
+    assert after == expected
+    assert selected == "x" or selected == "this"
+
+
+@pytest.mark.parametrize("start,end", [(0, 15), (2, 13)])
+def test_a_selection_spanning_two_marks_is_not_unwrapped(start: int, end: int):
+    """`**a** and **b**` selected whole starts and ends with a bold run, but
+    taking those two off would leave `a** and **b`, pairing the inner ones
+    wrong."""
+    after, _ = _applied("bold", "**a** and **b**", start, end)
+    assert after != "a** and **b"
+    assert "*" not in text_of(render(after)), "the thread must not print a delimiter"
+
+
+def test_bold_twice_on_an_empty_box_leaves_the_sample_plain():
+    after, _ = _applied("bold", "", 0, 0)
+    e = _edit("bold", after, 2, 11)
+    assert after[: e["from"]] + e["insert"] + after[e["to"] :] == "bold text"
 
 
 def test_the_code_block_button_gives_the_fence_its_own_line():

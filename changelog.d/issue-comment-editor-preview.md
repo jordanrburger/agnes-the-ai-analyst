@@ -24,3 +24,7 @@
 - **Bold, italic and inline code over several lines mark each line.** One
   pair of markers round list items, quoted lines or two paragraphs broke the
   first list item and left both markers printed in the thread.
+- **Bold, italic and inline code take their mark back off when pressed
+  again.** A second press wrapped the word a second time, giving
+  `****word****`, so un-bolding meant deleting hidden characters by hand.
+  A different mark still nests, so Italic inside bold adds italic.

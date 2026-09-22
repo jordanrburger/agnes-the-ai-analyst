@@ -206,11 +206,73 @@
     return { from: start, to: to, insert: insert, selFrom: start, selTo: start + insert.length };
   }
 
+  function runBefore(doc, at, ch) {
+    var n = 0;
+    while (at - n > 0 && doc.charAt(at - n - 1) === ch) n++;
+    return n;
+  }
+
+  function runAfter(doc, at, ch) {
+    var n = 0;
+    while (doc.charAt(at + n) === ch) n++;
+    return n;
+  }
+
+  /** Does a delimiter run `n` long carry mark `m`? Its own length, or for
+   *  asterisks three, which is bold and italic at once. */
+  function runCarries(n, m) {
+    return n === m.length || (m.charAt(0) === "*" && n === 3);
+  }
+
+  /** The edit that takes mark `m` back off [from, to], or null when the
+   *  selection is not exactly inside it (or exactly over it).
+   *
+   *  The list buttons toggle, because a reporter who clicks Bullet twice
+   *  means "no bullets". These wrapped a second time instead, so the only
+   *  way to un-bold a word was to find and delete four hidden characters.
+   *  Equal runs on both sides are required, which is what lets Italic nest
+   *  inside bold (`**x**` has runs of two, and two is not italic) rather
+   *  than eat one of its asterisks. */
+  function unwrap(doc, from, to, m) {
+    if (from === to) return null;
+    var ch = m.charAt(0);
+    var k = m.length;
+    var text = doc.slice(from, to);
+    var outside = runBefore(doc, from, ch);
+    // A delimiter inside the selection means it spans two marks, as in
+    // `**a** and **b**`, and stripping the outer pair would pair them wrong.
+    if (text.indexOf(ch) < 0 && outside === runAfter(doc, to, ch) && runCarries(outside, m)) {
+      return { from: from - k, to: to + k, insert: text, selFrom: from - k, selTo: from - k + text.length };
+    }
+    var lead = runAfter(text, 0, ch);
+    if (
+      outside === 0 &&
+      runAfter(doc, to, ch) === 0 &&
+      lead === runBefore(text, text.length, ch) &&
+      runCarries(lead, m) &&
+      text.length > 2 * lead &&
+      text.slice(lead, text.length - lead).indexOf(ch) < 0
+    ) {
+      var inner = text.slice(k, text.length - k);
+      var at = from + lead - k;
+      return {
+        from: from,
+        to: to,
+        insert: inner,
+        selFrom: at,
+        selTo: at + text.length - 2 * lead,
+      };
+    }
+    return null;
+  }
+
   function editWrap(doc, from, to, action) {
     var trimmed = trimSelection(doc, from, to);
     from = trimmed.from;
     to = trimmed.to;
     if (doc.slice(from, to).indexOf("\n") >= 0) return wrapLines(doc, from, to, action);
+    var off = unwrap(doc, from, to, action.wrap);
+    if (off) return off;
     var text = doc.slice(from, to) || action.sample;
     var m = action.wrap;
     return {
