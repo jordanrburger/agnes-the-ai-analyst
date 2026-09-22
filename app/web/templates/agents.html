@@ -2029,6 +2029,27 @@
      remembers its own transcript, so the page has to say what changed since
      the last message — visibly, in the message, so the owner can see that
      the assistant saw it. Values are clipped; the panel holds the whole. */
+  /* Sent with the opening turn, never shown: the transcript keeps the
+     owner's own words.
+
+     The persona says all of this already, and on the opening turn the model
+     did not act on it. Measured on the live engine, twice: asked for "an
+     agent that writes hi to me every day" it called `agent_list`, `whoami`,
+     `agent_runs` and Bash, found an unrelated draft of the owner's, and
+     answered with directions to the Agents page plus a mermaid diagram —
+     `agent_builder_propose` never called, the panel still empty. With this
+     line appended it called the tool first and replied in the two sentences
+     the persona asks for. The difference is placement, not content: a
+     builder session carries ~230 tools whose descriptions all argue for
+     themselves, and the last thing in the prompt outweighs a line in
+     CLAUDE.md. Opening turn only — by the second the conversation is already
+     about the panel, and a directive on every turn would push the model to
+     propose on a turn that was only a question. */
+  var OPENING_DIRECTIVE = '\n\n(Builder: this is the owner describing the agent you are configuring — ' +
+    'the one in Session context, not any other. Call agent_builder_propose with everything you can ' +
+    'infer BEFORE you reply, then say in two sentences what you set and what is still open. ' +
+    'Never answer with where to click.)';
+
   var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
   /* A value the note relays in FULL is one the model can preserve; a value
      it cannot (longer than this) is not relayed at all and the field is
@@ -2065,12 +2086,15 @@
   function sendEngineTurn(text) {
     var a = current(); if (!a || convBusy) return;
     var note = handEditNote(a);
+    // Read BEFORE the push below, which is what stops this being the
+    // opening turn.
+    var directive = startersApply() ? OPENING_DIRECTIVE : '';
     conv.push({ role: 'user', text: text });
     convBusy = true; convErr = null; convDraft = '';
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
-    builderEngine.send(text + note).catch(function (err) {
+    builderEngine.send(text + note + directive).catch(function (err) {
       /* The owner moved to another agent while this send was still
          connecting: the service cancelled it, and the pane state now belongs
          to the new agent — nothing here is ours to change. */

@@ -152,3 +152,33 @@ def test_a_git_bound_prompt_is_never_patched_on_either_transport():
     transports use."""
     merge = _block(PAGE, "function mergePatch(a, patch, sent)")
     assert "if (k === 'instructions' && a.prompt_binding) return;" in merge
+
+
+def test_the_opening_turn_is_told_what_the_conversation_is_for():
+    """The persona alone did not survive the tool surface.
+
+    Measured on the live engine: given "an agent that writes hi to me every
+    day", the model called `agent_list`, `whoami`, `agent_runs` and Bash,
+    found an unrelated draft of the owner's and answered with directions to
+    the Agents page — `agent_builder_propose` never called, the panel still
+    empty. The same message with this directive appended called the tool
+    first. So it is sent, and it is sent on the OPENING turn only: by the
+    second the conversation is already about the panel.
+    """
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "var directive = startersApply() ? OPENING_DIRECTIVE : '';" in block, (
+        "the directive rides on the opening turn only"
+    )
+    assert "builderEngine.send(text + note + directive)" in block, "it must reach the engine"
+    # ...and it is read before the push that ends the opening turn, or every
+    # turn would carry it.
+    assert block.index("var directive") < block.index("conv.push({ role: 'user'")
+    assert "agent_builder_propose" in PAGE[PAGE.index("var OPENING_DIRECTIVE") :][:600]
+
+
+def test_the_directive_is_sent_and_never_shown():
+    """The transcript keeps the owner's own words: `conv` holds the typed
+    text, the directive is appended to what goes over the socket."""
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "conv.push({ role: 'user', text: text });" in block, "the pane shows the typed text alone"
+    assert "conv.push({ role: 'user', text: text + directive" not in block
