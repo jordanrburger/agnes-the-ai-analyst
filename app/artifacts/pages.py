@@ -361,7 +361,9 @@ def agent_note(base: str, share_id: str) -> str:
     )
 
 
-def reader_menu_script_tag(share_id: str, *, accept_versions_mode: str = "off") -> str:
+def reader_menu_script_tag(
+    share_id: str, *, accept_versions_mode: str = "off", readership_enabled: bool = False
+) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
     Deliberately a ``<script src>`` and not markup: the stored object is never
@@ -369,11 +371,16 @@ def reader_menu_script_tag(share_id: str, *, accept_versions_mode: str = "off") 
     through the script (the content CSP allows ``style-src 'unsafe-inline'``
     but not a stylesheet ``<link>``, which is why ``reader-menu.js`` injects a
     ``<style>`` rather than linking ``/_static/menu.css``).
+
+    ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
+    "Reads are recorded" in the About row — the page never silently records
+    a read without saying so somewhere a reader can find it.
     """
     return (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-accept-versions="{html.escape(accept_versions_mode, quote=True)}"'
+        f' data-readership="{"1" if readership_enabled else "0"}"'
         "></script>"
     )
 

@@ -3439,6 +3439,9 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/comments/{thread_id}/resolve
 - /api/artifacts/{publication_id}/invitations
 - /api/artifacts/{publication_id}/invitations/{invitation_id}
+- /api/artifacts/{publication_id}/reads — manage-only: recent reads plus a `{readers, anonymous, last_read_at, by_version}` summary (wave 2 Task 5, spec §3).
+- /api/artifacts/{publication_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once.
+- /api/artifacts/{publication_id}/webhooks/{webhook_id} — `DELETE` (manage).
 - /api/admin/artifacts/usage
 - /api/admin/artifacts/{publication_id}/transfer-ownership
 - /api/admin/artifacts/gc — enqueue the three GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/artifacts/gc.py`, job-kind names predate the rename). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).
@@ -3498,6 +3501,36 @@ ID`). MCP (`artifact_*` foundation tools) lands in Task 10. `agnes publish`
 and the `publication_*`/`admin_publications_gc` MCP tool names remain
 registered as deprecated aliases (each prints/returns a one-line
 deprecation note pointing at the new name).
+
+**Readership and change webhooks** (wave 2 Task 5, spec §3) — off by
+default. `readership_enabled` is a settings field (`PATCH /api/artifacts/
+{id}`, manage), disclosed to readers via the reader menu's About row
+("Reads are recorded") when on. Once on, the reader host records at most
+one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
+`/raw`, `/v/{number}`, `/review` and `/review/frame` — a signed-in reader by
+`user_id`, a guest by `guest_id`, a public-link visitor with neither as
+`anonymous: true` (a count, never a person). `GET …/reads` (manage) returns
+`{summary: {readers, anonymous, last_read_at, by_version}, recent: [...]}`.
+
+A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
+artifact) fires on a subset of `read`/`version`/`comment`/`proposal`
+events — a version submitted or promoted, a comment or reply, a proposal,
+or a recorded read. `POST` validates the URL through the same
+resolve-and-pin SSRF guard agent webhooks use
+(`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
+resolved address must be public) and returns the signing **secret once**;
+only its SHA-256 hex digest (`secret_hash`) is ever stored. Delivery
+(`artifact-webhook-deliver` job kind, `app/worker/kinds.py`) POSTs
+`{event: "artifact.changed", artifact_id, url, kinds: [kind], ts,
+event_id}` with an `x-agnes-signature: sha256=<hmac>` header, where the
+HMAC-SHA256 KEY is `secret_hash` itself (the hex digest of `sha256(secret)`)
+— never the plaintext secret, which Agnes never stores past the `POST`
+response. A receiver verifies a delivery by computing `sha256(secret)` from
+the value it was shown once, then HMAC-SHA256-ing the raw request body with
+that as the key and comparing it to the header. A webhook is deactivated
+after `agent_api.webhook_max_failures` (default 5, shared knob with agent
+webhooks) consecutive delivery failures; the owner's own `DELETE` is the
+only way to remove the row.
 
 ### `/api/design-systems` — Design systems (spec §12)
 

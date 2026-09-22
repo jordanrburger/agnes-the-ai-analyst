@@ -86,6 +86,17 @@ class ArtifactWebhooksPgRepository:
             )
         return _row(row)  # type: ignore[return-value]
 
+    def get(self, webhook_id: str) -> dict[str, Any] | None:
+        """One webhook by id, unscoped — used by the delivery worker, which
+        only ever has the id it was enqueued with."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM artifact_webhooks WHERE id = :id"), {"id": webhook_id})
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
     def list(self, publication_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
@@ -119,3 +130,21 @@ class ArtifactWebhooksPgRepository:
                 {"id": webhook_id},
             ).scalar()
         return int(value or 0)
+
+    def record_success(self, webhook_id: str) -> None:
+        """Reset the consecutive-failure counter after a successful delivery."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_webhooks SET failures = 0 WHERE id = :id"),
+                {"id": webhook_id},
+            )
+
+    def disable(self, webhook_id: str) -> None:
+        """Flip ``active`` off after ``webhook_max_failures`` consecutive
+        delivery failures. The owner's own delete remains the only way to
+        remove the row; this only stops further delivery attempts."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_webhooks SET active = FALSE WHERE id = :id"),
+                {"id": webhook_id},
+            )

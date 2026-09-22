@@ -768,9 +768,31 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     if not pub.get("reader_menu"):
         return None
     tag = pages.reader_menu_script_tag(
-        str(pub["share_id"]), accept_versions_mode=str(pub.get("accept_versions_mode") or "off")
+        str(pub["share_id"]),
+        accept_versions_mode=str(pub.get("accept_versions_mode") or "off"),
+        readership_enabled=bool(pub.get("readership_enabled")),
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
+    """Best-effort readership recording (spec §3, off by default).
+
+    Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
+    user's id, a guest's id, or — for a public-link caller with neither —
+    ``anonymous=True`` with no identity at all.
+    """
+    try:
+        _service().record_read(
+            publication_id=ctx.publication_id,
+            version_number=version_number,
+            user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
+            guest_id=str(ctx.guest["id"]) if ctx.guest is not None else None,
+            anonymous=ctx.actor is None and ctx.guest is None,
+            source=source,
+        )
+    except Exception:
+        log.exception("readership recording failed for publication=%s", ctx.publication_id)
 
 
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
@@ -780,6 +802,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.publication
     if pub.get("head_version") is None:
         raise NotFound("this publication has no live version")
+    _record_read(ctx, pub["head_version"], source="page")
     stream = _service().read_html(ctx.publication_id, pub["head_version"])
     return _document_response(stream, request=request, tail=_menu_tail(ctx))
 
@@ -798,6 +821,7 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
     number = ctx.publication.get("head_version")
     if number is None:
         raise NotFound("this publication has no live version")
+    _record_read(ctx, number, source="raw")
     if download:
         response = RedirectResponse(svc.presign_download(ctx.publication_id, number), status_code=302)
         apply_chrome_headers(response)
@@ -814,6 +838,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     non-head version.
     """
     _require_version_visibility(ctx, number)
+    _record_read(ctx, number, source="raw" if raw else "page")
     stream = _service().read_html(ctx.publication_id, number)
     tail = None if raw else _menu_tail(ctx)
     return _document_response(stream, request=request, tail=tail)
@@ -857,6 +882,7 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
     if number is None:
         raise NotFound("this publication has no live version")
     _require_version_visibility(ctx, int(number))
+    _record_read(ctx, int(number), source="review")
     tag = (
         '\n<script src="/_static/review-helper.js" data-origin="'
         + html_mod.escape(_host_origin(), quote=True)
@@ -1051,6 +1077,9 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     """
     from app.artifacts.access import may_comment
 
+    number = v if v is not None else ctx.publication.get("head_version")
+    if number is not None:
+        _record_read(ctx, int(number), source="review")
     token = mint_csrf(request)
     response = HTMLResponse(
         pages.review_page(

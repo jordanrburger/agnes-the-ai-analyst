@@ -32,12 +32,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
-from app.instance_config import publications_config
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_publication_level
-from src.audit_helpers import log_safe
+from app.auth.dependencies import get_current_user
+from app.instance_config import publications_config
 from src.artifacts.errors import PublicationError
+from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -135,9 +135,15 @@ class SettingsUpdate(BaseModel):
     instance_audience: Literal["everyone", "shared"] | None = None
     accept_versions_mode: Literal["off", "anyone", "shared"] | None = None
     comments_mode: Literal["anyone", "shared", "off"] | None = None
+    readership_enabled: bool | None = None
 
     def fields(self) -> dict:
         return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class WebhookCreate(BaseModel):
+    url: str
+    events: list[str]
 
 
 class VisibilityUpdate(BaseModel):
@@ -493,4 +499,72 @@ async def revoke_invitation(
     )
 
 
-__all__ = ["PublicationCreate", "VersionSubmit", "router"]
+# ---------------------------------------------------------------------------
+# readership (wave 2 Task 5, spec §3)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{publication_id}/reads")
+async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Manage-only: recent reads plus the summary counts (spec §3).
+
+    Not audited beyond the route's own read posture — this exposes nothing
+    an owner/manager couldn't already infer from the publication itself.
+    """
+    _user, pub, _level = ctx
+    try:
+        return svc.reads_summary(pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# change webhooks (wave 2 Task 5, spec §3)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{publication_id}/webhooks")
+async def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    _user, pub, _level = ctx
+    try:
+        return {"data": svc.list_webhooks(pub["id"])}
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{publication_id}/webhooks", status_code=201)
+async def create_webhook(
+    body: WebhookCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    user, pub, level = ctx
+    try:
+        webhook = svc.create_webhook(
+            actor=_actor(user, level=level), publication_id=pub["id"], url=body.url, events=body.events
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.webhook.create",
+        resource=pub["id"],
+        params={"webhook_id": webhook["id"], "events": webhook.get("events")},
+    )
+    return webhook
+
+
+@router.delete("/{publication_id}/webhooks/{webhook_id}", status_code=204)
+async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+    user, pub, _level = ctx
+    try:
+        svc.delete_webhook(publication_id=pub["id"], webhook_id=webhook_id)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.webhook.delete",
+        resource=pub["id"],
+        params={"webhook_id": webhook_id},
+    )
+
+
+__all__ = ["PublicationCreate", "VersionSubmit", "WebhookCreate", "router"]

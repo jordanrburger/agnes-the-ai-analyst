@@ -96,6 +96,16 @@ distribution mirror, and the api-role write conversions) map onto:
   it's a plain outbound HTTP POST with no dependency on the live
   ``ChatManager``/chat event loop, so it runs fine on a worker-only,
   gateway-less process too.
+- ``artifact-webhook-deliver`` (LIGHT) — wave 2 Task 5's sibling of
+  ``webhook-deliver`` above, reusing the same SSRF-hardened transport for
+  ``artifact_webhooks`` rows (change notifications:
+  ``read``/``version``/``comment``/``proposal``). Enqueued by
+  ``src.artifacts.service.PublicationsService.notify_changed``. A separate
+  kind rather than a branch inside ``_run_webhook_deliver`` because
+  ``artifact_webhooks`` stores only the signing secret's HASH (never the
+  plaintext ``agent_webhooks.secret``) and is reached through its own repo
+  factory — see ``_run_artifact_webhook_deliver``'s docstring. Registered
+  UNCONDITIONALLY, same reasoning as ``webhook-deliver``.
 - ``corpus-extraction``    (EXTRACTION — its own lane, spec §7.5 / §16
   step 7 of docs/superpowers/specs/2026-08-27-fact-graph-over-collections-
   design.md) — document extraction for one SharePoint connection. Off by
@@ -1294,6 +1304,71 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _run_artifact_webhook_deliver(payload: dict) -> None:
+    """Artifacts wave 2 Task 5 — deliver one artifact change notification.
+
+    Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
+    transport (``app.chat.webhook_delivery._post_to_pinned_ip`` via a small
+    adapter — see below) rather than the ``agent_webhooks``-bound
+    ``deliver()``: ``artifact_webhooks`` rows store only the signing
+    secret's HASH (never the plaintext — see
+    ``src/repositories/artifact_webhooks_pg.py``), and the row shape/repo
+    factory differ from ``agent_webhooks`` entirely, so binding this kind to
+    ``deliver()`` directly would mean threading an artifact-specific branch
+    through an already agent-specific function.
+
+    ``payload`` is ``{"webhook_id": ..., "body": {...}}``, built by
+    ``src.artifacts.service.PublicationsService.notify_changed``. Re-fetches
+    the webhook row fresh — a row deleted or deactivated between enqueue and
+    this claim is a clean no-op, exactly like ``webhook-deliver``.
+    """
+    webhook_id = payload.get("webhook_id")
+    if not webhook_id:
+        raise RuntimeError("artifact-webhook-deliver: payload missing webhook_id")
+
+    from src.repositories import artifact_webhooks_repo
+
+    repo = artifact_webhooks_repo()
+    webhook = repo.get(webhook_id)
+    if webhook is None or not webhook.get("active", True):
+        logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
+        return
+
+    from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
+
+    body = payload.get("body") or {}
+    ok = False
+    try:
+        pinned_ip = validate_and_resolve(webhook["url"])
+    except ValueError:
+        logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
+    else:
+        try:
+            # The signing KEY is the stored `secret_hash` itself (the hex
+            # digest of `sha256(secret)`) — never the plaintext secret, which
+            # Agnes never stores past creation. See
+            # `src.artifacts.service.PublicationsService.create_webhook`'s
+            # docstring for why this still lets the receiver verify: it
+            # independently computes `sha256(secret)` from the secret it was
+            # shown once, then HMAC-SHA256s the body with THAT as the key —
+            # the same value this line uses.
+            ok = _post_to_pinned_ip(webhook["url"], webhook["secret_hash"], pinned_ip, body)
+        except Exception:
+            logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
+            ok = False
+
+    if ok:
+        repo.record_success(webhook_id)
+    else:
+        failures = repo.record_failure(webhook_id)
+        if failures >= webhook_max_failures():
+            repo.disable(webhook_id)
+            logger.warning(
+                "artifact-webhook-deliver %s: disabled after %d consecutive delivery failures", webhook_id, failures
+            )
+        raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
+
+
 def _publications_grace_seconds(payload: dict) -> int:
     """Resolve the reserved-version/reconcile grace window (Task 8, spec
     §6): an explicit ``payload["grace_seconds"]`` override first (used by
@@ -1980,6 +2055,20 @@ def register_all_kinds() -> None:
             # consecutive_failures/webhook_max_failures counter (not this
             # job's attempts) is what ultimately disables a permanently-dead
             # endpoint (see app.chat.webhook_delivery.deliver).
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-webhook-deliver",
+            handler=_run_artifact_webhook_deliver,
+            lane=LIGHT_LANE,
+            # Same cost class as `webhook-deliver` above — a plain outbound
+            # HTTP POST bounded by the same delivery timeout.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # Same short, bounded backoff — `artifact_webhooks.failures` (not
+            # this job's attempts) is what ultimately disables a
+            # permanently-dead endpoint.
             retry_in_seconds=60,
         )
     )

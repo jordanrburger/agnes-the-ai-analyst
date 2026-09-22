@@ -65,6 +65,7 @@ from src.artifacts.errors import (
     TooLarge,
 )
 from src.artifacts.export_markdown import head_source
+from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.secrets import hash_secret, new_guest_secret, verify_secret
 from src.artifacts.selectors import (
@@ -104,11 +105,29 @@ MAX_INVITATION_NAME_CHARS = 120
 #: nothing at all. A configured ``0`` means zero, not "use the default".
 DEFAULT_INVITATION_TTL_DAYS = 90
 
+#: A read is counted at most once per reader per artifact within this window
+#: (spec §3). Matches ``ArtifactReadsPgRepository.record``'s own default —
+#: repeated here as the service's contract with its caller, not duplicated
+#: DDL.
+READ_WINDOW_SECONDS = 900
+
+#: The closed vocabulary of change-webhook events (spec §3). A webhook's
+#: ``events`` is a non-empty subset of this tuple.
+WEBHOOK_EVENTS = ("read", "version", "comment", "proposal")
+
 #: What a settings patch may touch. Sharing, password, visibility, rotation,
 #: trash and the head each have their own method, because each has a rule a
 #: generic patch cannot express.
 _SETTINGS_FIELDS = frozenset(
-    {"title", "status", "reader_menu", "instance_audience", "accept_versions_mode", "comments_mode"}
+    {
+        "title",
+        "status",
+        "reader_menu",
+        "instance_audience",
+        "accept_versions_mode",
+        "comments_mode",
+        "readership_enabled",
+    }
 )
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
@@ -176,6 +195,25 @@ class PublicationsService:
 
             self._design_systems = design_systems_repo()
         return self._design_systems
+
+    @property
+    def reads(self) -> Any:
+        """Lazy, uncached like :attr:`design_systems` — resolved through the
+        factory on first use rather than the constructor, so a service built
+        in a test with no repository factory wired up still constructs."""
+        if getattr(self, "_reads", None) is None:
+            from src.repositories import artifact_reads_repo
+
+            self._reads = artifact_reads_repo()
+        return self._reads
+
+    @property
+    def webhooks(self) -> Any:
+        if getattr(self, "_webhooks", None) is None:
+            from src.repositories import artifact_webhooks_repo
+
+            self._webhooks = artifact_webhooks_repo()
+        return self._webhooks
 
     # ------------------------------------------------------------------
     # content
@@ -440,7 +478,7 @@ class PublicationsService:
         base = self._check_base_version(publication_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(publication.get("remote_allowed")))
-        return self._write_version(
+        written = self._write_version(
             publication_id=publication_id,
             actor=actor,
             built=built,
@@ -450,6 +488,8 @@ class PublicationsService:
             state=state,
             queries=manifest,
         )
+        self.notify_changed(publication_id, "version" if state == "live" else "proposal")
+        return written
 
     def promote(self, *, actor: Any, publication_id: str, number: int, expected_head: int | None = None) -> dict:
         """Turn a proposal into the live version, moving the head with it."""
@@ -469,6 +509,7 @@ class PublicationsService:
             head = self.repo.recompute_head(conn, publication_id)
             self.repo.update_settings_in(conn, publication_id, design_system_ref=version["design_system_ref"])
         promoted = self.repo.get_version(publication_id, number) or {}
+        self.notify_changed(publication_id, "version")
         return {**promoted, "head_version": head}
 
     def reject_or_withdraw(self, *, actor: Any, publication_id: str, number: int) -> None:
@@ -571,6 +612,8 @@ class PublicationsService:
                 patch["accept_versions_mode"] = _one_of("accept_versions_mode", value, ACCEPT_VERSIONS_MODES)
             elif name == "comments_mode":
                 patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
+            elif name == "readership_enabled":
+                patch["readership_enabled"] = bool(value)
         return self._decorated(self.repo.update_settings(publication_id, **patch))
 
     # ------------------------------------------------------------------
@@ -808,7 +851,7 @@ class PublicationsService:
                 hint="re-select the passage on the version you are reading",
             )
         self._charge_comment(publication_id, actor_or_guest)
-        return self.comments.create_thread(
+        thread = self.comments.create_thread(
             publication_id=publication_id,
             version_number=version["number"],
             selector=anchor.to_dict(),
@@ -816,6 +859,8 @@ class PublicationsService:
             author_user_id=self._user_id(actor_or_guest, required=False),
             author_guest_id=self._guest_id(actor_or_guest),
         )
+        self.notify_changed(publication_id, "comment")
+        return thread
 
     def reply(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, body: str) -> dict:
         """Append to a thread, under the per-thread reply and byte caps."""
@@ -830,12 +875,14 @@ class PublicationsService:
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
             raise TooLarge(f"this thread would exceed {MAX_THREAD_BYTES} bytes")
         self._charge_comment(publication_id, actor_or_guest)
-        return self.comments.add_reply(
+        added = self.comments.add_reply(
             thread_id,
             body=body,
             author_user_id=self._user_id(actor_or_guest, required=False),
             author_guest_id=self._guest_id(actor_or_guest),
         )
+        self.notify_changed(publication_id, "comment")
+        return added
 
     def resolve(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, resolved: bool = True) -> dict:
         """Resolve or reopen a thread. Allowed on a ``final`` publication —
@@ -1021,6 +1068,154 @@ class PublicationsService:
             "versions_url": f"{base}/versions",
             "review_url": f"{base}/review",
         }
+
+    # ------------------------------------------------------------------
+    # readership (wave 2 Task 5, spec §3)
+    # ------------------------------------------------------------------
+
+    def record_read(
+        self,
+        *,
+        publication_id: str,
+        version_number: int,
+        user_id: str | None = None,
+        guest_id: str | None = None,
+        anonymous: bool = False,
+        source: str = "page",
+    ) -> bool:
+        """Record one read, when the artifact opted in.
+
+        A no-op (returns ``False``) when ``readership_enabled`` is off — the
+        feature is off by default (spec §3), and a reader route that calls
+        this unconditionally must stay silent rather than branch on the
+        setting itself. Best-effort: a repository failure here must never
+        fail the document response it's riding on.
+        """
+        publication = self.repo.get(publication_id)
+        if publication is None or not publication.get("readership_enabled"):
+            return False
+        try:
+            recorded = self.reads.record(
+                publication_id=publication_id,
+                version_number=version_number,
+                user_id=user_id,
+                guest_id=guest_id,
+                anonymous=anonymous,
+                source=source,
+                window_s=READ_WINDOW_SECONDS,
+            )
+        except Exception:
+            log.exception("record_read failed for publication=%s", publication_id)
+            return False
+        if recorded:
+            self.notify_changed(publication_id, "read")
+        return recorded
+
+    def reads_summary(self, publication_id: str) -> dict:
+        """``{summary, recent}`` for the manage-only Readers panel."""
+        self._require(publication_id)
+        limit = int(self.limits.get("max_reads_listed", 200) or 200)
+        return {"summary": self.reads.summary(publication_id), "recent": self.reads.list(publication_id, limit=limit)}
+
+    # ------------------------------------------------------------------
+    # change webhooks (wave 2 Task 5, spec §3)
+    # ------------------------------------------------------------------
+
+    def create_webhook(self, *, actor: Any, publication_id: str, url: str, events: list[str]) -> dict:
+        """Register one change webhook. Returns the plaintext ``secret`` —
+        shown here and never again (the row stores only its hash).
+
+        The signing KEY the delivery worker uses is ``sha256(secret)`` (hex),
+        i.e. the same value stored as ``secret_hash`` — not the secret
+        itself, which this service never persists past this call. A
+        receiver verifies a delivery by independently computing
+        ``sha256(secret)`` from the value shown here, then HMAC-SHA256-ing
+        the raw request body with THAT as the key and comparing it to the
+        ``x-agnes-signature`` header. This is deliberately the simplest
+        design that still lets Agnes forget the plaintext immediately: no
+        second secret column, no at-rest encryption key to manage, and the
+        derivation is one hash the receiver can perform in any language.
+        """
+        self._require(publication_id)
+        if not isinstance(url, str) or not url.strip():
+            raise InvalidContent("url must be a non-empty string")
+        if not events or not isinstance(events, list) or any(e not in WEBHOOK_EVENTS for e in events):
+            raise InvalidContent(f"events must be a non-empty subset of {', '.join(WEBHOOK_EVENTS)}")
+        try:
+            validate_and_resolve = self._webhook_url_validator()
+            validate_and_resolve(url)
+        except ValueError as exc:
+            raise InvalidContent(f"webhook url refused: {exc}") from None
+        cap = int(self.limits.get("max_webhooks_per_publication", 5) or 5)
+        if len(self.webhooks.list(publication_id)) >= cap:
+            raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
+        secret = new_guest_secret()
+        secret_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()
+        row = self.webhooks.create(
+            publication_id,
+            url=url.strip(),
+            secret_hash=secret_hash,
+            events=list(dict.fromkeys(events)),
+            created_by=self._user_id(actor),
+        )
+        row["secret"] = secret
+        return row
+
+    @staticmethod
+    def _webhook_url_validator():
+        from app.chat.webhook_delivery import validate_and_resolve
+
+        return validate_and_resolve
+
+    def list_webhooks(self, publication_id: str) -> list[dict]:
+        self._require(publication_id)
+        return self.webhooks.list(publication_id)
+
+    def delete_webhook(self, *, publication_id: str, webhook_id: str) -> None:
+        self._require(publication_id)
+        if not self.webhooks.delete(publication_id, webhook_id):
+            raise NotFound("no such webhook")
+
+    def notify_changed(self, publication_id: str, kind: str) -> None:
+        """Fan out one ``artifact.changed`` notification to every active
+        webhook subscribed to ``kind`` (spec §3).
+
+        Best-effort at every step, same discipline as
+        ``app.chat.webhook_delivery.enqueue_job_event_webhooks``: this is
+        called from the tail of a write that has already succeeded (a
+        version submit, a promote, a comment, a recorded read), and a
+        notification-fan-out hiccup must never undo or fail that write.
+        """
+        if kind not in WEBHOOK_EVENTS:
+            return
+        try:
+            webhooks = [
+                w for w in self.webhooks.list(publication_id) if w.get("active") and kind in (w.get("events") or [])
+            ]
+        except Exception:
+            log.exception("notify_changed: listing webhooks failed for publication=%s", publication_id)
+            return
+        if not webhooks:
+            return
+        publication = self.repo.get(publication_id)
+        url = self.reader_urls(publication).get("url") if publication else None
+        ts = datetime.now(UTC).isoformat()
+        from src.repositories import jobs_repo
+
+        jobs = jobs_repo()
+        for webhook in webhooks:
+            body = {
+                "event": "artifact.changed",
+                "artifact_id": publication_id,
+                "url": url,
+                "kinds": [kind],
+                "ts": ts,
+                "event_id": prefixed("evt"),
+            }
+            try:
+                jobs.enqueue("artifact-webhook-deliver", {"webhook_id": webhook["id"], "body": body})
+            except Exception:
+                log.exception("notify_changed: failed to enqueue delivery for webhook=%s", webhook.get("id"))
 
     def usage(self) -> dict:
         """Stored bytes and counts per owner and for the instance (spec §16).

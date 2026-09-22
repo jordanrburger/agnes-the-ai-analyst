@@ -172,7 +172,15 @@ def test_a_share_id_from_the_url_is_attribute_escaped():
 
 def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     tag = pages.reader_menu_script_tag(SHARE, accept_versions_mode="anyone")
-    assert tag == ('<script src="/_static/reader-menu.js" data-share="sharE1" data-accept-versions="anyone"></script>')
+    assert tag == (
+        '<script src="/_static/reader-menu.js" data-share="sharE1" '
+        'data-accept-versions="anyone" data-readership="0"></script>'
+    )
+
+
+def test_reader_menu_tag_discloses_readership_when_enabled():
+    tag = pages.reader_menu_script_tag(SHARE, accept_versions_mode="off", readership_enabled=True)
+    assert 'data-readership="1"' in tag
 
 
 def test_agent_head_links_and_note_use_publication_routes():

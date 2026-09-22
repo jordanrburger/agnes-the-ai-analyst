@@ -1814,6 +1814,18 @@ CATALOG: dict[str, AuditEvent] = {
     "publication.usage": AuditEvent(
         "publication.usage", "read", "An admin read publications storage/usage statistics."
     ),
+    # Wave 2 Task 5 (spec §3): named "artifact." rather than "publication."
+    # because these are the new product-facing surface — see the migration
+    # 0123 docstring for why the two prefixes coexist.
+    "artifact.read": AuditEvent(
+        "artifact.read", "read", "A manager read an artifact's readership summary and recent reads."
+    ),
+    "artifact.webhook.create": AuditEvent(
+        "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."
+    ),
+    "artifact.webhook.delete": AuditEvent(
+        "artifact.webhook.delete", "mutation", "A change webhook was deleted from an artifact."
+    ),
     "publication.gc": AuditEvent(
         "publication.gc",
         "system",

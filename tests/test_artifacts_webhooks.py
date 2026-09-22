@@ -1,0 +1,246 @@
+"""Change webhooks — service-level (wave 2 Task 5, spec §3).
+
+Exercises ``PublicationsService.create_webhook``/``list_webhooks``/
+``delete_webhook``/``notify_changed`` against small in-memory fakes — same
+rationale as ``tests/test_artifacts_readership.py``. The repository
+CONTRACT (id shape, scoping, only-the-hash storage) is
+``tests/db_pg/test_artifact_webhooks_pg.py``; the SSRF guard itself is
+``tests/test_webhook_delivery.py`` (V1b's agent-webhooks suite, shared code).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+import pytest
+
+from src.artifacts.errors import InvalidContent, NotFound, QuotaExceeded
+from src.artifacts.service import PublicationsService
+
+
+class _FakeRepo:
+    def __init__(self, publication: dict) -> None:
+        self._pub = publication
+
+    def get(self, publication_id: str) -> dict | None:
+        return dict(self._pub) if publication_id == self._pub["id"] else None
+
+
+class _FakeWebhooks:
+    def __init__(self) -> None:
+        self.rows: dict[str, dict] = {}
+        self._n = 0
+
+    def create(self, publication_id: str, *, url: str, secret_hash: str, events: list, created_by: str) -> dict:
+        self._n += 1
+        row = {
+            "id": f"awh_{self._n}",
+            "publication_id": publication_id,
+            "url": url,
+            "secret_hash": secret_hash,
+            "events": list(events),
+            "active": True,
+            "created_by": created_by,
+            "failures": 0,
+        }
+        self.rows[row["id"]] = row
+        return dict(row)
+
+    def list(self, publication_id: str) -> list[dict]:
+        return [dict(r) for r in self.rows.values() if r["publication_id"] == publication_id]
+
+    def delete(self, publication_id: str, webhook_id: str) -> bool:
+        row = self.rows.get(webhook_id)
+        if row is None or row["publication_id"] != publication_id:
+            return False
+        del self.rows[webhook_id]
+        return True
+
+
+class _FakeJobs:
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[str, dict]] = []
+
+    def enqueue(self, kind: str, payload: dict) -> None:
+        self.enqueued.append((kind, payload))
+
+
+def _pub(**over: Any) -> dict:
+    base = {"id": "pub_1", "share_id": "s1"}
+    base.update(over)
+    return base
+
+
+def _service(publication: dict, *, webhooks: _FakeWebhooks | None = None) -> PublicationsService:
+    svc = PublicationsService(
+        repo=_FakeRepo(publication),
+        comments_repo=None,
+        store=None,
+        limits={"max_webhooks_per_publication": 5},
+        config={"host": "hub.agnes.example.com"},
+    )
+    svc._webhooks = webhooks if webhooks is not None else _FakeWebhooks()
+    return svc
+
+
+@pytest.fixture(autouse=True)
+def _stub_url_validation(monkeypatch):
+    """The SSRF guard itself is somebody else's test — stub it here so this
+    file stays about the service's own contract."""
+
+    def _validate(url: str) -> str:
+        if "internal" in url:
+            raise ValueError("refused")
+        return "203.0.113.1"
+
+    monkeypatch.setattr(PublicationsService, "_webhook_url_validator", staticmethod(lambda: _validate))
+
+
+def test_create_webhook_returns_the_secret_once():
+    svc = _service(_pub())
+
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+    )
+
+    assert "secret" in row
+    assert row["secret_hash"] == hashlib.sha256(row["secret"].encode("utf-8")).hexdigest()
+
+
+def test_create_webhook_only_stores_the_hash():
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+
+    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["comment"])
+
+    stored = webhooks.list("pub_1")[0]
+    assert "secret" not in stored
+
+
+def test_create_webhook_refuses_an_unresolvable_or_ssrf_url():
+    svc = _service(_pub())
+
+    with pytest.raises(InvalidContent):
+        svc.create_webhook(
+            actor={"id": "u1"}, publication_id="pub_1", url="https://internal.example/hook", events=["version"]
+        )
+
+
+def test_create_webhook_refuses_an_event_outside_the_vocabulary():
+    svc = _service(_pub())
+
+    with pytest.raises(InvalidContent):
+        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["bogus"])
+
+
+def test_create_webhook_requires_at_least_one_event():
+    svc = _service(_pub())
+
+    with pytest.raises(InvalidContent):
+        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=[])
+
+
+def test_create_webhook_caps_at_five_per_artifact():
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    for _ in range(5):
+        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+
+    with pytest.raises(QuotaExceeded):
+        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+
+
+def test_list_webhooks_never_exposes_a_secret():
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+
+    listed = svc.list_webhooks("pub_1")
+
+    assert all("secret" not in row for row in listed)
+
+
+def test_delete_webhook_scoped_to_its_artifact():
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"]
+    )
+
+    with pytest.raises(NotFound):
+        svc.delete_webhook(publication_id="other", webhook_id=row["id"])
+
+    svc.delete_webhook(publication_id="pub_1", webhook_id=row["id"])
+    assert svc.list_webhooks("pub_1") == []
+
+
+def test_notify_changed_enqueues_one_delivery_per_matching_active_webhook(monkeypatch):
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"])
+    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook2", events=["comment"])
+    jobs = _FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+    svc.notify_changed("pub_1", "version")
+
+    assert len(jobs.enqueued) == 1
+    kind, payload = jobs.enqueued[0]
+    assert kind == "artifact-webhook-deliver"
+    body = payload["body"]
+    assert body["event"] == "artifact.changed"
+    assert body["artifact_id"] == "pub_1"
+    assert body["kinds"] == ["version"]
+    assert body["url"] == "https://hub.agnes.example.com/p/s1"
+    assert "event_id" in body and "ts" in body
+
+
+def test_notify_changed_skips_inactive_webhooks(monkeypatch):
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+    )
+    webhooks.rows[row["id"]]["active"] = False
+    jobs = _FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+    svc.notify_changed("pub_1", "version")
+
+    assert jobs.enqueued == []
+
+
+def test_notify_changed_is_a_noop_outside_the_event_vocabulary(monkeypatch):
+    svc = _service(_pub())
+    jobs = _FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+    svc.notify_changed("pub_1", "not-a-real-kind")
+
+    assert jobs.enqueued == []
+
+
+def test_signing_key_lets_a_receiver_verify_with_only_the_secret_it_was_shown():
+    """The contract documented in the service's ``create_webhook`` docstring:
+    the delivery worker signs with ``secret_hash`` (== ``sha256(secret)``),
+    so a receiver who only ever saw the plaintext ``secret`` can still
+    reproduce the same HMAC key."""
+    import hmac
+
+    from app.chat.webhook_delivery import sign
+
+    svc = _service(_pub())
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"]
+    )
+
+    receiver_key = hashlib.sha256(row["secret"].encode("utf-8")).hexdigest()
+    body = b'{"event":"artifact.changed"}'
+    expected = sign(receiver_key, body)
+
+    # The worker signs with the stored `secret_hash` directly (see
+    # `app/worker/kinds.py::_run_artifact_webhook_deliver`).
+    actual = sign(row["secret_hash"], body)
+
+    assert hmac.compare_digest(actual, expected)

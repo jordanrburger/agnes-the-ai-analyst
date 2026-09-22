@@ -820,6 +820,9 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{publication_id}/invitations": "publication.invitation.create",
     "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
+    # Wave 2 Task 5 (spec §3): readership + change webhooks.
+    "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
+    "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -1735,6 +1738,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/diff/{spec}": "publication.read",
     "GET /api/artifacts/{publication_id}/comments": "publication.read",
     "GET /api/artifacts/{publication_id}/invitations": "publication.read",
+    # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
+    # this is specifically the readership panel, not the document.
+    "GET /api/artifacts/{publication_id}/reads": "artifact.read",
+    # `/webhooks` (list) is left exempt: listing config a manager already has
+    # full write access to carries no additional read signal.
+    "GET /api/artifacts/{publication_id}/webhooks": "exempt:ui_support",
     "GET /api/admin/artifacts/usage": "publication.usage",
     # No cataloged read action exists for design systems (only their four
     # mutations do -- src.audit_events.CATALOG); the catalogue is readable
@@ -1988,6 +1997,7 @@ JOB_POSTURE: dict[str, str] = {
     "analytics-migrate": "job.run",
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
+    "artifact-webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
     # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no

@@ -183,6 +183,7 @@
   if (!script) { return; }
   var share = String(script.getAttribute("data-share") || "");
   var mode = String(script.getAttribute("data-accept-versions") || "off");
+  var readershipOn = script.getAttribute("data-readership") === "1";
   if (!share) { return; }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
@@ -282,10 +283,14 @@
       "orientation.",
     share_extra
   );
+  var aboutNote = "One web address for a document, governed by the Agnes account you " +
+      "already have.";
+  if (readershipOn) {
+    aboutNote += " Reads are recorded.";
+  }
   item(
     link("/llms.txt", "About artifacts"),
-    "One web address for a document, governed by the Agnes account you " +
-      "already have."
+    aboutNote
   );
 
   var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the publication's settings.");

@@ -2874,6 +2874,9 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
     "default_refresh_interval_s": 3600,
+    # Readership + change webhooks (wave 2 Task 5, spec §3).
+    "max_webhooks_per_publication": 5,
+    "max_reads_listed": 200,
 }
 
 _PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {
