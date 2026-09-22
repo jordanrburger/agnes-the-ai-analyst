@@ -591,12 +591,44 @@ def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service,
 
     monkeypatch.setattr(fake_repo, "list_view", with_tags)
     text = web_client.get("/artifacts", headers=owner_headers).text
-    for column in ("Owner", "Reach", "Opens", "Age", "Updated", "Head", "Comments", "Proposals"):
+    for column in ("Title", "Owner", "Reach", "Opens", "Updated", "Activity"):
         assert f">{column}<" in text
+    # Age, Head, Comments and Proposals folded into Updated's tooltip and the
+    # one Activity cell — no column of their own any more.
+    for gone in ("Age", "Head", "Comments", "Proposals"):
+        assert f">{gone}<" not in text
     assert f'data-tags-for="{pub["id"]}"' in text and 'data-tag="board"' in text
     assert "?view=all&amp;tag=board" in text
-    assert "12<small>5 people</small>" in text
+    # Opens reads "12 opens · 5 people" and explains anonymous opens.
+    assert "12 opens" in text and "5 people" in text
+    assert "anonymous" in text
+    # Relative times, protected from the global absolute-time hydrator.
     assert "ago" in text or "just now" in text
+    assert 'data-hydrated="1"' in text
+    assert "Created " in text
+    # Activity: the head version, with zero comment/proposal parts omitted.
+    assert 'class="art-activity"' in text and ">v1<" in text
+    assert "0 comments" not in text and "0 proposals" not in text
+    # The title keeps its full text as a tooltip (it ellipsises on one line).
+    assert 'title="Board pack"' in text
+
+
+def test_list_page_opens_with_only_anonymous_readers(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The old cell read "1 / 0 people"; anonymous-only opens now say so."""
+    _make_pub(fake_service, "Public note")
+    original = fake_repo.list_view
+
+    def with_opens(*args, **kwargs):
+        rows, total = original(*args, **kwargs)
+        for r in rows:
+            r.update(opens_total=1, opens_unique=0)
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", with_opens)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "1 open<" in text
+    assert "0 people" not in text
+    assert "anonymous only" in text
 
 
 def test_list_page_empty_shared_view(web_client, owner_headers):
