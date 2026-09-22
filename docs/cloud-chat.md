@@ -476,10 +476,21 @@ defense-in-depth and never the boundary.
 PreToolUse matcher sees every tool call and `_BUILTIN_GATES`
 (`app/chat/runner.py`) says who owns it: `Bash` → the file hook, `mcp__*` →
 the file hook then the read-only annotation, `AskUserQuestion` → the
-question gate, `ExitPlanMode` → always a human, and everything else on the
-CLI's builtin inventory → ungated, exactly as before. A name the table does
-not carry — a builtin a newer CLI added after this release — raises a card
-saying so, and is named in the sandbox log at connect. That default is fail
+question gate, `ExitPlanMode` → always a human, and every other builtin the
+sandbox CLI actually offers → ungated, exactly as before. That last set is
+read off a live session's tool inventory, not off the CLI's tool schemas
+(which list far more than a session exposes), so it is a record of what runs
+unasked today rather than a guess about what might. A second, smaller set is
+classified in advance so a CLI bump does not start asking about it the day
+it becomes reachable: pure reads (`Glob`, `Grep`, `BashOutput`, the MCP
+resource readers, …), other names for tools already ungated (`Agent` is
+`Task`, `MultiEdit` is `Edit`), the model's own plan list (`TodoWrite`),
+shell lifecycle (`KillShell`) and the session inbox. What stays out and
+keeps asking is anything that runs arbitrary code (`SlashCommand`, `REPL`),
+writes (`TaskCreate`, `Artifact*`) or reaches outward (`RemoteTrigger`,
+`ShareOnboardingGuide`). A name the table
+does not carry — a builtin a newer CLI added, or one a feature switch turns
+on — raises a card saying so, and is named in the sandbox log at connect. That default is fail
 closed on purpose: the matcher used to be the two patterns someone
 remembered to add, and the tool nobody remembered was `ExitPlanMode`, whose
 entire job is to put a decision in front of a person. The cost of the

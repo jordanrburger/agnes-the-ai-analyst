@@ -350,92 +350,127 @@ class ToolGate(StrEnum):
     UNKNOWN = "unknown"
 
 
-#: Every builtin the sandbox CLI exposes that takes no human decision.
+#: Every builtin the sandbox CLI exposes to the agent that takes no human
+#: decision — i.e. exactly today's behaviour, written down.
 #:
-#: Seeded from the inventory the sandbox image's CLI actually reports (the
-#: `init` system message's `tools`, read live out of
-#: `agnes-chat-sandbox:latest`), widened with the rest of the tool schemas
-#: that CLI ships (`sdk-tools.d.ts`) and the names a newer CLI adds, so
-#: that rebuilding the image onto a newer `claude-code` does not start
-#: raising cards for tools that were never gated. Everything here is a row
-#: in `_BUILTIN_GATES` below; nothing here is a judgment that the tool is
-#: safe, only that Agnes has never asked a human about it.
-_UNGATED_BUILTIN_TOOLS = frozenset(
+#: Derived from the inventory the CLI actually reports for a session opened
+#: the way `_build_options` opens one (`ClaudeSDKClient`,
+#: `permission_mode="bypassPermissions"`, `setting_sources=["user",
+#: "project", "local"]`, the shipped workspace mounted at the cwd), read
+#: live out of `agnes-chat-sandbox:latest`. NOT from the CLI's tool
+#: SCHEMAS, which list many more: a schema the session does not offer is a
+#: tool the agent cannot call, and pre-approving it on the strength of a
+#: guess is how a tool nobody has looked at ends up running unasked.
+#:
+#: Nothing here is a claim that the tool is harmless — `Write` and `Edit`
+#: are here — only that Agnes has never asked a human about it, and this
+#: change does not start.
+_UNGATED_REACHABLE_TOOLS = frozenset(
     {
-        # Files and search.
+        # Files.
         "Edit",
-        "Glob",
-        "Grep",
-        "LS",
-        "MultiEdit",
         "NotebookEdit",
-        "NotebookRead",
         "Read",
         "Write",
-        # Shell side-channels. `Bash` itself is COMMAND; these only read or
-        # end a shell the file hook already had its say about.
-        "BashOutput",
-        "KillBash",
-        "KillShell",
-        # Sub-agents and tasks. A subagent's OWN tool calls come back
-        # through this same gate, so `Task` is not a hole.
-        "Agent",
-        "Task",
-        "TaskCreate",
-        "TaskGet",
-        "TaskList",
-        "TaskOutput",
-        "TaskStop",
-        "TaskUpdate",
         # Web.
         "WebFetch",
         "WebSearch",
-        # Bookkeeping the model does for itself.
-        "TodoWrite",
-        "ReportFindings",
-        "SendFeedback",
-        # Skills, commands and tool discovery.
+        # Sub-agents and tasks. A subagent's OWN tool calls come back
+        # through this same gate, so `Task` is not a hole.
+        "Task",
+        "TaskStop",
+        # Skills.
         "Skill",
-        "SlashCommand",
-        "ToolSearch",
-        # MCP resource plumbing (resources, not tools — a tool call from a
-        # server is `mcp__…` and routes to MCP above).
-        "ListMcpResources",
-        "ListMcpResourcesTool",
-        "Mcp",
-        "ReadMcpResource",
-        "ReadMcpResourceDir",
-        "ReadMcpResourceDirTool",
-        "ReadMcpResourceTool",
-        # Scheduling, messaging and the rest of the newer surface. All of
-        # these ran unasked before this table existed; listing them keeps
-        # that true rather than quietly changing it under #2693's banner.
-        "Artifact",
-        "ArtifactComments",
-        "ArtifactData",
+        # Scheduling, messaging and worktrees. All of these ran unasked
+        # before this table existed; listing them keeps that true rather
+        # than quietly changing it under #2693's banner.
         "CronCreate",
         "CronDelete",
         "CronList",
         "DesignSync",
-        "EndConversation",
         "EnterWorktree",
         "ExitWorktree",
-        "FetchInboxMessage",
         "ListAgents",
         "Monitor",
-        "Projects",
         "PushNotification",
-        "REPL",
-        "ReadNotifications",
-        "RemoteTrigger",
+        "ReportFindings",
         "ScheduleWakeup",
         "SendMessage",
-        "SendUserFile",
-        "ShareOnboardingGuide",
-        "ShowOnboardingRolePicker",
         "Workflow",
     }
 )
+
+#: Builtins this sandbox does NOT currently expose, classified in advance
+#: so that a newer CLI — or a feature switch — does not start asking about
+#: them the day it makes them reachable.
+#:
+#: Separate from the reachable set above because the justification is
+#: different, and asserted disjoint from it so the two cannot blur: that
+#: one is a RECORD of what runs unasked today, this one is a DECISION taken
+#: ahead of time. A name that becomes reachable belongs in the other set,
+#: where the equality check governs it.
+#:
+#: Each cluster below carries its own reason. What is deliberately NOT here
+#: keeps asking: `SlashCommand` and `REPL` run arbitrary code,
+#: `TaskCreate`/`TaskUpdate` and `Artifact*` write, `RemoteTrigger`,
+#: `SendUserFile` and `ShareOnboardingGuide` reach outward, and
+#: `Mcp`/`Projects`/`EndConversation`/`ShowOnboardingRolePicker` are not
+#: understood well enough to vouch for. Those are the ones where a card is
+#: worth a click, and where being asked once is the cheapest way to find
+#: out a new tool exists at all.
+_UNGATED_PRECLASSIFIED_TOOLS = frozenset(
+    {
+        # --- Pure reads. Nothing for a human to decide, and these are what
+        # an agent calls in a tight loop, so a card buys nothing and costs a
+        # click every time. Same posture as the read-only half of the Agnes
+        # MCP allowlist (`_READ_ONLY_AGNES_MCP_TOOLS`).
+        "Glob",
+        "Grep",
+        "LS",
+        "NotebookRead",
+        # Reads the output of a shell the file hook already ruled on.
+        "BashOutput",
+        # MCP *resources* (a server's TOOL call is `mcp__…` and routes to
+        # the MCP gate, which keeps its own read-only allowlist).
+        "ListMcpResources",
+        "ListMcpResourcesTool",
+        "ReadMcpResource",
+        "ReadMcpResourceDir",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+        # Reading back a task this agent already started.
+        "TaskGet",
+        "TaskList",
+        "TaskOutput",
+        # Reads tool schemas so the model can call something.
+        "ToolSearch",
+        # --- Other names for tools already ungated above. Without these the
+        # SAME action would ask or not depending on which name the installed
+        # CLI happens to use — `Agent` is `Task`'s newer name for subagent
+        # dispatch, `MultiEdit` is `Edit` over several hunks. A subagent's
+        # own tool calls come back through this gate either way, so `Agent`
+        # is no more a hole than `Task` is.
+        "Agent",
+        "MultiEdit",
+        # --- The model's own bookkeeping. `TodoWrite` is a write, but the
+        # only thing it writes is the plan list the UI renders back to the
+        # user: it touches no file, no server and nothing outside the turn.
+        "TodoWrite",
+        # --- Shell lifecycle. Ends a background shell the file hook already
+        # ruled on; it can stop work in flight but cannot start any.
+        "KillBash",
+        "KillShell",
+        # --- Inbox. Reads what was queued for this session;
+        # `ReadNotifications` also marks them delivered, which is why it sits
+        # here rather than with the pure reads above.
+        "ReadNotifications",
+        "FetchInboxMessage",
+    }
+)
+
+#: What `_BUILTIN_GATES` treats as UNGATED: today's behaviour, plus the
+#: names classified ahead of time.
+_UNGATED_BUILTIN_TOOLS = _UNGATED_REACHABLE_TOOLS | _UNGATED_PRECLASSIFIED_TOOLS
 
 #: The table. One row per tool, one owner per row.
 _BUILTIN_GATES: dict[str, ToolGate] = {
@@ -1087,6 +1122,21 @@ class ApprovalGate:
                 "shown to approve. Write your plan to the plan file as plan mode instructed, "
                 "then call ExitPlanMode again.",
             )
+        if len(plan) > _PLAN_MAX_CHARS:
+            # Truncating for the card while allowing the call in full is
+            # not "informed approval" — it is the user agreeing to the part
+            # they were shown and the agent implementing the part they were
+            # not. The cap has to refuse, not abbreviate, or the displayed
+            # plan and the executed plan are different documents (Devin
+            # review on #2724).
+            return _hook_output(
+                "deny",
+                f"This plan is {len(plan)} characters and the approval card can carry "
+                f"{_PLAN_MAX_CHARS}. It is refused rather than shown truncated, because "
+                "approving a plan the user could only half-read would authorise steps nobody "
+                "saw. Shorten it — or split the work and present the first part on its own — "
+                "then call ExitPlanMode again.",
+            )
         return await self._round_trip(
             _ApprovalRequest(
                 tool_name="ExitPlanMode",
@@ -1103,7 +1153,9 @@ class ApprovalGate:
                 session_key="",
                 copy=_PLAN_COPY,
                 min_timeout_seconds=_PLAN_MIN_TIMEOUT_SECONDS,
-                plan=plan[:_PLAN_MAX_CHARS],
+                # Whole, not sliced: over-length was refused above, so what
+                # the card shows is what the tool will run.
+                plan=plan,
             )
         )
 
@@ -1274,6 +1326,14 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
+        if outcome == "allow_session" and not req.session_key:
+            # This class remembers nothing (a plan sets no key), so
+            # "allowed for session" would be a promise about the next call
+            # that will not be kept — the user is asked again, and the card
+            # that said otherwise has already gone. Report what actually
+            # happened, before the frame clients render and the transcript's
+            # tool row is stamped from (Devin review on #2724).
+            outcome = "allow"
         self._emit(
             {
                 "type": "approval_resolved",

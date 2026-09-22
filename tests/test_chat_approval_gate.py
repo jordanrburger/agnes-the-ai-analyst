@@ -1373,19 +1373,70 @@ def test_a_plan_is_never_remembered_for_the_session(tmp_path):
     asyncio.run(_run())
 
 
-def test_plan_text_is_capped_on_the_wire(tmp_path):
-    """A plan is agent-authored prose with no length contract of its own and
-    it crosses a WebSocket to every attached client."""
+def test_an_over_long_plan_is_refused_rather_than_truncated(tmp_path):
+    """Showing a truncated plan and then allowing the call in full is not
+    informed approval — the user agrees to the part they were shown and the
+    agent implements the part they were not (Devin review on #2724). The
+    cap refuses instead, so the card and the tool always carry the same
+    document."""
 
     async def _run():
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_plan("first line\n" + "x" * 100_000), None, {}))
+        out = await gate.check(_plan("first line\n" + "x" * 100_000), None, {})
+        assert _decision_of(out) == "deny"
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert str(runner._PLAN_MAX_CHARS) in reason
+        assert "Shorten it" in reason
+        assert emitted == [], "a refused plan must not cost the user a card"
+
+    asyncio.run(_run())
+
+
+def test_a_plan_at_the_limit_is_shown_whole(tmp_path):
+    """The other side of the same rule: what fits is sent verbatim, not
+    sliced, so `plan` on the wire is exactly what the tool would run."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        plan = "first line\n" + "x" * (runner._PLAN_MAX_CHARS - 11)
+        assert len(plan) == runner._PLAN_MAX_CHARS
+        task = asyncio.create_task(gate.check(_plan(plan), None, {}))
         req = await _wait_for_request(emitted)
-        assert len(req["plan"]) == runner._PLAN_MAX_CHARS
+        assert req["plan"] == plan
         assert len(req["command"]) <= 200
         gate.resolve(req["request_id"], "deny")
         await task
+
+    asyncio.run(_run())
+
+
+def test_a_plan_never_reports_a_session_grant_it_did_not_make(tmp_path):
+    """`allow_session` on a card that remembers nothing must not come back
+    as "allowed for session": the user would be told the next plan runs
+    unasked, it will not, and PR C stamps that word onto the tool row
+    (Devin review on #2724)."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("the plan"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "allow_session")
+        assert _decision_of(await task) == "allow"
+        resolved = [f for f in emitted if f["type"] == "approval_resolved"][0]
+        assert resolved["decision"] == "allow", "the frame must say what actually happened"
+        assert gate._session_approved == set()
+
+        # A Bash card, which DOES remember, still reports the grant it made.
+        emitted.clear()
+        task2 = asyncio.create_task(gate.check(_bash("askme"), None, {}))
+        req2 = await _wait_for_request(emitted)
+        gate.resolve(req2["request_id"], "allow_session")
+        await task2
+        assert [f for f in emitted if f["type"] == "approval_resolved"][0]["decision"] == "allow_session"
+        assert gate._session_approved == {"askme"}
 
     asyncio.run(_run())
 
@@ -1667,15 +1718,104 @@ _SANDBOX_TOOL_INVENTORY = (
 
 
 def test_the_table_classifies_every_tool_the_sandbox_actually_offers():
-    """The fail-closed default is only affordable if the table covers what
-    the shipped image exposes today. An unclassified tool here is not a
-    theoretical future builtin — it is a card every user gets on every call
-    to it, starting the moment this lands."""
+    """No tool that works today may start asking.
+
+    The fail-closed default is only affordable if the table covers what the
+    shipped image exposes. An unclassified name here is not a theoretical
+    future builtin — it is a card every user gets on every call to it,
+    starting the moment this lands.
+    """
     assert runner._unclassified_tools({"tools": list(_SANDBOX_TOOL_INVENTORY)}) == []
     # …and the four that must NOT be ungated are all in that inventory, so
     # this is a live assertion rather than a statement about names nobody
     # ships.
     assert {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"} <= set(_SANDBOX_TOOL_INVENTORY)
+
+
+def test_the_reachable_set_is_exactly_todays_behaviour():
+    """UNGATED's first half is a record, not a wishlist.
+
+    Equality, not containment, and deliberately so. The first cut of this
+    table was padded from the CLI's tool SCHEMAS (which list far more than
+    a session offers), which pre-approves tools nobody has looked at: the
+    moment a feature switch or a newer CLI made one reachable it would run
+    unasked on the strength of a guess. So this half is pinned to exactly
+    what the shipped image exposes — no more, no less — and is the thing
+    that guarantees no tool working today starts asking.
+    """
+    specifically_gated = {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
+    assert set(runner._UNGATED_REACHABLE_TOOLS) == set(_SANDBOX_TOOL_INVENTORY) - specifically_gated
+
+
+def test_the_preclassified_set_is_only_for_tools_this_sandbox_cannot_reach():
+    """UNGATED's second half is the deliberate exception: names decided in
+    advance so a CLI bump does not start asking about them the day it makes
+    them reachable.
+
+    Kept a SEPARATE set from the reachable half, and asserted disjoint from
+    it, so the two rationales cannot blur: one is a RECORD of what runs
+    unasked today, the other is a DECISION taken ahead of time. A name that
+    becomes reachable belongs in the first set, where the equality check
+    above governs it.
+    """
+    assert set(runner._UNGATED_PRECLASSIFIED_TOOLS).isdisjoint(_SANDBOX_TOOL_INVENTORY)
+    assert set(runner._UNGATED_BUILTIN_TOOLS) == set(runner._UNGATED_REACHABLE_TOOLS) | set(
+        runner._UNGATED_PRECLASSIFIED_TOOLS
+    )
+
+
+def test_what_was_vouched_for_in_advance_and_what_still_asks():
+    """The four clusters, and the line they were drawn against.
+
+    Pinned by name because the distinction is a judgement, not something a
+    reader can re-derive from the code: a pure read and a rename of an
+    already-ungated tool are free, arbitrary code and anything reaching
+    outward are not.
+    """
+    ungated, unknown = runner.ToolGate.UNGATED, runner.ToolGate.UNKNOWN
+    for name in (
+        # Pure reads.
+        "Glob",
+        "Grep",
+        "NotebookRead",
+        "BashOutput",
+        "TaskList",
+        "ToolSearch",
+        # Other names for tools already ungated — `Agent` is `Task`,
+        # `MultiEdit` is `Edit`. The same action must not ask or not
+        # depending on which name the installed CLI uses.
+        "Agent",
+        "MultiEdit",
+        # The model's own plan list; touches nothing outside the turn.
+        "TodoWrite",
+        # Ends a shell the file hook already ruled on.
+        "KillBash",
+        "KillShell",
+        # Reads what was queued for this session.
+        "ReadNotifications",
+        "FetchInboxMessage",
+    ):
+        assert runner.classify_tool(name) is ungated, name
+
+    for name in (
+        # Runs arbitrary code.
+        "SlashCommand",
+        "REPL",
+        # Writes.
+        "TaskCreate",
+        "TaskUpdate",
+        "Artifact",
+        "ArtifactData",
+        # Reaches outward, off this machine or to the user.
+        "RemoteTrigger",
+        "SendUserFile",
+        "ShareOnboardingGuide",
+        # Not understood well enough to vouch for.
+        "Mcp",
+        "Projects",
+        "EndConversation",
+    ):
+        assert runner.classify_tool(name) is unknown, name
 
 
 def test_a_plan_gets_a_minimum_window_even_when_commands_get_less(tmp_path):
