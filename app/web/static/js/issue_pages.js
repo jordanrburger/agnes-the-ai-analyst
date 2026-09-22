@@ -773,8 +773,49 @@
     });
   }
 
+  // **One table, read once, for both the badge and the side of the thread.**
+  //
+  // Three parties share a thread, not two. `reporter` filed the report.
+  // `admin` administers THIS instance and, on a customer-run one, is the
+  // customer's own staff. `support` answers on the support tracker and is
+  // written only by the inbound push. Badging the last two the same put
+  // **Admin** over words the reporter's own colleagues did not write, naming
+  // a role on an instance that person has no account on.
+  //
+  // A table rather than two conditionals, because the badge and the alignment
+  // are the same question asked twice and a fourth kind must not need an edit
+  // in two places.
+  //
+  // **An unknown kind is "Other", on the right.** The page used to read
+  // anything that was not `admin` as the reporter, which is the one mistake
+  // that must never be made by accident: it renders somebody else's words as
+  // though the reporter wrote them, in the reporter's own thread. A neutral
+  // label on the answering side claims nothing about who wrote it, and the
+  // reporter can always tell their own words from a stranger's.
+  var COMMENT_FACETS = {
+    reporter: { label: "Reporter", side: "left" },
+    admin: { label: "Admin", side: "right" },
+    support: { label: "Support", side: "right" },
+  };
+
+  var UNKNOWN_FACET = {
+    label: "Other",
+    side: "right",
+  };
+
+  // `hasOwnProperty`, not a bare lookup: `COMMENT_FACETS["constructor"]`
+  // answers with an inherited function, which is truthy and has neither a
+  // label nor a side. The column cannot hold that today; the guard costs one
+  // call and does not depend on it staying true.
+  function commentFacet(kind) {
+    return Object.prototype.hasOwnProperty.call(COMMENT_FACETS, kind)
+      ? COMMENT_FACETS[kind]
+      : UNKNOWN_FACET;
+  }
+
   function renderComment(c) {
-    var card = el("div", { className: "iss-comment" });
+    var facet = commentFacet(c.author_kind);
+    var card = el("div", { className: "iss-comment iss-comment--" + facet.side });
     var meta = el("div", { className: "iss-comment-meta" });
     // `author_display_name` FIRST: a comment synced from an external
     // tracker has no local identity at all, so both fallbacks below are
@@ -787,12 +828,13 @@
         text: c.author_display_name || c.author_email || c.author_id || "—",
       })
     );
-    meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
+    meta.appendChild(badge(facet.label));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);
-    // Deliberately NOT branched on `c.author_kind`: support's reply and the
+    // Deliberately NOT branched on the facet: support's reply and the
     // reporter's own comment are written in the same box, in the same
-    // dialect, and must render the same way.
+    // dialect, and must render the same way. The facet decides the badge and
+    // which side the card sits on, and nothing about the body.
     var body = el("div", { className: "iss-comment-body iss-md" });
     renderMarkdownInto(body, c.body);
     card.appendChild(body);

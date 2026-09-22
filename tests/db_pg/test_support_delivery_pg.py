@@ -257,6 +257,47 @@ def test_a_reporter_comment_is_sent_once_its_issue_is_filed(state_backend, seede
     assert _repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
 
 
+def test_an_admin_comment_is_sent(state_backend, seeded_app_both, configured, monkeypatch):
+    """Held back until 2026-09-22, because the ticket line was built from the
+    reporter and an admin's words would have gone out under their name. The
+    author is on the contract now, so it goes. What the payload then says is
+    `tests/test_support_sender.py`; this is that it is offered at all."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["admin_token"])
+    assert cm["author_kind"] == "admin", "sanity: the admin token writes an admin comment"
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment(cm) is True
+    assert calls["comment"] == 1
+    assert _repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
+
+
+def test_a_comment_that_came_from_the_tracker_is_never_sent_back(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """`support` is the third author kind and the one direction that must not
+    happen: the tracker's own words returning to its own ticket. The row here
+    carries no delivery marker, so the echo guard cannot see it and the kind
+    is what refuses."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment({**cm, "author_kind": "support"}) is False
+    assert calls["comment"] == 0
+    assert _repo().list_comments(row["id"])[0]["external_comment_id"] is None
+
+
 def test_a_comment_is_not_sent_before_its_issue_is_filed(state_backend, seeded_app_both, configured, monkeypatch):
     """Arriving early is the one failure that would otherwise be recorded as
     permanent: the tracker resolves the ticket from the Agnes issue id, so a
@@ -273,22 +314,6 @@ def test_a_comment_is_not_sent_before_its_issue_is_filed(state_backend, seeded_a
     assert sender.deliver_comment(cm) is False
     assert calls["comment"] == 0
     assert _repo().list_comments(row["id"])[0]["external_error"] is None, "still queued, not stranded"
-
-
-def test_an_admin_reply_is_never_sent(state_backend, seeded_app_both, configured, monkeypatch):
-    """Outbound attribution is built from the reporter, so an admin's words
-    would go out under the reporter's name."""
-    _pg_only(state_backend)
-    import app.services.support_sender as sender
-
-    c = seeded_app_both["client"]
-    row = _file(c, seeded_app_both["analyst_token"])
-    _repo().mark_external_filed(row["id"], external_key="SUP-7")
-    cm = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
-    calls = _stub(monkeypatch)
-
-    assert sender.deliver_comment(cm) is False
-    assert calls["comment"] == 0
 
 
 def test_a_comment_already_sent_is_not_sent_again(state_backend, seeded_app_both, configured, monkeypatch):

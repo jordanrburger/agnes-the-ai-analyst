@@ -8,7 +8,7 @@ changes there, the tracker pushes a snapshot here and this route applies it to
 Vendor-neutral throughout (``CONTRIBUTING.md`` -> "Vendor-agnostic public
 repo"): a configured endpoint and a shared secret, never a named product.
 
-Five things about this route, each of which has a failure mode behind it:
+Seven things about this route, each of which has a failure mode behind it:
 
 * **200 means durably applied.** A non-2xx costs the sender nothing — its
   sweep re-pushes whatever did not land — while a premature 200 loses the
@@ -29,8 +29,8 @@ Five things about this route, each of which has a failure mode behind it:
   pretending the route is absent or that the caller guessed wrong. Same
   posture as ``app/api/jira_webhooks.py``'s missing-secret branch.
 
-* **``author_kind`` is taken verbatim and refused if unrecognised.** The
-  sender classifies identity-first: on an instance whose reporter holds a
+* **``author_kind`` is taken from the sender and refused if unrecognised.**
+  The sender classifies identity-first: on an instance whose reporter holds a
   staff account, re-deriving the kind locally would label that reporter's own
   emailed reply as support in their own thread. Defaulting an unknown value
   picks one of those two lies silently; a 400 is visible.
@@ -41,6 +41,33 @@ Five things about this route, each of which has a failure mode behind it:
   thread carrying three screenshots therefore costs the same push as one
   carrying none, and a push that is refused for any other reason has not
   moved a single byte of anybody's file.
+
+* **The sender's ``admin`` is stored as ``support``**, since 2026-09-22, and
+  that is a translation rather than a re-derivation. The kind still comes from
+  the sender; only its name is mapped into the vocabulary this side stores,
+  because ``admin`` already means something else here — an administrator of
+  THIS instance, who on a customer-run instance is the customer's own staff.
+  One word for both badged a tracker agent's reply **Admin** to a reporter who
+  administers nothing.
+
+  **It is allowed because it is total.** This route is the only path that
+  writes an externally supplied ``author_kind``: ``apply_external_change`` has
+  exactly one caller, below, and its only client is the tracker-side app,
+  which emits two values and never ``support``. So every ``admin`` that
+  reaches here is a tracker-side agent.
+
+  The alternative was for that sender to put ``support`` on the wire, which is
+  the ``awaiting_customer`` ordering exactly: this receiver validates a batch
+  whole, so an instance that had not shipped the new value yet would refuse
+  every change in the push, and "running on every mirroring instance" is not a
+  fact any deploy can check.
+
+  **``support`` is accepted anyway, as itself**, which is what gives the
+  translation an exit rather than making it permanent. Refusing it would have
+  left one wire word meaning opposite parties depending on direction, for
+  ever. Accepting it costs one entry and means that the day a sender is known
+  to be new enough to say the word this side stores, it can, and the alias
+  goes.
 
 * **An unknown issue is skipped, not fatal.** A report deleted locally must
   not wedge the rest of the batch: the sweep would re-push the same batch
@@ -61,7 +88,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE, COMMENT_AUTHOR_KINDS, ISSUE_STATUSES
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUSES, WIRE_AUTHOR_KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -315,11 +342,15 @@ def _attachments(raw: Any) -> list[dict[str, Any]]:
 def _comment(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each comment must be an object")
-    kind = raw.get("author_kind")
-    # Verbatim, but not unchecked: an unrecognised kind is refused rather
-    # than defaulted. See the module docstring.
-    if kind not in COMMENT_AUTHOR_KINDS:
-        raise _Invalid(f"comment author_kind must be one of {', '.join(COMMENT_AUTHOR_KINDS)}")
+    # `isinstance` first: a dict lookup on an unhashable value (a list, an
+    # object) raises `TypeError`, which would answer a bare 500 to what is an
+    # ordinary bad payload. The tuple membership test this replaced could not.
+    wire_kind = raw.get("author_kind")
+    kind = WIRE_AUTHOR_KINDS.get(wire_kind) if isinstance(wire_kind, str) else None
+    # From the sender, but not unchecked: an unrecognised kind is refused
+    # rather than defaulted. See the module docstring.
+    if kind is None:
+        raise _Invalid(f"comment author_kind must be one of {', '.join(WIRE_AUTHOR_KINDS)}")
     return {
         "id": _text(raw.get("id"), "comment id", max_length=_MAX_ID),
         "body": _text(raw.get("body"), "comment body", max_length=_MAX_COMMENT_BODY),

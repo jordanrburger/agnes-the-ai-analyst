@@ -182,13 +182,15 @@ def test_filing_with_a_blank_key_is_refused(state_backend, seeded_app_both):
 # ---------------------------------------------------------------------------
 
 
-def test_only_reporter_comments_are_queued(state_backend, seeded_app_both):
-    """An admin's reply in ``/admin/issues`` is deliberately excluded.
+def test_every_comment_written_here_is_queued(state_backend, seeded_app_both):
+    """The reporter's follow-up AND an admin's reply in ``/admin/issues``.
 
-    Not a `WHERE` clause to flip later: attribution on the outbound comment is
-    built from the reporter, so widening this alone would post an admin's
-    words under the reporter's name. See the support-intake TODO, "Admin
-    messages reach Jira".
+    The admin half was excluded until 2026-09-22, and reversing it was never
+    the one `WHERE` clause it looked like: attribution on the outbound comment
+    was built from the reporter, so widening the query alone would have posted
+    an admin's words under the reporter's name. What it took was an author on
+    the contract. The one kind still excluded is `support`, which is the next
+    test.
     """
     _pg_only(state_backend)
     c = seeded_app_both["client"]
@@ -200,7 +202,37 @@ def test_only_reporter_comments_are_queued(state_backend, seeded_app_both):
     queued = _ids(_repo().list_pending_comments(limit=50))
 
     assert mine["id"] in queued
-    assert theirs["id"] not in queued, "an admin reply must not be sent under the reporter's name"
+    assert theirs["id"] in queued, "an admin reply reaches the tracker, attributed to them"
+
+
+def test_a_support_comment_is_never_queued(state_backend, seeded_app_both):
+    """The third author kind, and the one that must not go back.
+
+    A `support` comment is one that ARRIVED from the tracker.
+    `external_comment_id` already excludes every one of them, so this is the
+    second net and the one the queue's partial index holds: the row here is
+    written with no delivery marker at all, which is the state the echo guard
+    cannot see.
+    """
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="EXT-1")
+    mine = _comment(c, row["id"], seeded_app_both["analyst_token"], "more detail")
+    # Through the repository, so the row is the row production writes: a real
+    # id, the owner resolved, the activity stamps bumped. A hand-written
+    # INSERT here would stop matching the table on its next column.
+    theirs = _repo().add_comment(
+        row["id"], author_id=None, author_email=None, author_kind="support", body="we shipped a fix"
+    )
+
+    queued = _ids(_repo().list_pending_comments(limit=50))
+
+    assert mine["id"] in queued
+    assert theirs["id"] not in queued
+    assert _repo().oldest_pending_comment_id(row["id"]) == mine["id"], (
+        "the overtake guard must agree with the queue about which kinds count"
+    )
 
 
 def test_a_comment_that_arrived_from_the_tracker_is_not_sent_back(state_backend, seeded_app_both):

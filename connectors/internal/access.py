@@ -414,7 +414,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
-            "author_kind": "reporter | admin.",
+            "author_kind": (
+                "reporter | admin | support. reporter filed the issue; admin is another user "
+                "of this instance; support wrote it on the external support tracker and it "
+                "was synced in (those rows have no author_id or author_email)."
+            ),
             "body": "The comment text.",
             "created_at": "When it was written.",
         },
