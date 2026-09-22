@@ -72,6 +72,15 @@ class ChatSession:
     # NOTE: never index this column — same DuckDB 1.5.3 FK+index bug as above,
     # and this one is UPDATEd on every pin/unpin (i.e. after messages exist).
     pinned_at: Optional[datetime] = None
+    #: The authoring profile this session was created with (`app.chat.profiles`)
+    #: and what it is authoring — today the `agents.id` the agent builder is
+    #: editing. A builder conversation belongs to the thing it builds, not to
+    #: the user's chat history: the rail hides these and the builder finds its
+    #: own again by (owner, profile, subject). Postgres-only under the A3
+    #: ratchet — both read back None on the frozen DuckDB app-state backend,
+    #: which degrades to the pre-0137 behaviour rather than failing.
+    profile: Optional[str] = None
+    profile_subject_id: Optional[str] = None
 
 
 @dataclass

@@ -639,6 +639,10 @@
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
+    // After the panes are blank and `currentId` is this agent: the restore
+    // checks both, and a reply arriving for an agent the owner has already
+    // left must not paint over the one they are looking at.
+    restoreConversation(id);
     renderBuilder();
     window.scrollTo(0, 0);
   }
@@ -1660,6 +1664,52 @@
     }).catch(function (err) {
       console.error('agents: proposed patch could not be read', err);
     });
+  }
+
+  /* Reopening a draft continues its conversation.
+
+     A builder session is now marked with the agent it is building
+     (`chat_sessions.profile` / `profile_subject_id`), which is what makes
+     this lookup possible — and what takes these conversations out of the
+     chat rail, where they used to be the only way back to one. Before, a
+     reload or a trip through "All agents" started a second conversation on
+     the same draft and stranded the first.
+
+     Failures are silent on purpose: no session, an older server, a DuckDB
+     app-state backend that stores no marker, a 404 on a session the engine
+     has forgotten. Each one leaves exactly what the page did before — a
+     fresh conversation, with the panel's saved configuration intact. */
+  function restoreConversation(agentId) {
+    if (!engineTransport || !agentId) return;
+    fetch('/api/chat/sessions?profile=agent-builder&subject=' + encodeURIComponent(agentId),
+      { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length || currentId !== agentId) return null;
+        var sid = rows[0].id;
+        return fetch('/api/chat/sessions/' + encodeURIComponent(sid) + '/messages',
+          { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (msgs) {
+            if (!Array.isArray(msgs) || currentId !== agentId) return;
+            var restored = [];
+            msgs.forEach(function (m) {
+              var text = String((m && m.content) || '');
+              /* Only what a reader wrote or read. A tool call carries no
+                 prose of its own, and the patch it proposed is already in
+                 the configuration panel — replaying it as a message would
+                 show the same change twice, once as text nobody wrote. */
+              if (text && (m.role === 'user' || m.role === 'assistant')) {
+                restored.push({ role: m.role, text: text });
+              }
+            });
+            if (!restored.length) return;
+            conv = restored;
+            builderEngine.adopt({ id: sid });
+            renderConvPane();
+          });
+      })
+      .catch(function (err) { console.warn('agents: could not restore the builder conversation', err); });
   }
 
   function resetBuilderPanes() {

@@ -188,3 +188,4 @@
 0134_issue_comment_attachments
 0135_issue_comment_support_kind
 0136_session_facets_llm_failure
+0137_chat_sessions_profile

@@ -1,0 +1,158 @@
+"""A builder conversation belongs to the draft it builds, not to the rail.
+
+Postgres-only (migration 0137, A3 ratchet): the DuckDB app-state backend
+stores no marker and keeps its pre-0137 behaviour, which
+``test_chat_sessions_contract.py`` pins from the other side — accept the
+marker, drop it, answer "not a builder session".
+
+What is under test is one reported pair of symptoms with one cause. Four
+"Agent builder · Untitled" rows sat in a user's chat rail, and clicking the
+draft they belonged to opened a fresh conversation instead of that one,
+because nothing on the row said which builder a session was or what it was
+building.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from app.chat.types import Surface
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+AGENT = "agent-builder"
+
+
+@pytest.fixture
+def repo(pg_engine):
+    from alembic import command
+    from alembic.config import Config
+
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+    return ChatSessionPgRepository(pg_engine)
+
+
+def _builder(repo, *, user="owner@x", subject="agent-1", title="Agent builder · Untitled"):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        title=title,
+        profile=AGENT,
+        profile_subject_id=subject,
+    )
+
+
+def _plain(repo, *, user="owner@x", title="A real conversation"):
+    return repo.create_session(user_email=user, surface=Surface.WEB, title=title)
+
+
+def test_a_builder_session_is_not_in_the_history(repo):
+    plain = _plain(repo)
+    _builder(repo)
+
+    listed = [s.id for s in repo.list_sessions("owner@x")]
+
+    assert listed == [plain.id]
+
+
+def test_include_profiled_sees_every_session(repo):
+    """The cross-gateway enumerator counts sessions, not history: a builder
+    conversation held elsewhere is as live as any other and must be visible,
+    or its turns route to a gateway that is not holding it."""
+    plain = _plain(repo)
+    builder = _builder(repo)
+
+    listed = {s.id for s in repo.list_sessions("owner@x", include_profiled=True)}
+
+    assert listed == {plain.id, builder.id}
+
+
+def test_the_marker_survives_the_round_trip(repo):
+    builder = _builder(repo, subject="agent-7")
+
+    fetched = repo.get_session(builder.id)
+
+    assert fetched is not None
+    assert (fetched.profile, fetched.profile_subject_id) == (AGENT, "agent-7")
+
+
+def test_a_plain_session_carries_no_marker(repo):
+    fetched = repo.get_session(_plain(repo).id)
+
+    assert fetched is not None
+    assert fetched.profile is None
+    assert fetched.profile_subject_id is None
+
+
+def test_the_builder_finds_its_own_conversation_again(repo):
+    builder = _builder(repo, subject="agent-1")
+    _builder(repo, subject="agent-2")
+
+    found = repo.find_profile_session("owner@x", AGENT, "agent-1")
+
+    assert found is not None and found.id == builder.id
+
+
+def test_lookup_is_scoped_to_the_owner(repo):
+    _builder(repo, user="owner@x", subject="agent-1")
+
+    assert repo.find_profile_session("someone.else@x", AGENT, "agent-1") is None
+
+
+def test_lookup_finds_nothing_for_an_unbuilt_draft(repo):
+    _builder(repo, subject="agent-1")
+
+    assert repo.find_profile_session("owner@x", AGENT, "agent-99") is None
+
+
+def test_an_archived_builder_conversation_is_not_resumed(repo):
+    """Archiving one is how an owner says "start over" — it must not come
+    back under them on the next open."""
+    builder = _builder(repo, subject="agent-1")
+    repo.archive_session(builder.id)
+
+    assert repo.find_profile_session("owner@x", AGENT, "agent-1") is None
+
+
+def test_the_newest_conversation_wins(repo):
+    """Two tabs on one draft, or a row predating 0137 that carries no marker
+    at all: the transcript the page shows is the most recent one."""
+    _builder(repo, subject="agent-1")
+    newer = _builder(repo, subject="agent-1")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET started_at = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) + timedelta(minutes=5), "id": newer.id},
+        )
+
+    found = repo.find_profile_session("owner@x", AGENT, "agent-1")
+
+    assert found is not None and found.id == newer.id
+
+
+def test_the_corpus_export_skips_builder_conversations(repo):
+    """`list_completed_between` feeds the conversation export AND the
+    chat-corpus facet extraction, which bills an LLM call per conversation.
+    Configuring an agent is not a conversation about data."""
+    now = datetime.now(UTC)
+    plain = _plain(repo)
+    builder = _builder(repo)
+    with repo._engine.begin() as conn:
+        for sid in (plain.id, builder.id):
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
+                {"t": now - timedelta(minutes=1), "id": sid},
+            )
+
+    rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
+
+    assert [r["id"] for r in rows] == [plain.id]

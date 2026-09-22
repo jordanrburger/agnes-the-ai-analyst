@@ -1826,3 +1826,25 @@ def test_create_session_hands_the_rendered_context_to_the_manager(api_client: Te
     assert r.status_code == 201, r.text
     mgr = api_client.app.state.chat_manager
     assert mgr._session_profile_contexts[r.json()["id"]] == "## Session context\nagent a1"
+
+
+def test_builder_lookup_needs_both_halves(api_client: TestClient, logged_in_user):
+    """`profile` and `subject` name one conversation together. Half a pair is
+    a client bug, and answering it with the caller's whole history — what an
+    ignored parameter would do — hands a builder somebody's chat list."""
+    for query in ("?profile=agent-builder", "?subject=agent-1"):
+        r = api_client.get("/api/chat/sessions" + query)
+        assert r.status_code == 400, query
+        assert r.json()["detail"]["kind"] == "invalid_query"
+
+
+def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user):
+    """With no marker stored (the frozen DuckDB app-state backend) the answer
+    is an empty array, not an error: the page then opens a fresh conversation,
+    which is what it did before the marker existed."""
+    api_client.post("/api/chat/sessions", json={"surface": "web"})
+
+    r = api_client.get("/api/chat/sessions?profile=agent-builder&subject=agent-1")
+
+    assert r.status_code == 200
+    assert r.json() == []

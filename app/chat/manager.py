@@ -1670,6 +1670,7 @@ class ChatManager:
         slack_thread_ts: str | None = None,
         title: str | None = None,
         profile: str | None = None,
+        profile_subject_id: str | None = None,
         agent_id: str | None = None,
         preview_skill: dict | None = None,
         profile_context: str | None = None,
@@ -1726,6 +1727,11 @@ class ChatManager:
             agent_id=agent_id,
             # uuid-shaped on engine instances — see engine_session_id.
             session_id=engine_session_id(self._config),
+            # Persisted, unlike the spawn-time profile state below: this is
+            # what keeps a builder conversation out of the rail and findable
+            # from the thing it builds, across a reload and a restart (0137).
+            profile=profile,
+            profile_subject_id=profile_subject_id,
         )
         if profile is not None:
             self._session_profiles[created.id] = profile
@@ -7811,7 +7817,10 @@ def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_cha
     """
     out: set[str] = set()
     this_gw = routing.this_gateway_id()
-    candidates = {s.id for s in repo.list_sessions(user_email)}
+    # include_profiled: this enumerates SESSIONS, not history. A builder
+    # conversation held by another gateway is as live as any other and must
+    # count here, or its turns route to a gateway that is not holding it.
+    candidates = {s.id for s in repo.list_sessions(user_email, include_profiled=True)}
     for s in repo.list_sessions_for_participant(user_email):
         candidates.add(s.id)
     for chat_id in candidates:
