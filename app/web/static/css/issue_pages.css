@@ -356,6 +356,7 @@
    a header. */
 .iss-md th {
   color: var(--ds-text-primary);
+}
 
 /* ── The reply box's editor (js/issue_editor.js) ────────────────────────
  *
@@ -405,23 +406,35 @@
    stylesheet where the theme switch can see it. */
 .iss-editor .cm-editor {
   border: 1px solid var(--ds-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--ds-radius-btn);
   background: var(--ds-surface);
-  font-family: var(--ds-font);
-  font-size: var(--text-sm);
+  /* The same box as the textarea it stands in for, taken from the field
+     rather than written again — see drawer.css, `.ds-drawer__field`. The
+     editor is mounted INSIDE that field (issue_editor.js inserts it as the
+     textarea's sibling), which is what puts these in reach; there is no
+     fallback copy of the numbers here, because a second copy is a second
+     thing to keep in step and nothing would ever exercise it.
+     tests/test_design_system_contract.py pins both halves. */
+  font: inherit;
+  font-size: var(--ds-field-font-size);
   color: var(--ds-text-primary);
 }
+/* The same ring, in the same place, as the textarea it replaces — CodeMirror's
+   baseTheme draws a dotted one over the focused view otherwise. */
 .iss-editor .cm-editor.cm-focused {
   outline: var(--ds-focus-outline);
-  outline-offset: -1px;
+  outline-offset: var(--ds-focus-outline-offset);
 }
+/* CodeMirror's baseTheme sets `font-family: monospace` and `line-height: 1.4`
+   on the scroller. Both have to be taken back here, or the reply box is a
+   terminal sitting in a form. */
 .iss-editor .cm-scroller {
   font-family: inherit;
-  line-height: 1.5;
+  line-height: inherit;
   max-height: 320px;
 }
 .iss-editor .cm-content {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--ds-field-pad);
   caret-color: var(--ds-text-primary);
 }
 .iss-editor .cm-line {
@@ -453,7 +466,19 @@
 
 /* The textarea underneath carries `rows="3"`, and CodeMirror sizes to its
    content — so without a floor the reply box visibly collapsed to one line
-   the moment the bundle landed, reflowing the drawer under the reader. */
+   the moment the bundle landed, reflowing the drawer under the reader. The
+   floor is those three rows, plus the field's own vertical padding, because
+   CodeMirror makes `.cm-content` border-box and a floor written as the text
+   alone comes out two rows tall.
+
+   A row is `lh` rather than a number of `em`, because the line-height the
+   field inherits is the THEME's: 1.55 under `paper`, 1.5 under blue / navy /
+   dark. Any one of them written here is right on one theme and reflows the
+   box on the other four. The `em` line below is the floor for a browser
+   without `lh` (pre-Firefox 120), which drops the line after it — without it
+   such a browser sees an invalid `min-height`, and the box collapses to the
+   single line this rule exists to prevent. */
 .iss-editor .cm-content {
-  min-height: 4.5em;
+  min-height: calc(4.65em + 2 * var(--ds-field-pad-y));
+  min-height: calc(3lh + 2 * var(--ds-field-pad-y));
 }
