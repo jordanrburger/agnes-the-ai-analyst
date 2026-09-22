@@ -21,3 +21,6 @@
   selection picked up.** A double-clicked word with its trailing space, or a
   triple-clicked line, came out as `**word **`, which the thread prints with
   the asterisks showing.
+- **Bold, italic and inline code over several lines mark each line.** One
+  pair of markers round list items, quoted lines or two paragraphs broke the
+  first list item and left both markers printed in the thread.

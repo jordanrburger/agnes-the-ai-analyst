@@ -171,10 +171,46 @@
     return { from: from, to: to };
   }
 
+  /** What opens a line before its text: indentation, quote markers, and a
+   *  list marker with its task box. Every alternative consumes at least one
+   *  character it starts with, so the repetition cannot backtrack badly. */
+  var LINE_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))*[ \t]*/;
+
+  /** A mark over a selection spanning lines: each line's text wrapped on
+   *  its own, after that line's prefix.
+   *
+   *  One pair round the whole selection only works inside one paragraph.
+   *  Across list items the opening `**` landed in front of the first `- `,
+   *  so that line was no longer a list item, and across a blank line or a
+   *  run of quoted lines neither half could close: the thread printed both. */
+  function wrapLines(doc, from, to, action) {
+    var m = action.wrap;
+    // A selection starting mid-line leaves that line's head alone; one
+    // starting at or before the line's first word owns the whole line.
+    var lineStart = lineBounds(doc, from, from).start;
+    var midLine = !!doc.slice(lineStart, from).trim();
+    var start = midLine ? from : lineStart;
+    var insert = doc
+      .slice(start, to)
+      .split("\n")
+      .map(function (line, i) {
+        var prefix = i === 0 && midLine ? "" : LINE_PREFIX.exec(line)[0];
+        var body = line.slice(prefix.length);
+        var text = body.trim();
+        if (!text) return line;
+        var lead = body.slice(0, body.indexOf(text));
+        var tail = body.slice(lead.length + text.length);
+        return prefix + lead + m + text + m + tail;
+      })
+      .join("\n");
+    return { from: start, to: to, insert: insert, selFrom: start, selTo: start + insert.length };
+  }
+
   function editWrap(doc, from, to, action) {
     var trimmed = trimSelection(doc, from, to);
     from = trimmed.from;
     to = trimmed.to;
+    if (doc.slice(from, to).indexOf("\n") >= 0) return wrapLines(doc, from, to, action);
     var text = doc.slice(from, to) || action.sample;
     var m = action.wrap;
     return {

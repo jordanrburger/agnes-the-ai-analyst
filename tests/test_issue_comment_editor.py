@@ -222,6 +222,29 @@ def test_whitespace_at_the_edge_of_a_selection_stays_outside_the_markers(
     assert after.replace("**", "").replace("*", "").replace("`", "").replace("[", "").replace("](url)", "") == doc
 
 
+@pytest.mark.parametrize(
+    "doc,start,end,expected",
+    [
+        ("- a\n- b", 0, 7, "- **a**\n- **b**"),
+        ("1. a\n2. b", 0, 9, "1. **a**\n2. **b**"),
+        ("- [ ] a\n- [x] b", 0, 15, "- [ ] **a**\n- [x] **b**"),
+        ("> q1\n> q2", 0, 9, "> **q1**\n> **q2**"),
+        ("a\n\nb", 0, 4, "**a**\n\n**b**"),
+        ("x one\ntwo y", 2, 9, "x **one**\n**two** y"),
+        ("  - a\n  - b", 0, 11, "  - **a**\n  - **b**"),
+    ],
+)
+def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, end: int, expected: str):
+    """One pair of markers round a multi-line selection only works inside a
+    single paragraph. Across list items it put `**` in front of the first
+    item's `- `, so that line stopped being a list item at all, and across a
+    blank line or quote lines neither half could close. Each line's text is
+    now wrapped on its own, after its list or quote marker."""
+    after, _ = _applied("bold", doc, start, end)
+    assert after == expected
+    assert tags(render(after)).count("strong") == 2, render(after)
+
+
 def test_the_code_block_button_gives_the_fence_its_own_line():
     """A fence that shares a line with prose is not a fence at all."""
     after, selected = _applied("fence", "run this", 8, 8)
