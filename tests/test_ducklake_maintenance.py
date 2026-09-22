@@ -148,6 +148,8 @@ class TestRegistration:
             "publications-blob-delete",
             "publications-reserved-expire",
             "publications-reconcile",
+            "artifacts-refresh",
+            "artifact-webhook-deliver",
             "knowledge-packaging",
             "conversation-export",
             "session-facets",

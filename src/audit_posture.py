@@ -2027,6 +2027,7 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    "artifacts-refresh": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
     # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
@@ -2315,6 +2316,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_list": "exempt:ui_support",
     "design_system_get": "exempt:ui_support",
     "admin_artifacts_gc": "publication.gc",
+    # wave 2: live data, readership, webhooks, audience
+    "artifact_data": "publication.read",
+    "artifact_data_settings": "publication.data_settings.update",
+    "artifact_refresh": "publication.data.refresh",
+    "artifact_reads": "artifact.read",
+    "artifact_webhook_add": "artifact.webhook.create",
+    "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",
     "publication_propose": "publication.version.submit",

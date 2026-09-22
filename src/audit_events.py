@@ -1806,9 +1806,6 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live-data settings changed (mode, backing account, cadence, remote/snapshot flags).",
     ),
-    "publication.data.refresh": AuditEvent(
-        "publication.data.refresh", "mutation", "A shared live-data refresh was enqueued for an artifact."
-    ),
     "artifact.audience.update": AuditEvent(
         "artifact.audience.update",
         "mutation",
