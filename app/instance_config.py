@@ -2394,6 +2394,17 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_exports_per_hour": 20,
     "max_invitations_per_publication": 20,
     "diff_max_bytes": 2097152,
+    # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
+    # default a query's own `max_rows` is clamped to; the hard ceiling no
+    # setting can raise lives in `src/artifacts/queries.py`.
+    "max_rows_per_query": 5000,
+    "query_timeout_s": 60,
+    "max_result_bytes": 5242880,
+    "max_refreshes_per_day": 500,
+    # Floor under the author-set cadence: a document that could refresh every
+    # second would turn every reader's tab into a query generator.
+    "min_refresh_interval_s": 60,
+    "default_refresh_interval_s": 3600,
 }
 
 _PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {

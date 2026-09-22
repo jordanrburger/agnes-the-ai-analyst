@@ -158,19 +158,22 @@ class ArtifactDataPgRepository:
         )
         return _row(row)  # type: ignore[return-value]
 
-    def latest_generation(self, publication_id: str) -> int:
+    def latest_generation(self, publication_id: str, *, conn: Connection | None = None) -> int:
         """The highest generation any of this artifact's snapshots carries.
 
         ``0`` when the artifact has never been refreshed, so a first refresh
         claiming ``latest + 1`` starts at 1 and "generation 0" unambiguously
         means "no data yet".
+
+        ``conn`` lets the refresh re-read this INSIDE the transaction that is
+        about to write — the fencing check is only worth anything if the read
+        and the write see the same snapshot of the table.
         """
-        with self._engine.connect() as conn:
-            value = conn.execute(
-                sa.text("SELECT MAX(generation) FROM artifact_data_snapshots WHERE publication_id = :pid"),
-                {"pid": publication_id},
-            ).scalar()
-        return int(value or 0)
+        sql = sa.text("SELECT MAX(generation) FROM artifact_data_snapshots WHERE publication_id = :pid")
+        if conn is not None:
+            return int(conn.execute(sql, {"pid": publication_id}).scalar() or 0)
+        with self._engine.connect() as own:
+            return int(own.execute(sql, {"pid": publication_id}).scalar() or 0)
 
     def delete_for(self, publication_id: str) -> list[str]:
         """Drop every snapshot row for an artifact, returning its object keys.
