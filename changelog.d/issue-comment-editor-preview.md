@@ -32,3 +32,6 @@
   A different mark still nests, so Italic inside bold adds italic.
 - **Code block no longer adds a blank line for a triple-clicked line.** The
   newline the selection picked up landed inside the block.
+- **A link reference line keeps its source in the reply box.** `[ref]: url`
+  hid its brackets and address once the caret left, while the thread prints
+  the line as written.

@@ -226,7 +226,7 @@ def test_whitespace_at_the_edge_of_a_selection_stays_outside_the_markers(
     after, selected = _applied(action_id, doc, start, end)
     assert tag in tags(render(after)), after
     assert selected.strip() == selected
-    assert after.replace("**", "").replace("*", "").replace("`", "").replace("[", "").replace("](url)", "") == doc
+    assert re.sub(r"\*|`|\[|\]\(url\)", "", after) == doc
 
 
 @pytest.mark.parametrize(
@@ -574,28 +574,6 @@ def test_issue_pages_reads_the_reply_from_the_editor_not_the_mirror():
     assert 'var body = (box.value || "").trim();' not in src, "the direct read is the bug"
 
 
-def test_the_preview_never_promises_what_the_thread_will_not_render():
-    """CodeMirror parses more markdown than js/issue_markdown.js renders, and
-    `LinkMark`/`URL` are shared by links, images and autolinks. Hiding those
-    indiscriminately previews `![alt](url)` as the word `alt`, promising a
-    picture, and the reader gets the raw source: the renderer emits images
-    verbatim by decision and has no autolink rule at all.
-
-    Same rule as "no button for a construct the renderer does not render",
-    read in the other direction."""
-    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
-    assert "function rendererLeavesLiteral(" in src
-    assert 'parentName === "Image"' in src
-    assert 'parentName === "Autolink"' in src
-    # And it has to be consulted, not merely defined.
-    assert "rendererLeavesLiteral(owner.name)" in src
-
-    renderer = _code_only(
-        (ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js").read_text(encoding="utf-8")
-    )
-    assert "Autolink" not in renderer, "if the renderer grows autolinks, take it out of the literal set"
-
-
 def test_the_editor_exposes_the_document_it_holds():
     """`getValue` returns null when nothing is mounted, which is what lets
     `commentValue` fall back to the textarea without asking twice."""
@@ -632,30 +610,58 @@ def test_a_stale_mirror_no_longer_costs_the_comment():
 # module because node has no <script> tag to load it through.
 
 
-def _shown_many(cases: list[tuple[str, int]], renderer: bool = True) -> list[str]:
-    """What the box shows for each (document, caret) pair: the text with
-    every hidden range cut out, and link-look text between « and ». One node
-    process for the lot, because the bundle is half a megabyte to parse.
+def _with_bundle(fn: str, inputs: list, renderer: bool) -> list:
+    """`AgnesIssueEditor[fn](bundle, ...input)` for each input, in one node
+    process with the bundle loaded, because it is half a megabyte to parse.
 
-    The thread's renderer is loaded beside it, as both pages load it,
-    because the editor asks it which links are links. It goes AFTER the
-    bundle: the renderer's DOM stand-in defines `document`, and CodeMirror
-    probes that global when it loads."""
+    The thread's renderer, when asked for, goes AFTER the bundle: its DOM
+    stand-in defines `document`, and CodeMirror probes that global when it
+    loads."""
     script = (
         BUNDLE.read_text(encoding="utf-8")
         + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
         + ((DOM_SHIM + "\n" + MARKDOWN_JS.read_text(encoding="utf-8") + "\n") if renderer else "")
         + EDITOR_JS.read_text(encoding="utf-8")
-        + "\nconst cases = "
-        + json.dumps(cases)
-        + ";\nprocess.stdout.write(JSON.stringify(cases.map(function (c) {"
-        + " return globalThis.AgnesIssueEditor._preview(globalThis.AgnesCodeMirror, c[0], c[1]); })));\n"
+        + "\nprocess.stdout.write(JSON.stringify("
+        + json.dumps(inputs)
+        + ".map(function (args) { return globalThis.AgnesIssueEditor."
+        + fn
+        + ".apply(null, [globalThis.AgnesCodeMirror].concat(args)); })));\n"
     )
     return json.loads(_node_run(script))
 
 
+def _shown_many(cases: list[tuple[str, int]], renderer: bool = True) -> list[str]:
+    """What the box shows for each (document, caret) pair: the text with
+    every hidden range cut out, and link-look text between « and ».
+
+    The thread's renderer is loaded beside it, as both pages load it,
+    because the editor asks it which links are links."""
+    return _with_bundle("_preview", [list(c) for c in cases], renderer)
+
+
 def _shown(doc: str, caret: int) -> str:
     return _shown_many([(doc, caret)])[0]
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "see ![alt](https://x.com/a.png) here",
+        "see <https://x.com> here",
+        "see https://x.com here",
+        "[ref]: https://x.com",
+    ],
+)
+def test_the_preview_never_promises_what_the_thread_will_not_render(doc: str):
+    """CodeMirror parses more markdown than js/issue_markdown.js renders, and
+    `LinkMark`/`URL` are shared by links, images, autolinks and reference
+    definitions. Hiding them previewed `![alt](url)` as the word `alt`,
+    promising a picture, while the reader got the raw source. Each of these
+    reaches the thread as its source text, so the box shows it that way."""
+    shown = _shown_many([(doc + "\nnext", len(doc) + 5)])[0]
+    assert shown == doc + "\nnext"
+    assert tags(render(doc)) == ["p"], "if the renderer grows this construct, the preview may follow"
 
 
 def test_inline_marks_hide_when_the_caret_leaves_them():
@@ -775,15 +781,7 @@ def test_the_link_look_is_not_a_highlight_rule():
 
 def _parsed_as(docs: list[str]) -> list[list[str]]:
     """The node names the box's parser gives each document."""
-    script = (
-        BUNDLE.read_text(encoding="utf-8")
-        + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
-        + EDITOR_JS.read_text(encoding="utf-8")
-        + "\nprocess.stdout.write(JSON.stringify("
-        + json.dumps(docs)
-        + ".map(function (d) { return globalThis.AgnesIssueEditor._nodes(globalThis.AgnesCodeMirror, d); })));\n"
-    )
-    return json.loads(_node_run(script))
+    return _with_bundle("_nodes", [[d] for d in docs], renderer=False)
 
 
 def test_the_box_does_not_parse_blocks_the_thread_never_renders():

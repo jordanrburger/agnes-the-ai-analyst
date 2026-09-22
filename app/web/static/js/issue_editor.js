@@ -440,15 +440,20 @@
   //
   // ListMark is deliberately absent. A bullet is what a list LOOKS like;
   // hiding it would leave an indented line with nothing to say it is one.
+  //
+  // So are a link's markers (`LinkMark`, `URL`) and a fence's (`CodeInfo`,
+  // its `CodeMark`s): decorateLink and hideFence own those. Everything else
+  // the parser marks with them stays visible, because js/issue_markdown.js
+  // leaves it as source text: `![alt](url)` (it emits images verbatim unless
+  // the URL is one this instance minted), `<https://x>` and a bare address
+  // (no autolink rule), and `[ref]: url` (no reference definitions). Hiding
+  // those would preview a picture or a link the reader never gets.
   var HIDDEN_MARKS = {
     EmphasisMark: true,
     StrikethroughMark: true,
     CodeMark: true,
     HeaderMark: true,
     QuoteMark: true,
-    LinkMark: true,
-    URL: true,
-    CodeInfo: true,
   };
 
   /** The construct a marker belongs to: the span the caret has to be
@@ -523,37 +528,9 @@
     }
   }
 
-  /** Constructs js/issue_markdown.js leaves as SOURCE TEXT, whose markers
-   *  must therefore stay visible here.
-   *
-   *  CodeMirror parses more markdown than the thread renders, and `LinkMark`
-   *  and `URL` are shared by links, images and autolinks. Hiding them
-   *  indiscriminately previews `![alt](url)` as the word `alt`, promising a
-   *  picture, and `<https://x>` as a bare link — and the reader gets the raw
-   *  source of both, because the renderer emits images verbatim unless the
-   *  URL is one this instance minted for a support attachment (it will not
-   *  invent a destination nobody asked to visit, and an arbitrary remote
-   *  image is a tracking pixel), and has no autolink rule at all.
-   *
-   *  **A reporter typing a minted path is the one case where this preview is
-   *  now poorer than the thread**, and it stays that way deliberately: those
-   *  paths are minted by the tracker side for files support sent, so nobody
-   *  types one, and under-promising is the safe direction for this rule. A
-   *  preview that showed a picture the thread might not is the failure worth
-   *  avoiding; this is its harmless mirror.
-   *
-   *  That is this file's own opening rule read in the other direction: a
-   *  preview richer than the thread is the two surfaces disagreeing about
-   *  the writer's words, exactly as a button for an unrendered construct
-   *  would be. Ordinary `[text](url)` links are decided by rendersAsLink. */
-  function rendererLeavesLiteral(parentName) {
-    return parentName === "Image" || parentName === "Autolink";
-  }
-
   // Answers already given, keyed by the link's source. A rebuild runs on
   // every keystroke and caret move, and the links in a reply rarely change.
-  var linkVerdicts = {};
-  var linkVerdictCount = 0;
+  var linkVerdicts = new Map();
 
   /** Will the thread render `source`, one `[text](url)` span, as a link?
    *
@@ -571,7 +548,7 @@
    *  No renderer on the page means the thread shows plain text, so nothing
    *  previews as a link either. */
   function rendersAsLink(source) {
-    if (Object.prototype.hasOwnProperty.call(linkVerdicts, source)) return linkVerdicts[source];
+    if (linkVerdicts.has(source)) return linkVerdicts.get(source);
     var md = global.AgnesIssueMarkdown;
     var verdict = false;
     if (md && typeof md.render === "function") {
@@ -581,15 +558,11 @@
         var only = para && para.childNodes && para.childNodes.length === 1 ? para.childNodes[0] : null;
         verdict = !!(para && para.tagName === "P" && only && only.tagName === "A");
       } catch (e) {
-        verdict = false;
+        // Unrenderable is not a link.
       }
     }
-    if (linkVerdictCount > 500) {
-      linkVerdicts = {};
-      linkVerdictCount = 0;
-    }
-    linkVerdicts[source] = verdict;
-    linkVerdictCount++;
+    if (linkVerdicts.size > 500) linkVerdicts.clear();
+    linkVerdicts.set(source, verdict);
     return verdict;
   }
 
@@ -671,14 +644,8 @@
         }
         if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
         var owner = ownerOf(node.node);
-        if (owner && owner.name === "FencedCode") return; // hideFence's
-        if (owner && owner.name === "Link") return; // decorateLink's
-        if (owner && rendererLeavesLiteral(owner.name)) return;
-        // A `URL` is a marker only as a link's destination, and those are
-        // decorateLink's. GFM also parses a bare address as one, straight
-        // under its paragraph, and hiding it there made the address itself
-        // disappear.
-        if (node.name === "URL") return;
+        // A fence's backticks are CodeMarks too, and hideFence's.
+        if (owner && owner.name === "FencedCode") return;
         var from = owner ? owner.from : node.from;
         var to = owner ? owner.to : node.to;
         if (selectionTouches(state, from, to)) return;
@@ -762,11 +729,6 @@
     return out;
   }
 
-  /** What the constructs look like once their markers are gone.
-   *
-   *  A heading is ONE step for every level — the same answer
-   *  issue_markdown.js gives on the read side, so the box and the thread
-   *  agree about what a heading looks like. */
   var linkLookStyle = null;
 
   /** The link look, kept OUT of highlightStyle on purpose. There it would
@@ -783,6 +745,11 @@
     return linkLookStyle;
   }
 
+  /** What the constructs look like once their markers are gone.
+   *
+   *  A heading is ONE step for every level — the same answer
+   *  issue_markdown.js gives on the read side, so the box and the thread
+   *  agree about what a heading looks like. */
   function highlightStyle() {
     var t = CM.tags;
     return CM.HighlightStyle.define([
