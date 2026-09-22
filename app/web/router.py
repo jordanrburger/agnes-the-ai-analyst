@@ -14249,10 +14249,58 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
     return rows
 
 
+#: Views of the `/artifacts` list, in tab order. `instance` is appended for
+#: admins only (the REST route refuses it to anyone else as well).
+_ARTIFACT_LIST_VIEWS = (("mine", "Mine"), ("shared", "Shared with me"), ("all", "All I can see"))
+_ARTIFACT_LIST_SORTS = (
+    ("updated", "Recently updated"),
+    ("created", "Newest"),
+    ("opens", "Most opened"),
+    ("title", "Title"),
+)
+#: Rows per page. The grouped "Shared with me" view asks for more, so a group
+#: is not cut in half by a page boundary on any realistic inbox.
+_ARTIFACT_LIST_PAGE = 50
+_ARTIFACT_LIST_GROUPED_PAGE = 200
+
+
+def _relative_time(value: "datetime | None", now: "datetime") -> str:
+    """ "3 h ago" for a list cell; the exact timestamp rides in `title`."""
+    if value is None:
+        return ""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    seconds = max(0, int((now - value).total_seconds()))
+    if seconds < 60:
+        return "just now"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} min ago"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours} h ago"
+    days = hours // 24
+    if days < 14:
+        return f"{days} d ago"
+    if days < 60:
+        return f"{days // 7} wk ago"
+    if days < 365:
+        return f"{days // 30} mo ago"
+    return f"{days // 365} y ago"
+
+
 @router.get("/artifacts", response_class=HTMLResponse)
 async def publications_list_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts` — mine + shared with me, plus the "New artifact"
-    toolbar action and a tab across to the design-system gallery (spec §19).
+    """`/artifacts` — the caller's artifacts list: views (Mine / Shared with
+    me / All I can see, plus All on instance for admins), server-side search,
+    status / live-data / personal-tag filters, sorting and paging, with open
+    counts, age and the caller's private tags on every row.
+
+    Every filter is a query-string parameter read here by hand (not as typed
+    FastAPI parameters): a stale bookmark with an unknown value must fall back
+    to the default and still render, never answer a 422 page. The page asks
+    the repository for ONE decorated page of rows (`list_view`), so there is
+    no per-row query for comments, proposals, opens or tags.
     """
     from app.artifacts.access import _group_ids, human_id
     from app.instance_config import publications_config
@@ -14264,27 +14312,126 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     from app.api.artifacts import _service
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
+    from src.repositories import RequiresPostgresBackend
 
     svc = _service()
     uid = human_id(user)
     is_admin = is_user_admin(uid)
-    rows = svc.repo.list_for_user(uid, group_ids=_group_ids(uid), limit=100)
+    qp = request.query_params
+
+    views = list(_ARTIFACT_LIST_VIEWS) + ([("instance", "All on instance")] if is_admin else [])
+    view_keys = {k for k, _ in views}
+    view = qp.get("view") if qp.get("view") in view_keys else "all"
+    group_by = "owner" if qp.get("group") == "owner" else "group"
+    sort = qp.get("sort") if qp.get("sort") in dict(_ARTIFACT_LIST_SORTS) else "updated"
+    status = qp.get("status") if qp.get("status") in ("draft", "final", "trashed") else None
+    live = qp.get("live") == "1"
+    q = (qp.get("q") or "").strip()[:200]
+    try:
+        offset = max(0, int(qp.get("offset") or 0))
+    except ValueError:
+        offset = 0
+
+    tag = None
+    raw_tag = (qp.get("tag") or "").strip()
+    if raw_tag:
+        from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
+
+        try:
+            tag = normalize_tag(raw_tag)
+        except InvalidTag:
+            tag = None
+
+    grouped = view == "shared"
+    limit = _ARTIFACT_LIST_GROUPED_PAGE if grouped else _ARTIFACT_LIST_PAGE
+    rows, total = svc.repo.list_view(
+        uid,
+        group_ids=_group_ids(uid),
+        view=view,
+        is_admin=is_admin,
+        q=q or None,
+        tag=tag,
+        status=status,
+        include_trashed=status == "trashed",
+        has_live_data=True if live else None,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
+
+    # The caller's tag cloud (the sidebar "folders"). Decorative next to the
+    # list itself: a backend without the table renders the list untagged
+    # rather than failing the page.
+    try:
+        from src.repositories import artifact_user_tags_repo
+
+        my_tags = artifact_user_tags_repo().list_tags(uid)
+    except RequiresPostgresBackend:
+        my_tags = []
+
     # ONE read of the grants table for the whole page — see
     # `share_group_ids_by_resource`; the per-row helper would repeat it.
     granted_by_id = share_group_ids_by_resource("publication")
+    try:
+        from src.repositories import user_groups_repo
+
+        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+    except Exception:  # noqa: BLE001 — group names only label the bands; ids still render
+        group_names = {}
+    group_names[EVERYONE_TARGET_ID] = EVERYONE_TARGET_LABEL
+
+    now = datetime.now(UTC)
     publications = []
     for row in rows:
         decorated = svc._decorated(row)
-        threads = svc.comments.list_threads(row["id"])
-        decorated["open_comments"] = sum(1 for t in threads if not t.get("resolved"))
-        decorated["open_proposals"] = len(svc.repo.list_versions(row["id"], states=("proposed",)))
+        decorated.setdefault("open_comments", 0)
+        decorated.setdefault("open_proposals", 0)
+        decorated.setdefault("my_tags", [])
+        decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
+        decorated["is_mine"] = row.get("owner_user_id") == uid
+        decorated["age_label"] = _relative_time(row.get("created_at"), now)
+        decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
         granted = granted_by_id.get(row["id"], set())
         decorated["share_visibility"] = visibility_from_group_ids(granted)
-        decorated["can_share"] = row["owner_user_id"] == uid or is_admin
+        decorated["can_share"] = decorated["is_mine"] or is_admin
         publications.append(decorated)
 
+    # "Shared with me" is grouped — by the group it reached the caller
+    # through (a row reachable through two groups is listed under both), or
+    # by who owns it. Everyone first, then alphabetical.
+    groups: list[dict] = []
+    if grouped:
+        buckets: dict[str, dict] = {}
+        for p in publications:
+            if group_by == "owner":
+                keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
+            else:
+                via = p.get("via_group_ids") or [EVERYONE_TARGET_ID]
+                keys = [(gid, group_names.get(gid, gid)) for gid in via]
+            for key, label in keys:
+                buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
+        groups = sorted(buckets.values(), key=lambda b: (b["key"] != EVERYONE_TARGET_ID, b["label"].lower()))
+
+    def _url(**over: object) -> str:
+        """This page's URL with `over` applied; `None` drops a parameter."""
+        from urllib.parse import urlencode
+
+        params = {
+            "view": view,
+            "q": q or None,
+            "tag": tag,
+            "status": status,
+            "live": "1" if live else None,
+            "sort": sort if sort != "updated" else None,
+            "group": group_by if grouped and group_by != "group" else None,
+        }
+        params.update(over)
+        return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
+
+    filters_active = bool(q or tag or status or live)
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -14292,6 +14439,25 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         {
             **_chrome_ctx(request, user),
             "publications": publications,
+            "groups": groups,
+            "grouped": grouped,
+            "group_by": group_by,
+            "views": views,
+            "view": view,
+            "sorts": _ARTIFACT_LIST_SORTS,
+            "sort": sort,
+            "q": q,
+            "tag": tag,
+            "status": status,
+            "live": live,
+            "my_tags": my_tags,
+            "filters_active": filters_active,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "prev_url": _url(offset=max(0, offset - limit) or None) if offset else None,
+            "next_url": _url(offset=offset + limit) if offset + len(rows) < total else None,
+            "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
             "default_visibility": cfg.get("default_visibility"),

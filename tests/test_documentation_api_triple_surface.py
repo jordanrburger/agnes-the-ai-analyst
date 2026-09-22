@@ -381,6 +381,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
+    # Personal tags (list rebuild): the caller's private labels on one
+    # artifact. Listing by tag rides `artifact list --tag` / `artifact_list(tag=)`.
+    "/api/artifacts/{publication_id}/tags": ("artifact tag", "artifact_tag"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
@@ -2558,6 +2561,11 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}": (
         "agnes artifact webhook remove (Task 7 CLI); no MCP tool for removing a webhook — "
         "artifact_webhook_add (the collection path, already in _COHORT) is the MCP-visible write"
+    ),
+    "/api/artifacts/tags": (
+        "agnes artifact tags (CLI); no separate MCP tool — an agent sees the caller's tags on every "
+        "row of artifact_list (`my_tags`) and filters with artifact_list(tag=...); the tag cloud with "
+        "counts exists to draw the list page's folder sidebar"
     ),
     "/api/admin/artifacts/usage": (
         "agnes admin artifacts usage (Task 9 CLI, admin-only); no MCP tool — storage "

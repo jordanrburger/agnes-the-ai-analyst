@@ -179,6 +179,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per query, never a history. `artifact_reads` and `artifact_webhooks`
     # keep a plain "id" PK and need no entry.
     "artifact_data_snapshots": ["publication_id", "query_name"],
+    # artifacts personal tags (0125) — PG-only with no DuckDB source; one
+    # row per (user, artifact, tag), so the triple IS the identity.
+    "artifact_user_tags": ["user_id", "publication_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".

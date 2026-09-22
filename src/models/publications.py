@@ -391,3 +391,26 @@ class ArtifactWebhook(Base):
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (Index("ix_artifact_webhooks_pub", "publication_id"),)
+
+
+class ArtifactUserTag(Base):
+    """One private label a user put on an artifact (migration ``0125``).
+
+    Private to ``user_id``: no read path ever returns another user's rows.
+    Normalization (trimmed, lower-case, 1-40 chars, at most 20 per artifact
+    per user) is enforced by ``src/repositories/artifact_user_tags_pg.py``,
+    the single writer; the table only guarantees uniqueness.
+    """
+
+    __tablename__ = "artifact_user_tags"
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag: Mapped[str] = mapped_column(String, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_artifact_user_tags_user_tag", "user_id", "tag"),)

@@ -4298,6 +4298,11 @@ KNOWN_UNTESTED = {
     # sweep.
     "GET /api/v1/sessions/{session_id}/artifacts",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+    # Personal artifact tags (list rebuild) — PG-only; behaviour, the read
+    # access check on write and the DuckDB 501 are covered end to end by
+    # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
+    "GET /api/artifacts/tags",
+    "PUT /api/artifacts/{publication_id}/tags",
     # Data-apps ingress proxy (Task 8) — `GET /apps/{slug}` (redirect to the
     # trailing-slash form) is the only piece of this surface that still
     # appears in the OpenAPI schema: the catch-all proxy/wake/holding-page

@@ -13586,6 +13586,44 @@
         "title": "TableSubscriptionUpdate",
         "type": "object"
       },
+      "TagsUpdate": {
+        "description": "``tags`` replaces the caller's set; ``add``/``remove`` apply on top.",
+        "properties": {
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Add",
+            "type": "array"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Remove",
+            "type": "array"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "title": "TagsUpdate",
+        "type": "object"
+      },
       "TemplatePreviewRequest": {
         "properties": {
           "content": {
@@ -45860,9 +45898,25 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "Publications the caller owns, plus those a group of theirs can read.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\ncontribute/manage level or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email and the caller's own\ntags; ``tag`` filters to one of the caller's tags. Each row adds\n``owner_name``, ``owner_email``, ``via_group_ids``, ``open_comments``,\n``open_proposals``, ``opens_total``/``opens_unique`` (``null`` unless\nreadership is on and the caller may see it) and ``my_tags``.",
         "operationId": "list_publications_api_artifacts_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "mine",
+                "shared",
+                "all",
+                "instance"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "status",
@@ -45891,6 +45945,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 200,
                   "type": "string"
                 },
                 {
@@ -45902,6 +45957,65 @@
           },
           {
             "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_live_data",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Live Data"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_trashed",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Trashed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "updated",
+              "enum": [
+                "updated",
+                "created",
+                "opens",
+                "title"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -45909,6 +46023,17 @@
               "maximum": 200,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -46025,6 +46150,64 @@
           }
         },
         "summary": "Create Publication",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/tags": {
+      "get": {
+        "description": "The caller's own artifact tags with how many artifacts carry each.\n\nTags are private: this only ever returns the caller's labels. The\n``_service`` dependency runs first so a DuckDB-backed instance answers\nthe same typed ``501`` as every other artifacts route.",
+        "operationId": "list_my_tags_api_artifacts_tags_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List My Tags Api Artifacts Tags Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Tags",
         "tags": [
           "artifacts"
         ]
@@ -47508,6 +47691,74 @@
           }
         },
         "summary": "Rotate Link",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/tags": {
+      "put": {
+        "description": "Set the caller's private tags on one artifact they can read.\n\n``_require_read`` is the access check: an artifact the caller cannot\nread is the usual ``404 publication_not_found``, so a tag can never be\nused to probe for one. Tag values are the caller's own content and never\nenter the audit row \u2014 the route's declared action is all that is logged.",
+        "operationId": "set_my_tags_api_artifacts__publication_id__tags_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set My Tags Api Artifacts  Publication Id  Tags Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My Tags",
         "tags": [
           "artifacts"
         ]
@@ -73475,7 +73726,7 @@
     },
     "/artifacts": {
       "get": {
-        "description": "`/artifacts` \u2014 mine + shared with me, plus the \"New artifact\"\ntoolbar action and a tab across to the design-system gallery (spec \u00a719).",
+        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, proposals, opens or tags.",
         "operationId": "publications_list_page_artifacts_get",
         "parameters": [
           {

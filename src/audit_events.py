@@ -1854,6 +1854,9 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
     ),
+    "artifact.tags.update": AuditEvent(
+        "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
+    ),
     "publication.gc": AuditEvent(
         "publication.gc",
         "system",

@@ -191,3 +191,4 @@
 0122_publications
 0123_artifacts_live_data
 0124_artifacts_snapshot_attempts
+0125_artifact_user_tags

@@ -663,3 +663,93 @@ def test_admin_publications_gc_skipped(runner, api):
     result = runner.invoke(app, ["admin", "artifacts", "gc"])
     assert result.exit_code == 0, result.output
     assert "skipped" in result.output
+
+
+# ---------------------------------------------------------------------------
+# list views, search, personal tags
+# ---------------------------------------------------------------------------
+
+
+def test_list_forwards_view_search_tag_and_labels_origin(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts",
+        httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "p1",
+                        "title": "Runbook",
+                        "status": "final",
+                        "owner_name": "Bob",
+                        "opens_total": 7,
+                        "updated_at": "2026-09-20T10:00:00+00:00",
+                        "my_tags": ["board", "q3"],
+                    }
+                ],
+                "total": 3,
+            },
+        ),
+    )
+    result = runner.invoke(
+        app, ["artifact", "list", "runbook", "--view", "shared", "--tag", "board", "--sort", "opens", "--limit", "1"]
+    )
+    assert result.exit_code == 0, result.output
+    _method, _path, kwargs = api.calls[-1]
+    assert kwargs["params"] == {"limit": 1, "view": "shared", "sort": "opens", "q": "runbook", "tag": "board"}
+    assert "Bob" in result.output and "[board, q3]" in result.output and "7" in result.output
+    assert "of 3" in result.output and "--offset 1" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_list_rejects_unknown_view(runner, api):
+    result = runner.invoke(app, ["artifact", "list", "--view", "everything"])
+    assert result.exit_code == 2
+    assert not api.calls
+
+
+def test_list_empty_shared_view_says_so(runner, api):
+    api.route("GET", "/api/artifacts", httpx.Response(200, json={"data": [], "total": 0}))
+    result = runner.invoke(app, ["artifact", "list", "--view", "shared"])
+    assert result.exit_code == 0, result.output
+    assert "Nothing shared with you yet." in result.output
+
+
+def test_tag_add_remove(runner, api):
+    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"publication_id": "p1", "tags": ["board"]}))
+    result = runner.invoke(app, ["artifact", "tag", "p1", "--add", "Board", "--remove", "old"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"add": ["Board"], "remove": ["old"]}
+    assert "tags: board" in result.output
+
+
+def test_tag_clear_replaces_with_empty_set(runner, api):
+    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"publication_id": "p1", "tags": []}))
+    result = runner.invoke(app, ["artifact", "tag", "p1", "--clear"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"add": [], "remove": [], "tags": []}
+    assert "tags: (none)" in result.output
+
+
+def test_tag_needs_an_action(runner, api):
+    result = runner.invoke(app, ["artifact", "tag", "p1"])
+    assert result.exit_code == 2
+    assert not api.calls
+
+
+def test_tag_on_unreadable_artifact_fails(runner, api):
+    api.route(
+        "PUT",
+        "/api/artifacts/nope/tags",
+        httpx.Response(404, json={"detail": {"error": "publication_not_found"}}),
+    )
+    result = runner.invoke(app, ["artifact", "tag", "nope", "--add", "x"])
+    assert result.exit_code == 1
+
+
+def test_tags_lists_counts(runner, api):
+    api.route("GET", "/api/artifacts/tags", httpx.Response(200, json={"data": [{"tag": "board", "count": 4}]}))
+    result = runner.invoke(app, ["artifact", "tags"])
+    assert result.exit_code == 0, result.output
+    assert "4  board" in result.output

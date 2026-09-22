@@ -844,6 +844,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_promote",
     "artifact_get",
     "artifact_list",
+    "artifact_tag",
     "artifact_versions",
     "artifact_diff",
     "artifact_comments",
@@ -6702,23 +6703,89 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def artifact_list(status: Literal["draft", "final", "trashed"] | None = None, limit: int = 50) -> dict:
-        """List artifacts you own, plus those a group of yours can read.
+    async def artifact_list(
+        status: Literal["draft", "final", "trashed"] | None = None,
+        limit: int = 50,
+        view: Literal["mine", "shared", "all", "instance"] = "all",
+        q: str | None = None,
+        tag: str | None = None,
+        offset: int = 0,
+    ) -> dict:
+        """List artifacts you can read — yours, and those shared with you.
 
         Args:
             status: Filter by document status (``"draft"`` | ``"final"`` |
                     ``"trashed"``). Omit for all statuses.
             limit:  Max rows to return (default 50, max 200).
+            view:   ``"mine"`` (you own it), ``"shared"`` (someone else's,
+                    reachable through one of your groups, a contribute/manage
+                    level or instance-wide visibility), ``"all"`` (both,
+                    default), ``"instance"`` (every artifact — admins only).
+            q:      Search title, owner name/email and your own tags
+                    (case-insensitive substring).
+            tag:    Only artifacts carrying this one of your private tags
+                    (see ``artifact_tag``).
+            offset: Skip this many rows — page with ``limit``/``offset``
+                    against the returned ``total``.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
-        "head_version", "url", ...}, ...]}``. Mirrors
-        ``GET /api/artifacts`` and ``agnes artifact list``.
+        "head_version", "url", "owner_name", "via_group_ids", "my_tags",
+        "opens_total", "opens_unique", "open_comments", "open_proposals",
+        ...}, ...], "total", "limit", "offset", "view"}``. ``opens_*`` is
+        ``null`` unless readership is on and you may see it (owner, manage,
+        admin). Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
         """
         params: dict[str, Any] = {"limit": limit}
+        if view != "all":
+            params["view"] = view
+        if offset:
+            params["offset"] = offset
         if status is not None:
             params["status"] = status
+        if q:
+            params["q"] = q
+        if tag:
+            params["tag"] = tag
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update My Artifact Tags")
+    async def artifact_tag(
+        publication_id: str,
+        add: list[str] | None = None,
+        remove: list[str] | None = None,
+        tags: list[str] | None = None,
+    ) -> dict:
+        """Set YOUR private tags on an artifact you can read — labels only you see.
+
+        Tags are personal folders for keeping many artifacts in order; the
+        owner and other readers never see yours. A tag is trimmed and
+        lower-cased, 1-40 characters, at most 20 per artifact.
+
+        Args:
+            publication_id: The artifact's id (from ``artifact_list``).
+            add:            Tags to add to your current set.
+            remove:         Tags to remove from your current set.
+            tags:           Replace your whole set with exactly these
+                            (``add``/``remove`` then apply on top). Pass
+                            ``[]`` to clear.
+
+        Returns ``{"publication_id", "tags": [...]}`` — your resulting set.
+        Filter by one with ``artifact_list(tag=...)``. Mirrors
+        ``PUT /api/artifacts/{id}/tags`` and ``agnes artifact tag``.
+        """
+        payload: dict[str, Any] = {"add": add or [], "remove": remove or []}
+        if tags is not None:
+            payload["tags"] = tags
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/artifacts/{publication_id}/tags",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
