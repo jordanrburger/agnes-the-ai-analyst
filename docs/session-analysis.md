@@ -629,12 +629,17 @@ operator down the wrong fix:
 4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
 5. the app-state backend is DuckDB — every read answers `available: false`
    with the reason `requires the Postgres app-state backend`, as a clean
-   `200` rather than an error; the refit endpoint and both worker jobs
-   degrade the same way (a `"skipped"` result) rather than raising, matching
-   the same catch-and-degrade convention `session_facets`' own consumers use
-   (see [Where the data lands](#where-the-data-lands) above — the *raw* repo
-   resolution still raises the typed `RequiresPostgresBackend`, which is what
-   the three topics endpoints and both job handlers each catch explicitly).
+   `200` rather than an error; both worker jobs degrade the same way (a
+   `"skipped"` result) rather than raising, matching the same
+   catch-and-degrade convention `session_facets`' own consumers use (see
+   [Where the data lands](#where-the-data-lands) above — the *raw* repo
+   resolution still raises the typed `RequiresPostgresBackend`, which is
+   what the two READ endpoints (`GET /topics`, `GET /topics/{topic_id}`) and
+   both job handlers each catch explicitly). The refit endpoint never
+   touches a Postgres-only repo itself — it only enqueues through `jobs`, a
+   frozen dual-backend pair — so on DuckDB it still answers `"enqueued"`;
+   the `session-topics-fit` job it queues is what actually degrades,
+   skipping with the Postgres-backend reason once a worker picks it up.
 
 States 3 and 4 look identical from `embedding_capability()` alone (it
 returns `False` for both, and it documents that a degraded model IS the
@@ -700,3 +705,34 @@ page state instead of folded into state 4 — the fixes are different
   decide explicitly whether naming follows a refit automatically or waits
   for an operator to trigger it — this is recorded here so that call gets
   made deliberately rather than inherited by default.
+- **Embedding-model weights are fetched on first load, not baked into the
+  image.** This feature is the first *unattended* caller of `embed_texts`
+  running inside a worker (every prior caller was a request-driven admin
+  action) — `_load_model` (`src/ingest/embeddings.py`) instantiates
+  `SentenceTransformer(_MODEL_NAME)`, which downloads weights from the model
+  hub on first use when nothing is already cached locally; nothing in the
+  `-rich` image pre-bakes them. On an egress-restricted instance that
+  download fails, `embed_texts` degrades exactly like a real encode failure
+  would — the cached model latches to `False` permanently (see
+  [Availability](#availability) above) — so the gate reports "restart the
+  worker to recover" / "rebuild with the `-rich` image" for what is actually
+  a network-egress problem, not a missing extra or a dead process.
+- **Refit churn is expected during the initial backfill, not a bug.** At
+  `max_embed_per_run = 2000` on a corpus of 25k conversations, drift exceeds
+  the default 20% threshold on nearly every assign tick from roughly the
+  third tick onward — the newly-embedded share of the corpus is still large
+  relative to what the last fit covered — so a refit runs about once an
+  hour, with every topic's id renumbered each time (KMeans labels are not
+  stable across fits), until the backlog fully drains. This is the intended
+  behavior of the drift threshold, not a mistuned default, but it does mean
+  topic ids are not a stable identifier to link against during a backfill.
+- **The drift banner reports counts, not the mean-distance ratio the design
+  also calls for.** `drift_for` (`src/repositories/session_topics_pg.py`)
+  returns only `{"total", "incremental"}` — the fraction of assignments
+  placed by nearest-centroid since the fit. The design additionally
+  describes a mean-distance-based signal (how far incrementally-assigned
+  points sit from their centroid, not merely how many there are), which
+  would catch a corpus that has drifted qualitatively even while the
+  incremental *share* stays under threshold. That signal does not exist yet
+  — recorded here as a known gap deferred to a later increment, not
+  something the current page silently claims to already show.

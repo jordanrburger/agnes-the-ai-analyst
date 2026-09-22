@@ -573,7 +573,10 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
         "available": True,
         "reason": None,
         "run": run,
-        "topics": topics_repo.topics_for(run["id"]) if run else [],
+        # topics_for_display, NOT topics_for: the latter includes each topic's
+        # 384-float centroid, which _assign_pending needs and this browser
+        # response never does — see topics_for_display's docstring.
+        "topics": topics_repo.topics_for_display(run["id"]) if run else [],
         "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing

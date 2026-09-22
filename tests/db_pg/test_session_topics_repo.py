@@ -76,13 +76,22 @@ def _facet(pg_app, source, thread_id, label="a label"):
     )
 
 
+#: Real writes now validate vector length against the live 384-dim bge-small
+#: space (FIX 3, whole-branch review — session_facet_embeddings_pg.py's
+#: ``_EMBED_DIM``), so every fixture vector below must actually be 384-dim;
+#: only the first two "head" values differ between fixtures, and the rest is
+#: zero-padding that leaves every distance/round-trip assertion unaffected.
+def _vec(*head: float) -> list[float]:
+    return [*head, *([0.0] * (384 - len(head)))]
+
+
 def _embedding(source, thread_id, *, sha="s1", version=1, vector=None, at=NOW):
     return {
         "source": source,
         "thread_id": thread_id,
         "text_sha256": sha,
         "embedding_version": version,
-        "embedding": vector or [0.1, 0.2],
+        "embedding": vector or _vec(0.1, 0.2),
         "embedded_at": at,
     }
 
@@ -126,6 +135,60 @@ def test_pending_count_sees_missing_and_stale_versions(pg_app):
     assert session_facet_embeddings_repo().pending_count(1) == 2
 
 
+def test_pending_count_excludes_rows_with_no_composable_text(pg_app):
+    """FIX 5 (whole-branch review): a row ``_embed_pending`` will never embed
+    — ``compose_facet_text`` returns ``None`` because both ``task_label`` and
+    ``task_summary`` are NULL/blank — must not count toward the backlog the
+    page labels "conversations analysed but not yet embedded". Counting it
+    made a handful of extraction failures look like a backlog that never
+    drains to zero.
+    """
+    from src.repositories import session_facets_repo
+
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t1",
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": None,
+            "task_summary": None,
+            "conversation_end": NOW,
+        }
+    )
+    # Whitespace-only is the same case as NULL — compose_facet_text strips
+    # before checking for content.
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t2",
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": "   ",
+            "task_summary": None,
+            "conversation_end": NOW,
+        }
+    )
+    _facet(pg_app, "chat", "t3", label="a real label")
+
+    # Only t3 has composable text, and it has no embedding yet.
+    assert session_facet_embeddings_repo().pending_count(1) == 1
+
+
+def test_wrong_dim_embedding_is_rejected(pg_app):
+    """FIX 3 (whole-branch review): the design and ``src/models/session_topics.py``
+    both claim embedding length is validated "matching the live check in
+    ``corpus_chunks_pg.py``" — this proves that claim is now true rather than
+    a comment nobody backed with code.
+    """
+    _facet(pg_app, "chat", "t1")
+
+    with pytest.raises(ValueError, match="384"):
+        session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1", vector=[0.1, 0.2])])
+
+
 def test_deleting_a_facet_cascades_to_its_embedding(pg_app):
     _facet(pg_app, "chat", "t1")
     session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1")])
@@ -156,7 +219,7 @@ def _complete_a_run(run_id="r1", *, topic_id=1, keys=(("chat", "t1"),)):
             {
                 "topic_id": topic_id,
                 "size": len(keys),
-                "centroid": [0.1, 0.2],
+                "centroid": _vec(0.1, 0.2),
                 "mean_distance": 0.3,
                 "medoid_source": keys[0][0],
                 "medoid_thread_id": keys[0][1],
@@ -192,6 +255,64 @@ def test_complete_run_makes_it_active(pg_app):
     assert run["id"] == "r1"
     assert run["status"] == "active"
     assert run["k"] == 1
+
+
+def test_wrong_dim_centroid_is_rejected_before_any_write(pg_app):
+    """FIX 3 (whole-branch review): ``SessionTopic.centroid``'s own docstring
+    claims it is "length-validated on the same rule" as the embedding column
+    — this proves it, and that the rejection happens BEFORE the transaction
+    opens (see ``complete_run``), so a bad fit cannot land a half-written
+    run beside — or worse, in place of — the previous active one.
+    """
+    _facet(pg_app, "chat", "t1")
+    repo = session_topics_repo()
+    repo.start_run("r1", created_at=NOW, random_seed=42, n_init=3, embedding_model="bge-small", embedding_version=1)
+
+    with pytest.raises(ValueError, match="384"):
+        repo.complete_run(
+            "r1",
+            topics=[
+                {
+                    "topic_id": 1,
+                    "size": 1,
+                    "centroid": [0.1, 0.2],
+                    "mean_distance": 0.3,
+                    "medoid_source": "chat",
+                    "medoid_thread_id": "t1",
+                    "provisional_name": "a label",
+                    "is_misc": False,
+                }
+            ],
+            assignments=[],
+            k=1,
+            n_conversations=1,
+            mean_distance=0.3,
+            completed_at=NOW,
+        )
+
+    # No active run resulted from the rejected write.
+    assert repo.active_run() is None
+
+
+def test_topics_for_includes_centroid_but_display_excludes_it(pg_app):
+    """FIX 2 (whole-branch review): the API-facing projection must never ship
+    a topic's 384-float centroid to the browser — only ``topics_for``
+    (the fit-consuming shape ``_assign_pending`` needs for nearest-centroid
+    assignment) should carry it.
+    """
+    _facet(pg_app, "chat", "t1")
+    repo = _complete_a_run()
+
+    full = repo.topics_for("r1")
+    assert full and "centroid" in full[0]
+    assert full[0]["centroid"] == _vec(0.1, 0.2)
+
+    display = repo.topics_for_display("r1")
+    assert display and "centroid" not in display[0]
+    # Every other field a caller might want to render is still present.
+    assert display[0]["topic_id"] == 1
+    assert display[0]["size"] == 1
+    assert display[0]["provisional_name"] == "a label"
 
 
 def test_a_second_completed_run_supersedes_the_first(pg_app):

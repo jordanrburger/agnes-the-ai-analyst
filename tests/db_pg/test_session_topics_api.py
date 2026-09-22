@@ -91,6 +91,77 @@ def test_topics_returns_an_empty_state_rather_than_an_error_with_no_run(client, 
     assert r.json()["topics"] == []
 
 
+def test_topics_response_never_carries_a_centroid(client, tokens, monkeypatch):
+    """FIX 2 (whole-branch review): the browser response must not carry each
+    topic's 384-float centroid — that vector is only for `_assign_pending`'s
+    nearest-centroid math, not for rendering a table. PG-only (session_topics
+    has no DuckDB sibling under the A3 ratchet); skip the DuckDB parametrize.
+    """
+    if tokens["backend"] != "pg":
+        pytest.skip("session_topics is Postgres-only")
+
+    from datetime import UTC, datetime
+
+    import app.api.admin_session_analysis as api
+    from src.repositories import session_facets_repo, session_topics_repo
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+
+    now = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t1",
+            "extracted_at": now,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": "a label",
+            "conversation_end": now,
+        }
+    )
+    topics = session_topics_repo()
+    topics.start_run("r1", created_at=now, random_seed=42, n_init=3, embedding_model="bge-small", embedding_version=1)
+    topics.complete_run(
+        "r1",
+        topics=[
+            {
+                "topic_id": 1,
+                "size": 1,
+                "centroid": [0.1, 0.2] + [0.0] * 382,
+                "mean_distance": 0.3,
+                "medoid_source": "chat",
+                "medoid_thread_id": "t1",
+                "provisional_name": "a label",
+                "is_misc": False,
+            }
+        ],
+        assignments=[
+            {
+                "source": "chat",
+                "thread_id": "t1",
+                "topic_id": 1,
+                "distance": 0.3,
+                "assigned_by": "fit",
+                "assigned_at": now,
+            }
+        ],
+        k=1,
+        n_conversations=1,
+        mean_distance=0.3,
+        completed_at=now,
+    )
+
+    r = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"]))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is True
+    assert len(body["topics"]) == 1
+    assert "centroid" not in body["topics"][0]
+    assert body["topics"][0]["topic_id"] == 1
+
+
 def test_topic_conversations_requires_admin(client, tokens):
     r = client.get("/api/admin/session-analysis/topics/1", headers=_h(tokens["analyst_token"]))
     assert r.status_code in (401, 403)

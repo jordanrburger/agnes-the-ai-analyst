@@ -20,6 +20,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
 
+# Same 384-dim bge-small space as SessionFacetEmbedding.embedding (see
+# session_facet_embeddings_pg.py's own ``_EMBED_DIM``, itself mirroring
+# corpus_chunks_pg.py) — duplicated per-module rather than cross-imported, by
+# the same convention. ``SessionTopic.centroid``'s docstring claims it is
+# "length-validated on the same rule" as the embedding column; this constant
+# and the check in ``complete_run`` are what make that claim true.
+_EMBED_DIM = 384
+
 
 class SessionTopicsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -71,6 +79,18 @@ class SessionTopicsPgRepository:
         mean_distance: float,
         completed_at: datetime,
     ) -> None:
+        """See the class docstring for the one-transaction contract.
+
+        Validates every topic's ``centroid`` length BEFORE opening the
+        transaction — the same up-front, pre-round-trip shape as
+        ``SessionFacetEmbeddingsPgRepository.upsert_many`` and
+        ``corpus_chunks_pg.py``'s ``add_many`` — so a wrong-dimension
+        centroid never reaches a partially-written run.
+        """
+        for t in topics:
+            centroid = t.get("centroid")
+            if centroid is not None and len(centroid) != _EMBED_DIM:
+                raise ValueError(f"centroid must be {_EMBED_DIM}-dim, got {len(centroid)}")
         with self._engine.begin() as conn:
             if topics:
                 conn.execute(
@@ -148,10 +168,38 @@ class SessionTopicsPgRepository:
         return len(rows)
 
     def topics_for(self, run_id: str) -> list[dict[str, Any]]:
+        """Every column, ``centroid`` included — the FIT-CONSUMING shape.
+
+        ``_assign_pending`` (``app/worker/kinds_session_topics.py``) needs the
+        raw 384-dim vectors to run ``nearest_centroid`` against; that is the
+        ONLY caller that should reach for this method. A browser-facing
+        caller wants :meth:`topics_for_display` instead — see its docstring
+        for why shipping ``centroid`` to the API is a real cost, not a
+        theoretical one.
+        """
         stmt = (
             select(SessionTopic)
             .where(SessionTopic.run_id == run_id)
             .order_by(SessionTopic.size.desc(), SessionTopic.topic_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def topics_for_display(self, run_id: str) -> list[dict[str, Any]]:
+        """Every column EXCEPT ``centroid`` — the API/page-consuming shape.
+
+        ``GET /api/admin/session-analysis/topics`` renders a table (name,
+        size, mean distance, medoid link) and never plots or compares
+        vectors, so it has no use for ``centroid`` — a 384-``REAL`` array per
+        topic. At the default ``k=125`` that column alone is ~48,000 floats,
+        roughly 1 MB of JSON, shipped to the browser on every page load for
+        nothing: it also puts the run's whole vector space in a client that
+        has no business seeing it. ``_assign_pending`` is the one caller that
+        actually needs the vectors; it uses :meth:`topics_for` instead.
+        """
+        cols = [c for c in SessionTopic.__table__.columns if c.name != "centroid"]
+        stmt = (
+            select(*cols).where(SessionTopic.run_id == run_id).order_by(SessionTopic.size.desc(), SessionTopic.topic_id)
         )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]

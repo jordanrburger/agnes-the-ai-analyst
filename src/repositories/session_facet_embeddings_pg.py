@@ -19,6 +19,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionFacetEmbedding
 
+# Mirrors src/repositories/corpus_chunks_pg.py's ``_EMBED_DIM`` — same 384-dim
+# bge-small space (src/ingest/embeddings.py::EMBED_DIM), duplicated per-module
+# rather than cross-imported from a sibling repo's private constant (see that
+# module's own comment on the same choice). ``src/models/session_topics.py``
+# claims this is validated "on the same rule" as corpus_chunks; this constant
+# and the check below are what make that claim true rather than a comment
+# that lies.
+_EMBED_DIM = 384
+
 
 class SessionFacetEmbeddingsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -36,9 +45,20 @@ class SessionFacetEmbeddingsPgRepository:
             return {(r[0], r[1]): (r[2], r[3]) for r in conn.execute(stmt)}
 
     def upsert_many(self, rows: list[dict[str, Any]]) -> int:
-        """Insert or replace embeddings. A re-embed REPLACES; it never appends."""
+        """Insert or replace embeddings. A re-embed REPLACES; it never appends.
+
+        Validates every row's ``embedding`` length up front, before any
+        insert round-trip — the same shape as ``corpus_chunks_pg.py``'s
+        ``add_many``, so a wrong-dimension vector never reaches a fit that
+        would silently blend two vector spaces (or crash a numpy stack on a
+        ragged array) many ticks later.
+        """
         if not rows:
             return 0
+        for row in rows:
+            embedding = row.get("embedding")
+            if embedding is not None and len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
         table = SessionFacetEmbedding.__table__
         stmt = pg_insert(table).values(rows)
         update_cols = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
@@ -74,7 +94,20 @@ class SessionFacetEmbeddingsPgRepository:
         computed over rows that HAVE an assignment, so a growing never-embedded
         backlog is invisible to it. One number answers "are the topics still
         true"; this one answers "are the topics still about everything".
+
+        Excludes rows with no composable text (FIX 5, whole-branch review): a
+        row where both ``task_label`` and ``task_summary`` are NULL/blank has
+        nothing ``compose_facet_text`` (``src/session_analysis/facet_text.py``)
+        can build, so ``_embed_pending`` deliberately skips it forever, on
+        every tick. Counting it here made a handful of extraction failures
+        look like a backlog that never drains to zero, when the page's own
+        label — "conversations analysed but not yet embedded" — promises it
+        should. The predicate mirrors ``compose_facet_text``'s own
+        strip-then-check: ``trim(x) != ''`` is NULL (excluded from the WHERE)
+        for a NULL column exactly like it is for one holding only whitespace,
+        so an all-whitespace facet is skipped the same way a NULL one is.
         """
+        has_text = (func.trim(SessionFacet.task_label) != "") | (func.trim(SessionFacet.task_summary) != "")
         joined = (
             select(func.count())
             .select_from(
@@ -85,8 +118,11 @@ class SessionFacetEmbeddingsPgRepository:
                 )
             )
             .where(
-                (SessionFacetEmbedding.source.is_(None))
-                | (SessionFacetEmbedding.embedding_version != embedding_version)
+                (
+                    (SessionFacetEmbedding.source.is_(None))
+                    | (SessionFacetEmbedding.embedding_version != embedding_version)
+                )
+                & has_text
             )
         )
         with self._engine.connect() as conn:

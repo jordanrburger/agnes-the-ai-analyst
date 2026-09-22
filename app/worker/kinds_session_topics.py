@@ -117,13 +117,25 @@ def _skip(reason: str) -> dict[str, Any]:
 
 
 def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """(config, skip_result) — exactly one is non-None.
+    """(config, skip_result) — exactly one is non-None, UNLESS this raises.
 
     ``needs_embedder`` is True for ``run_assign`` and False for ``run_fit``:
     the fit only reads ALREADY-stored vectors and needs scikit-learn, never
     the embedding model itself — gating it on ``embedding_available()`` would
     defeat the entire point of the tier split (the fit surviving a degraded
     embedder; see ``EmbedderDegraded``'s docstring).
+
+    The one exception to "exactly one non-None": when ``needs_embedder`` and
+    this worker already recorded a degradation, this RAISES ``EmbedderDegraded``
+    rather than returning a skip. A skip here would complete the job cleanly
+    (``jobs.error`` stays ``NULL``), and the next hourly enqueue creates a
+    brand-new ``session-topics-assign`` row with no marker at all —
+    ``last_degradation_from_jobs()`` (a different, api-process reader) orders
+    by ``created_at DESC`` and would read that clean new row and report
+    ``None``, i.e. HEALTHY, within one scheduler interval of a worker that is
+    still permanently dead. Raising instead makes every tick fail and persist
+    the marker afresh (``retry_in_seconds=300``, per Task 8), so the signal
+    never goes stale before someone restarts the worker.
     """
     cfg = get_session_analysis_clustering_config()
     if cfg is None:
@@ -136,8 +148,13 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
         # unless this runs first. One fix is "restart the worker"; the other
         # is "rebuild the image" — conflating them sends an operator down the
         # wrong path.
-        return None, _skip(
-            f"embedder degraded on this worker ({_DEGRADATION['detail']}); restart the worker to recover"
+        #
+        # RAISE, not skip: see this function's docstring. A skip would let
+        # the job complete "done" and erase the persisted marker within one
+        # scheduler interval — the exact bug this branch exists to prevent.
+        raise EmbedderDegraded(
+            f"embedder_degraded: embedder degraded on this worker ({_DEGRADATION['detail']}); "
+            "restart the worker to recover"
         )
     if needs_embedder and not embedding_available():
         return None, _skip("clustering requires the agnes[embeddings] extra (bge-small)")

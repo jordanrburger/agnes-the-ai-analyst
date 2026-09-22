@@ -108,12 +108,22 @@ def clustering_on(monkeypatch):
 
 @pytest.fixture
 def fake_embedder(monkeypatch):
-    """Deterministic 2-dim 'embeddings' derived from the text itself."""
+    """Deterministic 384-dim 'embeddings' derived from the text itself.
+
+    Only the first two coordinates carry any signal (``len(t) % 7`` and a
+    char-sum hash); the remaining 382 are zero-padding. FIX 3 (whole-branch
+    review) made ``upsert_many``/``complete_run`` validate vector length
+    against the real 384-dim bge-small space, so a fake short vector would
+    now raise ``ValueError`` on the very first write. Padding with a
+    CONSTANT tail changes no test's relative distances — every vector gets
+    the identical zero contribution in the padded dimensions — so this is
+    purely a dimension fix, not a behavior change.
+    """
     calls = []
 
     def _embed(texts):
         calls.append(list(texts))
-        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11)] for t in texts]
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * 382)] for t in texts]
 
     monkeypatch.setattr(worker, "embed_texts", _embed)
     monkeypatch.setattr(worker, "embedding_available", lambda: True)
@@ -177,9 +187,18 @@ def test_embedding_version_bump_re_embeds_unchanged_text(
     assert fake_embedder and fake_embedder[0] == ["alpha"]
 
 
-def test_fit_is_enqueued_once_under_a_fixed_idempotency_key(
+def test_run_assign_enqueues_a_fit_with_the_no_active_run_reason(
     monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
 ):
+    """Renamed from ``test_fit_is_enqueued_once_under_a_fixed_idempotency_key``
+    (FIX 4, whole-branch review): this test patches ``_enqueue_fit`` itself
+    and asserts on a tuple the lambda constructs, so it only ever proved that
+    ``_refit_reason`` returns ``"no_active_run"`` here and that the
+    ``FIT_IDEMPOTENCY_KEY`` constant exists — never that two overlapping
+    enqueues actually dedupe to one job. That real property now has its own
+    test, ``test_two_overlapping_fit_enqueues_under_the_fixed_key_dedupe_to_one_job``
+    below, which drives the live ``jobs_repo()`` rather than a fake.
+    """
     enqueued = []
     monkeypatch.setattr(worker, "_enqueue_fit", lambda reason: enqueued.append((reason, worker.FIT_IDEMPOTENCY_KEY)))
     seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
@@ -187,6 +206,36 @@ def test_fit_is_enqueued_once_under_a_fixed_idempotency_key(
     worker.run_assign({})
 
     assert enqueued == [("no_active_run", "session-topics-fit")]
+
+
+def test_two_overlapping_fit_enqueues_under_the_fixed_key_dedupe_to_one_job(pg_app):
+    """The REAL property the design requires (FIX 4, whole-branch review):
+    "two overlapping assign ticks, and a manual refit during a running fit,
+    each produce exactly one fit, proving the fixed idempotency key." Drives
+    the live ``jobs_repo().enqueue()`` against a real Postgres ``jobs`` table
+    — not a fake ``_Jobs`` class and not a patched ``_enqueue_fit`` — because
+    the dedup guarantee lives in the jobs table's partial unique index
+    (``idx_jobs_idem``, ``WHERE idempotency_key IS NOT NULL AND status IN
+    ('queued', 'running')``), not in anything ``app.worker.kinds_session_
+    topics`` itself does.
+    """
+    from src.repositories import jobs_repo
+
+    jobs = jobs_repo()
+
+    # Two overlapping assign ticks both discovering "no active run" ...
+    first = jobs.enqueue("session-topics-fit", {"reason": "no_active_run"}, idempotency_key=worker.FIT_IDEMPOTENCY_KEY)
+    # ... and an operator clicking "Refit now" while that fit is still queued.
+    second = jobs.enqueue(
+        "session-topics-fit", {"reason": "admin_requested"}, idempotency_key=worker.FIT_IDEMPOTENCY_KEY
+    )
+
+    assert first["deduped"] is False
+    assert second["deduped"] is True
+    assert second["id"] == first["id"]
+
+    queued = jobs.list(kind="session-topics-fit")
+    assert len(queued) == 1
 
 
 def test_fit_produces_topics_with_medoid_provisional_names(pg_app, clustering_on, fake_embedder, seed_facets):
@@ -273,6 +322,15 @@ def test_a_second_tick_after_degradation_reports_restart_not_missing_extra(
     sticky) — so without a degradation-first check in _gate, every tick after
     the first would misreport a live degradation as "the extra was never
     installed". One fix is a restart; the other is rebuilding the image.
+
+    Fix wave (CRITICAL FIX 1): the second tick must RAISE again, not return a
+    "skipped" dict. A skip completes the job "done" with ``jobs.error`` left
+    ``NULL``, and the next hourly enqueue then creates a brand-new
+    ``session-topics-assign`` row carrying no marker at all —
+    ``last_degradation_from_jobs()`` orders by ``created_at DESC``, so within
+    one scheduler interval it would read that clean new row and report the
+    worker HEALTHY even though it is still permanently degraded. Raising
+    every tick keeps refreshing the persisted marker instead.
     """
     seed_facets([("chat", "t1", "alpha")])
     monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
@@ -281,11 +339,13 @@ def test_a_second_tick_after_degradation_reports_restart_not_missing_extra(
 
     # Simulate the real, sticky degradation this worker would now exhibit.
     monkeypatch.setattr(worker, "embedding_available", lambda: False)
-    result = worker.run_assign({})
+    with pytest.raises(worker.EmbedderDegraded) as exc_info:
+        worker.run_assign({})
 
-    assert result["status"] == "skipped"
-    assert "restart" in result["reason"].lower()
-    assert "extra" not in result["reason"].lower()
+    message = str(exc_info.value).lower()
+    assert message.startswith("embedder_degraded:")
+    assert "restart" in message
+    assert "extra" not in message
 
 
 def test_fit_still_runs_on_a_process_whose_embedder_degraded(
