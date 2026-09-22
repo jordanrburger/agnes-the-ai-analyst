@@ -364,3 +364,58 @@ def test_run_assign_places_a_new_conversation_via_nearest_centroid(pg_app, clust
     # ("nearest_centroid") — `drift_for` is the only repo-level view that
     # distinguishes the two populations.
     assert session_topics_repo().drift_for(run["id"]) == {"total": 4, "incremental": 1}
+
+
+def test_last_degradation_from_jobs_reads_the_real_persisted_marker(pg_app):
+    """Fix round 2: the one committed test for last_degradation_from_jobs().
+
+    Every OTHER degradation test in this file exercises the in-process
+    ``_DEGRADATION`` global via ``degradation_state()`` — invisible to a
+    DIFFERENT process, which is exactly why Task 9's admin page needs
+    ``last_degradation_from_jobs()`` instead. Without a test driving the
+    real job lifecycle, three plausible regressions would all ship green:
+    the marker string drifting apart between ``EmbedderDegraded``'s message
+    and the ``startswith`` check, ``jobs_repo().list()``'s ordering no
+    longer meaning "most recent", or ``app/worker/runtime.py`` changing what
+    it persists into ``jobs.error``. Any of those silently returns ``None``
+    forever and the fifth availability gate quietly stops firing.
+
+    Drives the actual three calls ``app/worker/runtime.py`` makes —
+    ``enqueue`` -> ``claim_next`` -> ``fail`` — rather than writing
+    ``jobs.error`` directly, so a change to any of those real code paths is
+    what this test is exercising, not a re-description of them.
+    """
+    from src.repositories import jobs_repo
+
+    jobs = jobs_repo()
+
+    job = jobs.enqueue("session-topics-assign", {})
+    claimed = jobs.claim_next(kinds=["session-topics-assign"], worker_id="test-worker")
+    assert claimed is not None and claimed["id"] == job["id"]
+
+    # str(exc), not a hand-typed literal: if the marker prefix ever drifts
+    # apart between EmbedderDegraded's own message and the startswith check
+    # in last_degradation_from_jobs, THIS assertion is what catches it —
+    # a copy-pasted literal here would just silently agree with itself.
+    exc = worker.EmbedderDegraded("embedder_degraded: embed_texts returned None")
+    finalized = jobs.fail(claimed["id"], "test-worker", claimed["lease_token"], str(exc))
+    assert finalized is True
+
+    result = worker.last_degradation_from_jobs()
+    assert result is not None
+    assert result["reason"] == "embedder_degraded"
+    assert result["at"] is not None
+
+    # Negative case, and the ordering seam in one assertion: a NEWER job of
+    # the same kind failed with an UNRELATED error must make the reader
+    # return None — not the older degraded job's marker. This only holds if
+    # jobs_repo().list() actually orders by "most recent" correctly; an
+    # ordering regression would make this assertion see the OLD degraded
+    # job instead and pass for the wrong reason, so it has to run after, and
+    # against a job created after, the positive case above.
+    job2 = jobs.enqueue("session-topics-assign", {})
+    claimed2 = jobs.claim_next(kinds=["session-topics-assign"], worker_id="test-worker")
+    assert claimed2 is not None and claimed2["id"] == job2["id"]
+    jobs.fail(claimed2["id"], "test-worker", claimed2["lease_token"], "some other unrelated failure")
+
+    assert worker.last_degradation_from_jobs() is None
