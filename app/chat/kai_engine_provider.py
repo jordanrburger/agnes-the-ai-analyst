@@ -183,6 +183,21 @@ _QUESTION_TOOL = "AskUserQuestion"
 _APPROVAL_REASON = "This tool is not marked read-only, so the engine asks before running it."
 
 
+#: The plan-mode exit. Named here for the same reason `_QUESTION_TOOL` is:
+#: the engine treats every tool alike, and this one is not — its approval
+#: card has to carry the plan, and it must never be remembered for the
+#: session, because the next plan is a different plan. Mirrors the native
+#: runner's PLAN gate (`app/chat/runner.py::_check_plan_exit`), so the two
+#: providers put the same decision in front of a user (#2693).
+_PLAN_EXIT_TOOL = "ExitPlanMode"
+
+#: Matches the native gate's cap. A plan the card cannot carry whole is
+#: better refused than shown truncated — but this provider cannot refuse a
+#: call the engine already decided to raise, so here it is only a bound on
+#: what crosses the wire.
+_PLAN_MAX_CHARS = 16_000
+
+
 def _session_key(tool_name: str, args: Any) -> str:
     """``"Allow for session"`` key: the tool AND its arguments.
 
@@ -1026,7 +1041,12 @@ class KaiEngineHandle:
         # failed approved nothing, so a later identical call must ask again.
         if state is not None and decision == "allow_session":
             key = state.approval_keys.get(request_id)
-            if key:
+            # A plan is never remembered: "approve every future plan
+            # unasked" is not something this card can honestly offer, and
+            # the native gate does not offer it either. The decision still
+            # stands for THIS call — `_post_approval` already sent it — it
+            # simply leaves nothing behind (#2693).
+            if key and state.tool_names.get(request_id, "") != _PLAN_EXIT_TOOL:
                 self._session_approved.add(key)
 
     def knows_approval(self, request_id: str) -> bool:
@@ -1401,7 +1421,8 @@ class KaiEngineHandle:
             args = state.tool_args.get(tool_call_id, {})
             key = _session_key(tool_name, args)
             state.approval_keys[tool_call_id] = key
-            if key in self._session_approved:
+            is_plan_exit = tool_name == _PLAN_EXIT_TOOL
+            if key in self._session_approved and not is_plan_exit:
                 # "Allow for session", honoured: the user already approved this
                 # exact call (tool + arguments) earlier in this session, so the
                 # engine's request is answered here — no card, no pending
@@ -1413,22 +1434,33 @@ class KaiEngineHandle:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow_session", remembered=True))
                 return
             state.pending_approvals.add(tool_call_id)
+            # A plan exit carries the plan itself. Clients branch on this
+            # FIELD, not on the tool name, so lifting it out of `args` here
+            # is the whole of what makes the engine provider draw the same
+            # plan card the native runner does — otherwise the user decides
+            # on 2 000 characters of pretty-printed JSON (#2693).
+            plan = args.get("plan") if isinstance(args, dict) else None
+            plan = plan[:_PLAN_MAX_CHARS] if isinstance(plan, str) and plan.strip() else ""
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
             # the block readable even after the 2000-char truncation.
-            self.stdout.feed_frame(
-                {
-                    "type": "approval_request",
-                    # The engine keys the decision on toolCallId, so the card's
-                    # request_id IS the toolCallId — deliver_approval_decision
-                    # hands it back verbatim.
-                    "request_id": tool_call_id,
-                    "tool": tool_name,
-                    "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
-                    "reason": _APPROVAL_REASON,
-                    "timeout_seconds": self._approval_timeout_seconds,
-                }
-            )
+            frame = {
+                "type": "approval_request",
+                # The engine keys the decision on toolCallId, so the card's
+                # request_id IS the toolCallId — deliver_approval_decision
+                # hands it back verbatim.
+                "request_id": tool_call_id,
+                "tool": tool_name,
+                "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
+                "reason": _APPROVAL_REASON,
+                "timeout_seconds": self._approval_timeout_seconds,
+                # Literal key, dropped when empty: `tests/test_agent_sse.py`'s
+                # emitter/mapper drift guard reads literal keys only.
+                "plan": plan,
+            }
+            if not frame["plan"]:
+                del frame["plan"]
+            self.stdout.feed_frame(frame)
             if not self._approvals_enabled:
                 # Operator kill-switch (chat.approvals_enabled=false): the
                 # native gate denies instantly with an actionable message
