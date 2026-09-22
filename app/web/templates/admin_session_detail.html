@@ -6,6 +6,9 @@
 {% set page_hero_subtitle = "Per-session JSONL viewer." %}
 
 {% block head_extra %}
+{# The view filter uses the shared segmented control (`.fbar-seg`), the same
+   one /library, /stack and the admin pages render — not a bespoke copy. #}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
 .obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
@@ -48,9 +51,6 @@
 .td-toggle { display: block; margin-top: 6px; color: var(--ds-primary); font-size: 12px;
   background: none; border: 0; padding: 0; cursor: pointer; }
 .td-toggle:hover { text-decoration: underline; }
-.td-jump { color: var(--ds-primary); font-size: 11px; background: none; border: 0;
-  padding: 0; cursor: pointer; white-space: nowrap; }
-.td-jump:hover { text-decoration: underline; }
 .td-pre { background: var(--border-light, #f3f4f6); border-radius: 6px;
   padding: 10px 12px; margin: 0; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto; }
@@ -63,6 +63,31 @@
                  background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
                  font-size: 13px; line-height: 1.45; }
 .td-unverified b { font-weight: 600; }
+
+/* View filter. The control and its notice live OUTSIDE `.td-events`, so a
+   filtered view can never hide the thing announcing the filter. */
+.td-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: 0 0 14px; }
+.td-filter-note { margin: 0; font-size: 12px; color: var(--ds-text-secondary);
+  display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.td-filter-note b { color: var(--ds-text-primary); font-weight: 600; }
+.td-show-all { color: var(--ds-primary); background: none; border: 0; padding: 0;
+  font: inherit; font-size: 12px; cursor: pointer; }
+.td-show-all:hover { text-decoration: underline; }
+.td-events[data-view="conversation"] .td-event[data-group="tool"] { display: none; }
+.td-events[data-view="tools"] .td-event[data-group="text"] { display: none; }
+
+/* A call with no result, or a result with no call. Both are evidence (an
+   interrupted session; a truncated JSONL), so both are stated in the card
+   rather than left as an empty half. */
+.td-note { margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px;
+  line-height: 1.45; color: var(--ds-text-secondary);
+  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
+  border: 1px dashed var(--ds-border); }
+.td-section-label + .td-note { margin-top: 0; }
+.td-event-body > .td-note + .td-section-label { margin-top: 12px; }
+.td-event-body > .td-pre + .td-section-label,
+.td-event-body > .td-pre + .td-note { margin-top: 12px; }
 </style>
 {% endblock %}
 
@@ -89,7 +114,19 @@
     </div>
   </header>
 
-  <section class="td-events" id="td-events">
+  <section class="td-controls" id="td-controls" hidden>
+    <div class="fbar-seg" role="group" aria-label="Filter transcript">
+      <button type="button" class="fbar-seg__btn is-active" data-view="all"
+              aria-pressed="true">All <span class="fbar-seg__n" id="td-n-all"></span></button>
+      <button type="button" class="fbar-seg__btn" data-view="conversation"
+              aria-pressed="false">Conversation <span class="fbar-seg__n" id="td-n-conversation"></span></button>
+      <button type="button" class="fbar-seg__btn" data-view="tools"
+              aria-pressed="false">Tools <span class="fbar-seg__n" id="td-n-tools"></span></button>
+    </div>
+    <p class="td-filter-note" id="td-filter-note" role="status" aria-live="polite" hidden></p>
+  </section>
+
+  <section class="td-events" id="td-events" data-view="all">
     <div class="obs-empty" id="td-loading">Loading transcript…</div>
   </section>
 </div>
@@ -102,6 +139,14 @@
   const loading = document.getElementById('td-loading');
   const metaRoot = document.getElementById('td-meta');
   const nextErrBtn = document.getElementById('td-prev-err');
+  const controls = document.getElementById('td-controls');
+  const filterNote = document.getElementById('td-filter-note');
+  const segBtns = [...document.querySelectorAll('.fbar-seg__btn[data-view]')];
+  // Every ORIGINAL event index -> the card that now renders it. A merged
+  // result shares its call's card, which is what keeps #ev-N permalinks
+  // shared before this change resolving onto something.
+  const cardByIdx = new Map();
+  let cardCounts = { conversation: 0, tools: 0 };
 
   function escapeHtml(s) {
     if (s == null) return '';
@@ -202,68 +247,153 @@
     return '<div><a class="td-activity-link" href="' + escapeHtml(href) + '">Activity timeline ↗</a></div>';
   }
 
-  function renderEvent(ev, idx) {
+  // ---- Grouping ----------------------------------------------------------
+  // The payload is a FLAT chronological event list, and a call is never
+  // adjacent to its answer: an assistant turn emits all of its tool_use
+  // blocks before any tool_result arrives (a turn with parallel calls reads
+  // call, call, result, result), and a text block can sit between them. One
+  // card per event therefore split every call from its output. So: group
+  // first, render second — one card per tool CALL, carrying its own result.
+  //
+  // Three shapes must survive the grouping, because each is evidence:
+  //   - a call with no result   -> the session was interrupted mid-call
+  //   - a result with no call   -> the JSONL was truncated before the call
+  //   - a duplicate result echo -> the first merges, later ones stand alone
+  // Nothing is ever dropped for lack of a partner.
+  function buildCards(events) {
+    const firstResultIdx = Object.create(null);
+    events.forEach((ev, i) => {
+      if (ev.kind === 'tool_result' && ev.tool_use_id && !(ev.tool_use_id in firstResultIdx)) {
+        firstResultIdx[ev.tool_use_id] = i;
+      }
+    });
+    const consumed = new Set();
+    const cards = [];
+    events.forEach((ev, i) => {
+      if (ev.kind === 'tool_use') {
+        const ri = ev.tool_use_id ? firstResultIdx[ev.tool_use_id] : undefined;
+        // Only a result that arrives AFTER the call can be this call's answer.
+        const merged = ri !== undefined && ri > i;
+        if (merged) consumed.add(ri);
+        cards.push({
+          group: 'tool', call: ev, callIdx: i,
+          result: merged ? events[ri] : null, resultIdx: merged ? ri : null, idx: null,
+        });
+      } else if (ev.kind === 'tool_result') {
+        // Already merged into its call above; its index resolves there too.
+        if (consumed.has(i)) return;
+        cards.push({ group: 'tool', call: null, callIdx: null, result: ev, resultIdx: i, idx: null });
+      } else {
+        cards.push({ group: 'text', ev: ev, callIdx: null, resultIdx: null, idx: i });
+      }
+    });
+    return cards;
+  }
+
+  function note(text) {
+    const el = document.createElement('p');
+    el.className = 'td-note';
+    el.textContent = text;
+    return el;
+  }
+
+  function section(body, label) {
+    const el = document.createElement('div');
+    el.className = 'td-section-label';
+    el.textContent = label;
+    body.appendChild(el);
+  }
+
+  function renderCard(card) {
+    // A card's identity is its FIRST event's index, so a merged card keeps
+    // the call's #ev-N and the result's index maps onto the same card.
+    const idx = card.group === 'text' ? card.idx
+              : (card.callIdx != null ? card.callIdx : card.resultIdx);
+    const head = card.group === 'text' ? card.ev : (card.call || card.result);
+    const errored = !!(card.result && card.result.is_error);
+
     const el = document.createElement('div');
     el.className = 'td-event';
+    el.dataset.group = card.group;
     el.dataset.idx = idx;
     el.id = 'ev-' + idx;
-    if (ev.kind === 'tool_result' && ev.is_error) el.classList.add('is-error');
-    if ((ev.kind === 'tool_use' || ev.kind === 'tool_result') && ev.tool_use_id) {
-      // Pairing hooks: wirePairs() links each call to its result by this id.
-      el.dataset.kind = ev.kind;
-      el.dataset.tuid = ev.tool_use_id;
-    }
+    if (errored) el.classList.add('is-error');
 
-    let chipClass = ev.kind;
-    let chipLabel = ev.kind;
-    if (ev.kind === 'text') {
-      chipClass = ev.role || 'user';
-      chipLabel = ev.role || 'message';
-    }
-    if (ev.kind === 'tool_result' && ev.is_error) chipClass += ' is-error';
+    const tuid = (card.call && card.call.tool_use_id) || (card.result && card.result.tool_use_id);
+    // Kept as the card's pairing key: several calls to the same tool in one
+    // turn stay distinguishable by id, never by name.
+    if (tuid) el.dataset.tuid = tuid;
 
+    let chips = '';
     let headRight = '';
-    if (ev.kind === 'tool_use' || ev.kind === 'tool_result') {
-      // tool_result events carry the tool_name of the call they answer
-      // (server-resolved via tool_use_id) so the card is labeled by tool,
-      // not by an opaque toolu_… id.
-      headRight = '<span class="td-tool-name">' + escapeHtml(ev.tool_name || ev.tool_use_id || '') + '</span>';
+    if (card.group === 'text') {
+      // A turn always carries a role today; if one ever doesn't, say
+      // "message" rather than assert a side it might not be on.
+      const role = head.role || 'user';
+      const label = head.role || 'message';
+      chips = '<span class="td-role-chip ' + escapeHtml(role) + '">' + escapeHtml(label) + '</span>';
+    } else {
+      // One card, so the chip says what HAPPENED rather than which JSONL
+      // block this came from; a second chip carries the state worth scanning.
+      chips = '<span class="td-role-chip tool_use">tool</span>';
+      if (errored) chips += '<span class="td-role-chip tool_result is-error">error</span>';
+      else if (card.call && !card.result) chips += '<span class="td-role-chip tool_use">no result</span>';
+      else if (!card.call) chips += '<span class="td-role-chip tool_result">orphan result</span>';
+      const name = (card.call && card.call.tool_name)
+                || (card.result && card.result.tool_name) || tuid || '';
+      headRight = '<span class="td-tool-name">' + escapeHtml(name) + '</span>';
+    }
+
+    // Measured call->result duration, now that both live on one card.
+    // Exported chat sessions stamp one time on the whole turn, so their delta
+    // is 0 — omitted, never rendered as "0.0s", which would read as a
+    // measurement rather than the absence of one.
+    let durHtml = '';
+    if (card.call && card.result) {
+      const delta = new Date(card.result.ts).getTime() - new Date(card.call.ts).getTime();
+      if (!isNaN(delta) && delta > 0) {
+        durHtml = '<span class="td-duration" title="Time between this call and its result">'
+                + escapeHtml(fmtCallDuration(delta)) + '</span>';
+      }
     }
 
     el.innerHTML =
       '<div class="td-event-head">' +
-        '<span class="td-role-chip ' + chipClass + '">' + escapeHtml(chipLabel) + '</span>' +
-        headRight +
+        chips + headRight + durHtml +
         // The timestamp doubles as the card's permalink (#ev-N), so "look
         // at event 42 in this session" is a shareable URL.
         '<a class="td-ts" href="#ev-' + idx + '" title="Link to this event">' +
-          escapeHtml(fmtTime(ev.ts) || '#') + '</a>' +
+          escapeHtml(fmtTime(head.ts) || '#') + '</a>' +
       '</div>' +
       '<div class="td-event-body" id="td-body-' + idx + '"></div>';
 
     const body = el.querySelector('#td-body-' + idx);
-    if (ev.kind === 'text') {
+    if (card.group === 'text') {
       const pre = document.createElement('pre');
       pre.className = 'td-text';
-      pre.textContent = ev.text || '';
+      pre.textContent = head.text || '';
       body.appendChild(pre);
-    } else if (ev.kind === 'tool_use') {
-      const label = document.createElement('div');
-      label.className = 'td-section-label'; label.textContent = 'Input';
-      body.appendChild(label);
-      const pre = document.createElement('pre');
-      pre.className = 'td-pre';
-      pre.textContent = ev.input == null ? '—' : JSON.stringify(ev.input, null, 2);
-      body.appendChild(pre);
-    } else if (ev.kind === 'tool_result') {
-      const label = document.createElement('div');
-      label.className = 'td-section-label';
-      label.textContent = ev.is_error ? 'Tool output (ERROR)' : 'Tool output';
-      body.appendChild(label);
-      const pre = document.createElement('pre');
-      pre.className = 'td-pre';
-      pre.textContent = ev.text || '—';
-      body.appendChild(pre);
+    } else {
+      if (card.call) {
+        section(body, 'Input');
+        const pre = document.createElement('pre');
+        pre.className = 'td-pre';
+        pre.textContent = card.call.input == null ? '—' : JSON.stringify(card.call.input, null, 2);
+        body.appendChild(pre);
+      } else {
+        body.appendChild(note(
+          'Call not in this transcript — the JSONL begins after it, or was truncated.'));
+      }
+      if (card.result) {
+        section(body, card.result.is_error ? 'Tool output (ERROR)' : 'Tool output');
+        const pre = document.createElement('pre');
+        pre.className = 'td-pre';
+        pre.textContent = card.result.text || '—';
+        body.appendChild(pre);
+      } else {
+        body.appendChild(note(
+          'No result — the session ended before this call returned.'));
+      }
     }
 
     const toggle = document.createElement('button');
@@ -283,11 +413,11 @@
     return el;
   }
 
-  function flashCard(el) {
+  function flashCard(el, tokenName) {
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     // Element.animate() keyframes don't resolve CSS custom properties the
     // way inline styles do — resolve the token to its computed color first.
-    const line = getComputedStyle(el).getPropertyValue('--ds-primary').trim();
+    const line = getComputedStyle(el).getPropertyValue(tokenName || '--ds-primary').trim();
     el.animate(
       [{ outline: `3px solid ${line}` }, { outline: '3px solid transparent' }],
       { duration: 1500 }
@@ -301,52 +431,84 @@
     return Math.round(s / 60) + 'm';
   }
 
-  // Tie inputs to outputs: for every tool_use_id with both a call and a
-  // result card, put a jump link in each header that scrolls to (and
-  // flashes) the counterpart — several calls to the same tool in one turn
-  // stay distinguishable because the pairing key is the id, not the name.
-  // The same pairing yields the call's measured duration (result ts − call
-  // ts), shown on the call card. Exported chat sessions stamp one time on
-  // the whole turn, so their delta is 0 and no duration renders — omitted,
-  // not "0.0s": that zero would read as a measurement.
-  function wirePairs(events) {
-    const uses = {}, results = {};
-    eventsRoot.querySelectorAll('.td-event[data-tuid]').forEach(el => {
-      (el.dataset.kind === 'tool_use' ? uses : results)[el.dataset.tuid] = el;
-    });
-    const useTs = {}, resTs = {};
-    (events || []).forEach(ev => {
-      if (!ev.tool_use_id || !ev.ts) return;
-      const t = new Date(ev.ts).getTime();
-      if (isNaN(t)) return;
-      if (ev.kind === 'tool_use') useTs[ev.tool_use_id] = t;
-      // First result wins — a duplicate result echo must not stretch the duration.
-      else if (ev.kind === 'tool_result' && !(ev.tool_use_id in resTs)) resTs[ev.tool_use_id] = t;
-    });
-    const addJump = (from, to, label, title) => {
-      const btn = document.createElement('button');
-      btn.className = 'td-jump';
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.title = title;
-      btn.addEventListener('click', () => flashCard(to));
-      from.querySelector('.td-event-head').insertBefore(btn, from.querySelector('.td-ts'));
-    };
-    Object.keys(uses).forEach(tuid => {
-      const res = results[tuid];
-      if (!res) return;
-      const delta = resTs[tuid] - useTs[tuid];
-      if (delta > 0) {
-        const dur = document.createElement('span');
-        dur.className = 'td-duration';
-        dur.title = 'Time between this call and its result';
-        dur.textContent = fmtCallDuration(delta);
-        uses[tuid].querySelector('.td-event-head').insertBefore(dur, uses[tuid].querySelector('.td-ts'));
-      }
-      addJump(uses[tuid], res, 'result ↓', 'Jump to this call’s output');
-      addJump(res, uses[tuid], 'call ↑', 'Jump to the input that produced this output');
-    });
+  // ---- View filter ---------------------------------------------------------
+  // Three states. `all` is the default and what an unrecognised value falls
+  // back to. The choice rides in the QUERY STRING, not the hash — `#ev-N`
+  // permalinks already own the hash — so `?view=conversation#ev-42` is one
+  // shareable link that carries both.
+  const VIEWS = ['all', 'conversation', 'tools'];
+  let currentView = 'all';
+
+  function viewFromUrl() {
+    const v = new URLSearchParams(location.search).get('view');
+    return VIEWS.indexOf(v) >= 0 ? v : 'all';
   }
+
+  // Does the CURRENT view hide this card? Answered from the view plus the
+  // card's group — the same question the stylesheet asks — rather than from
+  // layout (offsetParent), which also reports "hidden" for a card that is
+  // merely inside something not yet painted.
+  function isHidden(el) {
+    const g = el && el.dataset ? el.dataset.group : null;
+    return (currentView === 'conversation' && g === 'tool')
+        || (currentView === 'tools' && g === 'text');
+  }
+
+  // Navigating to a card the view hides must never scroll to nothing. Widen
+  // the view first, then flash — and because the segmented control's active
+  // state moves with it, the widening is visible rather than silent.
+  function revealCard(el, tokenName) {
+    if (isHidden(el)) setView('all');
+    flashCard(el, tokenName);
+  }
+
+  function renderFilterNote() {
+    filterNote.textContent = '';
+    if (currentView === 'all') { filterNote.hidden = true; return; }
+    const conversation = currentView === 'conversation';
+    const n = conversation ? cardCounts.tools : cardCounts.conversation;
+    const noun = conversation
+      ? (n === 1 ? 'tool card' : 'tool cards')
+      : (n === 1 ? 'conversation message' : 'conversation messages');
+    const span = document.createElement('span');
+    const label = document.createElement('b');
+    label.textContent = conversation ? 'Conversation only' : 'Tool activity only';
+    span.appendChild(label);
+    // Two things a filtered view owes the reader: what it is holding back,
+    // and that the header's tallies did NOT shrink to match — they are
+    // session totals, and under a filter they would otherwise read as a
+    // count of what is on screen.
+    span.appendChild(document.createTextNode(
+      ' — ' + n + ' ' + noun + ' hidden. The header counts cover the whole session.'));
+    filterNote.appendChild(span);
+    const showAll = document.createElement('button');
+    showAll.type = 'button';
+    showAll.className = 'td-show-all';
+    showAll.textContent = 'Show all';
+    showAll.addEventListener('click', () => setView('all'));
+    filterNote.appendChild(showAll);
+    filterNote.hidden = false;
+  }
+
+  function setView(view, opts) {
+    currentView = VIEWS.indexOf(view) >= 0 ? view : 'all';
+    eventsRoot.dataset.view = currentView;
+    segBtns.forEach(b => {
+      const on = b.dataset.view === currentView;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    renderFilterNote();
+    if (opts && opts.silent) return;
+    // replaceState, not pushState: flipping a filter is not a navigation, and
+    // stacking history entries would make Back mean "undo one filter click".
+    const url = new URL(location.href);
+    if (currentView === 'all') url.searchParams.delete('view');
+    else url.searchParams.set('view', currentView);
+    history.replaceState(null, '', url.toString());
+  }
+
+  segBtns.forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 
   fetch('/api/admin/sessions/' + encodeURIComponent(username) + '/' +
         encodeURIComponent(sessionFile) + '/transcript', { credentials: 'same-origin' })
@@ -386,19 +548,40 @@
         eventsRoot.appendChild(warn);
       }
       const events = d.events || [];
-      let errorCount = 0;
-      events.forEach((ev, i) => {
-        eventsRoot.appendChild(renderEvent(ev, i));
-        if (ev.kind === 'tool_result' && ev.is_error) errorCount++;
+      const cards = buildCards(events);
+      cardCounts = { conversation: 0, tools: 0 };
+      cards.forEach(card => {
+        const el = renderCard(card);
+        eventsRoot.appendChild(el);
+        if (card.group === 'text') cardCounts.conversation++; else cardCounts.tools++;
+        // Register EVERY original event index this card now speaks for,
+        // including that of a result merged into its call — otherwise a
+        // #ev-N link shared before this change would scroll to nothing.
+        [card.idx, card.callIdx, card.resultIdx].forEach(i => {
+          if (i != null) cardByIdx.set(i, el);
+        });
       });
-      wirePairs(events);
+      // Count error CARDS, not error events, so the button's number is
+      // exactly what it will cycle through.
+      const errorCount = cards.filter(c => c.result && c.result.is_error).length;
+      if (cards.length) {
+        document.getElementById('td-n-all').textContent = cards.length;
+        document.getElementById('td-n-conversation').textContent = cardCounts.conversation;
+        document.getElementById('td-n-tools').textContent = cardCounts.tools;
+        controls.hidden = false;
+      }
+      // Honour a filter carried in on the URL. Silent: reflecting the view we
+      // were just handed back into the address bar would be a no-op write.
+      setView(viewFromUrl(), { silent: true });
       // Deep link: /admin/sessions/…#ev-12 scrolls to (and flashes) that
       // card once the transcript has rendered — and again on every in-page
-      // permalink click, so the hash link behaves like the jump buttons.
+      // permalink click. Resolved through cardByIdx rather than by element
+      // id, so an index whose card was merged away still lands somewhere.
       const followHash = () => {
-        if (!/^#ev-\d+$/.test(location.hash)) return;
-        const target = document.getElementById(location.hash.slice(1));
-        if (target) flashCard(target);
+        const m = /^#ev-(\d+)$/.exec(location.hash);
+        if (!m) return;
+        const target = cardByIdx.get(Number(m[1]));
+        if (target) revealCard(target);
       };
       followHash();
       window.addEventListener('hashchange', followHash);
@@ -410,14 +593,10 @@
           const errs = [...eventsRoot.querySelectorAll('.td-event.is-error')];
           if (!errs.length) return;
           cursor = (cursor + 1) % errs.length;
-          errs[cursor].scrollIntoView({ behavior: 'smooth', block: 'center' });
-          // Element.animate() keyframes don't resolve CSS custom properties the
-          // way inline styles do — resolve the token to its computed color first.
-          const dangerLine = getComputedStyle(errs[cursor]).getPropertyValue('--ds-accent-danger-line').trim();
-          errs[cursor].animate(
-            [{ outline: `3px solid ${dangerLine}` }, { outline: '3px solid transparent' }],
-            { duration: 1500 }
-          );
+          // Errors are tool activity, so the conversation-only view hides
+          // every one of them. revealCard widens the view rather than
+          // scrolling to a card nobody can see.
+          revealCard(errs[cursor], '--ds-accent-danger-line');
         });
       }
       if (!events.length) {
