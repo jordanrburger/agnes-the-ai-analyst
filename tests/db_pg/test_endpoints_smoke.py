@@ -4144,6 +4144,12 @@ KNOWN_UNTESTED = {
     # PUT /api/v1/agents/{agent_id}, whose backend split is already
     # exercised by tests/db_pg/test_agents_contract.py.
     "POST /api/agents/{agent_id}/builder/turn",
+    # The engine-backed half of the same builder — covered by
+    # tests/test_agent_builder_engine.py (the trailer parser, the sanitizer,
+    # the owner check). It parses a reply the page already holds and writes
+    # NOTHING (there is no apply on this path; Save is the only write), so
+    # there is no persistence of its own for a PG smoke test to exercise.
+    "POST /api/agents/{agent_id}/builder/engine-reply",
     # One /skills builder turn. Behaviourally covered by
     # tests/test_entity_builder_turns.py. Stateless and writes nothing — no
     # persistence of its own for a PG smoke test to exercise.

@@ -4127,6 +4127,18 @@
             ],
             "title": "Profile"
           },
+          "profile_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Context"
+          },
           "surface": {
             "default": "web",
             "title": "Surface",
@@ -4902,6 +4914,57 @@
           "paused"
         ],
         "title": "ElevationRequest",
+        "type": "object"
+      },
+      "EngineReplyRequest": {
+        "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "plugin_candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Candidates"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 60000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "EngineReplyRequest",
         "type": "object"
       },
       "EnqueueJobRequest": {
@@ -15369,7 +15432,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.1.0"
+    "version": "0.101.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -44485,6 +44548,79 @@
         "summary": "Admin Preview Workspace Template",
         "tags": [
           "claude_md"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/builder/engine-reply": {
+      "post": {
+        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe engine-backed conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
+        "operationId": "builder_engine_reply_api_agents__agent_id__builder_engine_reply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Builder Engine Reply",
+        "tags": [
+          "agents"
         ]
       }
     },
