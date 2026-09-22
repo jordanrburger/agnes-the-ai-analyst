@@ -229,13 +229,24 @@
                 var raw = frame.content || state.stream || '';
                 state.stream = '';
                 if (onAssistant) {
-                  state.processing = true;
+                  /* `reset()` swaps the closure's `state` for a fresh one; a
+                     reply still being processed must finish against the
+                     state that owned its socket and touch nothing if that
+                     state is gone — or it would push stale text into the
+                     next session and unlock a turn that is not its own. */
+                  var st = state;
+                  st.processing = true;
                   Promise.resolve(onAssistant(raw)).then(function (shown) {
-                    state.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
+                    if (st !== state) return;
+                    st.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
                   }, function (e) {
+                    if (st !== state) return;
                     console.error(label + ': reply processing failed', e);
-                    state.msgs.push({ role: 'assistant', text: raw });
-                  }).then(function () { state.processing = false; state.busy = false; onUpdate(); });
+                    st.msgs.push({ role: 'assistant', text: raw });
+                  }).then(function () {
+                    if (st !== state) return;
+                    st.processing = false; st.busy = false; onUpdate();
+                  });
                 } else {
                   state.msgs.push({ role: 'assistant', text: raw });
                   state.busy = false; onUpdate();

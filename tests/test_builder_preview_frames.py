@@ -157,3 +157,31 @@ def test_a_socket_dropped_under_a_parked_card_retires_the_card():
     assert out["parked"] and out["cleared"], "a card whose socket is gone can never be answered — retire it"
     assert out["busy"] is False and out["answerable"] is False
     assert "lost its connection" in out["err"]
+
+
+def test_a_reply_still_processing_when_the_service_is_reset_touches_the_new_state_not_at_all():
+    """`reset()` swaps the closure's state; the old reply's continuation must
+    not push stale text into the next session or unlock its turn."""
+    out = _run(
+        r"""
+(async () => {
+  let finish; let updates = 0;
+  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }), onUpdate: () => { updates++; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'assistant_message', content: 'old reply' });
+  p.reset();
+  const fresh = p.state; const updatesBefore = updates;
+  // A new turn on the new session, still in flight when the old reply lands.
+  const sent2 = p.send('next'); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  const busyBefore = p.state.busy;
+  finish('shown late'); await tick(); await tick();
+  console.log(JSON.stringify({ sameState: fresh === p.state, busyBefore, busyAfter: p.state.busy,
+    msgs: p.state.msgs.map((m) => m.text), updatesDelta: updates - updatesBefore }));
+})();
+"""
+    )
+    assert out["sameState"] and out["busyBefore"] is True
+    assert out["busyAfter"] is True, "the old reply must not unlock the new session's turn"
+    assert out["msgs"] == ["next"], "the old reply must not land in the new session"
