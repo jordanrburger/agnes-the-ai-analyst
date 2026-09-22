@@ -632,10 +632,23 @@ rather than inherited silently.
   truth and returns `False` — so a naive gate reports "requires
   `agnes[embeddings]`" on an instance that demonstrably has the right image,
   sending an operator to rebuild a container when the fix is to restart a
-  worker. The assign job therefore records the encode failure (timestamp and
-  exception class) so the page can say **"embeddings degraded on this worker
-  since <ts> — restart to recover"** as its own fifth state, distinct from the
-  four gates above.
+  worker. The assign job therefore RAISES a typed `EmbedderDegraded` whose
+  message carries the marker `embedder_degraded:`; the worker runtime persists
+  that message into `jobs.error`, and the page reads it back via
+  `jobs_repo().list(kind="session-topics-assign", limit=1)` to say
+  **"embeddings degraded on this worker since <ts> — restart to recover"** as
+  its own fifth state, distinct from the four gates above.
+
+  **It must be PERSISTED, not a process-local flag.** An earlier draft of this
+  design's implementation plan specified a module global, which cannot work:
+  the page renders in the api process and a worker's global is invisible to
+  it, so the fifth gate would never fire in production — the plan's own comment
+  justified the global by citing exactly the cross-process invisibility that
+  rules a global out. `jobs.error` is the cheapest correct channel: it already
+  exists, it already crosses the process boundary, and a degraded embedder
+  genuinely IS a job failure, so marking the job failed is honest rather than a
+  workaround. Raising also means the job retries and keeps failing until
+  someone restarts the worker, which is the loud signal this state deserves.
 
 Deciding whether a scheduled batch job *should* inherit an interactive path's
 permanent degradation flag at all — rather than attempting a fresh load on its
