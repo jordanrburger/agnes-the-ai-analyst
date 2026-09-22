@@ -9,12 +9,13 @@ Covers:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
+from datetime import UTC
 
 import pytest
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
+from tests import _ds_page_source
 from tests._admin_data_sources_source import (
     fetch_admin_data_sources_page,
     read_admin_data_sources_source,
@@ -608,8 +609,8 @@ class TestSourcePipelineStrip:
     def test_strip_is_computed_per_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"probe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -636,10 +637,10 @@ class TestSourcePipelineStrip:
         """The strip is per-connector: the Metastore is a Keboola API, so a
         BigQuery source must not render a semantic cell at all (rather than
         an empty or misleading one)."""
-        from src.repositories import source_connections_repo
-        from app.web.router import _source_pipelines
-
         import uuid
+
+        from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"bqprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -658,8 +659,8 @@ class TestSourcePipelineStrip:
     def test_a_registered_table_is_attributed_to_its_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo, table_registry_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo, table_registry_repo
 
         conn_id = f"attrprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -697,8 +698,8 @@ class TestSourcePipelineStrip:
         has already synced."""
         import uuid
 
-        from src.repositories import glossary_repo, metric_repo, source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import glossary_repo, metric_repo, source_connections_repo
 
         conn_id = f"semprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -1896,7 +1897,7 @@ class TestSharePointSourceCard:
         (`POST .../extraction/run-due`) and the manual trigger
         (`POST .../extract`) read and write."""
         import uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from app.web.router import _source_inventory
         from src.repositories import source_connections_repo
@@ -1911,7 +1912,7 @@ class TestSharePointSourceCard:
         monkeypatch.setattr("app.instance_config.get_value", _fake_get_value)
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
-        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=timezone.utc).isoformat()
+        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=UTC).isoformat()
         source_connections_repo().create(
             id=conn_id,
             name="Corp SharePoint",
@@ -2142,8 +2143,8 @@ class TestSharePointSourceCard:
             .issuer_name(issuer)
             .public_key(key.public_key())
             .serial_number(x509.random_serial_number())
-            .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-            .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=90))
+            .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+            .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=90))
             .sign(key, hashes.SHA256())
         )
         cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -2779,12 +2780,12 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
             "anonymize": False,
         }
         return [
-            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over}
-            for i in range(n)
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over} for i in range(n)
         ]
 
     def _scopes_table(self, scopes, body_extra=""):
         import json
+
         return self._run(
             f"const scopes = {json.dumps(scopes)};\n{body_extra}"
             'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
@@ -2832,8 +2833,8 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
         html = self._scopes_table(scopes)
         assert "Clients/Region One" in html
-        assert ">30<" in html and ">12<" in html          # the counts
-        assert "<tr>" not in html                          # collapsed: no rows yet
+        assert ">30<" in html and ">12<" in html  # the counts
+        assert "<tr>" not in html  # collapsed: no rows yet
         assert 'aria-expanded="false"' in html
 
     def test_a_short_list_stays_one_flat_table(self):
@@ -2848,17 +2849,13 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         the reader must then open would undo the search, and the full path
         is what tells two same-named folders apart."""
         scopes = self._scopes(30)
-        html = self._scopes_table(
-            scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
-        )
+        html = self._scopes_table(scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n')
         assert "sp-scopes__group-head" not in html
         assert "Clients/Region One/Customer 7" in html
         assert html.count('class="ds-sp-scope-row"') == 1
 
     def test_a_filter_matching_nothing_says_so(self):
-        html = self._scopes_table(
-            self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n'
-        )
+        html = self._scopes_table(self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n')
         assert "No folder matches" in html
 
     def test_scopes_table_renders_since_with_default_marker(self):
@@ -3249,6 +3246,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
                 "is_default": False,
                 "has_master_secret": False,
                 "has_chat_tools": False,
+                "has_secret": True,
             }
         )
         for item in self._KEBOOLA_ONLY_ITEMS:
@@ -3257,6 +3255,40 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert "Manage scopes…" not in html
         assert "Update certificate…" not in html
         assert "testConn('kbc-conn-1')" in html
+
+    def test_keboola_only_items_are_pruned_for_other_source_types(self):
+        """TCRD-347 item 3: Rotate storage token / Semantic-layer token /
+        Make default project are Keboola concepts (a Storage API token, a
+        Metastore master token, a multi-project default) — a Snowflake row
+        must not offer them, the same way the SharePoint branch above prunes
+        its own menu."""
+        html = self._run(
+            {
+                "id": "sf-conn-1",
+                "source_type": "snowflake",
+                "name": "Corp Snowflake",
+                "is_default": False,
+                "has_master_secret": False,
+                "has_chat_tools": False,
+            }
+        )
+        for item in ("Rotate storage token", "Set token", "Semantic-layer token", "Make default project"):
+            assert item not in html, f"Keboola-only item {item!r} leaked into the Snowflake menu"
+        assert "Add tables…" in html
+        assert "testConn('sf-conn-1')" in html
+        assert "deleteConn('sf-conn-1')" in html
+
+    def test_rotate_storage_token_reads_set_token_when_unset(self):
+        """TCRD-347 item 7: matches the Semantic-layer token row's own
+        set/rotate distinction (hasMaster ? 'Rotate' : 'Set token')."""
+        unset_html = self._run(
+            {"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": False}
+        )
+        assert "Set token" in unset_html
+        assert "Rotate storage token" not in unset_html
+
+        set_html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": True})
+        assert "Rotate storage token" in set_html
 
 
 class TestMapSpSiteGroup:

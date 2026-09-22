@@ -6397,16 +6397,24 @@ function _sourceMenuItems(row) {
     <button type="button" class="apg-menu__item apg-menu__item--danger" role="menuitem" onclick="closeSourceMenu(); deleteConn('${id}')">Delete source</button>`;
   }
   const isDefault = row.is_default === true || row.is_default === 1;
+  const isKeboola = row.source_type === "keboola";
   const hasMaster = row.has_master_secret === true;
+  const hasStorageToken = row.has_secret === true;
   const chatOn = row.has_chat_tools === true;
+  // Rotate storage token / Semantic-layer token / Make default project are
+  // Keboola-only concepts (a Storage API token, a Metastore master token, a
+  // multi-project default) — pruned here the same way SharePoint's branch
+  // above prunes its own menu, so a Snowflake/Databricks/BigQuery/Jira/local
+  // row does not offer an action it cannot honor.
   return `
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleBrowse('${id}')">Add tables…</button>
     <button type="button" class="apg-menu__item" role="menuitem" data-role="test" onclick="closeSourceMenu(); testConn('${id}')">Test connection</button>
     <div class="apg-menu__sep"></div>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">Rotate storage token</button>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleMasterToken('${id}')">Semantic-layer token <span class="note">${hasMaster ? "set" : "not set"}</span></button>
+    ${isKeboola ? `
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">${hasStorageToken ? "Rotate storage token" : "Set token"}</button>
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleMasterToken('${id}')">Semantic-layer token <span class="note">${hasMaster ? "set" : "not set"}</span></button>` : ""}
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleChatTools('${id}', ${chatOn ? "true" : "false"})">${chatOn ? "Turn off chat tools" : "Turn on chat tools"} <span class="note">${chatOn ? "on" : "off"}</span></button>
-    ${isDefault ? "" : `
+    ${(isDefault || !isKeboola) ? "" : `
     <div class="apg-menu__sep"></div>
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); setDefaultConn('${id}')">Make default project</button>`}
     <div class="apg-menu__sep"></div>
