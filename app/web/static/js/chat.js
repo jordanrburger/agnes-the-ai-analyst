@@ -1969,18 +1969,18 @@ function stripNextActionsFence(markdown) {
 // apart from "you can't see it" after a fact-graph-using turn.
 
 /** Append the end-of-turn scope line under an answer, when this turn's
- *  `fact_claims` tool results named at least one document.
+ *  `graph_claims` tool results named at least one document.
  *
  *  MECHANISM, stated plainly: N/M are a purely CLIENT-SIDE tally of the
  *  `corpus_file_id`/`corpus_id` pairs already shown in this turn's rendered
- *  `fact_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
+ *  `graph_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
  *  filled by `_recordFactClaimsEvidence` as each tool_result frame arrives) —
  *  NOT a fresh server-side aggregate query. That makes it honest in one
- *  direction only: since every `fact_claims` call already ran through the
+ *  direction only: since every `graph_claims` call already ran through the
  *  caller-scoped repository (spec §5), the tally can never OVERCLAIM more
  *  than the caller can actually see — but it CAN undercount, e.g. an agent
- *  that called `fact_search`/`fact_neighbors` without ever reading evidence
- *  via `fact_claims` shows no line at all, same as a turn with no sources.
+ *  that called `graph_search`/`graph_neighbors` without ever reading evidence
+ *  via `graph_claims` shows no line at all, same as a turn with no sources.
  *  Resets the tally after rendering — see `_resetFactsTurnEvidence`. */
 function renderFactsScopeLine(bubble) {
   if (!bubble) return;
@@ -7202,14 +7202,14 @@ const _TOOL_LABELS = {
   WebSearch: "Searching the web",
   WebFetch: "Fetching a page",
   TodoWrite: "Planning steps",
-  // Fact graph over Collections (design doc §13.2 "Chat") — the same
+  // Node graph over Collections (design doc §13.2 "Chat") — the same
   // "raw tool id -> human head" precedent as everything else in this table;
-  // `fact_claims` additionally gets a bespoke RESULT preview instead of the
+  // `graph_claims` additionally gets a bespoke RESULT preview instead of the
   // generic JSON/table fallback (see _renderFactClaimsPreview below).
-  fact_search: "Searched the knowledge graph",
-  fact_neighbors: "Walked related facts",
-  fact_edges: "Listed relationships",
-  fact_claims: "Read the evidence",
+  graph_search: "Searched the knowledge graph",
+  graph_neighbors: "Walked related facts",
+  graph_edges: "Listed relationships",
+  graph_claims: "Read the evidence",
   // Track C7 (@delegation MVP) — the in-sandbox SDK tool
   // `app/chat/runner.py::_delegation_mcp_server` exposes as
   // `mcp__agnes-delegation__delegate_to_agent`; `_plainToolName` strips
@@ -7797,7 +7797,7 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   // SAME preview builder the live path uses in renderToolCallEnd, so a table
   // is a table and an MCP envelope is unwrapped on both paths — the card is
   // one component with one body, not two that resemble each other. `tool`
-  // is passed through so a replayed `fact_claims` card gets the SAME
+  // is passed through so a replayed `graph_claims` card gets the SAME
   // bespoke quote/document preview a live one does (see
   // _renderFactClaimsPreview) instead of a generic JSON dump.
   if (status !== "running" && result !== undefined) {
@@ -8097,12 +8097,12 @@ function renderToolCallEnd(frame) {
   // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
   // often the CALL ID, not the name — see the tool_result case's own
   // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (fact_claims only — search/
+  // tool_call time. Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
   const toolName = wrap.dataset.tool;
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_bareToolName(toolName) === "graph_claims") {
     _recordFactClaimsEvidence(_asToolResultObject(result));
   }
   const body = _renderToolResultPreview(result, toolName, isError);
@@ -8277,9 +8277,9 @@ function _asToolResultObject(result) {
   return _unwrapMcpEnvelope(result);
 }
 
-/** Fact-graph evidence gathered from `fact_claims` tool results during the
+/** Node-graph evidence gathered from `graph_claims` tool results during the
  *  turn in progress — the ONLY fact tool whose response names documents
- *  (`fact_search`/`fact_neighbors` don't carry document identifiers, so
+ *  (`graph_search`/`graph_neighbors` don't carry document identifiers, so
  *  they contribute nothing here). Read once at the end of the turn by
  *  `renderFactsScopeLine` and reset there — see its docstring for the full
  *  mechanism and its honesty note. */
@@ -8299,7 +8299,7 @@ function _recordFactClaimsEvidence(result) {
   }
 }
 
-/** The `fact_claims` tool result's bespoke preview (design doc §13.2
+/** The `graph_claims` tool result's bespoke preview (design doc §13.2
  *  "Chat"): each claim's verbatim quote + evidencing document name, with an
  *  "Open in source" link only when `document.source_url` is present. Falls
  *  back to `null` (letting the generic renderer take over) for anything
@@ -8397,17 +8397,17 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  *  Returns a DOM element ready to append, or null if the result is
  *  empty.
  *
- *  `toolName` (optional) routes ONE tool — `fact_claims` — through a
+ *  `toolName` (optional) routes ONE tool — `graph_claims` — through a
  *  bespoke preview instead of this generic ladder (design doc §13.2
  *  "Chat"): the endpoint that carries quotes/documents reads far better as
- *  a quote list than as a JSON dump or an accidental table. `fact_search`/
- *  `fact_neighbors` are left on the generic path — their JSON already reads
+ *  a quote list than as a JSON dump or an accidental table. `graph_search`/
+ *  `graph_neighbors` are left on the generic path — their JSON already reads
  *  fine here, and they get their human head from `_TOOL_LABELS` alone.
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
 
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_bareToolName(toolName) === "graph_claims") {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
     if (preview) return preview;
     // Unexpected shape (e.g. an error payload) — fall through to the

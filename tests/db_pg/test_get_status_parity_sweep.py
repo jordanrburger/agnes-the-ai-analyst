@@ -36,25 +36,25 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # `tests/db_pg/test_pg_only_route_exemption_mechanism.py`.
 #
 # The fact graph over Collections read surface (build order steps 2+3) has
-# no GET entry here: its one GET route, `/api/facts/{subject_id}/claims`,
+# no GET entry here: its one GET route, `/api/graph/{subject_id}/claims`,
 # carries a path param and is out of scope for THIS sweep by construction
 # (`collect_statuses` skips any path containing "{") — same treatment as
 # every other path-param endpoint in the codebase, none of which are
 # exempted here either. `search`/`neighbors` are POST, so they live in the
 # mutation sweep instead.
 #
-# Build order step 4 (write path) DOES add one: `GET /api/facts/corrections`
+# Build order step 4 (write path) DOES add one: `GET /api/graph/corrections`
 # (the producer export, spec §7.4) is genuinely parameter-free and reaches
-# `facts_repo().list_wrong_corrections()` — DuckDB -> typed 501, Postgres ->
+# `graph_repo().list_wrong_corrections()` — DuckDB -> typed 501, Postgres ->
 # 200 (empty list, nothing seeded). Requires the flag forced on below (this
 # sweep leaves it off by default, unlike the mutation sweep) so the route
 # is actually reached rather than 404ing identically on both backends.
 #
-# `GET /api/facts/ingest-runs` (spec §13.2 source card) is the same shape:
+# `GET /api/graph/ingest-runs` (spec §13.2 source card) is the same shape:
 # parameter-free (its `limit` is a query param with a default, so the
 # route matches with no path template), reaches
-# `facts_ingest_runs_repo().list_recent(...)` — a SEPARATE PG-only repo
-# from `facts_repo()` (see src/repositories/facts_ingest_runs_pg.py) so it
+# `graph_ingest_runs_repo().list_recent(...)` — a SEPARATE PG-only repo
+# from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/agents/prompt-bindings": (
@@ -104,9 +104,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "the attention feed reads `agent_runs`, a PG-only table "
         "(0121_agent_runs, agent-operations-surface wave 1)"
     ),
-    "GET /api/facts/corrections": (
-        "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
-        "to resolve; see src/repositories/facts_pg.py"
+    "GET /api/graph/corrections": (
+        "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
+        "to resolve; see src/repositories/graph_pg.py"
     ),
     "GET /api/admin/service-accounts": (
         "list_service_accounts() reads users.kind, a PG-only column (issue "
@@ -121,21 +121,21 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "implementation to resolve; see src/repositories/ontology_drafts_pg.py"
     ),
     # Node-type counts for the Library's Knowledge tab (TCRD-250) —
-    # parameter-free and reaches facts_repo() before anything else.
-    "GET /api/facts/type-map": (
-        "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
-        "to resolve; see src/repositories/facts_pg.py"
+    # parameter-free and reaches graph_repo() before anything else.
+    "GET /api/graph/type-map": (
+        "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
+        "to resolve; see src/repositories/graph_pg.py"
     ),
     # Entity facets for the Library's filter menu (TCRD-250) — same shape as
     # its type-map sibling above: parameter-free (every query param has a
-    # default) and reaches facts_repo() before anything else.
-    "GET /api/facts/facets": (
-        "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
-        "to resolve; see src/repositories/facts_pg.py"
+    # default) and reaches graph_repo() before anything else.
+    "GET /api/graph/facets": (
+        "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
+        "to resolve; see src/repositories/graph_pg.py"
     ),
-    "GET /api/facts/ingest-runs": (
-        "facts_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
-        "implementation to resolve; see src/repositories/facts_ingest_runs_pg.py"
+    "GET /api/graph/ingest-runs": (
+        "graph_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/graph_ingest_runs_pg.py"
     ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
@@ -247,11 +247,11 @@ def _assert_page_redirect_exemptions_fail_clean(duck: dict[str, int], exempt: di
 
 
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
-    # facts.enabled defaults OFF (the router-level 404 gate would otherwise
+    # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

@@ -1330,7 +1330,7 @@ class TestAnonymizationDeclaredField:
             def list_recent(self, limit=1):
                 return [{"anonymization": {"declared": True, "scopes": {collection_id: {"docs_anonymized": 3}}}}]
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", lambda: _FakeRunsRepo())
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", lambda: _FakeRunsRepo())
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         row = listed.json()["items"][0]
@@ -1357,7 +1357,7 @@ class TestAnonymizationDeclaredField:
             def list_recent(self, limit=1):
                 return [{"anonymization": {"declared": True, "scopes": {collection_id: {"docs_anonymized": 3}}}}]
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", lambda: _FakeRunsRepo())
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", lambda: _FakeRunsRepo())
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         row = listed.json()["items"][0]
@@ -1365,7 +1365,7 @@ class TestAnonymizationDeclaredField:
         assert row["anonymization_declared"] is False
 
     def test_run_report_lookup_failure_degrades_to_not_declared(self, seeded_app, monkeypatch):
-        """`facts_ingest_runs_repo()` raising (PG-only repo on a
+        """`graph_ingest_runs_repo()` raising (PG-only repo on a
         DuckDB-backed instance, per the A3 ratchet) must never 500 the
         wizard's scope listing — it degrades to "nothing declared yet"."""
         c = seeded_app["client"]
@@ -1381,7 +1381,7 @@ class TestAnonymizationDeclaredField:
         def _boom():
             raise RuntimeError("requires_postgres_backend")
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", _boom)
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", _boom)
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         assert listed.status_code == 200
@@ -2268,7 +2268,7 @@ class TestFactsExtractionTrigger:
         r = c.post(self.FACTS_EXTRACT.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "facts_extraction_disabled"
-        assert "extraction.facts.enabled" in r.json()["detail"]["message"]
+        assert "extraction.graph.enabled" in r.json()["detail"]["message"]
 
     def test_409_when_the_facts_surface_is_off(self, seeded_app, monkeypatch):
         monkeypatch.setattr(
@@ -2280,7 +2280,7 @@ class TestFactsExtractionTrigger:
         r = c.post(self.FACTS_EXTRACT.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "facts_extraction_disabled"
-        assert "facts.enabled" in r.json()["detail"]["message"]
+        assert "graph.enabled" in r.json()["detail"]["message"]
 
     def test_happy_path_enqueues_the_exact_payload_shape(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_FACTS_CONFIG))
@@ -2570,7 +2570,7 @@ class TestAclSnapshotFailsCleanOnDuckDB:
 class TestConsolidateCollectionsFailsCleanOnDuckDB:
     """Collection consolidation (`POST .../collections/consolidate`) is
     PG-only by construction — it touches `corpus_file_sources` / `claims` /
-    `fact_alias_sources`, themselves PG-only (A3 ratchet). The happy path
+    `node_alias_sources`, themselves PG-only (A3 ratchet). The happy path
     (preview counts, the real merge, grants union, soft-delete) lives in
     tests/db_pg/test_sharepoint_collection_consolidate_route_pg.py; this
     suite (the DuckDB-backed default here) only proves the typed 501 —
@@ -6113,7 +6113,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert r.status_code == 409, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "facts_extraction_disabled"
-        assert detail["switch"] == "extraction.facts.enabled"
+        assert detail["switch"] == "extraction.graph.enabled"
 
     def test_surface_off_names_facts_enabled(self, seeded_app, monkeypatch):
         monkeypatch.setattr(
@@ -6126,7 +6126,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert r.status_code == 409, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "facts_extraction_disabled"
-        assert detail["switch"] == "facts.enabled"
+        assert detail["switch"] == "graph.enabled"
 
 
 class TestDispatchBookkeepingKeepsSiblings:
@@ -6276,9 +6276,9 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
         # Patched where `facts_graph_counts` resolves it from — a fresh
-        # `from src.repositories import facts_repo` on every call, so
+        # `from src.repositories import graph_repo` on every call, so
         # patching the factory function itself is enough.
-        monkeypatch.setattr("src.repositories.facts_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -6356,7 +6356,7 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
                 time.sleep(2)
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
-        monkeypatch.setattr("src.repositories.facts_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]

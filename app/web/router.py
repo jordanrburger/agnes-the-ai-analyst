@@ -2101,14 +2101,14 @@ def _facts_repo_if_available() -> Any | None:
     error, no empty shell"). Swallows ``RequiresPostgresBackend`` (frozen
     DuckDB app-state) and any other resolution error so a facts-adjacent
     page never 500s over what is, this round, an optional surface."""
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
         return None
     try:
-        from src.repositories import facts_repo
+        from src.repositories import graph_repo
 
-        return facts_repo()
+        return graph_repo()
     except Exception:
         return None
 
@@ -2137,7 +2137,7 @@ def _catalog_card_upload(c: dict) -> dict:
     ``fact_count`` (spec §13.2 "Library" — a collection card reads "N files ·
     M facts"), when > 0, is appended to the meta line on both branches. It is
     the caller-scoped `facts` count the route already computed via
-    `count_visible_facts_for_collection` (feature-flagged, PG-only, absent
+    `count_visible_nodes_for_collection` (feature-flagged, PG-only, absent
     entirely when there are no facts) — never re-derived here."""
     n = c.get("file_count", 0) or 0
     fact_count = c.get("fact_count", 0) or 0
@@ -2396,7 +2396,7 @@ def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[d
 
 #: The four entity types the Library's filter menu slices rows by, each
 #: mapped to the ``data-`` attribute its facet reads and the label the menu
-#: shows. The fact types come from ``app.api.facts.DEFAULT_FACET_TYPES``
+#: shows. The fact types come from ``app.api.graph.DEFAULT_FACET_TYPES``
 #: rather than being restated here, so the page and the API can never offer
 #: different vocabularies for the same question.
 #:
@@ -2435,7 +2435,7 @@ def _entity_facet_spec() -> list[tuple[str, str, str]]:
     rendered under its raw key, which is the honest failure — a menu heading
     reading ``service_offering`` is worse than one fewer heading.
     """
-    from app.api.facts import DEFAULT_FACET_TYPES
+    from app.api.graph import DEFAULT_FACET_TYPES
 
     out: list[tuple[str, str, str]] = []
     for fact_type in DEFAULT_FACET_TYPES:
@@ -2737,7 +2737,7 @@ async def library_page(
     #: into "about them" and "everything else", because a skill or a data
     #: package carries no client at all.
     library_entity_cats = [
-        (facet_key, label, _present_multi(f"entity_{facet_key}")) for _fact_type, facet_key, label in _entity_facets
+        (facet_key, label, _present_multi(f"entity_{facet_key}")) for _node_type, facet_key, label in _entity_facets
     ]
     library_entity_cats = [(k, lbl, opts) for k, lbl, opts in library_entity_cats if opts]
 
@@ -2917,7 +2917,7 @@ def library_facet_search(
     `_entity_facet_spec()`, the same source the index's own menu columns do,
     so this route can never offer a category the page does not have.
 
-    Plain ``def``, not ``async def`` — purely blocking `facts_pg` /
+    Plain ``def``, not ``async def`` — purely blocking `graph_pg` /
     `accessible_collection_ids` DB work, zero ``await``s (Tier-1
     convention, `tests/test_event_loop_offload_guard.py`).
     """
@@ -4491,7 +4491,7 @@ async def library_file_detail(
 # page stays a state read-out, not a data dump.
 _FACTS_SECTION_PAGE_SIZE = 20
 
-# TCRD-296 gap #78: `collection_facts_summary` is the single most expensive
+# TCRD-296 gap #78: `collection_graph_summary` is the single most expensive
 # call this route makes, and the Files section's OWN pager (`?files_page=`)
 # re-renders the WHOLE page without ever touching `facts_page` — so without
 # this cache, clicking through a large collection's file list re-paid the
@@ -4507,7 +4507,7 @@ _FACTS_SECTION_PAGE_SIZE = 20
 # ``(corpus_id, caller_user_id, facts_page, write_version)`` — NEVER shared
 # across callers, so a grant change is visible again within one TTL window
 # at most, not "until the process restarts"; the write-version component
-# (`FactsPgRepository.corpus_facts_version`, bumped by every write path
+# (`GraphPgRepository.corpus_graph_version`, bumped by every write path
 # that can change a corpus's fact graph) makes a real write visible on the
 # VERY NEXT read regardless of the TTL — Devin Review on #2273 caught a
 # live conflict-review item still reading as present after its second
@@ -4532,16 +4532,16 @@ _FACTS_SUMMARY_WAIT_S = 25.0
 
 
 def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *, limit: int, offset: int) -> dict:
-    """TTL-cached wrapper around ``facts_repo_.collection_facts_summary`` —
+    """TTL-cached wrapper around ``facts_repo_.collection_graph_summary`` —
     see the cache's own docstring above for why and the key shape. A cache
     miss (or an expired entry) still calls straight through, so a cold
     process or an empty cache degrades to today's per-request cost, never
-    an error. ``corpus_facts_version`` is read via ``getattr`` rather than
+    an error. ``corpus_graph_version`` is read via ``getattr`` rather than
     called directly — a stub facts repo in a route-level test (e.g.
     ``tests/test_web_library_files_pagination.py``'s ``_FakeFactsRepo``)
     need not implement it, and simply never benefits from write-visible
     invalidation, which does not matter to what that test asserts."""
-    version = getattr(facts_repo_, "corpus_facts_version", lambda _cid: 0)(corpus_id)
+    version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
     key = (corpus_id, user.get("id") or "", offset, version)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
     ours: threading.Event | None = None
@@ -4563,7 +4563,7 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
             break
 
     try:
-        summary = facts_repo_.collection_facts_summary(user, corpus_id, limit=limit, offset=offset)
+        summary = facts_repo_.collection_graph_summary(user, corpus_id, limit=limit, offset=offset)
     finally:
         # Wake peers whether we succeeded or raised — a failure must never be
         # cached, and must never leave peers waiting on a leader that is gone.
@@ -4903,7 +4903,7 @@ def library_detail(
     owner_id = col.get("created_by")
 
     # Facts section (spec §13.2 "Collection detail" — state, not settings).
-    # Deliberately NOT derived here any more: `collection_facts_summary` was
+    # Deliberately NOT derived here any more: `collection_graph_summary` was
     # 4.9s of this route's 6.2s render on a 292k-file / 805k-fact collection
     # (production measurement, 2026-09-08, caught mid-render in
     # `pg_stat_activity`), and it stood between the reader and a page whose
@@ -5026,7 +5026,7 @@ def library_detail(
 
 
 @router.get("/library/{slug}/facts", response_class=HTMLResponse)
-def library_facts_section(
+def library_graph_section(
     slug: str,
     request: Request,
     facts_page: int = 1,
@@ -5093,7 +5093,7 @@ def library_facts_section(
             return HTMLResponse("")
         # `?facts_page=999` used to render an empty list under "Page 999 of
         # 3" with no way back — the total (always computed in full by
-        # `collection_facts_summary`, independent of the requested offset)
+        # `collection_graph_summary`, independent of the requested offset)
         # is what lets us catch that and re-fetch the real last page.
         last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
         if facts_page_clamped > last_page:
@@ -5125,14 +5125,14 @@ def library_facts_section(
             "facts_page": facts_page_clamped,
         },
     )
-    # `library_facts_section.js` asks with `X-Requested-With: fetch`; anything
+    # `library_graph_section.js` asks with `X-Requested-With: fetch`; anything
     # else is a top-level navigation — the detail page's `<noscript>` link.
     # That reader gets the same fragment inside the page shell rather than a
     # styleless partial with no way back (Devin Review on #2433).
     template = (
-        "library_facts_section.html"
+        "library_graph_section.html"
         if request.headers.get("X-Requested-With") == "fetch"
-        else "library_facts_standalone.html"
+        else "library_graph_standalone.html"
     )
     return templates.TemplateResponse(request, template, ctx)
 
@@ -9417,10 +9417,10 @@ def _sharepoint_pipeline_cell(
     confirmed scope's `collection_id` off `conn["config"]["scopes"]`, the
     same rows the crawl itself routes documents into (`connectors.
     sharepoint.crawler._confirmed_scopes` reads the identical field). This
-    used to be `facts_ingest_runs_repo().distinct_corpus_ids()` — every
+    used to be `graph_ingest_runs_repo().distinct_corpus_ids()` — every
     collection this INSTANCE had ever ingested FACTS into, a proxy that only
     worked once a document reached the (opt-in, off-by-default) facts stage.
-    A crawl with `extraction.facts.enabled: false` — the common case — has
+    A crawl with `extraction.graph.enabled: false` — the common case — has
     ALWAYS ingested documents, but the proxy returned `[]` for it, so
     `cell["crawl"]["documents"]` and `cell["extract"]` read as zero/empty on
     an instance that had already indexed real files (live symptom: "CRAWL —
@@ -9531,7 +9531,7 @@ def _sharepoint_pipeline_cell(
         logger.debug("sharepoint pipeline cell: last crawl unavailable for %s: %s", conn.get("id"), e)
 
     # ── facts / graph: NOT computed here (perf follow-up, 2026-09-03 live
-    # finding). `count_visible_facts_for_collections`/`count_visible_edges_
+    # finding). `count_visible_nodes_for_collections`/`count_visible_edges_
     # for_collections` run one query EACH per corpus_id — correct and
     # deliberate (see their own docstrings: the caller's readable set
     # resolves once, but the per-collection COUNT is a genuinely separate,
@@ -9548,14 +9548,14 @@ def _sharepoint_pipeline_cell(
     # painted, never blocking the page response.
     cell["graph"] = None
 
-    # ── the last persisted run report (see facts_ingest_runs_pg.py) — the
+    # ── the last persisted run report (see graph_ingest_runs_pg.py) — the
     # error badges' source, and this cell's only input for the cost
     # placeholder above.
     last_run = None
     try:
-        from src.repositories import facts_ingest_runs_repo
+        from src.repositories import graph_ingest_runs_repo
 
-        runs = facts_ingest_runs_repo().list_recent(limit=1)
+        runs = graph_ingest_runs_repo().list_recent(limit=1)
         last_run = runs[0] if runs else None
     except Exception as e:
         logger.debug("sharepoint pipeline cell: run report history unavailable: %s", e)
@@ -10152,11 +10152,11 @@ async def admin_ontology_page(
     Postgres), renders an explanatory empty state instead of 404ing, same
     posture as ``/apps`` when ``data_apps`` is disabled.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
     from src.repositories import use_pg
 
     ctx = _build_context(request, user=user)
-    ctx["facts_enabled"] = feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False)
+    ctx["facts_enabled"] = feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
     ctx["pg_backend"] = use_pg()
     #: What the extraction pass actually produced, on the page of the person who
     #: configured it. It used to head the Library, where it answered a question

@@ -40,7 +40,7 @@ from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
-from cli.commands.facts import facts_app
+from cli.commands.graph import graph_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -370,7 +370,11 @@ app.add_typer(library_app, name="library")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(docs_app, name="docs")
 app.add_typer(collections_app, name="collections")
-app.add_typer(facts_app, name="facts")
+app.add_typer(graph_app, name="graph")
+# Retired `agnes facts …` verb — one release of grace. `hidden=True` keeps it
+# out of `--help` so nothing teaches it, while muscle memory and any script
+# written against the old name keep working. Remove with the 0138 view drop.
+app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(issue_app, name="issue")
 app.add_typer(connectors_app, name="tools")
 # Deprecated aliases: `agnes connectors` was the original name, but it

@@ -3,8 +3,8 @@
 ``idx_corpus_chunks_corpus_id`` reuses ``0101_corpus_chunks_fts_index``'s
 row-count gate — it's the same large, actively-written table — building in
 place under the threshold and SKIPPING (logging the exact operator
-follow-up statement) above it. ``idx_fact_aliases_natural_key`` is
-unconditional, same as ``0098_corpus_chunks_file_id_index`` — ``fact_aliases``
+follow-up statement) above it. ``idx_node_aliases_natural_key`` is
+unconditional, same as ``0098_corpus_chunks_file_id_index`` — ``node_aliases``
 is two orders of magnitude smaller, so it always builds regardless of the
 ``corpus_chunks`` row count.
 
@@ -71,9 +71,9 @@ def test_upgrade_builds_both_indexes_when_table_is_small(monkeypatch):
 
     names = [name for name, _table, _cols in fake_op.created_indexes]
     assert module.CORPUS_CHUNKS_INDEX_NAME in names
-    assert module.FACT_ALIASES_INDEX_NAME in names
+    assert module.NODE_ALIASES_INDEX_NAME in names
     assert (module.CORPUS_CHUNKS_INDEX_NAME, "corpus_chunks", ("corpus_id",)) in fake_op.created_indexes
-    assert (module.FACT_ALIASES_INDEX_NAME, "fact_aliases", ("natural_key",)) in fake_op.created_indexes
+    assert (module.NODE_ALIASES_INDEX_NAME, "node_aliases", ("natural_key",)) in fake_op.created_indexes
 
 
 def test_upgrade_builds_corpus_chunks_index_exactly_at_the_threshold(monkeypatch):
@@ -100,7 +100,7 @@ def test_upgrade_skips_corpus_chunks_index_but_still_builds_fact_aliases_when_ta
 
     names = [name for name, _table, _cols in fake_op.created_indexes]
     assert module.CORPUS_CHUNKS_INDEX_NAME not in names, "the large-table branch must not build the corpus_id index"
-    assert module.FACT_ALIASES_INDEX_NAME in names, "fact_aliases is small — it must still build unconditionally"
+    assert module.NODE_ALIASES_INDEX_NAME in names, "node_aliases is small — it must still build unconditionally"
     assert "CREATE INDEX CONCURRENTLY" in caplog.text
     assert module.CORPUS_CHUNKS_INDEX_NAME in caplog.text
 
@@ -113,5 +113,5 @@ def test_downgrade_drops_both_indexes(monkeypatch):
 
     module.downgrade()
 
-    assert (module.FACT_ALIASES_INDEX_NAME, "fact_aliases") in fake_op.dropped_indexes
+    assert (module.NODE_ALIASES_INDEX_NAME, "node_aliases") in fake_op.dropped_indexes
     assert (module.CORPUS_CHUNKS_INDEX_NAME, "corpus_chunks") in fake_op.dropped_indexes

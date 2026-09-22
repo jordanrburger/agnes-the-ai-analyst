@@ -1857,13 +1857,13 @@ function _extractionUnreadyReasonText(reason) {
 const FACTS_EXTRACTION_UNREADY_TEXT = {
   "sharepoint.enabled":
     "The SharePoint connector is disabled on this instance — set sharepoint.enabled: true in instance.yaml (or AGNES_SHAREPOINT_ENABLED) first.",
-  "extraction.facts.enabled":
-    "Fact extraction is off — turn on extraction.facts.enabled in /admin/server-config (the cost switch: this pass spends model tokens per document).",
-  "facts.enabled":
-    "The fact graph is off — turn on facts.enabled in /admin/server-config first.",
+  "extraction.graph.enabled":
+    "Node extraction is off — turn on extraction.graph.enabled in /admin/server-config (the cost switch: this pass spends model tokens per document).",
+  "graph.enabled":
+    "The fact graph is off — turn on graph.enabled in /admin/server-config first.",
 };
 function _factsExtractionUnreadyText(switchKey) {
-  return FACTS_EXTRACTION_UNREADY_TEXT[switchKey] || "Fact extraction is not ready on this instance.";
+  return FACTS_EXTRACTION_UNREADY_TEXT[switchKey] || "Node extraction is not ready on this instance.";
 }
 
 /* Duplicate (doc_id, reason) pairs collapse into one row with a "2×" count

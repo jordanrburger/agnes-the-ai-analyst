@@ -136,11 +136,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "corpus_file_sources": ["corpus_file_id"],
     # fact-graph facts tables (0076) — likewise PG-only with no DuckDB
     # source; registered here so validate() never falls back to SELECT id.
-    "fact_aliases": ["type", "natural_key"],
+    "node_aliases": ["type", "natural_key"],
     "corrections": ["subject_kind", "subject_id"],
     # fact-graph alias provenance (0084) — per-corpus join table over
-    # fact_aliases, likewise PG-only with no DuckDB source.
-    "fact_alias_sources": ["type", "natural_key", "corpus_id"],
+    # node_aliases, likewise PG-only with no DuckDB source.
+    "node_alias_sources": ["type", "natural_key", "corpus_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -155,12 +155,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_
     # conditions` (0104) keeps a plain "id" PK and needs no entry.
-    "fact_collection_stats": ["corpus_id"],
-    "fact_collection_membership": ["corpus_id", "fact_id"],
+    "graph_collection_stats": ["corpus_id"],
+    "node_collection_membership": ["corpus_id", "fact_id"],
     "edge_collection_membership": ["corpus_id", "edge_id"],
-    # per-type companion to fact_collection_stats (0110) — PG-only with no
+    # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
-    "fact_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_type_counts": ["corpus_id", "type"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],

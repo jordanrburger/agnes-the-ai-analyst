@@ -174,7 +174,7 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
-#: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
+#: Node-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
 #: `facts` feature switch is on for this instance.
 #:
 #: `config/claude_md_template.txt` carries the equivalent
@@ -182,7 +182,7 @@ default. This is a platform convention, not a per-persona choice.
 #: the ``CLAUDE.md`` a persona replaces (see :data:`DATA_ACCESS_RAILS`'s own
 #: docstring for why the replacement itself is correct and stays). Without
 #: this, a persona'd agent silently lost the ONLY text that ever told it to
-#: reach for `fact_search`/`fact_neighbors`/`fact_claims` on a who/what/
+#: reach for `graph_search`/`graph_neighbors`/`graph_claims` on a who/what/
 #: relationship question — it fell back to `agnes catalog` + SQL, found no
 #: table shaped like the answer, and reported no data instead of walking the
 #: fact graph, while an agent with no persona (the default rails, unaltered)
@@ -193,7 +193,7 @@ default. This is a platform convention, not a per-persona choice.
 #: read access: unlike ``DATA_ACCESS_RAILS`` — which just names a CLI, not a
 #: caller-specific slice of it — checking readability here would mean a
 #: repository call on every persona spawn for a fact that only teaches WHEN
-#: to try the tools; the tools (`facts_repo()`) already enforce per-caller
+#: to try the tools; the tools (`graph_repo()`) already enforce per-caller
 #: visibility on every call regardless of what this text says. Same
 #: reasoning `src/claude_md.py::_facts_enabled` documents for the default
 #: template's own gate — this mirrors it rather than diverging.
@@ -208,27 +208,27 @@ relationships between them) into a queryable graph. For a question about
 **who, what, which entity, or how things relate** — "who owns X", "how do
 these two people connect", "which clients per industry" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
-`fact_search` -> `fact_neighbors` / `fact_edges` -> `fact_claims` (the same
-calls as `agnes facts search|neighbors|edges|claims` on the CLI). For a
+`graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
+calls as `agnes graph search|neighbors|edges|claims` on the CLI). For a
 question about ALL relationships of one type ("which organizations own
 which companies", "which industries are our clients in"), read the
-relationship names from `fact_type_map` and call `fact_edges` ONCE with
-`include_claims=1` — not `fact_neighbors` once per entity.
+relationship names from `graph_type_map` and call `graph_edges` ONCE with
+`include_claims=1` — not `graph_neighbors` once per entity.
 
 ```
-agnes facts search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
-agnes facts neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
-agnes facts edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
-agnes facts claims <subject_id>                           # the evidencing quotes (newest first) for one subject
+agnes graph search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
+agnes graph neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
+agnes graph edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
+agnes graph claims <subject_id>                           # the evidencing quotes (newest first) for one subject
 ```
 
 The graph is also the fastest way to find WHERE a client's documents live:
-`fact_search` on a person or organization names the folder its documents sit
+`graph_search` on a person or organization names the folder its documents sit
 in, which is the first step of the document-search section below — resolve
 the folder through the graph, then search inside it.
 
 Cite every fact you use — `--claims`/`include_claims` gives you the quote
-inline, `agnes facts claims` gives the rest; name the quote and its source
+inline, `agnes graph claims` gives the rest; name the quote and its source
 document in your answer. Facts are filtered
 server-side to what YOU can read; a search returning nothing may exist
 outside your access, it is not evidence the fact is absent — fall back to
@@ -248,7 +248,7 @@ outright.
 #: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
 #: a feature switch. It therefore names NO fact tool — this text ships to
 #: instances with ``facts`` off, where every one of them 404s
-#: (``app.auth.access.require_facts_enabled``), and
+#: (``app.auth.access.require_graph_enabled``), and
 #: ``tests/test_agent_profile_spawn.py::
 #: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
 #: that says so. The graph route to a client's folder lives one section up in
@@ -479,7 +479,7 @@ however you reached it (an explicit read, a collection search, the fact graph):
   answer leaned on, written as the glossary spells the term (`agnes glossary`),
   not as its id. `document:` — every document
   or fact-graph subject the answer rests on: the filename as the fact tools
-  give it, or the subject id you passed to `agnes facts claims`. Each is
+  give it, or the subject id you passed to `agnes graph claims`. Each is
   checked against the tools you actually ran; naming a table you did not
   query, a term you did not look up, or a file you did not open, is worse
   than naming none. An answer read entirely out of documents declares
@@ -507,9 +507,9 @@ def _facts_rails_enabled() -> bool:
     """Whether this instance has the `facts` feature switched on — the sole
     gate for appending :data:`FACTS_ACCESS_RAILS`. See that constant's
     docstring for why this stays switch-only with no RBAC narrowing."""
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:

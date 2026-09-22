@@ -35,6 +35,22 @@ WHAT IS DELIBERATELY *NOT* RENAMED, and why:
     to `element_id` regardless — a column name and a wire field are
     independent.
 
+  * `subject` -> `element` anywhere, and the `fact_id` COLUMNS. Both were in
+    the design; stage 2 found neither can ship safely in this release.
+    `corrections.subject_kind` stores the literal `'fact'` and the visibility
+    predicate matches that literal directly (`src/repositories/graph_pg.py`,
+    `verdict IN ('wrong','restricted')` -> withheld), so renaming the stored
+    VALUE while a rolling recreate still has replicas querying `= 'fact'`
+    would stop those corrections matching mid-rollout — and a `restricted`
+    verdict that silently stops applying IS restricted content becoming
+    visible. A vocabulary change must never be able to widen access. With
+    `claims.fact_id` pinned by the view constraint above, the other two
+    `fact_id` columns stay too: renaming two of three would leave the schema
+    disagreeing with itself about what the column holding a node id is
+    called, which is worse than all three being consistently behind. All of
+    it moves together in a later change that can accept both values for one
+    release before flipping.
+
   * The whole extraction stage (`extraction.facts.*`, `facts_llm_cache`,
     `facts_prompt`, the `sharepoint-facts-extraction` job kind). Those name
     the pipeline that *fills* the graph, which is a different concern. The
@@ -73,13 +89,9 @@ _TABLES: tuple[tuple[str, str], ...] = (
 
 #: (table AFTER rename, old column, new column).
 _COLUMNS: tuple[tuple[str, str, str], ...] = (
-    ("node_aliases", "fact_id", "node_id"),
-    ("node_collection_membership", "fact_id", "node_id"),
+    # `facts_count` counts nodes, sits on a renamed table, and is carried by
+    # that table's compatibility view — self-contained, so it moves now.
     ("graph_collection_stats", "facts_count", "nodes_count"),
-    # The run report counts nodes AND edges together — "subject" was the old
-    # word for that union; the design's word is "element".
-    ("graph_ingest_runs", "subjects_created", "elements_created"),
-    ("graph_ingest_runs", "subjects_deleted", "elements_deleted"),
 )
 
 #: (old index, new index). Renaming a PK/UNIQUE index renames its constraint
@@ -88,12 +100,12 @@ _INDEXES: tuple[tuple[str, str], ...] = (
     ("facts_pkey", "nodes_pkey"),
     ("idx_facts_type", "idx_nodes_type"),
     ("fact_aliases_pkey", "node_aliases_pkey"),
-    ("idx_fact_aliases_fact_id", "idx_node_aliases_node_id"),
+    ("idx_fact_aliases_fact_id", "idx_node_aliases_fact_id"),
     ("idx_fact_aliases_natural_key", "idx_node_aliases_natural_key"),
     ("fact_alias_sources_pkey", "node_alias_sources_pkey"),
     ("fact_collection_stats_pkey", "graph_collection_stats_pkey"),
     ("fact_collection_membership_pkey", "node_collection_membership_pkey"),
-    ("idx_fact_collection_membership_fact_id", "idx_node_collection_membership_node_id"),
+    ("idx_fact_collection_membership_fact_id", "idx_node_collection_membership_fact_id"),
     ("fact_collection_type_counts_pkey", "node_collection_type_counts_pkey"),
     ("facts_ingest_runs_pkey", "graph_ingest_runs_pkey"),
     ("idx_facts_ingest_runs_created_at", "idx_graph_ingest_runs_created_at"),
@@ -104,7 +116,7 @@ _INDEXES: tuple[tuple[str, str], ...] = (
 #: still one), which is what keeps these auto-updatable.
 _COMPAT_VIEWS: tuple[tuple[str, str], ...] = (
     ("facts", "SELECT id, type, created_at FROM nodes"),
-    ("fact_aliases", "SELECT node_id AS fact_id, type, natural_key FROM node_aliases"),
+    ("fact_aliases", "SELECT fact_id, type, natural_key FROM node_aliases"),
     ("fact_alias_sources", "SELECT type, natural_key, corpus_id FROM node_alias_sources"),
     (
         "fact_collection_stats",
@@ -113,15 +125,14 @@ _COMPAT_VIEWS: tuple[tuple[str, str], ...] = (
     ),
     (
         "fact_collection_membership",
-        "SELECT corpus_id, node_id AS fact_id, claims_count, documents_count "
+        "SELECT corpus_id, fact_id, claims_count, documents_count "
         "FROM node_collection_membership",
     ),
     ("fact_collection_type_counts", "SELECT corpus_id, type, count FROM node_collection_type_counts"),
     (
         "facts_ingest_runs",
         "SELECT id, created_at, corpus_ids, caller, documents_seen, claims_written, "
-        "claims_rejected_count, claims_rejected, deferred, "
-        "elements_created AS subjects_created, elements_deleted AS subjects_deleted, "
+        "claims_rejected_count, claims_rejected, deferred, subjects_created, subjects_deleted, "
         "review_items, anonymization, source_urls_rejected_count, source_urls_rejected, "
         "llm_usage, edges_skipped_missing_endpoint FROM graph_ingest_runs",
     ),

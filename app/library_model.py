@@ -287,13 +287,13 @@ def _library_type_map(user: dict) -> list[dict]:
     caller's main inventory page.
     """
     try:
-        from app.instance_config import feature_enabled
+        from app.instance_config import feature_enabled_with_legacy
 
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
-        from src.repositories import facts_repo
+        from src.repositories import graph_repo
 
-        counts = facts_repo().count_visible_facts_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(user)
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -1293,7 +1293,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
-    # `count_visible_facts_for_collections`) rather than downgraded to a
+    # `count_visible_nodes_for_collections`) rather than downgraded to a
     # bare `{"id", "email"}` dict — `src/rbac.py` and its callers already
     # handle a restricted `Principal` (`AgentPrincipal`, ...) natively via
     # its own `intersection`, and downgrading it here would route an
@@ -1412,7 +1412,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # plus a full owned-collections scan), so the page cost grew with the
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
-    _fact_counts: dict = {}
+    _node_counts: dict = {}
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1423,7 +1423,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         ]
         try:
             if caller_is_admin:
-                # `count_visible_facts_for_collections` is a Python-level batch
+                # `count_visible_nodes_for_collections` is a Python-level batch
                 # over an exact, per-caller visibility CTE — but that CTE is
                 # still ONE STATEMENT PER COLLECTION (its own docstring says
                 # so), and on an admin Library that sees every collection
@@ -1434,9 +1434,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # — which `caller_is_admin` stands in for without importing the
                 # repo's private RBAC resolver here.
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
-                _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
+                _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1524,7 +1524,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
                     }
-            fact_count = _fact_counts.get(col["id"], 0)
+            fact_count = _node_counts.get(col["id"], 0)
             c = _catalog_card_upload(
                 {
                     "id": col["id"],

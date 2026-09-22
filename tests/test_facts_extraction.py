@@ -33,7 +33,7 @@ from connectors.sharepoint.facts_extraction import (
     _Extractor,
     _facts_cache_key,
     _facts_llm_cache_enabled,
-    _fact_key,
+    _node_key,
     _resolve_llm_cache,
     _retry_mode,
     _normalize_evidence_doc_ids,
@@ -1328,7 +1328,7 @@ def test_flush_reverts_ledger_entries_when_ingest_is_refused(monkeypatch):
     # `_BatchShipper.flush` calls `_facts_ingest_core` directly (TCRD-296
     # C.12 — `run_orphan_sweep=False` on every batch), not the route
     # function `facts_ingest` thinly wraps it in.
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _raise)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _raise)
 
     with pytest.raises(fe._IngestRefused):
         shipper.flush(usage={}, model="claude-haiku-4-5")
@@ -1355,7 +1355,7 @@ def test_flush_reverts_ledger_entries_when_ingest_raises_a_database_error(monkey
     def _raise(body, *, user, run_orphan_sweep=True):
         raise DBAPIError("INSERT ...", {}, Exception("deadlock detected"))
 
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _raise)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _raise)
 
     with pytest.raises(DBAPIError):
         shipper.flush(usage={}, model="claude-haiku-4-5")
@@ -1378,7 +1378,7 @@ def test_flush_corrects_the_ledger_after_a_successful_zero_claim_ingest(monkeypa
             "edges_skipped_missing_endpoint": 0,
         }
 
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _fake_ingest)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _fake_ingest)
 
     shipper.flush(usage={}, model="claude-haiku-4-5")
 
@@ -1920,7 +1920,7 @@ def test_the_crawl_seam_is_a_no_op_when_the_stage_is_off(monkeypatch):
 
 
 def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypatch):
-    """`facts.enabled` off means `/api/facts*` answers 404 — writing claims
+    """`graph.enabled` off means `/api/graph*` answers 404 — writing claims
     then would spend money producing data nobody can read."""
     from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
 
@@ -2051,7 +2051,7 @@ def test_standalone_run_refuses_when_the_cost_switch_is_off(monkeypatch):
         lambda *a, **k: called.append(1),
     )
 
-    with pytest.raises(FactsExtractionDisabled, match="extraction.facts.enabled"):
+    with pytest.raises(FactsExtractionDisabled, match="extraction.graph.enabled"):
         run_standalone_facts_extraction("conn1")
     assert called == []
 
@@ -2067,7 +2067,7 @@ def test_standalone_run_refuses_when_the_facts_surface_is_off(monkeypatch):
         lambda *a, **k: called.append(1),
     )
 
-    with pytest.raises(FactsExtractionDisabled, match="facts.enabled"):
+    with pytest.raises(FactsExtractionDisabled, match="graph.enabled"):
         run_standalone_facts_extraction("conn1")
     assert called == []
 
@@ -2194,7 +2194,7 @@ def test_standalone_timeout_seconds_defaults_and_reads_config(monkeypatch):
 
 
 def test_fact_key_is_stable_regardless_of_key_order():
-    assert _fact_key({"a": 1, "b": 2}) == _fact_key({"b": 2, "a": 1})
+    assert _node_key({"a": 1, "b": 2}) == _node_key({"b": 2, "a": 1})
 
 
 # ---------------------------------------------------------------------------

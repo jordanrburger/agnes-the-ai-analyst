@@ -159,11 +159,11 @@ __all__ = [
     "corpus_chunks_repo",
     "corpus_file_sources_repo",
     "corpus_file_events_repo",
-    # Fact graph over Collections
-    "facts_repo",
+    # Node graph over Collections
+    "graph_repo",
     "ontology_drafts_repo",
     "share_requests_repo",
-    "facts_ingest_runs_repo",
+    "graph_ingest_runs_repo",
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
@@ -210,7 +210,7 @@ __all__ = [
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
-    # Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
+    # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
     "sharepoint_collection_consolidation_repo",
@@ -593,10 +593,10 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "corpus_file_events": {
         PG: ("src.repositories.corpus_file_events_pg", "CorpusFileEventsPgRepository"),
     },
-    # Fact graph over Collections (design doc §2 consequences) — PG-only,
+    # Node graph over Collections (design doc §2 consequences) — PG-only,
     # A3 ratchet: no DuckDB backend.
-    "facts": {
-        PG: ("src.repositories.facts_pg", "FactsPgRepository"),
+    "graph": {
+        PG: ("src.repositories.graph_pg", "GraphPgRepository"),
     },
     # Ontology builder draft state (fact-graph-over-Collections §13.2) —
     # PG-only, A3 ratchet: no DuckDB backend.
@@ -604,11 +604,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.ontology_drafts_pg", "OntologyDraftsPgRepository"),
     },
     # Persisted ingest run reports (design doc §7.2/§13.2) — PG-only, A3
-    # ratchet: no DuckDB backend. Separate repo/table from "facts" above so
+    # ratchet: no DuckDB backend. Separate repo/table from "graph" above so
     # a report-write failure is structurally never part of the ingest
     # transaction.
-    "facts_ingest_runs": {
-        PG: ("src.repositories.facts_ingest_runs_pg", "FactsIngestRunsPgRepository"),
+    "graph_ingest_runs": {
+        PG: ("src.repositories.graph_ingest_runs_pg", "GraphIngestRunsPgRepository"),
     },
     # The admin override for the fact-extraction prompt — PG-only, A3
     # ratchet: no DuckDB backend. Storage is a row in the SHARED
@@ -798,7 +798,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # collections into one) — POSTGRES-ONLY, A3 ratchet: the tables it
     # touches beyond the frozen file_corpora/corpus_files/corpus_chunks
     # pair (corpus_file_sources, corpus_file_events, claims,
-    # fact_alias_sources) are themselves PG-only, so the whole operation
+    # node_alias_sources) are themselves PG-only, so the whole operation
     # can never run on a DuckDB-backed instance.
     "sharepoint_collection_consolidation": {
         PG: (
@@ -1170,11 +1170,11 @@ def corpus_file_events_repo() -> Any:
     return _build("corpus_file_events")
 
 
-def facts_repo() -> Any:
-    """Fact graph over Collections (facts/fact_aliases/edges/claims/
+def graph_repo() -> Any:
+    """Node graph over Collections (facts/node_aliases/edges/claims/
     corrections — design doc §2 consequences). PG-only — raises
     ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
-    return _build("facts")
+    return _build("graph")
 
 
 def ontology_drafts_repo() -> Any:
@@ -1184,11 +1184,11 @@ def ontology_drafts_repo() -> Any:
     return _build("ontology_drafts")
 
 
-def facts_ingest_runs_repo() -> Any:
-    """Persisted run reports for ``POST /api/facts/ingest`` (design doc
+def graph_ingest_runs_repo() -> Any:
+    """Persisted run reports for ``POST /api/graph/ingest`` (design doc
     §7.2/§13.2 source card). PG-only — raises ``RequiresPostgresBackend``
     on a DuckDB-backed instance."""
-    return _build("facts_ingest_runs")
+    return _build("graph_ingest_runs")
 
 
 def facts_prompt_repo() -> Any:
@@ -1355,7 +1355,7 @@ def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
 
 
-# Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
+# Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
 # ._resolve_llm_cache, catches that and runs the pass with caching off

@@ -19,6 +19,7 @@ transports.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 from collections.abc import Callable
@@ -543,19 +544,19 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # POST /api/semantic-models/apply + `agnes semantic-model apply`.
     "apply_semantic_model",
     "collections_reingest",
-    # Fact graph over Collections — query surface (build order step 6,
+    # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md
-    # §12). Triple-surface with POST /api/facts/search, POST
-    # /api/facts/neighbors, GET /api/facts/{subject_id}/claims, and `agnes
+    # §12). Triple-surface with POST /api/graph/search, POST
+    # /api/graph/neighbors, GET /api/graph/{subject_id}/claims, and `agnes
     # facts search/neighbors/claims`. Behind the `facts` feature flag; calls
-    # `src.repositories.facts_repo()` directly rather than self-calling over
-    # HTTP (see `_facts_caller`'s docstring below).
-    "fact_search",
-    "fact_type_map",
-    "fact_facets",
-    "fact_neighbors",
-    "fact_claims",
-    "fact_edges",
+    # `src.repositories.graph_repo()` directly rather than self-calling over
+    # HTTP (see `_graph_caller`'s docstring below).
+    "graph_search",
+    "graph_type_map",
+    "graph_facets",
+    "graph_neighbors",
+    "graph_claims",
+    "graph_edges",
     "schema",
     "describe",
     "query",
@@ -869,15 +870,15 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
 TOOL_DOCS: dict[str, str] = {}
 
 
-# Mirrors cli/query_hints.py::facts_not_found_hint's MCP wording — kept as a
+# Mirrors cli/query_hints.py::graph_not_found_hint's MCP wording — kept as a
 # short literal here rather than imported, since app/ never imports from
 # cli/ (the dependency runs the other way: cli/mcp/server.py and
 # cli/commands/*.py import from app/ and src/, never back). If the wording
 # ever needs to change, change both.
-_FACTS_NOT_FOUND_HINT = (
+_GRAPH_NOT_FOUND_HINT = (
     "No readable fact/edge {subject_id!r}. This means one of: the id is wrong, "
     "you don't have access to any of its evidence, or the `facts` feature isn't "
-    "enabled on this instance. Use `fact_search` to find a valid id, or ask an "
+    "enabled on this instance. Use `graph_search` to find a valid id, or ask an "
     "admin about the `facts` feature flag."
 )
 
@@ -901,7 +902,7 @@ _EFFECTIVE_ACCESS_NOT_GRANTED_NOTE = (
 )
 
 
-def _facts_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
+def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
     """Resolve the MCP session's caller into the SAME user/Principal object
     ``app.auth.dependencies.get_current_user`` would produce for the
     matching REST call — via ``app.auth.pat_resolver.resolve_token_to_user``,
@@ -909,10 +910,10 @@ def _facts_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
 
     The facts repository (design doc §5) enforces every bit of visibility
     off this object — never off a re-derived identity — so the tools below
-    call ``src.repositories.facts_repo()`` directly instead of following
+    call ``src.repositories.graph_repo()`` directly instead of following
     every other foundation tool's HTTP-self-call pattern: an HTTP round
     trip back into this same process buys nothing here (there is no
-    separate route-level RBAC gate on ``/api/facts*`` to exercise — §5
+    separate route-level RBAC gate on ``/api/graph*`` to exercise — §5
     says all enforcement lives in the repository), and it would depend on
     every MCP transport being willing to forward a restricted principal's
     own token, which the SSE transport's auth middleware explicitly refuses
@@ -949,8 +950,8 @@ def _facts_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
 #: them then: each tool's own description tells the agent to reach for it
 #: FIRST on who/what questions, and an instance with the switch off saw the
 #: first tool call of a turn fail with ``404: facts_disabled`` (issue #2161).
-FACT_TOOL_NAMES: frozenset[str] = frozenset(
-    {"fact_search", "fact_type_map", "fact_facets", "fact_neighbors", "fact_claims", "fact_edges"}
+GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
+    {"graph_search", "graph_type_map", "graph_facets", "graph_neighbors", "graph_claims", "graph_edges"}
 )
 
 
@@ -979,6 +980,25 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: foundation tool. Some admin-gated tools deliberately branch on the caller's
 #: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
 #: change for moderation), so "admin-gated" is not by itself a reason to hide.
+#: The `fact_*` tool names the 2026-09-22 vocabulary alignment retired, mapped
+#: to what replaced them. They stay REGISTERED — an LLM in a long-lived agent
+#: sandbox, a stored agent instruction, or a third-party MCP client may still
+#: call one — but `feature_hidden_tool_names` hides them from `tools/list`
+#: unconditionally, so nothing advertises a name we no longer want taught.
+#: Callable-but-unlisted reuses the mechanism the feature gate already relies
+#: on ("hidden only, never unregistered"), rather than inventing a second one.
+#: Remove together with the 0138 compatibility-view drop.
+RETIRED_TOOL_ALIASES: dict[str, str] = {
+    "fact_search": "graph_search",
+    "fact_type_map": "graph_type_map",
+    "fact_facets": "graph_facets",
+    "fact_neighbors": "graph_neighbors",
+    "fact_claims": "graph_claims",
+    "fact_edges": "graph_edges",
+}
+RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
+
+
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
@@ -1015,7 +1035,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
-    (FACT_TOOL_NAMES, "facts", "enabled", "AGNES_FACTS_ENABLED", False),
+    (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
     (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
 )
@@ -1027,7 +1047,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     Evaluated per listing, not at registration — the switches live in the
     ``/admin/server-config`` overlay and can flip without a restart. Hidden
     only, never unregistered: a call to a hidden tool still runs its own
-    gate (``require_facts_enabled``, the data-apps 404, the agent routers'
+    gate (``require_graph_enabled``, the data-apps 404, the agent routers'
     ``require_agent_profiles_enabled``), so the two cannot disagree.
 
     The data-app family is here for a softer reason than the other two: its
@@ -1035,11 +1055,13 @@ def feature_hidden_tool_names() -> frozenset[str]:
     payload rather than an error, so nothing broke — ~1.7k tokens per turn
     just described a surface the instance does not have (issue #2475).
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    hidden: set[str] = set()
+    # The retired `fact_*` aliases are hidden unconditionally — they stay
+    # callable, but nothing should advertise the spelling we retired.
+    hidden: set[str] = set(RETIRED_TOOL_NAMES)
     for names, section, key, env_var, default in _FEATURE_GATED_TOOL_GROUPS:
-        if not feature_enabled(section, key, env_var=env_var, default=default):
+        if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
     return frozenset(hidden)
 
@@ -1077,6 +1099,34 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
         "pending_group_ids": state.get("pending_group_ids") or [],
         "available_groups": available,
     }
+
+
+def _register_retired_alias(mcp: FastMCP, old_name: str, impl: Callable) -> None:
+    """Register ``impl`` a second time under a retired tool name.
+
+    The alias forwards rather than re-implementing, so a fix to the tool
+    reaches both names and they can never answer differently.
+    ``functools.wraps`` carries the wrapped signature, which is what FastMCP
+    builds the input schema from, so an alias validates arguments exactly like
+    the tool it forwards to. Deliberately absent from ``FOUNDATION_TOOL_NAMES``
+    and ``TOOL_DOCS``: those describe the surface we want callers to learn.
+    """
+
+    @functools.wraps(impl)
+    async def _alias(*args: Any, **kwargs: Any) -> Any:
+        return await impl(*args, **kwargs)
+
+    _alias.__name__ = old_name
+    _alias.__qualname__ = old_name
+    mcp.tool(
+        description=f"Retired name for `{impl.__name__}`; call that instead.",
+        annotations={
+            "title": old_name,
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "openWorldHint": False,
+        },
+    )(_alias)
 
 
 def register_foundation_tools(
@@ -2024,7 +2074,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def fact_search(
+    async def graph_search(
         type: str | None = None,
         filters: dict[str, Any] | None = None,
         q: str | None = None,
@@ -2042,15 +2092,15 @@ def register_foundation_tools(
         Facts have no local scope — this always runs server-side, filtered
         entirely to evidence YOU can read (design doc §5): a subject
         surfaces only if at least one of its claims sits in a collection
-        you're granted (or ALL of them, under `facts.visibility_mode:
+        you're granted (or ALL of them, under `graph.visibility_mode:
         all_evidence`). `attrs` are projected per key from your readable
         claims, latest-`document_date` wins — a genuine tie shows as
         `{"conflicted": true, "values": [...]}` instead of picking one
-        silently. Use `fact_claims` on a result's `id` to see the
-        underlying quotes, or `fact_neighbors` to traverse its edges.
+        silently. Use `graph_claims` on a result's `id` to see the
+        underlying quotes, or `graph_neighbors` to traverse its edges.
         Behind the `facts` feature flag (off by default); requires the
-        Postgres app-state backend. Mirrors `POST /api/facts/search` and
-        `agnes facts search`.
+        Postgres app-state backend. Mirrors `POST /api/graph/search` and
+        `agnes graph search`.
 
         Args:
             type: Subject type to search (e.g. "person"). Omit for every type.
@@ -2068,7 +2118,7 @@ def register_foundation_tools(
             limit: Max results (server caps at 100).
             include_claims: 0 (default) or 1-3 — attach that many of each
                 subject's NEWEST readable quotes inline as `claims`, so you
-                can cite without a `fact_claims` call per result. Use 1 when
+                can cite without a `graph_claims` call per result. Use 1 when
                 you will cite several results; leave 0 when you only need
                 ids.
 
@@ -2088,15 +2138,15 @@ def register_foundation_tools(
         next step (narrow `q`, add `type`, lower `limit`) instead of a raw
         database message.
         """
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
-        from src.repositories.facts_pg import FactsQueryTimeout
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
+        from src.repositories.graph_pg import GraphQueryTimeout
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
         try:
             return await asyncio.to_thread(
-                facts_repo().search,
+                graph_repo().search,
                 caller,
                 type=type,
                 filters=filters or {},
@@ -2104,41 +2154,41 @@ def register_foundation_tools(
                 limit=limit,
                 include_claims=include_claims,
             )
-        except FactsQueryTimeout as exc:
+        except GraphQueryTimeout as exc:
             # The repository's message IS the hint (command-ux.md) — surface
             # it as the tool error instead of the driver's QueryCanceled text.
             raise ValueError(str(exc)) from None
 
     @tool(read_only=True)
-    async def fact_type_map() -> dict:
+    async def graph_type_map() -> dict:
         """List every fact (node) type AND every edge (relationship) type
         with a live count of what YOU can see — orient here BEFORE
-        `fact_search` (node types) and BEFORE `fact_neighbors` on a
+        `graph_search` (node types) and BEFORE `graph_neighbors` on a
         well-connected subject (edge types, e.g. `in_industry` for
-        `fact_neighbors(edge_types=[...])`): learning the name here is one
+        `graph_neighbors(edge_types=[...])`): learning the name here is one
         small call, versus an unfiltered traversal returning every
         relationship type a hub node has.
 
-        Counted through the same visibility gate `fact_search`/
-        `fact_neighbors` apply, so a number is what you could actually
+        Counted through the same visibility gate `graph_search`/
+        `graph_neighbors` apply, so a number is what you could actually
         reach and never a total inflated by evidence you cannot read. A
         type with nothing visible to you is omitted entirely rather than
         returned with a count of 0 — absence here means "nothing you can
         see", which is deliberately indistinguishable from "no such type".
         Behind the `facts` feature flag (off by default); requires the
-        Postgres app-state backend. Mirrors `GET /api/facts/type-map` and
-        `agnes facts type-map`.
+        Postgres app-state backend. Mirrors `GET /api/graph/type-map` and
+        `agnes graph type-map`.
 
         Returns ``{"types": [{"type", "count"}], "total",
         "edge_types": [{"type", "count"}]}``, both lists ordered by type.
         """
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
-        counts = await asyncio.to_thread(facts_repo().count_visible_facts_by_type, caller)
-        edge_counts = await asyncio.to_thread(facts_repo().count_visible_edges_by_type, caller)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
+        counts = await asyncio.to_thread(graph_repo().count_visible_nodes_by_type, caller)
+        edge_counts = await asyncio.to_thread(graph_repo().count_visible_edges_by_type, caller)
         return {
             "types": [{"type": t, "count": n} for t, n in counts.items()],
             "total": sum(counts.values()),
@@ -2146,7 +2196,7 @@ def register_foundation_tools(
         }
 
     @tool(read_only=True)
-    async def fact_facets(
+    async def graph_facets(
         types: list[str] | None = None,
         limit_per_type: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> dict:
@@ -2154,36 +2204,36 @@ def register_foundation_tools(
         industries, service offerings, document types — with a document count
         each. Use this to answer "which clients do we have work for?" or
         "how much do we have on X?" without reading any document, and to pick
-        a concrete value before calling `fact_search`.
+        a concrete value before calling `graph_search`.
 
         Counts cover only documents in collections YOU can read, so a facet
         never reports files you could not open — including for a subject
         carrying a `revealed` correction, whose unreadable evidence is
         deliberately not tallied. Behind the `facts` feature flag; requires
-        the Postgres app-state backend. Mirrors `GET /api/facts/facets` and
-        `agnes facts facets`.
+        the Postgres app-state backend. Mirrors `GET /api/graph/facets` and
+        `agnes graph facets`.
 
         Args:
-            types: Fact types to facet on. Omit for the default four.
+            types: Node types to facet on. Omit for the default four.
             limit_per_type: Max values returned per type.
 
         Returns ``{"facets": {type: [{"subject_id", "label", "document_count"}]}}``.
         """
-        from app.api.facts import DEFAULT_FACET_TYPES
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
+        from app.api.graph import DEFAULT_FACET_TYPES
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
         wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
         return {
             "facets": await asyncio.to_thread(
-                facts_repo().facet_values, caller, types=wanted, limit_per_type=limit_per_type
+                graph_repo().facet_values, caller, types=wanted, limit_per_type=limit_per_type
             )
         }
 
     @tool(read_only=True)
-    async def fact_neighbors(
+    async def graph_neighbors(
         subject_id: str,
         edge_types: list[str] | None = None,
         depth: Annotated[int, Field(ge=1, le=2)] = 1,
@@ -2193,9 +2243,9 @@ def register_foundation_tools(
     ) -> dict:
         """Traverse relationships from ONE starting fact — connection/chain
         questions ("how are X and Y connected", "who does X report to") once
-        you have a `subject_id` from `fact_search`; prefer it over inferring
+        you have a `subject_id` from `graph_search`; prefer it over inferring
         structure from SQL or document search. For ALL relationships of one
-        type, call `fact_edges` once instead of walking every root. Depth
+        type, call `graph_edges` once instead of walking every root. Depth
         <= 2, capped fanout (design doc §12).
 
         PASS `edge_types` WHEN YOU KNOW IT — a well-connected node (a hub
@@ -2203,21 +2253,21 @@ def register_foundation_tools(
         omitting `edge_types` returns ALL of them, which costs far more
         context than the one relationship your question needs. If you do
         not yet know the exact edge type name (e.g. `in_industry`,
-        `owned_by`), call `fact_type_map` FIRST — its `edge_types` list is
+        `owned_by`), call `graph_type_map` FIRST — its `edge_types` list is
         a one-call, low-cost primer naming every relationship type you can
         see, with a count each. Do not discover it the expensive way by
-        reading an unfiltered `fact_neighbors` result.
+        reading an unfiltered `graph_neighbors` result.
 
         Re-checks visibility at EVERY hop — an edge into a subject whose
         claims you cannot read is dropped silently, never revealed as
-        "there but hidden" (design doc §5 rule 3). Use `fact_search` first
-        to find a starting `subject_id`. Mirrors `POST /api/facts/neighbors`
-        and `agnes facts neighbors`.
+        "there but hidden" (design doc §5 rule 3). Use `graph_search` first
+        to find a starting `subject_id`. Mirrors `POST /api/graph/neighbors`
+        and `agnes graph neighbors`.
 
         Args:
-            subject_id: Fact id to traverse from (from `fact_search`).
+            subject_id: Node id to traverse from (from `graph_search`).
             edge_types: Restrict traversal to these edge types (see
-                `fact_type_map`'s `edge_types` list for valid names). Omit
+                `graph_type_map`'s `edge_types` list for valid names). Omit
                 for all — expensive on a well-connected node, so only omit
                 when you are still exploring what relationships exist.
             depth: Traversal depth, 1 (default) or 2.
@@ -2226,7 +2276,7 @@ def register_foundation_tools(
             include_claims: 0 (default) or 1-3 — attach that many of each
                 EDGE's newest readable quotes inline as `claims`, so the
                 relationships you report are already cited without a
-                `fact_claims` call per edge.
+                `graph_claims` call per edge.
 
         Returns ``{"nodes": [...], "edges": [{..., "claims"?}], "truncated":
         {"depth", "fanout", "result", "claims"?, "output"?}}`` — `output`
@@ -2236,17 +2286,17 @@ def register_foundation_tools(
         way as `result`. Errors for a `subject_id` that does not exist OR
         has no readable claim — indistinguishable from your point of view
         on purpose (design doc §5 rule 2); re-check the id with
-        `fact_search` rather than treating this as a permission signal.
+        `graph_search` rather than treating this as a permission signal.
         """
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
-        from src.repositories.facts_pg import FactNotFound
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
+        from src.repositories.graph_pg import SubjectNotFound
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
         try:
             result = await asyncio.to_thread(
-                facts_repo().neighbors,
+                graph_repo().neighbors,
                 caller,
                 subject_id,
                 edge_types=edge_types,
@@ -2255,14 +2305,14 @@ def register_foundation_tools(
                 limit=limit,
                 include_claims=include_claims,
             )
-        except FactNotFound:
-            raise ValueError(_FACTS_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
+        except SubjectNotFound:
+            raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_graph_result(
             result,
-            "fact_neighbors",
+            "graph_neighbors",
             next_step=(
                 "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
-                "`fact_claims(subject_id=...)` for one node/edge's full evidence."
+                "`graph_claims(subject_id=...)` for one node/edge's full evidence."
             ),
             # The queried root is always in `result["nodes"]`, even with zero
             # visible edges — never let output-budget compaction drop the
@@ -2271,7 +2321,7 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True)
-    async def fact_edges(
+    async def graph_edges(
         edge_type: str,
         src_type: str | None = None,
         dst_type: str | None = None,
@@ -2286,11 +2336,11 @@ def register_foundation_tools(
         as full subjects, in ONE call — the tool for aggregation and
         comparison questions over a relationship ("which clients does each
         sponsor own", "which industries are our clients in"). Read the type
-        names from `fact_type_map`'s `edge_types`, then call this once; do
-        not call `fact_neighbors` per root. Use `fact_neighbors` only when
+        names from `graph_type_map`'s `edge_types`, then call this once; do
+        not call `graph_neighbors` per root. Use `graph_neighbors` only when
         the question starts from ONE known entity.
 
-        Per root, `fact_neighbors` + `fact_claims` is one call per entity
+        Per root, `graph_neighbors` + `graph_claims` is one call per entity
         plus one per citation; this returns the same edges, both endpoints
         projected, and (with `include_claims`) the quotes to cite, in a
         single round trip.
@@ -2306,12 +2356,12 @@ def register_foundation_tools(
         endpoint you may not see, is simply absent — never reported as
         "hidden". An unknown or unreadable `edge_type` returns an empty
         page, not an error. Behind the `facts` feature flag; requires the
-        Postgres app-state backend. Mirrors `POST /api/facts/edges` and
-        `agnes facts edges`.
+        Postgres app-state backend. Mirrors `POST /api/graph/edges` and
+        `agnes graph edges`.
 
         Args:
             edge_type: Relationship type to list (a name from
-                `fact_type_map`'s `edge_types`). Required.
+                `graph_type_map`'s `edge_types`). Required.
             src_type: Only edges whose source fact has this type.
             dst_type: Only edges whose destination fact has this type.
             src_id: Only edges out of this fact id.
@@ -2322,7 +2372,7 @@ def register_foundation_tools(
                 or "dst" (default).
             include_claims: 0 (default) or 1-3 — attach that many of each
                 edge's newest readable quotes inline as `claims`. Use 1 for
-                a cited table; it saves a `fact_claims` call per row.
+                a cited table; it saves a `graph_claims` call per row.
             limit: Max edges per hop (server caps at 100).
 
         Returns ``{"nodes": [<subject: id, type, aliases, attrs,
@@ -2337,13 +2387,13 @@ def register_foundation_tools(
         When `truncated.result` is true, narrow with `src_type`/`dst_type`/
         `src_id`/`dst_id` rather than assuming you saw everything.
         """
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
         result = await asyncio.to_thread(
-            facts_repo().edges,
+            graph_repo().edges,
             caller,
             edge_type=edge_type,
             src_type=src_type,
@@ -2357,21 +2407,21 @@ def register_foundation_tools(
         )
         return compact_graph_result(
             result,
-            "fact_edges",
+            "graph_edges",
             next_step=(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
-                "`fact_claims(subject_id=...)` for one edge's full evidence."
+                "`graph_claims(subject_id=...)` for one edge's full evidence."
             ),
         )
 
     @tool(read_only=True)
-    async def fact_claims(
+    async def graph_claims(
         subject_id: str,
         limit: Annotated[int, Field(ge=1, le=200)] = 25,
     ) -> dict:
         """Your readable evidence for one fact or edge — the exact quote,
-        source document and date backing a result from `fact_search`,
-        `fact_neighbors` or `fact_edges`. Call this before reporting a fact
+        source document and date backing a result from `graph_search`,
+        `graph_neighbors` or `graph_edges`. Call this before reporting a fact
         in your answer when you did not already get its quotes inline via
         `include_claims`: a fact you cannot cite this way is not one you
         should state as given.
@@ -2380,12 +2430,12 @@ def register_foundation_tools(
         subject can carry hundreds, and pulling them all costs more context
         than the answer needs. `limit_applied: true` means more readable
         claims exist beyond this page — raise `limit` only if you actually
-        need older evidence. Mirrors `GET /api/facts/{subject_id}/claims`
-        and `agnes facts claims`.
+        need older evidence. Mirrors `GET /api/graph/{subject_id}/claims`
+        and `agnes graph claims`.
 
         Args:
-            subject_id: Fact or edge id (from `fact_search` /
-                `fact_neighbors` / `fact_edges`).
+            subject_id: Node or edge id (from `graph_search` /
+                `graph_neighbors` / `graph_edges`).
             limit: Max claims returned, newest first (server caps at 200).
 
         Returns ``{"claims": [{"id", "corpus_id", "corpus_file_id",
@@ -2396,19 +2446,19 @@ def register_foundation_tools(
         a `subject_id` that does not exist OR has no readable claim — same
         failure either way, on purpose (design doc §5 rule 2).
         """
-        from app.auth.access import require_facts_enabled
-        from src.repositories import facts_repo
-        from src.repositories.facts_pg import FactNotFound
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
+        from src.repositories.graph_pg import SubjectNotFound
 
-        require_facts_enabled()
-        caller = _facts_caller(headers_fn)
+        require_graph_enabled()
+        caller = _graph_caller(headers_fn)
         try:
-            result = await asyncio.to_thread(facts_repo().claims, caller, subject_id, limit=limit)
-        except FactNotFound:
-            raise ValueError(_FACTS_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
+            result = await asyncio.to_thread(graph_repo().claims, caller, subject_id, limit=limit)
+        except SubjectNotFound:
+            raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_listing(
             result,
-            "fact_claims",
+            "graph_claims",
             list_field="claims",
             text_fields=("quote",),
             shortened_note="{shortened} of {total} claims carry a shortened quote",
@@ -6377,5 +6427,8 @@ def register_foundation_tools(
             known = ", ".join(sorted(TOOL_DOCS))
             raise ValueError(f"Unknown tool {tool_name!r}. Valid tool names: {known}")
         return {"tool": tool_name, "docs": doc}
+
+    for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():
+        _register_retired_alias(mcp, _old_name, locals()[_new_name])
 
     return list(FOUNDATION_TOOL_NAMES)

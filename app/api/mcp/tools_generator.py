@@ -482,7 +482,7 @@ def install_grant_filtered_list_tools(
             logger.exception("tools/list caller resolution failed; filtering as an unidentified caller")
             caller_user_id = None
         # Foundation tools whose feature switch is off on this instance are
-        # hidden too (issue #2161: `fact_search` was offered — and its own
+        # hidden too (issue #2161: `graph_search` was offered — and its own
         # description told the agent to call it first — while every call
         # 404'd with `facts_disabled`). Evaluated per listing so a switch
         # flipped in the server-config overlay takes effect without a restart.
@@ -544,9 +544,9 @@ def install_tool_call_audit(
     stamps ``audit_context.set_client_kind("mcp")``
     before dispatching: this wrapper IS the shared session/call-resolution
     point both transports install it from, so any audit row a tool writes
-    directly in its OWN process — e.g. the ``fact_search``/``fact_neighbors``/
-    ``fact_claims`` tools, which call ``facts_repo()`` in-process rather than
-    self-calling over HTTP (see ``_facts_caller``'s docstring in
+    directly in its OWN process — e.g. the ``graph_search``/``graph_neighbors``/
+    ``graph_claims`` tools, which call ``graph_repo()`` in-process rather than
+    self-calling over HTTP (see ``_graph_caller``'s docstring in
     ``foundation_tools.py``) — is correctly attributed to this MCP call
     instead of defaulting to ``client_kind="web"``.
 

@@ -2476,10 +2476,10 @@ _TOOL_LABELS: dict[str, str] = {
     "WebSearch": "Searching the web",
     "WebFetch": "Fetching a page",
     "TodoWrite": "Planning steps",
-    "fact_search": "Searched the knowledge graph",
-    "fact_neighbors": "Walked related facts",
-    "fact_edges": "Listed relationships",
-    "fact_claims": "Read the evidence",
+    "graph_search": "Searched the knowledge graph",
+    "graph_neighbors": "Walked related facts",
+    "graph_edges": "Listed relationships",
+    "graph_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",
 }
 

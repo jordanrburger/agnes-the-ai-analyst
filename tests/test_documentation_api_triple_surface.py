@@ -35,14 +35,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
-    # Fact-graph node types with caller-scoped counts (TCRD-250): the head
+    # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
-    # types exist before spending a `fact_search` call. Joins its
+    # types exist before spending a `graph_search` call. Joins its
     # search/neighbors/claims siblings on all three surfaces.
-    "/api/facts/type-map": ("facts type-map", "fact_type_map"),
+    "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
-    "/api/facts/facets": ("facts facets", "fact_facets"),
+    "/api/graph/facets": ("facts facets", "graph_facets"),
     # Reading one collection file's text (#1240). The endpoint's path is
     # browser-shaped — the Library's preview modal fetches it directly — but
     # its contract is now agent-facing: an agent shown a file it could not
@@ -308,15 +308,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/drafts": ("app draft create", "data_app_create_draft"),
     "/api/data-apps/{slug}/drafts/{draft_slug}": ("app draft delete", "data_app_delete_draft"),
     "/api/data-apps/{slug}/git-credential": ("app git-credential", "data_app_git_credential"),
-    # Fact graph over Collections — query surface (build order step 6,
+    # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md
     # §12/§16). REST landed REST-only in a prior task (see the historical
-    # note that used to sit in _EXEMPT here); CLI (`agnes facts …`) and MCP
-    # tools (`fact_search`/`fact_neighbors`/`fact_claims`) now land together.
-    "/api/facts/search": ("facts search", "fact_search"),
-    "/api/facts/neighbors": ("facts neighbors", "fact_neighbors"),
-    "/api/facts/edges": ("facts edges", "fact_edges"),
-    "/api/facts/{subject_id}/claims": ("facts claims", "fact_claims"),
+    # note that used to sit in _EXEMPT here); CLI (`agnes graph …`) and MCP
+    # tools (`graph_search`/`graph_neighbors`/`graph_claims`) now land together.
+    "/api/graph/search": ("facts search", "graph_search"),
+    "/api/graph/neighbors": ("facts neighbors", "graph_neighbors"),
+    "/api/graph/edges": ("facts edges", "graph_edges"),
+    "/api/graph/{subject_id}/claims": ("facts claims", "graph_claims"),
     # Owner-scoped sharing (TCRD-291) — was _EXEMPT (a web-only affordance on
     # /library) until `agnes app share` / `data_app_share_get` / `data_app_share`
     # landed for the `data_app` resource type. `GET /api/sharing/groups` is
@@ -1145,7 +1145,7 @@ _EXEMPT: dict[str, str] = {
         "a tool. This route exists only because a browser cannot read that "
         "directory — it is the enumeration a page needs, not an analyst "
         "query. Same reasoning as the grandfathered GET "
-        "/api/facts/ingest-runs. The digest CONTENT endpoint it pairs with "
+        "/api/graph/ingest-runs. The digest CONTENT endpoint it pairs with "
         "is itself grandfathered, and is what `agnes pull` calls"
     ),
     "/api/v1/agents/{slug}/delegate": (
@@ -1642,7 +1642,7 @@ _EXEMPT: dict[str, str] = {
     # SharePoint connect wizard (spec 2026-08-27 §13.2) — admin-only browse
     # and scope-confirmation primitives feeding the wizard's step 2/3, with
     # no analyst CLI/MCP analogue (the wizard itself is the only client; the
-    # eventual document surface is `agnes facts …`, already triple-surface
+    # eventual document surface is `agnes graph …`, already triple-surface
     # in _COHORT above).
     "/api/admin/sharepoint/connections/{connection_id}/tree": (
         "live Graph folder-tree browse (sites -> drives -> root children -> "
@@ -1786,7 +1786,7 @@ _EXEMPT: dict[str, str] = {
         "observed-changes feed (what changed between two timestamps) derived from the "
         "connection's own corpus_file_events log — admin-only wizard/ops display "
         "primitive, no analyst CLI/MCP analogue; the eventual document surface is "
-        "`agnes facts …`, already triple-surface in _COHORT above"
+        "`agnes graph …`, already triple-surface in _COHORT above"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/certificate": (
         "read-only certificate metadata (thumbprint/subject/issuer/expiry) for the "
@@ -2009,14 +2009,14 @@ _EXEMPT: dict[str, str] = {
     ),
     # TCRD-296 synthesis E.21: the collection-stats summary rebuild — same
     # admin/ops maintenance-op class as facts-extract above. CLI-reachable
-    # (`agnes admin facts stats rebuild`) for an operator repairing a stale
+    # (`agnes admin graph stats rebuild`) for an operator repairing a stale
     # summary or backfilling it after the migration that creates the
     # tables, but deliberately not MCP-exposed: an unscoped call recomputes
     # every collection in the graph, an operator decision no analyst query
     # needs.
-    "/api/admin/facts/stats/rebuild": (
+    "/api/admin/graph/stats/rebuild": (
         "admin/ops maintenance trigger for the fact-graph collection-stats "
-        "summary — CLI-reachable (agnes admin facts stats rebuild) but "
+        "summary — CLI-reachable (agnes admin graph stats rebuild) but "
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
@@ -2408,17 +2408,17 @@ _EXEMPT: dict[str, str] = {
     # Mirrors the run-knowledge-digests / run-corporate-memory / reap-idle
     # exemptions above: a producer/admin maintenance op, no analyst CLI/MCP
     # analogue by design.
-    "/api/facts/ingest": (
+    "/api/graph/ingest": (
         "fact graph producer contract (spec §7.2) — scheduler-token-or-admin "
         "ingest endpoint, not an analyst command; no CLI/MCP analogue"
     ),
-    "/api/facts/corrections/{subject_kind}/{subject_id}": (
+    "/api/graph/corrections/{subject_kind}/{subject_id}": (
         "admin correction management (spec §4) — PUT/DELETE, no analyst CLI/MCP analogue"
     ),
-    "/api/facts/corrections": (
+    "/api/graph/corrections": (
         "producer corrections export (spec §7.4) — scheduler-token-or-admin, no analyst CLI/MCP analogue"
     ),
-    "/api/facts/ingest-runs": (
+    "/api/graph/ingest-runs": (
         "persisted ingest run reports (spec §7.2/§13.2) — admin-only, feeds the "
         "/admin/data-sources source card, not an analyst query surface; no CLI/MCP analogue"
     ),

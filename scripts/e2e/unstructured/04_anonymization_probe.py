@@ -12,8 +12,8 @@ before it ever reached Agnes, this script searches every reader surface
 Agnes exposes and asserts the literal string is absent from each response
 body:
 
-  - ``POST /api/facts/search`` (unfiltered — ``q`` matches every alias)
-  - a bounded sample of ``GET /api/facts/{id}/claims`` across facts search
+  - ``POST /api/graph/search`` (unfiltered — ``q`` matches every alias)
+  - a bounded sample of ``GET /api/graph/{id}/claims`` across facts search
     for each type in ``type-map`` (quotes + attrs — the string could hide
     in either)
   - ``GET /api/collections/search`` (hybrid lexical/semantic search)
@@ -59,7 +59,7 @@ def _contains(haystack: str, needle: str) -> bool:
 
 
 def _check_facts_search(report: Report, client: httpx.Client, planted: str) -> None:
-    resp = client.post("/api/facts/search", json={"q": planted, "limit": 100})
+    resp = client.post("/api/graph/search", json={"q": planted, "limit": 100})
     if resp.status_code == 200:
         leaked = bool(resp.json().get("subjects"))
         report.record(
@@ -74,7 +74,7 @@ def _check_facts_search(report: Report, client: httpx.Client, planted: str) -> N
 
 
 def _check_claims_sample(report: Report, client: httpx.Client, planted: str, sample_limit: int) -> None:
-    type_map_resp = client.get("/api/facts/type-map")
+    type_map_resp = client.get("/api/graph/type-map")
     if type_map_resp.status_code != 200:
         report.record(
             "facts claims (bounded sample): no leak in quotes/attrs",
@@ -88,7 +88,7 @@ def _check_claims_sample(report: Report, client: httpx.Client, planted: str, sam
     for t in types:
         if len(subject_ids) >= sample_limit:
             break
-        search_resp = client.post("/api/facts/search", json={"type": t, "limit": min(100, sample_limit)})
+        search_resp = client.post("/api/graph/search", json={"type": t, "limit": min(100, sample_limit)})
         if search_resp.status_code == 200:
             subject_ids.extend(s["id"] for s in search_resp.json().get("subjects", []))
     subject_ids = subject_ids[:sample_limit]
@@ -96,7 +96,7 @@ def _check_claims_sample(report: Report, client: httpx.Client, planted: str, sam
     leaked_in: list[str] = []
     checked = 0
     for sid in subject_ids:
-        claims_resp = client.get(f"/api/facts/{sid}/claims")
+        claims_resp = client.get(f"/api/graph/{sid}/claims")
         if claims_resp.status_code != 200:
             continue
         checked += 1
@@ -192,15 +192,15 @@ def main() -> int:
         return report.exit_code
 
     with client_for(cfg, token=cfg.admin_token) as client:
-        facets_probe = client.get("/api/facts/facets")
+        facets_probe = client.get("/api/graph/facets")
         facts_enabled = facets_probe.status_code != 404
         if facts_enabled:
             _check_facts_search(report, client, cfg.planted)
             _check_claims_sample(report, client, cfg.planted, cfg.anon_sample_limit)
         else:
-            report.skip("facts search: no alias matches the planted string", "facts.enabled is off on this instance")
+            report.skip("facts search: no alias matches the planted string", "graph.enabled is off on this instance")
             report.skip(
-                "facts claims (bounded sample): no leak in quotes/attrs", "facts.enabled is off on this instance"
+                "facts claims (bounded sample): no leak in quotes/attrs", "graph.enabled is off on this instance"
             )
 
         _check_collections_search(report, client, cfg.planted)

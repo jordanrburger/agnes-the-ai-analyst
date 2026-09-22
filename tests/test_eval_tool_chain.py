@@ -3,7 +3,7 @@
 The harness recorded a transcript as free text (`records.Turn`), so it could
 say WHAT an arm answered and never WHICH TOOLS it called to get there. That
 blinded it to the failure this module exists to measure: an agent that calls
-`fact_search`, stops, and answers from the first hit — the prescribed
+`graph_search`, stops, and answers from the first hit — the prescribed
 `search -> traverse -> cite` chain entered at step 1 and abandoned.
 
 Two halves, tested separately:
@@ -14,7 +14,7 @@ Two halves, tested separately:
   whenever both are present.
 - `grade_chain` scores that list against a `ChainSpec`. It must not report a
   false miss on the inline-evidence shortcut: the prompt tells the agent
-  `include_claims=1` is an acceptable substitute for a `fact_claims` call,
+  `include_claims=1` is an acceptable substitute for a `graph_claims` call,
   so a grader that only looks at tool NAMES would mark a correct run
   incomplete.
 """
@@ -50,14 +50,14 @@ def test_parts_give_ordered_calls_across_messages():
             "role": "assistant",
             "parts": [
                 {"type": "text", "text": "looking"},
-                {"type": "tool", "tool": "fact_search", "args": {"q": "Acme"}},
-                {"type": "tool", "tool": "fact_neighbors", "args": {"subject_id": "f_1"}},
+                {"type": "tool", "tool": "graph_search", "args": {"q": "Acme"}},
+                {"type": "tool", "tool": "graph_neighbors", "args": {"subject_id": "f_1"}},
             ],
         },
-        {"role": "assistant", "parts": [{"type": "tool", "tool": "fact_claims", "args": {}}]},
+        {"role": "assistant", "parts": [{"type": "tool", "tool": "graph_claims", "args": {}}]},
     ]
     calls = extract_tool_calls(messages)
-    assert [c.name for c in calls] == ["fact_search", "fact_neighbors", "fact_claims"]
+    assert [c.name for c in calls] == ["graph_search", "graph_neighbors", "graph_claims"]
     assert [c.ordinal for c in calls] == [0, 1, 2]
     assert calls[0].arguments == {"q": "Acme"}
 
@@ -68,22 +68,22 @@ def test_parts_win_over_the_positionless_tool_calls_list():
     messages = [
         {
             "role": "assistant",
-            "tool_calls": [{"name": "fact_claims"}, {"name": "fact_search"}],
+            "tool_calls": [{"name": "graph_claims"}, {"name": "graph_search"}],
             "parts": [
-                {"type": "tool", "tool": "fact_search"},
-                {"type": "tool", "tool": "fact_claims"},
+                {"type": "tool", "tool": "graph_search"},
+                {"type": "tool", "tool": "graph_claims"},
             ],
         }
     ]
-    assert [c.name for c in extract_tool_calls(messages)] == ["fact_search", "fact_claims"]
+    assert [c.name for c in extract_tool_calls(messages)] == ["graph_search", "graph_claims"]
 
 
 def test_falls_back_to_tool_calls_when_parts_is_null():
     """Pre-v123 rows have no `parts`. Recording them in list order is all
     the row can honestly support — better than dropping the calls entirely."""
-    messages = [{"role": "assistant", "parts": None, "tool_calls": [{"name": "fact_search", "args": {"q": "x"}}]}]
+    messages = [{"role": "assistant", "parts": None, "tool_calls": [{"name": "graph_search", "args": {"q": "x"}}]}]
     calls = extract_tool_calls(messages)
-    assert [c.name for c in calls] == ["fact_search"]
+    assert [c.name for c in calls] == ["graph_search"]
     assert calls[0].arguments == {"q": "x"}
 
 
@@ -101,12 +101,12 @@ def test_arguments_come_from_the_shape_agnes_actually_serves():
 
     parts = build_message_parts(
         [
-            {"type": "tool_call", "tool": "fact_search", "tool_use_id": "t1", "args": {"q": "Acme"}},
-            {"type": "tool_call", "tool": "fact_edges", "tool_use_id": "t2", "args": {"include_claims": 1}},
+            {"type": "tool_call", "tool": "graph_search", "tool_use_id": "t1", "args": {"q": "Acme"}},
+            {"type": "tool_call", "tool": "graph_edges", "tool_use_id": "t2", "args": {"include_claims": 1}},
         ]
     )
     calls = extract_tool_calls([{"role": "assistant", "parts": parts}])
-    assert [c.name for c in calls] == ["fact_search", "fact_edges"]
+    assert [c.name for c in calls] == ["graph_search", "graph_edges"]
     assert calls[0].arguments == {"q": "Acme"}
     assert grade_chain(calls, FACT_CHAIN).reached == ("traverse", "cite")
 
@@ -117,12 +117,12 @@ def test_arguments_come_from_the_shape_agnes_actually_serves():
 
 def test_input_is_still_accepted_as_a_fallback():
     """A transcript exported in the Anthropic tool-use shape keeps working."""
-    messages = [{"role": "assistant", "parts": [{"type": "tool", "tool": "fact_search", "input": {"q": "x"}}]}]
+    messages = [{"role": "assistant", "parts": [{"type": "tool", "tool": "graph_search", "input": {"q": "x"}}]}]
     assert extract_tool_calls(messages)[0].arguments == {"q": "x"}
 
 
 def test_a_non_dict_argument_value_is_dropped_not_carried_into_grading():
-    messages = [{"role": "assistant", "parts": [{"type": "tool", "tool": "fact_search", "args": "oops"}]}]
+    messages = [{"role": "assistant", "parts": [{"type": "tool", "tool": "graph_search", "args": "oops"}]}]
     calls = extract_tool_calls(messages)
     assert calls[0].arguments is None
     assert grade_chain(calls, FACT_CHAIN).entered is True
@@ -168,7 +168,7 @@ def test_an_unusable_entry_inside_a_readable_list_is_still_skipped():
 def test_grading_survives_a_rehydrated_call_with_junk_arguments():
     """`records.read_record` builds a ToolCall straight from the file, where
     nothing vouches for `arguments`."""
-    calls = [ToolCall(name="fact_search", ordinal=0), ToolCall(name="fact_edges", ordinal=1, arguments="nope")]
+    calls = [ToolCall(name="graph_search", ordinal=0), ToolCall(name="graph_edges", ordinal=1, arguments="nope")]
     assert grade_chain(calls, FACT_CHAIN).missing == ("cite",)
 
 
@@ -190,7 +190,7 @@ def _calls(*names: str) -> list[ToolCall]:
 
 
 def test_full_chain_completes():
-    r = grade_chain(_calls("fact_search", "fact_neighbors", "fact_claims"), FACT_CHAIN)
+    r = grade_chain(_calls("graph_search", "graph_neighbors", "graph_claims"), FACT_CHAIN)
     assert r.entered is True
     assert r.completed is True
     assert r.missing == ()
@@ -198,24 +198,24 @@ def test_full_chain_completes():
 
 def test_search_only_enters_but_does_not_complete():
     """The exact live failure: entry fires, nothing else does."""
-    r = grade_chain(_calls("fact_search"), FACT_CHAIN)
+    r = grade_chain(_calls("graph_search"), FACT_CHAIN)
     assert r.entered is True
     assert r.completed is False
     assert r.missing == ("traverse", "cite")
 
 
 def test_fact_edges_satisfies_traverse():
-    r = grade_chain(_calls("fact_search", "fact_edges", "fact_claims"), FACT_CHAIN)
+    r = grade_chain(_calls("graph_search", "graph_edges", "graph_claims"), FACT_CHAIN)
     assert r.completed is True
 
 
 def test_include_claims_substitutes_for_a_fact_claims_call():
-    """`fact_edges(include_claims=1)` returns the quotes inline — the prompt
-    explicitly offers this instead of a per-result `fact_claims` call, so
+    """`graph_edges(include_claims=1)` returns the quotes inline — the prompt
+    explicitly offers this instead of a per-result `graph_claims` call, so
     grading on tool names alone would fail a correct run."""
     calls = [
-        ToolCall(name="fact_search", ordinal=0),
-        ToolCall(name="fact_edges", ordinal=1, arguments={"include_claims": 1}),
+        ToolCall(name="graph_search", ordinal=0),
+        ToolCall(name="graph_edges", ordinal=1, arguments={"include_claims": 1}),
     ]
     r = grade_chain(calls, FACT_CHAIN)
     assert r.completed is True
@@ -224,8 +224,8 @@ def test_include_claims_substitutes_for_a_fact_claims_call():
 
 def test_include_claims_zero_does_not_satisfy_cite():
     calls = [
-        ToolCall(name="fact_search", ordinal=0),
-        ToolCall(name="fact_edges", ordinal=1, arguments={"include_claims": 0}),
+        ToolCall(name="graph_search", ordinal=0),
+        ToolCall(name="graph_edges", ordinal=1, arguments={"include_claims": 0}),
     ]
     assert grade_chain(calls, FACT_CHAIN).missing == ("cite",)
 
@@ -236,7 +236,7 @@ def test_the_steps_must_happen_in_the_prescribed_order():
     only that every name occurred at some point, so a citation taken BEFORE
     the traversal completed the chain. It cannot have been citing a traversal
     that had not happened."""
-    r = grade_chain(_calls("fact_search", "fact_claims", "fact_neighbors"), FACT_CHAIN)
+    r = grade_chain(_calls("graph_search", "graph_claims", "graph_neighbors"), FACT_CHAIN)
     assert r.entered is True
     assert r.completed is False
     assert r.missing == ("cite",)
@@ -245,12 +245,12 @@ def test_the_steps_must_happen_in_the_prescribed_order():
 
 def test_one_call_may_satisfy_a_step_and_then_the_inline_shortcut():
     """The ordering rule must not break the shortcut it shares a grader with:
-    `fact_edges(include_claims=1)` IS the traversal and the citation, in one
+    `graph_edges(include_claims=1)` IS the traversal and the citation, in one
     call. A cursor that advanced past it for every step would fail the exact
     run the shortcut exists to bless."""
     calls = [
-        ToolCall(name="fact_search", ordinal=0),
-        ToolCall(name="fact_edges", ordinal=1, arguments={"include_claims": 1}),
+        ToolCall(name="graph_search", ordinal=0),
+        ToolCall(name="graph_edges", ordinal=1, arguments={"include_claims": 1}),
     ]
     r = grade_chain(calls, FACT_CHAIN)
     assert r.completed is True
@@ -260,7 +260,7 @@ def test_one_call_may_satisfy_a_step_and_then_the_inline_shortcut():
 def test_a_later_repeat_can_still_complete_a_chain_after_an_out_of_order_start():
     """Order is enforced, not "first occurrence wins": an agent that cites
     early, traverses, then cites again HAS completed the prescribed chain."""
-    r = grade_chain(_calls("fact_search", "fact_claims", "fact_neighbors", "fact_claims"), FACT_CHAIN)
+    r = grade_chain(_calls("graph_search", "graph_claims", "graph_neighbors", "graph_claims"), FACT_CHAIN)
     assert r.completed is True
 
 
@@ -269,9 +269,9 @@ def test_inline_evidence_from_an_unrelated_call_does_not_cite_the_traversal():
     for the traversal before it. Accepting the argument on any later call let
     unrelated evidence complete the chain (#2531 review)."""
     calls = [
-        ToolCall(name="fact_search", ordinal=0),
-        ToolCall(name="fact_neighbors", ordinal=1),
-        ToolCall(name="fact_search", ordinal=2, arguments={"include_claims": 1}),
+        ToolCall(name="graph_search", ordinal=0),
+        ToolCall(name="graph_neighbors", ordinal=1),
+        ToolCall(name="graph_search", ordinal=2, arguments={"include_claims": 1}),
     ]
     r = grade_chain(calls, FACT_CHAIN)
     assert r.completed is False
@@ -283,9 +283,9 @@ def test_inline_evidence_on_a_later_traversal_call_still_cites():
     traversal carrying the quotes inline is a real citation of a real
     traversal."""
     calls = [
-        ToolCall(name="fact_search", ordinal=0),
-        ToolCall(name="fact_neighbors", ordinal=1),
-        ToolCall(name="fact_edges", ordinal=2, arguments={"include_claims": 1}),
+        ToolCall(name="graph_search", ordinal=0),
+        ToolCall(name="graph_neighbors", ordinal=1),
+        ToolCall(name="graph_edges", ordinal=2, arguments={"include_claims": 1}),
     ]
     assert grade_chain(calls, FACT_CHAIN).completed is True
 
@@ -308,15 +308,15 @@ def test_a_run_that_never_entered_is_not_a_failed_chain():
 
 
 def test_a_step_before_the_entry_call_does_not_count():
-    """`fact_claims` cannot cite a search that had not happened yet."""
-    r = grade_chain(_calls("fact_claims", "fact_search"), FACT_CHAIN)
+    """`graph_claims` cannot cite a search that had not happened yet."""
+    r = grade_chain(_calls("graph_claims", "graph_search"), FACT_CHAIN)
     assert r.entered is True
     assert r.missing == ("traverse", "cite")
 
 
 def test_result_records_the_observed_sequence_for_audit():
-    r = grade_chain(_calls("fact_search", "fact_search", "fact_neighbors"), FACT_CHAIN)
-    assert r.sequence == ("fact_search", "fact_search", "fact_neighbors")
+    r = grade_chain(_calls("graph_search", "graph_search", "graph_neighbors"), FACT_CHAIN)
+    assert r.sequence == ("graph_search", "graph_search", "graph_neighbors")
 
 
 def test_chain_spec_is_generic_not_hardwired_to_facts():
@@ -332,8 +332,8 @@ def test_chain_spec_is_generic_not_hardwired_to_facts():
 
 def test_completion_rate_is_taken_over_entered_runs_only():
     results = [
-        grade_chain(_calls("fact_search", "fact_neighbors", "fact_claims"), FACT_CHAIN),
-        grade_chain(_calls("fact_search"), FACT_CHAIN),
+        grade_chain(_calls("graph_search", "graph_neighbors", "graph_claims"), FACT_CHAIN),
+        grade_chain(_calls("graph_search"), FACT_CHAIN),
         grade_chain(_calls("catalog"), FACT_CHAIN),  # never entered — excluded
     ]
     rate = chain_completion_rate(results)
@@ -366,11 +366,11 @@ def test_run_record_persists_tool_calls(tmp_path):
         completed_at="2026-09-16T00:00:10Z",
         tokens=TokenCounts(input_tokens=10, output_tokens=5),
         turns=1,
-        tool_calls=[ToolCall(name="fact_search", ordinal=0, arguments={"q": "Acme"})],
+        tool_calls=[ToolCall(name="graph_search", ordinal=0, arguments={"q": "Acme"})],
     )
     path = write_record(tmp_path, rec)
     back = read_record(path)
-    assert back.tool_calls == [ToolCall(name="fact_search", ordinal=0, arguments={"q": "Acme"})]
+    assert back.tool_calls == [ToolCall(name="graph_search", ordinal=0, arguments={"q": "Acme"})]
 
 
 def test_run_record_without_tool_calls_still_loads(tmp_path):
@@ -407,8 +407,8 @@ def _messages_response() -> httpx.Response:
             {
                 "role": "assistant",
                 "parts": [
-                    {"type": "tool", "tool": "fact_search", "args": {"q": "Acme"}},
-                    {"type": "tool", "tool": "fact_claims", "args": {}},
+                    {"type": "tool", "tool": "graph_search", "args": {"q": "Acme"}},
+                    {"type": "tool", "tool": "graph_claims", "args": {}},
                 ],
             },
         ],
@@ -425,7 +425,7 @@ def test_chat_surface_captures_tool_calls_from_the_sync_payload():
     surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
     result = surface.ask("hello", token="t", timeout_s=5)
     calls = surface.fetch_tool_calls(result, token="t", timeout_s=5)
-    assert [c.name for c in calls] == ["fact_search", "fact_claims"]
+    assert [c.name for c in calls] == ["graph_search", "graph_claims"]
 
 
 def test_chat_surface_finds_the_session_id_inside_a_polled_job():
@@ -444,8 +444,8 @@ def test_chat_surface_finds_the_session_id_inside_a_polled_job():
     surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
     result = surface.ask("hello", token="t", timeout_s=5)
     assert [c.name for c in surface.fetch_tool_calls(result, token="t", timeout_s=5)] == [
-        "fact_search",
-        "fact_claims",
+        "graph_search",
+        "graph_claims",
     ]
 
 
@@ -488,7 +488,7 @@ def test_agnes_arm_attaches_captured_calls_to_the_record(monkeypatch):
         round_id="R1",
     )
     assert rec.tool_calls is not None
-    assert [c.name for c in rec.tool_calls] == ["fact_search", "fact_claims"]
+    assert [c.name for c in rec.tool_calls] == ["graph_search", "graph_claims"]
     assert grade_chain(rec.tool_calls, FACT_CHAIN).missing == ("traverse",)
 
 
@@ -542,11 +542,11 @@ def test_namespaced_inline_argument_still_satisfies_a_step():
 
 
 def test_a_bare_name_is_unaffected_by_normalization():
-    assert grade_chain(_calls("fact_search", "fact_edges", "fact_claims"), FACT_CHAIN).completed is True
+    assert grade_chain(_calls("graph_search", "graph_edges", "graph_claims"), FACT_CHAIN).completed is True
 
 
 def test_normalization_does_not_collapse_a_distinct_suffix():
-    """`mcp__other__catalog` must not match a spec naming `fact_search`."""
+    """`mcp__other__catalog` must not match a spec naming `graph_search`."""
     assert grade_chain([ToolCall(name="mcp__other__catalog", ordinal=0)], FACT_CHAIN).entered is False
 
 
@@ -578,8 +578,8 @@ def test_a_round_reports_chain_completion():
 
     line = chain_summary(
         [
-            _record("A4", _calls("fact_search", "fact_neighbors", "fact_claims")),
-            _record("A4", _calls("fact_search")),
+            _record("A4", _calls("graph_search", "graph_neighbors", "graph_claims")),
+            _record("A4", _calls("graph_search")),
             _record("A4", _calls("catalog")),  # never entered — excluded
         ]
     )
@@ -594,7 +594,7 @@ def test_an_unobserved_run_is_reported_as_such_not_counted_as_zero_calls():
     `fetch_tool_calls` goes out of its way not to report."""
     from scripts.eval.run_eval import chain_summary
 
-    line = chain_summary([_record("A4", _calls("fact_search", "fact_neighbors", "fact_claims")), _record("A4", None)])
+    line = chain_summary([_record("A4", _calls("graph_search", "graph_neighbors", "graph_claims")), _record("A4", None)])
     assert "1/1" in line
     assert "1 unobserved" in line
 
@@ -651,8 +651,8 @@ def test_capture_falls_back_to_the_endpoint_an_agent_pat_can_read():
                     {
                         "role": "assistant",
                         "tool_calls": [
-                            {"tool": "fact_search", "args": {"q": "Acme"}},
-                            {"tool": "fact_edges", "args": {"include_claims": 1}},
+                            {"tool": "graph_search", "args": {"q": "Acme"}},
+                            {"tool": "graph_edges", "args": {"include_claims": 1}},
                         ],
                     },
                 ],
@@ -663,7 +663,7 @@ def test_capture_falls_back_to_the_endpoint_an_agent_pat_can_read():
     result = surface.ask("hello", token="t", timeout_s=5)
     calls = surface.fetch_tool_calls(result, token="t", timeout_s=5)
 
-    assert [c.name for c in calls] == ["fact_search", "fact_edges"]
+    assert [c.name for c in calls] == ["graph_search", "graph_edges"]
     assert grade_chain(calls, FACT_CHAIN).completed is True
     # The richer endpoint is still tried first — it is the only one with `parts`.
     assert seen[1] == "/api/chat/sessions/chat-1/messages"
@@ -682,8 +682,8 @@ def test_the_richer_transcript_endpoint_wins_when_the_token_can_read_it():
     surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
     result = surface.ask("hello", token="t", timeout_s=5)
     assert [c.name for c in surface.fetch_tool_calls(result, token="t", timeout_s=5)] == [
-        "fact_search",
-        "fact_claims",
+        "graph_search",
+        "graph_claims",
     ]
     assert "/api/v1/sessions/chat-1" not in seen
 
@@ -710,7 +710,7 @@ def test_a_second_persona_does_not_overwrite_the_first_ones_record(tmp_path):
     from scripts.eval.records import iter_records
 
     for persona in ("principal", "associate"):
-        rec = _record("A4", _calls("fact_search"))
+        rec = _record("A4", _calls("graph_search"))
         write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
 
     assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
@@ -740,7 +740,7 @@ def test_two_personas_that_sanitise_alike_still_get_their_own_file(tmp_path):
     from scripts.eval.records import iter_records
 
     for persona in ("sales/eu", "sales eu"):
-        rec = _record("A4", _calls("fact_search"))
+        rec = _record("A4", _calls("graph_search"))
         write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
 
     assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
@@ -757,7 +757,7 @@ def test_a_persona_named_like_a_generated_slug_does_not_steal_its_path(tmp_path)
     assert persona_slug(collider) != collider
 
     for persona in ("sales/eu", collider):
-        rec = _record("A4", _calls("fact_search"))
+        rec = _record("A4", _calls("graph_search"))
         write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
 
     assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
@@ -799,11 +799,11 @@ def test_a_persona_rerun_retires_the_pre_persona_record(tmp_path):
     inflated every rate taken over the directory."""
     from scripts.eval.records import iter_records
 
-    legacy = write_record(tmp_path, _record("A4", _calls("fact_search")))
+    legacy = write_record(tmp_path, _record("A4", _calls("graph_search")))
     assert legacy.name == "P1_1.json"
 
     for persona in ("principal", "associate"):
-        rec = _record("A4", _calls("fact_search"))
+        rec = _record("A4", _calls("graph_search"))
         write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
 
     assert not legacy.exists()

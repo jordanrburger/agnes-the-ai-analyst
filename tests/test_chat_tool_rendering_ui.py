@@ -391,7 +391,7 @@ def test_a_tabular_result_that_arrived_as_text_still_becomes_a_table():
     query` over **Bash**, whose stdout is a string, so the object-shaped check
     never saw it and a 400-row answer rendered as one line of JSON in a
     paragraph. The preview now tests the payload AS AN OBJECT, parsing a string
-    first — through the SAME `_asToolResultObject` the fact_claims route uses,
+    first — through the SAME `_asToolResultObject` the graph_claims route uses,
     not a second near-copy of it.
 
     Narrow by construction: parsing decides nothing on its own. Only a payload
@@ -1216,7 +1216,7 @@ def test_a_replayed_card_shows_the_outcome_the_record_actually_carries():
     on both. A part with NO state (a pre-v123 row) still claims nothing."""
     js = _read(CHAT_JS)
     fn = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    # `tool` rides along too (facts-graph wave — routes `fact_claims` through
+    # `tool` rides along too (facts-graph wave — routes `graph_claims` through
     # its own preview) but it is still the ONE shared call for both paths.
     assert "_renderToolResultPreview(result, tool, wrapIsError)" in fn, "one result renderer for both paths"
     assert 'state === "output-error"' in fn and 'state === "output-available"' in fn, (

@@ -1368,7 +1368,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
-    "facts": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
+    "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
@@ -1776,18 +1776,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
-    "facts": {
+    "graph": {
         "enabled": {
             "kind": "bool",
-            "default": _flag_default("facts", "enabled", False),
+            "default": _flag_default("graph", "enabled", False),
             "hint": (
-                "Fact graph over Collections — typed subjects (facts/edges) extracted "
+                "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
-                "document, verbatim quote and date. Gates the whole /api/facts* router "
+                "document, verbatim quote and date. Gates the whole /api/graph* router "
                 "(404 when off). Postgres-only (A3 ratchet) — a DuckDB-backed instance "
                 "answers a typed 501 regardless of this flag. Covers both the read "
                 "surface (search/neighbors/claims — any authenticated caller, over "
-                "REST, `agnes facts` and the MCP foundation tools) and the write "
+                "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
                 "by design). New feature — off by default."
             ),
@@ -1795,9 +1795,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "visibility_mode": {
             "kind": "select",
             "options": ["any_evidence", "all_evidence"],
-            "default": _switch_default_path(("facts", "visibility_mode"), "any_evidence"),
+            "default": _switch_default_path(("graph", "visibility_mode"), "any_evidence"),
             "hint": (
-                "Fact-graph subject existence rule. any_evidence (default): a subject "
+                "Node-graph subject existence rule. any_evidence (default): a subject "
                 "is visible if at least one of its claims is in a readable collection. "
                 "all_evidence: visible only if ALL of its claims are readable — hides "
                 "strictly more within one grant snapshot. Facts and edges use the same "
@@ -1986,7 +1986,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "that spends model tokens per document — a live 187-document pass "
                         "measured $0.0542/document on the default Haiku-class model, roughly "
                         "3x on Sonnet; re-measure rather than trust either figure blindly. Needs "
-                        "facts.enabled too: with the fact-graph surface off the pass is skipped "
+                        "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
                         "documents whose content, model, or effective prompt changed."

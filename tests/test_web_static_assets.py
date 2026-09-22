@@ -153,8 +153,8 @@ def test_library_facts_section_js_present():
     "clean the static dir" sweep, a renamed path in the template — nothing
     throws: the placeholder simply sits there saying "Loading facts…"
     forever, and the section looks broken rather than absent. Pin it."""
-    p = _JS / "library_facts_section.js"
-    assert p.exists(), "library_facts_section.js missing — the Facts section would never load"
+    p = _JS / "library_graph_section.js"
+    assert p.exists(), "library_graph_section.js missing — the Facts section would never load"
     body = p.read_text()
     assert "facts-lazy" in body, "script no longer targets the placeholder container"
     assert "data-facts-url" in body, "script no longer reads the fragment URL off the placeholder"

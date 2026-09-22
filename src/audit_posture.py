@@ -174,11 +174,11 @@ POSTURE: dict[str, str] = {
     # its own row (`log_safe`) carrying the sample's LENGTH and the redaction
     # counts — never the text.
     "POST /api/admin/sharepoint/anonymization/preview": "anonymization.preview",
-    # -- app.api.admin_facts -----------------------------------------------------
+    # -- app.api.admin_graph -----------------------------------------------------
     # Handler writes its OWN row (log_safe) carrying how many collections
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
-    "POST /api/admin/facts/stats/rebuild": "facts.stats.rebuild",
+    "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -481,13 +481,22 @@ POSTURE: dict[str, str] = {
     # -- app.api.entity_builder ------------------------------------------------
     "POST /api/store/entities/builder/preview-agent": "store.entity_builder_preview_agent",
     "POST /api/store/entities/builder/turn": "store.entity_builder_turn",
-    # -- app.api.facts ---------------------------------------------------------
-    "DELETE /api/facts/corrections/{subject_kind}/{subject_id}": "facts.correction.delete",
-    "POST /api/facts/edges": "facts.edges",
-    "POST /api/facts/ingest": "facts.ingest",
-    "POST /api/facts/neighbors": "facts.neighbors",
-    "POST /api/facts/search": "facts.search",
-    "PUT /api/facts/corrections/{subject_kind}/{subject_id}": "facts.correction.upsert",
+    # -- app.api.graph ---------------------------------------------------------
+    # Retired `/api/facts/*` aliases (app/api/graph.py::legacy_router) are the
+    # SAME handlers, so they carry the SAME audit posture. Removed with 0138.
+    "DELETE /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
+    "POST /api/admin/facts/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/facts/edges": "graph.edges",
+    "POST /api/facts/ingest": "graph.ingest",
+    "POST /api/facts/neighbors": "graph.neighbors",
+    "POST /api/facts/search": "graph.search",
+    "PUT /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.upsert",
+    "DELETE /api/graph/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
+    "POST /api/graph/edges": "graph.edges",
+    "POST /api/graph/ingest": "graph.ingest",
+    "POST /api/graph/neighbors": "graph.neighbors",
+    "POST /api/graph/search": "graph.search",
+    "PUT /api/graph/corrections/{subject_kind}/{subject_id}": "graph.correction.upsert",
     # -- app.api.initial_workspace ---------------------------------------------
     "DELETE /api/admin/initial-workspace": "initial_workspace.delete",
     "POST /api/admin/initial-workspace": "initial_workspace.register",
@@ -1219,16 +1228,22 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
-    # -- app.api.facts --
+    # -- app.api.graph --
+    # Retired `/api/facts/*` read aliases — see the mutating block above.
     "GET /api/facts/corrections": "exempt:ui_support",
+    "GET /api/facts/facets": "exempt:ui_support",
+    "GET /api/facts/ingest-runs": "exempt:ui_support",
+    "GET /api/facts/type-map": "exempt:ui_support",
+    "GET /api/facts/{subject_id}/claims": "graph.claims",
+    "GET /api/graph/corrections": "exempt:ui_support",
     # Landed on `integration` in parallel with this wave. Both back the
     # Library's filter menu and type header: per-caller-visible labels and
     # counts, never claim text or document content — the content route below
     # (`/claims`) is the one that carries a real action.
-    "GET /api/facts/facets": "exempt:ui_support",
-    "GET /api/facts/ingest-runs": "exempt:ui_support",
-    "GET /api/facts/type-map": "exempt:ui_support",
-    "GET /api/facts/{subject_id}/claims": "facts.claims",
+    "GET /api/graph/facets": "exempt:ui_support",
+    "GET /api/graph/ingest-runs": "exempt:ui_support",
+    "GET /api/graph/type-map": "exempt:ui_support",
+    "GET /api/graph/{subject_id}/claims": "graph.claims",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1692,7 +1707,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
         "GET /api/attachments/{source}/{attachment_id}/download",
-        "GET /api/facts/{subject_id}/claims",
+        "GET /api/graph/{subject_id}/claims",
         "GET /api/sync/manifest",
         "GET /api/v2/catalog",
         "GET /api/v2/sample/{table_id}",
@@ -1893,8 +1908,8 @@ JOB_POSTURE: dict[str, str] = {
 # through that route's own POSTURE/READ_POSTURE-declared posture for real) --
 # those entries below reuse that route's exact action/exempt-reason, per the
 # "names a more specific action" shape above. A handful of tools never make
-# that HTTP round trip -- the `fact_*` tools call `facts_repo()` directly
-# in-process (see `_facts_caller`'s docstring), `chat_upload_file` always
+# that HTTP round trip -- the `fact_*` tools call `graph_repo()` directly
+# in-process (see `_graph_caller`'s docstring), `chat_upload_file` always
 # raises before any call on this server-hosted transport, and
 # `agnes_data_app_refresh`/`agnes_data_app_close` are pure client-render
 # directives with no server round-trip at all -- those reuse the generic
@@ -1942,13 +1957,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "semantic_feedback_list": "exempt:ui_support",
     "semantic_feedback_resolve": "semantic_feedback.resolved",
     "collections_reingest": "collection.file_reingest",
-    # In-process facts_repo() calls, no HTTP self-call -- see module note.
-    "fact_search": "mcp.tool_call",
-    "fact_type_map": "mcp.tool_call",
-    "fact_facets": "mcp.tool_call",
-    "fact_neighbors": "mcp.tool_call",
-    "fact_edges": "mcp.tool_call",
-    "fact_claims": "mcp.tool_call",
+    # In-process graph_repo() calls, no HTTP self-call -- see module note.
+    "graph_search": "mcp.tool_call",
+    "graph_type_map": "mcp.tool_call",
+    "graph_facets": "mcp.tool_call",
+    "graph_neighbors": "mcp.tool_call",
+    "graph_edges": "mcp.tool_call",
+    "graph_claims": "mcp.tool_call",
     "schema": "catalog.schema",
     "describe": "catalog.sample",  # calls schema then sample; sample is the substantive read
     "query": "query.local",

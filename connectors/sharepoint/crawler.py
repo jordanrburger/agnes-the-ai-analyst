@@ -6822,8 +6822,8 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     several ``stream_every`` thresholds before a prior pass finishes — it
     is what keeps this from piling up one job per threshold — so it is
     logged at debug, never a warning. Also skips (debug) when the two
-    facts-extraction switches (``extraction.facts.enabled``,
-    ``facts.enabled``) are not both on — the same gate the manual trigger
+    facts-extraction switches (``extraction.graph.enabled``,
+    ``graph.enabled``) are not both on — the same gate the manual trigger
     checks BEFORE enqueueing (``facts_extraction_readiness``, the API's
     ``_facts_extraction_readiness`` delegates to it too), so this never
     hands the worker a job that can only fail once claimed. Never raises:
@@ -6958,7 +6958,7 @@ def maybe_run_facts_extraction(
     Delegates to ``connectors.sharepoint.facts_extraction`` — the walk, the
     prompt, the verbatim retry, the batching and the ingest all live there;
     this module owns only the seam. Imported lazily so an instance with
-    ``extraction.facts.enabled`` off never imports the LLM stack, the same
+    ``extraction.graph.enabled`` off never imports the LLM stack, the same
     posture :func:`_entity_detector` takes for the anonymizer's own.
 
     Synchronous inside the async crawl, exactly like the per-file
@@ -7229,7 +7229,7 @@ async def _run_crawl_async(
         # needs this run's remaining `deadline`, its numbers belong in this
         # run's report and `extraction_runs` row, and it can only run over
         # documents this crawl has already ingested and indexed. Off unless
-        # `extraction.facts.enabled` — `maybe_run_after_crawl` returns None
+        # `extraction.graph.enabled` — `maybe_run_after_crawl` returns None
         # and this is a no-op. A hard stop inside it (no credential, model
         # unreachable, no ontology) propagates into the handler below and
         # records the run as FAILED, exactly like any other crash: the

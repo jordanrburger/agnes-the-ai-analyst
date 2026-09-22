@@ -279,13 +279,13 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`
-    # above: `facts_ingest_runs` landed after the A3 freeze (Alembic revision
+    # above: `graph_ingest_runs` landed after the A3 freeze (Alembic revision
     # 0078, no `src/db.py` ladder step).
     #
     # `filter_kind='admin_only'`, for the same reason as `agnes_extraction_
     # runs`: there is no per-row owner column. `caller` names who triggered
-    # the batch, but `POST /api/facts/ingest` is itself admin-only
-    # (`app/api/facts.py`), so every row's caller is already an admin —
+    # the batch, but `POST /api/graph/ingest` is itself admin-only
+    # (`app/api/graph.py`), so every row's caller is already an admin —
     # scoping "your own" against it would filter admins against each other,
     # not protect analysts from each other. `corpus_ids` names the
     # collections a batch touched, not an owner; building a collection-
@@ -301,12 +301,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
     # caller sees zero rows, admins see every run.
     InternalTable(
         registry_id="agnes_facts_ingest_runs",
-        source_table="facts_ingest_runs",
+        source_table="graph_ingest_runs",
         filter_column=None,
         filter_kind="admin_only",
         display_name="Agnes facts ingest runs",
         description=(
-            "One row per POST /api/facts/ingest batch — the fact graph's "
+            "One row per POST /api/graph/ingest batch — the fact graph's "
             "ingest history, including the real LLM spend ledger "
             "(`llm_usage`). Admin/operator data, not a per-user table — "
             "ingest is admin-only and a run's corpus_ids name collections "

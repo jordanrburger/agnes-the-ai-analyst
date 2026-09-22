@@ -116,7 +116,7 @@ class TestFeatureFlagsRegistry:
             "microsoft_group_sync",
             "kai_broker_mcp_enabled",
             "facts",
-            "facts_visibility_mode",
+            "graph_visibility_mode",
             "sharepoint",
             "extraction_facts",
             "acl_guarantee_mode",
@@ -134,7 +134,7 @@ class TestFeatureFlagsRegistry:
         for flag in ic.FEATURE_FLAGS:
             monkeypatch.delenv(flag.env_var, raising=False)
             if flag.kind != "bool":
-                # Non-boolean switches (e.g. the `facts_visibility_mode`
+                # Non-boolean switches (e.g. the `graph_visibility_mode`
                 # select) resolve through switch_value, not the boolean
                 # feature_enabled.
                 if flag.runtime_view:
@@ -335,7 +335,7 @@ class TestServerConfigFeatureFlagsInventory:
             "microsoft_group_sync",
             "kai_broker_mcp_enabled",
             "facts",
-            "facts_visibility_mode",
+            "graph_visibility_mode",
             "sharepoint",
             "extraction_facts",
             "acl_guarantee_mode",
