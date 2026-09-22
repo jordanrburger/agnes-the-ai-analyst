@@ -117,6 +117,51 @@ def _succeeded(source: str) -> Reconciled:
     )
 
 
+def reconcile_explicit_feedback(
+    rating: int,
+    llm_failure_type: str,
+    llm_failure_detail: str,
+) -> Reconciled:
+    """Rule 1 on its own: the verdict when the user has rated the answer.
+
+    Split out of :func:`reconcile` so the rule has ONE definition. The
+    late-feedback sweep (``app/worker/kinds_session_facets.py``) re-decides a
+    stored verdict when a thumb lands after extraction, and it has neither a
+    transcript nor an LLM call — so it cannot build the ``ConversationRecord``
+    and ``DeterministicFacets`` :func:`reconcile` requires. Handing it
+    stand-ins built from defaults would work only for as long as Rule 1 stays
+    first: the moment a rule were inserted above it, the sweep would start
+    deciding real verdicts from dummy inputs, silently and only for swept
+    conversations. Calling this directly cannot do that, and
+    ``tests/session_analysis/test_reconcile.py`` pins the two paths to the
+    same answer.
+
+    Only ``failure_type`` and ``failure_detail`` are taken from the model,
+    and only on the negative branch — which is precisely why the sweep needs
+    no re-extraction: a thumb changes at most these two fields plus the
+    verdict, and both are already stored on the row.
+
+    A positive rating clears the failure fields rather than carrying them
+    forward. A row that reads ``task_succeeded=True`` while still labelled
+    ``capability_gap`` is self-contradictory, and the admin page groups on
+    exactly that column.
+    """
+    if rating > 0:
+        return _succeeded("explicit_feedback")
+    return Reconciled(
+        task_succeeded=False,
+        # Deliberately NOT derived from the failure type, unlike Rule 5's
+        # ``_TECHNICAL_FAILURE_TYPES`` classification. A thumbs-down is a
+        # statement about the ANSWER, and this hardcoding predates the
+        # sweep — see docs/session-analysis.md -> Known limitations.
+        failure_category="behavioral",
+        is_technical_failure=False,
+        failure_type=llm_failure_type or "quality_issue",
+        failure_detail=llm_failure_detail or "User rated the answer negatively.",
+        success_signal_source="explicit_feedback",
+    )
+
+
 def reconcile(
     record: ConversationRecord,
     deterministic: DeterministicFacets,
@@ -126,16 +171,7 @@ def reconcile(
 
     # Rule 1 — the user told us. Nothing outranks that.
     if record.explicit_feedback_rating is not None:
-        if record.explicit_feedback_rating > 0:
-            return _succeeded("explicit_feedback")
-        return Reconciled(
-            task_succeeded=False,
-            failure_category="behavioral",
-            is_technical_failure=False,
-            failure_type=llm.failure_type or "quality_issue",
-            failure_detail=llm.failure_detail or "User rated the answer negatively.",
-            success_signal_source="explicit_feedback",
-        )
+        return reconcile_explicit_feedback(record.explicit_feedback_rating, llm.failure_type, llm.failure_detail)
 
     # Rule 2 — the platform recorded an error.
     if record.has_error:
