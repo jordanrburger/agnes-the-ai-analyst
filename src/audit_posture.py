@@ -1651,6 +1651,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

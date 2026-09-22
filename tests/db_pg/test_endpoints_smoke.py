@@ -2633,6 +2633,7 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments",
         "PUT /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/screenshot",
+        "GET /api/issues/{issue_id}/attachments/{attachment_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2699,6 +2700,26 @@ class TestIssueReportsSmoke:
         assert got.status_code == 200, got.text
         assert got.headers["content-type"].startswith("image/png")
         assert got.content == _ISSUE_PNG
+
+    def test_comment_attachment_404s_when_there_is_nothing_to_serve(self, seeded_app_both):
+        """The route's reachable shape on a report with no synced attachment.
+
+        A ref only ever arrives through an inbound tracker push, which this
+        class does not stage — so what is asserted here is the answer for an
+        id that names nothing, which is also the answer for one whose bytes
+        have not landed. The depth (a ref stored, fetched, and served, and
+        another report's id refused) is in
+        tests/db_pg/test_issue_comment_attachments_pg.py.
+        """
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
+            )
+            return
+        row = self._file(s).json()
+        got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
+        assert got.status_code == 404, got.text
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both

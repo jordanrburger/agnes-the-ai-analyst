@@ -48,14 +48,18 @@ from __future__ import annotations
 import atexit
 import base64
 import logging
+import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
 from app import support_config
+from src.models.issue_reports import ATTACHMENT_ID_RE
 
 logger = logging.getLogger(__name__)
 
@@ -735,3 +739,299 @@ def deliver_report(issue_id: str) -> bool:
 def deliver_comment(comment: dict[str, Any]) -> bool:
     """:func:`_deliver_comment`, with the batch boundary."""
     return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment))
+
+
+# ---------------------------------------------------------------------------
+# Attachments: fetch the bytes a synced comment named, once, and store them.
+# ---------------------------------------------------------------------------
+
+#: How many files one pass will fetch. Each is a request carrying a whole file
+#: in a JSON envelope, so this is deliberately smaller than the comment batch
+#: beside it. The WORKER raises it -- its per-row deadline is what protects a
+#: tick, not the count -- while the request path keeps it small.
+_ATTACHMENT_BATCH = 10
+
+#: Held for the length of one drain, and never waited on.
+#:
+#: Selecting from the queue does not claim (see
+#: ``list_pending_attachments``), so two drains running together pick the same
+#: rows and download the same files twice. One push task plus one worker tick
+#: was the accepted case; a sweep pushing several batches in quick succession
+#: schedules several drains, and each one also occupies a worker thread for as
+#: long as the tracker takes. A non-blocking lock collapses that to one: a
+#: second drain returns immediately and the rows it would have taken are still
+#: pending for the next pass, which is exactly what the queue is for.
+_ATTACHMENT_DRAIN_LOCK = Lock()
+
+
+def _store_attachment_bytes(issue_id: str, external_attachment_id: str, data: bytes) -> str:
+    """Write one file and return the path to record. Publishes atomically.
+
+    The atomic rename is the same discipline ``put_screenshot`` applies and
+    for the same reason: the serve route may be streaming this path while a
+    retry writes it, and a direct overwrite exposes half a file to whoever is
+    reading. ``os.replace`` makes a reader see the whole old file or the whole
+    new one.
+
+    The file is named by the tracker's id rather than by the reporter-visible
+    filename. Two files on one report can share a name, and the name is the
+    one part of this that an outsider chooses.
+    """
+    from app.api.issues import attachment_dir, attachment_rel_path
+
+    target = attachment_dir(issue_id)
+    target.mkdir(parents=True, exist_ok=True)
+    final = target / external_attachment_id
+    tmp = target / f".{external_attachment_id}.{uuid4().hex}.part"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+    return attachment_rel_path(issue_id, external_attachment_id)
+
+
+#: The largest file this instance will hold.
+#:
+#: **Not a mirror of the tracker's own ceiling**, which is the tracker's to
+#: enforce and may change without this side hearing about it -- the same
+#: cross-repo coupling `app/api/support.py` refuses for the size field.
+#:
+#: Checked THREE times, because the declared size is a number the tracker
+#: supplied about a file an outsider uploaded and a peer that lies about it
+#: would otherwise walk straight past the check:
+#:
+#: 1. against the ref's declared `size_bytes`, before the request is made at
+#:    all, so an obviously-too-large file costs nothing;
+#: 2. against the encoded string that came back, before it is decoded, which
+#:    is what stops a lying peer's payload being copied a second time;
+#: 3. against the decoded bytes, before they are written to disk.
+#:
+#: **What is still NOT bounded is the first read.** `_post` is shared with the
+#: file and comment operations and is not streaming, so `resp.json()` has
+#: already pulled the whole body into memory by the time any of this runs.
+#: Bounding that means teaching `_post` to stream for one operation; the
+#: threat model does not pay for it today, since the URL is operator
+#: configuration behind the SSRF-safe client rather than anything a caller
+#: chooses. Written down rather than implied, because an earlier version of
+#: this comment claimed a memory bound that only the declared size enforced.
+#:
+#: Comfortably above the tracker's measured 3.5 MB response cap, so in
+#: ordinary operation nothing reaches it; it is the guard for a peer that is
+#: misconfigured, proxied or not the tracker at all.
+_MAX_FETCH_BYTES = 16 * 1024 * 1024
+
+#: What `_MAX_FETCH_BYTES` looks like still base64-encoded: four thirds,
+#: rounded up to a multiple of four.
+_MAX_FETCH_ENCODED_CHARS = ((_MAX_FETCH_BYTES + 2) // 3) * 4
+
+
+def _fetch_attachment(row: dict[str, Any]) -> bool:
+    """Fetch one file's bytes and record where they landed.
+
+    Returns whether the bytes are now stored. Every other outcome leaves the
+    row fetchable or stamps it, exactly as the report and comment paths do:
+
+    * A permanent refusal -> ``fetch_error``. The tracker has said this file
+      will never be handed over — it is past the response ceiling it enforces,
+      or it is gone — and retrying cannot change that.
+    * Anything else -> a backoff, and the row stays in the queue.
+
+    **Safe to call twice.** The tracker's fetch operation reads; it writes
+    nothing and holds no state, so a crash between a successful response and
+    the row being marked costs one repeated download and nothing else.
+    """
+    attachment_id = str(row["id"])
+    external_id = str(row["external_attachment_id"])
+    repo = _repo()
+
+    # Validated before the request rather than after it, so a malformed id
+    # never reaches the path builder even if the response is what fails.
+    def _backoff() -> int:
+        """Push this row into the future. One call site for one decision."""
+        return repo.record_failed_attachment_fetch(
+            attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+
+    if not ATTACHMENT_ID_RE.match(external_id):
+        logger.error(
+            "support attachment %s has an id this instance will not put on disk; stamping it rather "
+            "than retrying a value that cannot become valid",
+            attachment_id,
+        )
+        repo.mark_attachment_error(attachment_id, error="unusable attachment id from support intake")
+        return False
+
+    # Declared size, checked BEFORE the request. The response is read whole
+    # into memory and then decoded into a second copy, so a ref declaring a
+    # size this instance will not hold is refused rather than attempted.
+    declared = int(row.get("size_bytes") or 0)
+    if declared > _MAX_FETCH_BYTES:
+        logger.warning(
+            "support attachment %s declares %d bytes, over the %d this instance will fetch; "
+            "stamping it so the thread names the file instead",
+            attachment_id,
+            declared,
+            _MAX_FETCH_BYTES,
+        )
+        repo.mark_attachment_error(
+            attachment_id, error=f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit"
+        )
+        return False
+
+    answer = _post(
+        {
+            "contract_version": CONTRACT_VERSION,
+            "op": "attachment_get",
+            "issue_id": row["issue_id"],
+            "attachment_id": external_id,
+        },
+        op="attachment_get",
+    )
+    if isinstance(answer, SendResult):
+        if answer.permanent_error:
+            # Reported to the reporter as a file that could not be fetched,
+            # which is the honest answer and the one the page renders. The
+            # ref stays, so the thread still says a file existed.
+            repo.mark_attachment_error(attachment_id, error=answer.permanent_error)
+            return False
+        if not answer.attempted:
+            # Nothing left this instance -- the configuration went away
+            # between the queue's gate and this row. Counting it would push a
+            # whole backlog into the future, exponentially, for a typo the
+            # operator is in the middle of fixing. Same guard `_deliver_report`
+            # and `_deliver_comment` apply, and for the same reason.
+            return False
+        logger.info("support attachment %s failed transiently (attempt %d); backing off", attachment_id, _backoff())
+        return False
+
+    # **A 200 that carries no usable bytes is not a delivery**, and the two
+    # ways that happens get one branch because they get one answer. Neither is
+    # stamped: both are far more likely a proxy in the middle than the tracker
+    # answering without the one field the operation exists for, and stamping
+    # would strand a file over a one-off corruption.
+    encoded = answer.get("data_base64")
+    # Before the decode, so a peer that under-declared its size cannot make
+    # this process hold a second copy of whatever it actually sent.
+    if isinstance(encoded, str) and len(encoded) > _MAX_FETCH_ENCODED_CHARS:
+        logger.warning(
+            "support attachment %s came back as %d encoded characters against a declared %d bytes; "
+            "stamping it rather than holding it",
+            attachment_id,
+            len(encoded),
+            declared,
+        )
+        repo.mark_attachment_error(attachment_id, error=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
+        return False
+
+    # **Every string is decoded, including the empty one.** `""` is the valid
+    # base64 encoding of an empty file, and `_size` accepts a declared zero, so
+    # a truthiness test here would classify a legitimately empty attachment as
+    # corruption and back it off for ever. A missing or non-string value is
+    # still refused.
+    data = None
+    if isinstance(encoded, str):
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            data = None
+    if data is None:
+        logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
+        _backoff()
+        return False
+
+    # **Empty is only believable when the file was declared empty.** Accepting
+    # every empty payload is what the fix above would otherwise have bought:
+    # a real screenshot answered with `""` would be stored as a zero-byte file
+    # and marked delivered, erasing it with nothing left to retry. The
+    # declared size is the only thing that can tell the two apart, so a
+    # nonempty file that came back empty is a bad answer like any other and
+    # backs off rather than being believed.
+    if declared > 0 and not data:
+        logger.warning(
+            "support attachment %s declares %d bytes but came back empty; will retry",
+            attachment_id,
+            declared,
+        )
+        _backoff()
+        return False
+
+    # The last of the three checks, against what will actually be written.
+    # Reachable only if the encoded length passed and the decode still came
+    # out larger than expected, which no honest encoder produces.
+    if len(data) > _MAX_FETCH_BYTES:
+        logger.warning(
+            "support attachment %s decoded to %d bytes, over the %d limit; stamping it",
+            attachment_id,
+            len(data),
+            _MAX_FETCH_BYTES,
+        )
+        repo.mark_attachment_error(attachment_id, error=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
+        return False
+
+    stored_path = _store_attachment_bytes(str(row["issue_id"]), external_id, data)
+    repo.mark_attachment_stored(attachment_id, stored_path=stored_path)
+    logger.info("support attachment %s stored (%d bytes)", attachment_id, len(data))
+    return True
+
+
+def fetch_attachment(row: dict[str, Any]) -> bool:
+    """:func:`_fetch_attachment`, with the batch boundary."""
+    return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
+
+
+def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
+    """Fetch whatever files are due, and return how many landed.
+
+    Both triggers call this, the same way both call :func:`deliver_report`:
+    the receiver schedules it as a background task the moment a push adds
+    refs, so a reporter watching the thread does not wait for a worker tick,
+    and the ``support-sync`` worker calls it for whatever that attempt did
+    not finish.
+
+    **Gated on the outbound credentials**, because the fetch rides them. An
+    instance that receives pushes but sends nothing has no way to ask for the
+    bytes, and its thread shows the filenames without the pictures — which is
+    why the refs are stored regardless of whether the fetch can run.
+    """
+    if not support_config.outbound_can_reach_tracker():
+        return 0
+    # Never waited on: a drain already running will take these rows, and a
+    # second thread blocking here would be the pile-up this exists to stop.
+    if not _ATTACHMENT_DRAIN_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        try:
+            rows = _repo().list_pending_attachments(limit=limit)
+        except Exception:
+            logger.exception("support attachment queue could not be read; nothing fetched this pass")
+            return 0
+
+        fetched = 0
+        for position, row in enumerate(rows):
+            # **Checked per row, and against the time a fetch actually takes.**
+            # Each one is a whole file against `_TIMEOUT_SECONDS`, so a plain
+            # `>= deadline` test would start a fetch with a millisecond left
+            # and overrun by the full timeout -- and the tick budget exists
+            # precisely so one tick finishes before the next is due. Leaving
+            # room for the worst case is what makes the budget honest.
+            #
+            # **Never before the first row, though**, or a short retry interval
+            # strands every attachment for ever. The worker gives a tick
+            # `retry_interval * 0.6`, and `retry_interval_seconds` accepts any
+            # positive value, so an interval of 50 s or less produces a budget
+            # smaller than the margin: the test would be true on entry, every
+            # tick would break before fetching anything, and the queue would
+            # never drain. Guaranteeing one attempt costs at most one
+            # timeout's overrun, and `_ATTACHMENT_DRAIN_LOCK` is what keeps
+            # that from compounding -- a tick that overlaps the previous one's
+            # drain returns immediately rather than fetching in parallel.
+            if position and deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
+                logger.info("support attachment fetch stopped at its deadline; the rest stays queued")
+                break
+            if fetch_attachment(row):
+                fetched += 1
+        return fetched
+    finally:
+        _ATTACHMENT_DRAIN_LOCK.release()

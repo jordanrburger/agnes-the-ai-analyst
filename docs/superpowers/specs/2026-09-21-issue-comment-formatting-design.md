@@ -8,9 +8,10 @@ this repo owes that contract.
 (`app/web/static/js/issue_markdown.js`). The comment *editor* — a rich view
 over the same markdown document, so that a reporter can write one of these
 constructs without knowing what markdown is — is a separate change and does
-not widen the table below by one row. Attachments are a separate piece too:
-images still render as their own source text, which is what the renderer
-does with everything it declines.
+not widen the table below by one row. Attachments shipped separately again, and changed
+exactly one row: an image renders when this instance minted its URL, and
+every other image URL still renders as its own source text, which is what the
+renderer does with everything it declines.
 
 ## Why a table rather than a feature list
 
@@ -47,15 +48,20 @@ the other's code; they assert against the same table.
 | horizontal rule | `---`, `***`, `___` | `<hr>` |
 | table | GFM pipe table | `<table>` inside a horizontal scroller |
 | task list | `- [ ] x` / `- [x] x` | `<li>` with a **non-interactive** mark |
-| image | `![x](url)` | its own source text — see below |
+| image | `![x](url)` | an `<img>` when this instance minted the URL, otherwise its own source text — see below |
 
-**Image is tier 1 in the contract and refused here on purpose.** Attachments
-are not fetched, so there is nothing to show; downgrading it to a link would
-invent a destination the reader never asked to visit, and rendering an
-arbitrary remote image in a body written by whoever can reach the customer's
-tracker is a tracking pixel that reports the reporter's IP and the moment
-they opened the thread. When attachments land, the refusal lifts **only** for
-images this instance itself minted.
+**Image is tier 1 in the contract, and the refusal lifted only for what this
+instance minted.** A same-origin `/api/issues/<id>/attachments/<id>` path is
+a file that came with a support comment, which this instance fetched once and
+now serves itself; that renders as a picture. Every other image URL keeps its
+source text. Downgrading one to a link would invent a destination the reader
+never asked to visit, and rendering an arbitrary remote image in a body
+written by whoever can reach the customer's tracker is a tracking pixel that
+reports the reporter's IP and the moment they opened the thread — an image
+loads with no click, which is the whole asymmetry with links. The allowlist
+is the URL **shape** rather than a host, because a host test would still
+admit any other image on this instance's own origin. A file that is not an
+image is offered as a download and never typed inline.
 
 ## Tier 2 — degrades deliberately, and the degradation is the contract
 

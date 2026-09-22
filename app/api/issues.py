@@ -33,6 +33,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
@@ -42,7 +43,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.utils import get_data_dir
-from src.models.issue_reports import ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["issues"])
@@ -51,6 +52,28 @@ _MAX_CONTEXT_BYTES = 32 * 1024
 _MAX_CONTEXT_STRING = 300
 _MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+#: The only media types a synced attachment is served AS, and therefore the
+#: only ones a browser may render in place. Everything else is handed back as
+#: ``application/octet-stream`` with a download disposition.
+#:
+#: An allowlist rather than a blocklist of dangerous types, for the reason
+#: ``issue_markdown.js`` gives at length about its own parser: the file was
+#: uploaded by whoever can reach the customer's support tracker, and a
+#: blocklist is only ever as complete as the last bypass somebody found.
+#: ``image/svg+xml`` is deliberately ABSENT — an SVG is a document that can
+#: carry script, and serving one inline on this origin would hand that script
+#: the reporter's session.
+#:
+#: **Deliberately not the same list as ``_PREVIEW_INLINE_MEDIA``** in
+#: ``collections.py`` / ``chat_session_files.py``, which those two keep
+#: identical to each other on purpose. Theirs key off a trusted file
+#: extension and include ``pdf``; this one tests a media-type string the
+#: tracker supplied about a file an outsider uploaded, so a PDF viewer on
+#: this origin is a door worth not opening, and ``avif``/``bmp`` are here
+#: because a screenshot tool may produce them.
+_INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
+
 
 #: How long the operator mirror waits for a screenshot the client said it is
 #: about to upload, before posting the summary without one. Comfortably longer
@@ -318,12 +341,57 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     return row
 
 
+def attachment_dir(issue_id: str) -> Path:
+    """Where one report's fetched support attachments live.
+
+    **Exported, and this module owns it**, for the reason
+    ``support_sender._read_screenshot`` already states about ``_screenshot_dir``:
+    re-deriving the layout in the writer would encode it twice and fail
+    silently the day it moves. The sender imports this rather than rebuilding
+    ``${DATA_DIR}/issues/<id>/attachments`` for itself.
+    """
+    return _screenshot_dir(issue_id) / "attachments"
+
+
+def attachment_rel_path(issue_id: str, attachment_id: str) -> str:
+    """What goes in ``issue_comment_attachments.stored_path``.
+
+    Beside the directory it describes, so the string and the path cannot drift
+    into disagreeing about the same file.
+    """
+    return f"issues/{issue_id}/attachments/{attachment_id}"
+
+
 def _screenshot_dir(issue_id: str) -> Path:
     base = (Path(get_data_dir()) / "issues").resolve()
     target = (base / issue_id).resolve()
     if not target.is_relative_to(base):
         raise _err(400, "issue_not_found", "invalid issue id")
     return target
+
+
+def _content_disposition(raw: Any, *, inline: bool) -> str:
+    """A ``Content-Disposition`` for a name chosen outside this instance.
+
+    Two existing conventions are reused rather than a third invented.
+    ``sanitize_filename`` (``app/chat/artifact_harvest.py``) is this repo's
+    answer to a filename from an untrusted author: it strips CR/LF and quotes
+    before taking the basename, which is what stops header injection and
+    quote-breakout. Then the two disposition shapes come from
+    ``app/api/attachments.py``, which already solves exactly this — plain
+    ``filename="…"`` when the name survives percent-quoting unchanged, RFC
+    5987 ``filename*`` otherwise, both of which every client parses.
+
+    So a screenshot named in Czech downloads under its own name instead of a
+    row of underscores, and nothing here needed a new rule.
+    """
+    from app.chat.artifact_harvest import sanitize_filename
+
+    name = sanitize_filename(str(raw or ""))
+    quoted = quote(name)
+    if quoted == name:
+        return f'{"inline" if inline else "attachment"}; filename="{name}"'
+    return f"{'inline' if inline else 'attachment'}; filename*=utf-8''{quoted}"
 
 
 def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
@@ -562,6 +630,86 @@ async def get_screenshot(
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "SAMEORIGIN",
             "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+        },
+    )
+
+
+@router.get("/api/issues/{issue_id}/attachments/{attachment_id}")
+async def get_comment_attachment(
+    issue_id: str,
+    attachment_id: str,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Stream a file that came with a comment synced from the support tracker.
+
+    **The same ownership check the screenshot route applies**, and for the
+    same reason: this is the reporter's own thread, and an admin reads it in
+    the course of supporting them. ``_owned_or_admin`` runs first and the
+    lookup is then scoped to that report, so naming another report's
+    attachment id answers 404 rather than serving it.
+
+    404 covers three states on purpose — no such file, bytes not fetched yet,
+    and a file that could not be fetched at all. They are one answer to a
+    reader (the picture is not here), and the page says which by rendering
+    the filename in the image's place rather than by reading a status code.
+
+    The headers mirror :func:`get_screenshot`'s. ``nosniff`` is the
+    load-bearing one here rather than a copied habit: the media type is the
+    tracker's string about a file somebody outside this instance uploaded, so
+    a browser must not be free to decide it knows better. Anything that is
+    not an image is sent as a download rather than opened on this origin.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    attachment = repo.get_attachment(row["id"], attachment_id)
+    if not attachment or not attachment.get("stored_path"):
+        raise _err(404, "issue_not_found", "no such attachment on this issue")
+
+    # Rebuilt from the containment helper rather than joined onto the stored
+    # path: `stored_path` is a record of where the bytes went, and treating a
+    # database string as a filesystem path is how a path check gets skipped.
+    #
+    # **Re-validated here even though nothing can store an unsafe id.** The
+    # fetch refuses one before it ever builds a path
+    # (`support_sender._SAFE_ATTACHMENT_ID`), so a row with `stored_path` set
+    # has already passed. That is an argument about another module's behaviour,
+    # made at the point where this one appends an outside-chosen string to a
+    # directory — which is exactly the implicit coupling the security playbook
+    # says not to rely on ("validate AND realpath-contain"). It costs one
+    # regex.
+    name = str(attachment["external_attachment_id"])
+    if not ATTACHMENT_ID_RE.match(name):
+        raise _err(404, "issue_not_found", "no such attachment on this issue")
+    # `attachment_dir` already resolves and contains; appending a name the
+    # shared pattern has just cleared cannot leave that directory.
+    path = attachment_dir(row["id"]) / name
+    if not path.is_file():
+        raise _err(404, "issue_not_found", "attachment file is missing")
+
+    media_type = str(attachment["media_type"] or "").split(";", 1)[0].strip().lower()
+    inline = media_type in _INLINE_MEDIA_TYPES
+    return FileResponse(
+        path,
+        # Never the tracker's string verbatim: an allowlisted image type, or
+        # the generic one. A media type is a browser instruction, and this
+        # one is chosen by whoever uploaded the file.
+        media_type=media_type if inline else "application/octet-stream",
+        headers={
+            "Content-Disposition": _content_disposition(attachment["filename"], inline=inline),
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            # **`no-cache`, not `no-store`, and the difference is one fetch per
+            # image per drawer open.** These bytes are immutable: the file is
+            # written once, named by the tracker's own id, and a row leaves the
+            # fetch queue when it lands, so nothing rewrites that URL.
+            # `no-store` would re-download every screenshot in a thread every
+            # time it is opened. `no-cache` still revalidates on each view —
+            # the response stays private and the check still runs — and
+            # `FileResponse` answers a matching `If-None-Match` with a 304.
+            # `get_screenshot` keeps `no-store` correctly: it serves a fixed
+            # filename that a re-upload really does replace.
+            "Cache-Control": "private, no-cache",
             "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
         },
     )
