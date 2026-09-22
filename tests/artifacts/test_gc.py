@@ -164,6 +164,30 @@ def test_expire_reserved_deletes_row_and_objects_past_grace(repos, store):
     assert repos.get_version(pid, n) is None
 
 
+def test_expire_reserved_also_deletes_the_query_manifest(repos, store):
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, html_key = _reserve(repos, pid)
+    queries_key = f"publications/{pid}/v{n}/queries.json"
+    store.objects[html_key] = b"partial"
+    store.objects[queries_key] = b"[]"
+    with repos.engine.begin() as conn:
+        repos.set_version_queries(conn, pid, n, queries_key=queries_key, queries_hash="h")
+        conn.execute(
+            sa.text(
+                "UPDATE publication_versions SET reserved_at = now() - interval '1 hour' "
+                "WHERE publication_id = :pid AND number = :n"
+            ),
+            {"pid": pid, "n": n},
+        )
+
+    out = expire_reserved(repo=repos, store=store, grace_seconds=900)
+
+    assert out == {"expired": 1}
+    assert queries_key not in store.objects
+    assert html_key not in store.objects
+
+
 def test_expire_reserved_leaves_recent_rows_alone(repos, store):
     pub = _mk(repos)
     pid = pub["id"]

@@ -176,13 +176,15 @@ class LiveDataService:
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
-                refreshed = _aware_iso(cached.get("refreshed_at"))
+                stamp = _viewer_refreshed_at(cached, result)
+                refreshed = _aware_iso(stamp)
                 entry.update(
-                    refreshed_at=cached.get("refreshed_at"),
+                    refreshed_at=stamp,
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
                     row_count=result.get("row_count"),
                     truncated=bool(result.get("truncated")),
                     last_error=result.get("error"),
+                    last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
                 )
             queries.append(entry)
         next_at = self.next_allowed_at(publication, viewer)
@@ -226,13 +228,14 @@ class LiveDataService:
             result = (cached.get("results") or {}).get(name)
             if result is None:
                 return None
-            refreshed = _aware_iso(cached.get("refreshed_at"))
+            stamp = _viewer_refreshed_at(cached, result)
+            refreshed = _aware_iso(stamp)
             return {
                 "columns": result.get("columns") or [],
                 "rows": result.get("rows") or [],
                 "row_count": result.get("row_count") or 0,
                 "truncated": bool(result.get("truncated")),
-                "refreshed_at": cached.get("refreshed_at"),
+                "refreshed_at": stamp,
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
                 "last_error": result.get("error"),
@@ -447,6 +450,12 @@ class LiveDataService:
             }
         manifest = self.manifest(publication)
         self._charge_daily(pid)
+        # The cache key carries the manifest hash, so this is always a prior
+        # run of the SAME query set -- the only kind that may be carried
+        # over a failure (same rule as shared mode's ``_current_rows``).
+        prior_cache = self._viewer_cached(publication, viewer) or {}
+        previous = prior_cache.get("results") or {}
+        attempt = datetime.now(UTC).isoformat()
         results: dict[str, Any] = {}
         for query in manifest.queries:
             try:
@@ -457,6 +466,8 @@ class LiveDataService:
                     "row_count": len(result.rows),
                     "truncated": bool(result.truncated),
                     "error": None,
+                    "refreshed_at": attempt,
+                    "last_attempt_at": attempt,
                 }
                 # Same per-query cap as shared mode: the result is cached and
                 # returned whole, so an oversized one becomes that query's
@@ -465,17 +476,26 @@ class LiveDataService:
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
-                results[query.name] = {"columns": [], "rows": [], "row_count": 0, "truncated": False, "error": message}
+                # Mirrors shared mode: a failure keeps the last good rows,
+                # labelled with the error and with their OWN success time, so
+                # a transient warehouse outage shows stale data honestly
+                # rather than blanking the report.
+                results[query.name] = _viewer_carry_forward(
+                    previous.get(query.name), prior_cache.get("refreshed_at"), message, attempt
+                )
                 continue
             results[query.name] = entry
-        payload = {"refreshed_at": datetime.now(UTC).isoformat(), "results": results}
+        payload = {"refreshed_at": attempt, "results": results}
         # Cached, never stored: a viewer-mode result belongs to one reader,
         # and an object in the bucket is one bug away from belonging to all
-        # of them.
+        # of them. Kept for two cadences, not one: the entry must still exist
+        # when the next refresh becomes due, or a failure then would have no
+        # last-good rows to carry forward. Freshness never reads the TTL --
+        # cadence and ``stale_seconds`` both come from the stored stamps.
         self.cache.kv_set(
             self._viewer_cache_key(publication, viewer),
             json.dumps(payload),
-            ttl_s=self._interval(publication),
+            ttl_s=_VIEWER_CACHE_CADENCES * self._interval(publication),
         )
         return {
             "generation": 0,
@@ -768,6 +788,52 @@ def _aware_iso(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+#: How many refresh cadences a viewer's cache entry outlives its write by.
+#: One would expire it exactly when the next refresh becomes due, leaving a
+#: failure at that moment nothing to carry forward.
+_VIEWER_CACHE_CADENCES = 2
+
+
+def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:
+    """When ONE viewer query last succeeded.
+
+    Per-query since a failed query carries its prior rows forward; an entry
+    cached before that has only the run-level stamp.
+    """
+    if "refreshed_at" in result:
+        return result.get("refreshed_at")
+    return cached.get("refreshed_at")
+
+
+def _viewer_carry_forward(prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str) -> dict:
+    """One failed viewer query: its prior cached result (if any) plus the error."""
+    if not prior:
+        return {
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "error": message,
+            "refreshed_at": None,
+            "last_attempt_at": attempt,
+        }
+    if "refreshed_at" in prior:
+        refreshed_at = prior.get("refreshed_at")
+    else:
+        # Cached before per-query stamps existed: the run-level time is its
+        # success time, unless that entry was itself an error.
+        refreshed_at = None if prior.get("error") else prior_refreshed_at
+    return {
+        "columns": prior.get("columns") or [],
+        "rows": prior.get("rows") or [],
+        "row_count": prior.get("row_count") or 0,
+        "truncated": bool(prior.get("truncated")),
+        "error": message,
+        "refreshed_at": refreshed_at,
+        "last_attempt_at": attempt,
+    }
 
 
 def live_data_service() -> LiveDataService:

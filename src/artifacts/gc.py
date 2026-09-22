@@ -159,7 +159,9 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     cutoff = datetime.now(UTC) - timedelta(seconds=grace_seconds)
     expired = 0
     for row in repo.expired_reserved(cutoff):
-        for key in (row.get("html_key"), row.get("source_key")):
+        # queries.json is uploaded in the same reservation as the document,
+        # so an abandoned upload can leave it behind just the same.
+        for key in (row.get("html_key"), row.get("source_key"), row.get("queries_key")):
             if key:
                 store.delete_object(key)
         with repo.engine.begin() as conn:

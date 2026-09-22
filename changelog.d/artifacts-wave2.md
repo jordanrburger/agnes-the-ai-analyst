@@ -42,3 +42,8 @@
 - **Artifact tags:** two simultaneous first edits of your tags on one artifact can no longer together exceed the 20-tag cap.
 - **Artifacts live data:** a stored result whose data object is missing or unreadable is reported as `last_error: "snapshot_unavailable"` with no rows and no row count, instead of an empty result that looked valid.
 - **Artifacts live data:** refreshing an artifact whose current version publishes no queries is refused with `409 data_disabled` on both the reader host and `POST /api/artifacts/{id}/data/refresh`, instead of queueing a run that does nothing.
+- **Artifacts:** a guest who submitted a proposal through their invitation can open it again and sees it in the version list, for as long as the invitation stays open; other guests still get `404`.
+- **Artifacts:** an abandoned upload that expires now also deletes its uploaded `queries.json`, not only the document and its source.
+- **Artifacts live data:** in viewer mode, a query that fails on refresh keeps that reader's last good rows, labelled with the error and their original refresh time, instead of replacing them with an empty result.
+- **Artifacts live data:** the coordination lease of a shared refresh now covers the longest run the limits allow (every query at its timeout), so a long refresh no longer loses its lease mid-run.
+- **Artifacts:** a document view is counted as a read (and fires the readership webhook) only once the stored document was actually fetched; a version whose stored object is missing answers `404` and is not counted.

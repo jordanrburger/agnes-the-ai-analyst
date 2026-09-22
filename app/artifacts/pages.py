@@ -525,11 +525,12 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
     navigation never sends the fragment — and otherwise continues into
     ``sign_in_url`` (empty on the unlock page, which has nowhere to go).
     """
+    share = _safe_share(share_id)
     return (
         '<p class="err" id="gate-guest-error" hidden>This invitation link is no longer valid. '
         "Ask the person who shared it for a new one, or sign in.</p>\n"
         '<script src="/_static/gate.js"'
-        f' data-share="{html.escape(_safe_share(share_id), quote=True)}"'
+        f' data-share="{html.escape(share, quote=True)}"'
         f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
     )
 

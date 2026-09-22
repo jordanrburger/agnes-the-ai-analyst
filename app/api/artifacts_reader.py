@@ -1163,6 +1163,53 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         log.exception("readership recording failed for publication=%s", ctx.publication_id)
 
 
+class _Primed:
+    """An object-store iterator whose first chunk was already read.
+
+    A class rather than a generator so :func:`_bounded`'s ``close()`` reaches
+    the underlying (already opened) store iterator even when the response is
+    abandoned before this wrapper yields anything.
+    """
+
+    def __init__(self, first: bytes, rest: Iterator[bytes]) -> None:
+        self._first: bytes | None = first
+        self._rest = rest
+
+    def __iter__(self) -> _Primed:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._first is not None:
+            first, self._first = self._first, None
+            return first
+        return next(self._rest)
+
+    def close(self) -> None:
+        close = getattr(self._rest, "close", None)
+        if callable(close):
+            close()
+
+
+def _open_document(ctx: ReaderContext, number: int, *, source: str) -> Iterator[bytes]:
+    """Open one version's HTML and record the read — in that order.
+
+    The store iterator is lazy, so the first chunk is pulled here: a blob
+    that has gone missing becomes a clean ``404`` before any response
+    starts, and — the point — is NOT counted as a read (nor fires the
+    readership webhook). A read is recorded only once the object has
+    actually been fetched.
+    """
+    iterator = _service().read_html(ctx.publication_id, number)
+    try:
+        first = next(iterator)
+    except StopIteration:
+        first = b""
+    except KeyError as exc:
+        raise NotFound("the stored document is missing from the object store") from exc
+    _record_read(ctx, number, source=source)
+    return _Primed(first, iterator)
+
+
 def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
@@ -1229,8 +1276,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.publication
     if pub.get("head_version") is None:
         raise NotFound("this publication has no live version")
-    _record_read(ctx, pub["head_version"], source="page")
-    stream = _service().read_html(ctx.publication_id, pub["head_version"])
+    stream = _open_document(ctx, pub["head_version"], source="page")
     return _document_response(
         stream,
         request=request,
@@ -1253,12 +1299,13 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
     number = ctx.publication.get("head_version")
     if number is None:
         raise NotFound("this publication has no live version")
-    _record_read(ctx, number, source="raw")
     if download:
+        # The redirect IS the delivery here; the object store serves it.
+        _record_read(ctx, number, source="raw")
         response = RedirectResponse(svc.presign_download(ctx.publication_id, number), status_code=302)
         apply_chrome_headers(response)
         return response
-    return _document_response(svc.read_html(ctx.publication_id, number), request=request)
+    return _document_response(_open_document(ctx, number, source="raw"), request=request)
 
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
@@ -1270,8 +1317,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     non-head version.
     """
     _require_version_visibility(ctx, number)
-    _record_read(ctx, number, source="raw" if raw else "page")
-    stream = _service().read_html(ctx.publication_id, number)
+    stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
     return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
@@ -1307,8 +1353,9 @@ def version_embed(request: Request, number: int, ctx: ReaderContext = _READ) -> 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
     """A proposal is not readable by just any link holder (spec §7).
 
-    Manager and above see every proposal; a contributor sees their own; an
-    anonymous or read-level caller sees none. A refused proposal answers
+    Manager and above see every proposal; a contributor (signed in, or a
+    guest by invitation) sees their own; an anonymous or read-level caller
+    sees none. A refused proposal answers
     ``404`` rather than ``403`` — the existence of somebody's draft revision
     is itself information.
     """
@@ -1324,6 +1371,12 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
         return version
     actor_id = (ctx.actor or {}).get("id")
     if actor_id and str(version.get("author_user_id") or "") == str(actor_id):
+        return version
+    # A guest's proposal is stored under their invitation id. ``ctx.guest``
+    # is only ever set for an invitation that is still open (reader_auth
+    # re-resolves it on every request), so a revoked guest loses it here too.
+    guest_id = (ctx.guest or {}).get("id") if ctx.guest is not None else None
+    if guest_id and str(version.get("author_guest_id") or "") == str(guest_id):
         return version
     raise NotFound(f"no such version: v{number}")
 
@@ -1342,13 +1395,12 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
     if number is None:
         raise NotFound("this publication has no live version")
     _require_version_visibility(ctx, int(number))
-    _record_read(ctx, int(number), source="review")
     tag = (
         '\n<script src="/_static/review-helper.js" data-origin="'
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _service().read_html(ctx.publication_id, int(number))
+    stream = _open_document(ctx, int(number), source="review")
     return _document_response(
         stream, request=request, tail=tag.encode("utf-8"), frame=True, head=_ai_snippet(ctx, int(number))
     )

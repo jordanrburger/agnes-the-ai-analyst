@@ -102,3 +102,42 @@ def test_context_documents_guest_proposals(reader_client, publications_on):
     assert body["guest_proposals"]["endpoint"] == "POST /p/{share_id}/versions"
     paths = {route["path"] for route in body["routes"]}
     assert "/p/{share_id}/versions" in paths
+
+
+# ---------------------------------------------------------------------------
+# A guest can read back what they proposed (PR #2744 review)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def guest_proposal(invited, reader_state):
+    version = _fx.make_version(2, state="proposed", author_user_id=None, author_guest_id="pin_1")
+    reader_state["repo"].versions.append(version)
+    return version
+
+
+def test_guest_reads_their_own_proposal(reader_client, guest_proposal):
+    response = reader_client.get(f"/p/{SHARE}/v/2", headers=_guest_header())
+    assert response.status_code == 200, response.text
+
+
+def test_guest_sees_their_own_proposal_in_the_version_list(reader_client, guest_proposal):
+    response = reader_client.get(f"/p/{SHARE}/versions", headers=_guest_header())
+    assert response.status_code == 200, response.text
+    assert 2 in [row["number"] for row in response.json()["versions"]]
+
+
+def test_another_guest_does_not_see_the_proposal(reader_client, guest_proposal, reader_state):
+    reader_state["service"].guests[("pin_2", "other")] = {"id": "pin_2", "name": "Eve", "may_propose": True}
+    response = reader_client.get(f"/p/{SHARE}/v/2", headers=_guest_header("pin_2", "other"))
+    assert response.status_code == 404
+    listed = reader_client.get(f"/p/{SHARE}/versions", headers=_guest_header("pin_2", "other"))
+    assert 2 not in [row["number"] for row in listed.json()["versions"]]
+
+
+def test_a_revoked_invitation_loses_the_proposal(reader_client, guest_proposal, reader_state):
+    # Revocation = the invitation no longer resolves, so the request carries
+    # no guest identity at all on an instance-only publication.
+    reader_state["service"].guests.clear()
+    response = reader_client.get(f"/p/{SHARE}/v/2", headers=_guest_header(), follow_redirects=False)
+    assert response.status_code != 200

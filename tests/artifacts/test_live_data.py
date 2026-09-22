@@ -466,10 +466,12 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     # Nothing shared: no object, no snapshot row.
     assert not [k for k in store.objects if "/data/" in k]
     assert repos["data"].list(pub["id"]) == []
-    # Cached for that viewer alone, for exactly the artifact's cadence.
+    # Cached for that viewer alone, for two cadences: the entry must outlive
+    # the moment the next refresh becomes due, or a failure then would have
+    # no last-good rows to carry forward.
     key = next(iter(cache.values))
     assert key.startswith(f"artdata:{pub['id']}:u2:")
-    assert cache.ttls[key] == 3600
+    assert cache.ttls[key] == 7200
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -501,6 +503,73 @@ def test_a_failing_viewer_query_reports_per_query_and_keeps_the_rest(svc, repos,
     assert out["results"]["revenue"]["error"] == "policy blew up"
     assert out["results"]["revenue"]["rows"] == []
     assert out["results"]["regions"]["rows"] == [[1]]
+
+
+def _age_viewer_cache(cache, *, seconds: int) -> None:
+    """Move every cached viewer stamp into the past (the cadence reads them)."""
+    for key, raw in list(cache.values.items()):
+        payload = json.loads(raw)
+
+        def _back(stamp):
+            return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else stamp
+
+        payload["refreshed_at"] = _back(payload.get("refreshed_at"))
+        for result in (payload.get("results") or {}).values():
+            for field_name in ("refreshed_at", "last_attempt_at"):
+                if field_name in result:
+                    result[field_name] = _back(result[field_name])
+        cache.values[key] = json.dumps(payload)
+
+
+def test_a_failed_viewer_refresh_keeps_the_last_good_rows(svc, repos, live, runner, cache):
+    """PR #2744 review: a transient failure used to replace the viewer's
+    cached rows with an empty error result. It now carries them forward,
+    labelled with the error and with their own (older) success time."""
+    pub = _artifact(svc, repos, mode="viewer", refresh_min_interval_s=3600)
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["amount"], rows=[[20], [30]], truncated=True)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=7000)
+    first_success = live.snapshot(pub, "revenue", viewer=VIEWER)["refreshed_at"]
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["refreshed"] is True
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [[20], [30]] and revenue["columns"] == ["amount"]
+    assert revenue["row_count"] == 2 and revenue["truncated"] is True
+    assert revenue["error"] == "warehouse is down"
+    assert revenue["refreshed_at"] == first_success  # stale data is not relabelled fresh
+    assert revenue["last_attempt_at"] > first_success
+
+    snapshot = live.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [[20], [30]]
+    assert snapshot["last_error"] == "warehouse is down"
+    assert snapshot["stale_seconds"] >= 7000
+    # The sibling that succeeded is fresh.
+    assert live.snapshot(pub, "regions", viewer=VIEWER)["stale_seconds"] < 60
+
+    manifest = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert manifest["revenue"]["last_error"] == "warehouse is down"
+    assert manifest["revenue"]["refreshed_at"] == first_success
+    assert manifest["revenue"]["last_attempt_at"] == revenue["last_attempt_at"]
+    # A failed query may be retried now, as before.
+    assert live.can_refresh(pub, VIEWER) is True
+
+    # A second failure in a row still keeps the same last-good rows and time.
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["results"]["revenue"]["rows"] == [[20], [30]]
+    assert again["results"]["revenue"]["refreshed_at"] == first_success
+
+
+def test_a_viewer_query_that_never_succeeded_stays_empty_on_failure(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [] and revenue["refreshed_at"] is None
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["refreshed_at"] is None
 
 
 # -- the manifest a document reads --------------------------------------

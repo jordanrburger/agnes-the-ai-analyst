@@ -1462,11 +1462,28 @@ def _run_publications_reconcile(payload: dict) -> dict:
     return result
 
 
-#: Coordination lease TTL for one ``artifacts-refresh`` run — comfortably
-#: above the query-timeout-bounded worst case (``artifacts.limits.
-#: query_timeout_s``, default 60, times a manifest's query count), same
-#: rationale as ``_RECONCILE_LEASE_TTL_S`` in ``src.artifacts.gc``.
-_ARTIFACTS_REFRESH_LEASE_TTL_S = 300
+#: Headroom on top of the query budget for the uploads and the fenced commit.
+_ARTIFACTS_REFRESH_LEASE_MARGIN_S = 300
+
+
+def _artifacts_refresh_lease_ttl_s() -> int:
+    """Coordination lease TTL for one ``artifacts-refresh`` run.
+
+    Covers the worst case a run may legally take: every query of a full
+    manifest (``MAX_QUERIES``) running sequentially to the configured
+    ``query_timeout_s``, plus a margin — so the lease does not lapse mid-run
+    and let a second run start alongside.
+
+    Correctness does NOT depend on this: the commit in ``refresh_shared``
+    runs under an advisory lock and a generation check, so an overlapping
+    run that finishes second writes nothing. The lease only keeps overlap
+    rare (no wasted warehouse spend); the same budget is what the reconcile
+    pass grants an uncommitted run's objects (``data_grace_seconds``).
+    """
+    from app.instance_config import publications_limits
+    from src.artifacts.queries import MAX_QUERIES
+
+    return MAX_QUERIES * int(publications_limits()["query_timeout_s"]) + _ARTIFACTS_REFRESH_LEASE_MARGIN_S
 
 
 def _run_artifacts_refresh(payload: dict) -> dict:
@@ -1502,7 +1519,7 @@ def _run_artifacts_refresh(payload: dict) -> dict:
     this_holder = default_holder_id()
     held_by_us: str | None = None
     try:
-        if coordination().lease_acquire(lease_name, this_holder, ttl_s=_ARTIFACTS_REFRESH_LEASE_TTL_S):
+        if coordination().lease_acquire(lease_name, this_holder, ttl_s=_artifacts_refresh_lease_ttl_s()):
             held_by_us = this_holder
         else:
             logger.info("artifacts-refresh: lease for %s already held — skipping", publication_id)

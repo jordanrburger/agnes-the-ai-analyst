@@ -139,7 +139,13 @@ def test_shared_refresh_enqueues_once_then_honours_the_cadence(state_backend, se
         _auth(seeded_app_both["analyst_token"]),
         _auth(seeded_app_both["admin_token"]),
     )
-    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    # A refresh needs something to run: an artifact whose head has no
+    # queries.json is refused (``data_disabled``), so publish one with a query.
+    pub = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Dash", "queries": [{"name": "revenue", "sql": "SELECT 1 AS n"}]},
+        headers=tok,
+    ).json()
     account_id = _service_account(admin_tok, c, [])
     assert (
         c.put(

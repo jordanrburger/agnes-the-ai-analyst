@@ -105,6 +105,35 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
     assert backend.lease_acquire("artifacts-refresh:p1", "someone-else", ttl_s=10) is True
 
 
+def test_the_lease_covers_the_whole_sequential_query_budget(monkeypatch):
+    """PR #2744 review: a fixed 300 s lease lapsed long before a full
+    manifest could legally finish (50 queries x the per-query timeout)."""
+    from app.worker.kinds import _ARTIFACTS_REFRESH_LEASE_MARGIN_S, _artifacts_refresh_lease_ttl_s
+    from src.artifacts.queries import MAX_QUERIES
+
+    monkeypatch.setattr("app.instance_config.publications_limits", lambda: {"query_timeout_s": 90})
+    assert _artifacts_refresh_lease_ttl_s() == MAX_QUERIES * 90 + _ARTIFACTS_REFRESH_LEASE_MARGIN_S
+    assert _artifacts_refresh_lease_ttl_s() > MAX_QUERIES * 90
+
+
+def test_the_handler_acquires_the_lease_with_the_computed_ttl(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    seen: list[int] = []
+    real_acquire = backend.lease_acquire
+
+    def _acquire(name, holder, *, ttl_s):
+        seen.append(ttl_s)
+        return real_acquire(name, holder, ttl_s=ttl_s)
+
+    monkeypatch.setattr(backend, "lease_acquire", _acquire)
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+    monkeypatch.setattr("app.instance_config.publications_limits", lambda: {"query_timeout_s": 60})
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: type("_R", (), {"get": lambda self, _id: None})())
+
+    _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 2})
+    assert seen and seen[0] >= 50 * 60
+
+
 # -- enqueue_refresh dedup (real Postgres jobs table) -----------------------
 
 
