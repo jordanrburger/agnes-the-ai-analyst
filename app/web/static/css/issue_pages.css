@@ -356,4 +356,104 @@
    a header. */
 .iss-md th {
   color: var(--ds-text-primary);
+
+/* ── The reply box's editor (js/issue_editor.js) ────────────────────────
+ *
+ * Present only once the vendored CodeMirror bundle has loaded. Until then —
+ * and forever, if it 404s — the plain textarea below is what is on screen,
+ * which is why nothing here hides the textarea: issue_editor.js does that
+ * itself, at the moment it has something to put in its place.
+ */
+.iss-editor {
+  margin-bottom: var(--space-2);
+}
+
+.iss-editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: var(--space-1);
+}
+
+/* The buttons themselves are `.btn .btn-ghost .btn--icon .btn-sm`, the
+   canonical ghost icon button from style-custom.css — issue_editor.js puts
+   those classes on. All that is left here is the glyph size: `.ds-icon` is
+   1em, and `.btn-sm`'s type would draw it smaller than the 28px square
+   around it wants. */
+.iss-editor-btn .ds-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* The counter sits at the far end of the toolbar and only speaks up when
+   the cap bites — a keystroke the editor silently refused reads as a broken
+   box, so this is what the refusal is spent on. */
+.iss-editor-count {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.iss-editor-count.is-full {
+  color: var(--ds-accent-danger-ink);
+  font-weight: var(--font-semibold);
+}
+
+/* CodeMirror's own chrome, dressed as one of this page's fields. The
+   selectors are the library's (`.cm-*`), so they are listed here rather
+   than left to a theme object in JS — a `--ds-*` token belongs in a
+   stylesheet where the theme switch can see it. */
+.iss-editor .cm-editor {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-lg);
+  background: var(--ds-surface);
+  font-family: var(--ds-font);
+  font-size: var(--text-sm);
+  color: var(--ds-text-primary);
+}
+.iss-editor .cm-editor.cm-focused {
+  outline: var(--ds-focus-outline);
+  outline-offset: -1px;
+}
+.iss-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.5;
+  max-height: 320px;
+}
+.iss-editor .cm-content {
+  padding: var(--space-2) var(--space-3);
+  caret-color: var(--ds-text-primary);
+}
+.iss-editor .cm-line {
+  padding: 0;
+}
+.iss-editor .cm-placeholder {
+  color: var(--ds-text-muted);
+}
+.iss-editor .cm-selectionBackground,
+.iss-editor .cm-content ::selection {
+  background: var(--ds-surface-sunken);
+}
+
+/* The one live region on the editor, off screen: the counter beside it is
+   rewritten on every keystroke, so announcing from THAT would read
+   "1 / 8000", "2 / 8000", "3 / 8000" … aloud continuously. This is written
+   only when the cap actually refuses something. */
+.iss-editor-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The textarea underneath carries `rows="3"`, and CodeMirror sizes to its
+   content — so without a floor the reply box visibly collapsed to one line
+   the moment the bundle landed, reflowing the drawer under the reader. */
+.iss-editor .cm-content {
+  min-height: 4.5em;
 }
