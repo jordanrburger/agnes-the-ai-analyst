@@ -683,3 +683,83 @@ class TestTagLengthIsJudgedOnWhatGetsStored:
         assert len(canonical_tags(["İ" * 40])[0]) == 80
         # The repository's own bound stays as a backstop for direct callers.
         assert len(normalize_tags(["İ" * 40])[0]) == 40
+
+
+class TestAMalformedAssertionIsRefusedRatherThanIgnored:
+    """Review of #2688 (🟡). The endpoint read `expected_updated_at` for its
+    TRUTHINESS, so `""` and `null` — a version a client serialized wrong —
+    were indistinguishable from not asserting anything at all. The write
+    then went through unconditionally and answered `200`: the overwrite the
+    assertion exists to prevent, reported as success.
+
+    Presence is the question, not truth. Sending the field is the assertion;
+    an unparseable value is a malformed one, and a malformed assertion is
+    refused rather than silently downgraded to "no assertion"."""
+
+    def test_an_empty_version_is_refused_not_treated_as_absent(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/one.jsonl", "stale-1")
+        assert _put(c, token, "stale", "one.jsonl", note="mine").status_code == 200
+
+        refused = _put(c, token, "stale", "one.jsonl", note="theirs", expected_updated_at="")
+        assert refused.status_code == 422, refused.text
+        # And it really did not write.
+        rows = _rows(c, token)
+        row = next(r for r in rows if r["session_file"] == "stale/one.jsonl")
+        assert row["annotation"]["note"] == "mine"
+
+    def test_a_null_version_is_refused_too(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/two.jsonl", "stale-2")
+        _put(c, token, "stale", "two.jsonl", note="mine")
+        assert _put(c, token, "stale", "two.jsonl", note="theirs",
+                    expected_updated_at=None).status_code == 422
+
+    def test_omitting_the_field_still_means_last_write_wins(self, seeded_app_both):
+        """The CLI asserts nothing on purpose — a one-shot `annotate` is a
+        deliberate act, not a stale form — and must keep working."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/three.jsonl", "stale-3")
+        _put(c, token, "stale", "three.jsonl", note="mine")
+        assert _put(c, token, "stale", "three.jsonl", note="theirs").status_code == 200
+
+    def test_two_contradictory_assertions_are_refused(self, seeded_app_both):
+        """`expect_absent` and a version claim different things about the
+        same row; honouring one silently discards the other."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/four.jsonl", "stale-4")
+        first = _put(c, token, "stale", "four.jsonl", note="mine").json()
+        resp = _put(c, token, "stale", "four.jsonl", note="theirs",
+                    expect_absent=True, expected_updated_at=first["updated_at"])
+        assert resp.status_code == 422, resp.text
+
+    def test_the_delete_half_has_the_same_rule(self, seeded_app_both):
+        """The sibling the review did not name: `?expected_updated_at=` read
+        as falsy turned a malformed assertion into an unconditional delete."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/five.jsonl", "stale-5")
+        _put(c, token, "stale", "five.jsonl", note="mine")
+
+        refused = c.delete(
+            "/api/admin/sessions/stale/five.jsonl/annotation",
+            headers=_h(token),
+            params={"expected_updated_at": ""},
+        )
+        assert refused.status_code == 422, refused.text
+        row = next(r for r in _rows(c, token) if r["session_file"] == "stale/five.jsonl")
+        assert row["annotation"]["note"] == "mine", "the malformed assertion must not delete"
+
+        # Asserting nothing at all still deletes unconditionally.
+        assert c.delete(
+            "/api/admin/sessions/stale/five.jsonl/annotation", headers=_h(token)
+        ).status_code == 204

@@ -99,6 +99,20 @@ class TestTheOutputCarriesTheSignature:
         result, _ = _run(monkeypatch, ["annotate", "a@x", "s.jsonl", "--rating", "bad", "--json"], payload)
         assert json.loads(result.stdout)["rating"] == "bad"
 
+    def test_json_mode_answers_a_removal_too(self, monkeypatch):
+        """Review of #2688 (🟡). `--remove` returned before `--json` was
+        consulted, so a caller that asked for a parseable answer got the
+        sentence "Annotation removed." and `jq` fell over. A flag the
+        command keeps only on some paths is worse than no flag."""
+        result, _ = _run(monkeypatch, ["annotate", "a@x", "s.jsonl", "--remove", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"removed": True, "session_file": "s.jsonl"}
+
+    def test_removal_without_json_still_reads_as_a_sentence(self, monkeypatch):
+        result, _ = _run(monkeypatch, ["annotate", "a@x", "s.jsonl", "--remove"])
+        assert "removed" in result.output.lower()
+        assert not result.stdout.strip().startswith("{")
+
 
 class TestTheListingFiltersReachTheApi:
     def test_the_queue_filters_travel(self, monkeypatch):

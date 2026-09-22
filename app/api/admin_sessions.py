@@ -1114,11 +1114,24 @@ def put_annotation(
     # nothing". Without the second, the FIRST write races unchecked, which
     # is the common case rather than the exotic one: most sessions have no
     # annotation yet.
+    # PRESENCE, not truthiness. A caller that sent the field made an
+    # assertion, and `""` or `null` is a MALFORMED assertion rather than an
+    # absent one. Reading it as `if expected_raw` collapsed the two, so a
+    # client that serialized its version wrong got an unconditional write
+    # answered `200` — precisely the overwrite the assertion exists to
+    # prevent, and silent.
     expect_absent = bool(body.get("expect_absent"))
-    expected_raw = body.get("expected_updated_at")
+    asserted_version = "expected_updated_at" in body
     expected_at: datetime | None = None
-    if expected_raw and not expect_absent:
-        expected_at = _parse_version(expected_raw)
+    if asserted_version and expect_absent:
+        # Two different claims about the same row. Preferring one silently
+        # discards the other, which is the same failure in a new costume.
+        raise HTTPException(
+            status_code=422,
+            detail="send expect_absent or expected_updated_at, not both — they assert different things",
+        )
+    if asserted_version:
+        expected_at = _parse_version(body["expected_updated_at"])
         if expected_at is None:
             raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
 
@@ -1219,9 +1232,14 @@ def delete_annotation(
     """
     store = session_annotations_repo()
     key = _annotation_key(username, session_file, store=store)
-    expected_at = _parse_version(expected_updated_at) if expected_updated_at else None
-    if expected_updated_at and expected_at is None:
-        raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+    # Same presence-not-truthiness rule as the write above: `?expected_updated_at=`
+    # is a malformed assertion, and reading it as falsy turned it into an
+    # unconditional delete.
+    expected_at: datetime | None = None
+    if expected_updated_at is not None:
+        expected_at = _parse_version(expected_updated_at)
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
     try:
         # Same contract as the write, and for the same reason: the predicate
         # rides inside the DELETE rather than in a read before it.
