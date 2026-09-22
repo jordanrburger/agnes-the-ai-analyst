@@ -13,7 +13,9 @@ session cookie on the reader host authorises nothing
 
 from __future__ import annotations
 
+import html
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -76,18 +78,30 @@ def _browser() -> dict:
     return {"Accept": "text/html,application/xhtml+xml"}
 
 
+def _sign_in_url(response) -> str:
+    """The handoff URL the sign-in gate continues into (``gate.js``'s
+    ``data-sign-in``, the same URL the page's Sign-in button links)."""
+    match = re.search(r'data-sign-in="([^"]*)"', response.text)
+    assert match, "the sign-in gate carries no handoff URL"
+    return html.unescape(match.group(1))
+
+
 def test_instance_publication_redirects_to_handoff_and_back(hosts):
     reader, main, signed_in = hosts["reader"], hosts["main"], hosts["signed_in"]
 
+    # A browser gets the 401 sign-in gate, whose script continues into the
+    # handoff at once (it may first redeem a #invite= fragment the server
+    # never sees — tests/test_artifacts_ai_discovery.py).
     first = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
-    assert first.status_code == 302
-    assert "/artifacts/handoff?share=" in first.headers["location"]
+    assert first.status_code == 401
+    location = _sign_in_url(first)
+    assert "/artifacts/handoff?share=" in location
     nonce = reader.cookies[HANDOFF_NONCE_COOKIE]
     # The URL carries the HASH, never the nonce itself.
-    assert nonce not in first.headers["location"]
-    assert nonce_hash(nonce) in first.headers["location"]
+    assert nonce not in location
+    assert nonce_hash(nonce) in location
 
-    second = signed_in.get(first.headers["location"], follow_redirects=False)
+    second = signed_in.get(location, follow_redirects=False)
     assert second.status_code == 302
     assert second.headers["location"].startswith(f"https://{HOST}/_handoff?c=")
 
@@ -184,19 +198,23 @@ def test_main_session_cookie_alone_never_authorises_reader(hosts):
     """
     reader = hosts["reader"]
     reader.cookies.set("access_token", hosts["token"])
-    redirect = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
-    assert redirect.status_code == 302
-    assert "/artifacts/handoff?share=" in redirect.headers["location"]
+    gate = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert gate.status_code == 401
+    assert "/artifacts/handoff?share=" in _sign_in_url(gate)
     # And the machine-shaped request is a 401, not a silent 200.
     assert reader.get(f"/p/{SHARE}").status_code == 401
 
 
 def test_a_machine_gets_401_not_a_redirect(hosts):
     reader = hosts["reader"]
-    response = reader.get(f"/p/{SHARE}")
+    response = reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
     assert response.status_code == 401
     assert response.json()["error"] == "authentication_required"
     assert "Bearer" in response.json()["hint"]
+    # Without an Accept, the same 401 carries Markdown instructions instead.
+    bare = reader.get(f"/p/{SHARE}")
+    assert bare.status_code == 401
+    assert bare.headers["content-type"].startswith("text/markdown")
 
 
 def test_revoked_access_mid_session_stops_the_next_request(hosts):

@@ -56,6 +56,8 @@ from fastapi.routing import APIRoute
 
 from app.artifacts import pages
 from app.artifacts.headers import (
+    DESCRIBED_BY_LINK,
+    GATE_CSP,
     apply_chrome_headers,
     apply_content_headers,
     apply_static_headers,
@@ -107,6 +109,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "review-helper.js": ("publications/review-helper.js", "application/javascript; charset=utf-8"),
     "review.js": ("publications/review.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
+    "gate.js": ("publications/gate.js", "application/javascript; charset=utf-8"),
     "review.css": ("publications/review.css", "text/css; charset=utf-8"),
     "menu.css": ("publications/menu.css", "text/css; charset=utf-8"),
 }
@@ -140,6 +143,54 @@ def _wants_html(request: Request) -> bool:
     return "text/html" in (request.headers.get("accept") or "")
 
 
+#: Routes whose body is a DOCUMENT a person or an assistant opens from a
+#: link, as opposed to a JSON API. Only these answer a challenged caller who
+#: did not ask for JSON with Markdown instructions; a JSON route keeps its
+#: JSON error for any client that did not ask for HTML, so ``fetch`` callers
+#: (the reader menu, the review page) and API clients see no change.
+_DOCUMENT_ENDPOINTS = frozenset(
+    {"head_document", "raw_document", "one_version", "review_frame", "review", "source", "export_markdown"}
+)
+
+
+def _challenge_format(request: Request, *, document: bool) -> str:
+    """How to answer a challenged caller: ``json``, ``html`` or ``markdown``.
+
+    Explicit JSON wins (backward compatible with every API client that
+    asks for it). ``text/html`` is a page. Everything else — ``curl``, an
+    agent's HTTP tool, ``text/markdown``, ``*/*`` — gets Markdown on a
+    document route, because that is the reader most likely holding a bare
+    share link: a model that needs sentences, not an error code.
+    """
+    accept = (request.headers.get("accept") or "").lower()
+    if "application/json" in accept:
+        return "json"
+    if "text/html" in accept:
+        return "html"
+    if document or "text/markdown" in accept or "text/plain" in accept:
+        return "markdown"
+    return "json"
+
+
+def _instructions(share_id: str, reason: str) -> str:
+    from app.instance_config import get_instance_name, get_public_url
+
+    return pages.ai_access_instructions(
+        share_id,
+        reason=reason,
+        main_url=get_public_url(),
+        reader_base=_host_origin(),
+        instance_name=get_instance_name(),
+    )
+
+
+def _markdown_challenge(body: str, status_code: int) -> Response:
+    response = PlainTextResponse(body, status_code=status_code, media_type="text/markdown; charset=utf-8")
+    apply_chrome_headers(response)
+    response.headers["link"] = DESCRIBED_BY_LINK
+    return response
+
+
 class _ReaderRoute(APIRoute):
     """Translate the reader's typed failures into responses, in one place.
 
@@ -151,14 +202,15 @@ class _ReaderRoute(APIRoute):
 
     def get_route_handler(self):
         original = super().get_route_handler()
+        document = getattr(self.endpoint, "__name__", "") in _DOCUMENT_ENDPOINTS
 
         async def handler(request: Request) -> Response:
             try:
                 return await original(request)
             except HandoffRequired as challenge:
-                return _handoff_response(request, challenge)
+                return _handoff_response(request, challenge, document=document)
             except PasswordChallenge as challenge:
-                return _password_response(request, challenge)
+                return _password_response(request, challenge, document=document)
             except HandoffUnavailable as challenge:
                 response = JSONResponse({"error": challenge.detail, "hint": challenge.hint}, status_code=503)
                 apply_chrome_headers(response)
@@ -270,15 +322,36 @@ _META = Depends(_reader("meta"))
 # ---------------------------------------------------------------------------
 
 
-def _handoff_response(request: Request, challenge: HandoffRequired) -> Response:
-    """Start the one-time handoff, or tell a machine to bring a credential.
+#: On every "bring an identity" 401 (RFC 9110 requires the header on a 401).
+#: ``Bearer`` never makes a browser open a credentials dialog.
+_WWW_AUTHENTICATE = 'Bearer realm="agnes-artifacts"'
 
-    The nonce cookie and the redirect are one act: the URL carries
+
+def _handoff_response(request: Request, challenge: HandoffRequired, *, document: bool = False) -> Response:
+    """Start the one-time handoff, or tell the caller how to get in.
+
+    Three answers, by who is asking (:func:`_challenge_format`):
+
+    * any HTML client — a ``401`` sign-in page. In a person's browser its
+      script continues into the handoff at once (what used to be a ``302``),
+      or first redeems a guest invitation from the URL fragment, which the
+      server never sees — a ``302`` would have sent an invited guest to a
+      sign-in they cannot complete. Without script (an assistant's fetcher)
+      it is a Sign-in button plus a visible "For AI assistants" section;
+    * explicit JSON — the ``401 authentication_required`` body, unchanged;
+    * anything else on a document route — ``401`` Markdown instructions.
+
+    The nonce cookie and the handoff URL are one act: the URL carries
     ``sha256(nonce)`` and only the browser holding the cookie can redeem the
-    code the main origin will mint.
+    code the main origin will mint — so the sign-in page sets it too.
     """
     response: Response
-    if not _wants_html(request):
+    fmt = _challenge_format(request, document=document)
+    if fmt == "markdown":
+        response = _markdown_challenge(_instructions(challenge.share_id, "sign_in"), 401)
+        response.headers["www-authenticate"] = _WWW_AUTHENTICATE
+        return response
+    if fmt == "json":
         response = JSONResponse(
             {
                 "error": "authentication_required",
@@ -288,8 +361,17 @@ def _handoff_response(request: Request, challenge: HandoffRequired) -> Response:
             status_code=401,
         )
         apply_chrome_headers(response)
+        response.headers["www-authenticate"] = _WWW_AUTHENTICATE
         return response
-    response = RedirectResponse(challenge.location, status_code=302)
+    response = HTMLResponse(
+        pages.sign_in_page(
+            challenge.share_id,
+            sign_in_url=challenge.location,
+            instructions=_instructions(challenge.share_id, "sign_in"),
+        ),
+        status_code=401,
+    )
+    response.headers["www-authenticate"] = _WWW_AUTHENTICATE
     response.set_cookie(
         HANDOFF_NONCE_COOKIE,
         challenge.nonce,
@@ -300,13 +382,22 @@ def _handoff_response(request: Request, challenge: HandoffRequired) -> Response:
         path="/",
     )
     apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
     return response
 
 
-def _password_response(request: Request, challenge: PasswordChallenge) -> Response:
-    """The unlock form for a browser, ``401 password_required`` for a machine."""
+def _password_response(request: Request, challenge: PasswordChallenge, *, document: bool = False) -> Response:
+    """The unlock form for a browser, instructions or JSON for a machine.
+
+    Same negotiation as :func:`_handoff_response`; the unlock form (with its
+    "For AI assistants" section) is the answer to every HTML client, because
+    unlike the handoff there is nothing to redirect to.
+    """
     response: Response
-    if not _wants_html(request):
+    fmt = _challenge_format(request, document=document)
+    if fmt == "markdown":
+        return _markdown_challenge(_instructions(challenge.share_id, "password"), 401)
+    if fmt == "json":
         response = JSONResponse(
             {
                 "error": "password_required",
@@ -319,11 +410,18 @@ def _password_response(request: Request, challenge: PasswordChallenge) -> Respon
         return response
     token = mint_csrf(request)
     response = HTMLResponse(
-        pages.unlock_page(challenge.share_id, challenge.error, csrf_token=token, base_url=_host_origin()),
+        pages.unlock_page(
+            challenge.share_id,
+            challenge.error,
+            csrf_token=token,
+            base_url=_host_origin(),
+            instructions=_instructions(challenge.share_id, "password"),
+        ),
         status_code=401,
     )
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
     return response
 
 
@@ -392,9 +490,80 @@ async def _bounded(iterator: Iterator[bytes]):
         semaphore.release()
 
 
+#: How much of a document is read before deciding where the AI hints go.
+#: ``<head>`` is in the first few hundred bytes of any real document; the
+#: cap only bounds the buffering for one that has none.
+_HEAD_SNIFF_BYTES = 16 * 1024
+
+#: Insertion points, most specific first. ``<head`` must be followed by
+#: whitespace, ``>`` or ``/`` so ``<header>`` never matches.
+_INSERT_AFTER = (
+    re.compile(rb"<head(?=[\s>/])[^>]*>", re.IGNORECASE),
+    re.compile(rb"<html(?=[\s>/])[^>]*>", re.IGNORECASE),
+    re.compile(rb"<!doctype[^>]*>", re.IGNORECASE),
+)
+
+
+def _insertion_point(prefix: bytes) -> int:
+    for pattern in _INSERT_AFTER:
+        match = pattern.search(prefix)
+        if match:
+            return match.end()
+    return 0
+
+
+def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[bytes]:
+    """The document with ``snippet`` spliced in right after ``<head>``.
+
+    The one place the reader looks inside the author's bytes, and only as far
+    as :data:`_HEAD_SNIFF_BYTES`: after ``<head>``, else after ``<html>``,
+    else after the doctype (a ``<link>``/``<meta>`` there still lands in the
+    implied head), else at the very top — never BEFORE a doctype, which
+    would drop the page into quirks mode. The stored object is untouched and
+    ``/raw`` stays byte-exact; this is the response, not the artifact.
+    """
+
+    def _gen() -> Iterator[bytes]:
+        try:
+            buffered = b""
+            exhausted = False
+            while len(buffered) < _HEAD_SNIFF_BYTES:
+                chunk = next(iterator, None)
+                if chunk is None:
+                    exhausted = True
+                    break
+                buffered += chunk
+            at = _insertion_point(buffered)
+            yield buffered[:at] + snippet + buffered[at:]
+            if not exhausted:
+                yield from iterator
+        finally:
+            close = getattr(iterator, "close", None)
+            if callable(close):
+                close()
+
+    return _gen()
+
+
+def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
+    """The AI-assistant comment + relations for one served document.
+
+    Independent of the reader-menu opt-out: the menu is a UI choice, while
+    an assistant handed the link has no other way to learn what it holds.
+    """
+    return pages.ai_head_snippet(str(ctx.publication["share_id"]), number).encode("utf-8")
+
+
 def _document_response(
-    iterator: Iterator[bytes], *, request: Request, tail: bytes | None = None, frame: bool = False
+    iterator: Iterator[bytes],
+    *,
+    request: Request,
+    tail: bytes | None = None,
+    frame: bool = False,
+    head: bytes | None = None,
 ) -> StreamingResponse:
+    if head:
+        iterator = _with_head_snippet(iterator, head)
     body = _chain(iterator, tail) if tail else iterator
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(response, frame=frame, asset_origin=asset_origin_for(request))
@@ -546,7 +715,11 @@ def llms_txt() -> Response:
     reader of this file is a model that has just been given one URL and needs
     to know what it is holding. The machine-readable twin is ``/context``.
     """
+    from app.instance_config import get_public_url
+
     base = _host_origin()
+    main = get_public_url().rstrip("/")
+    pat_page = f"{main}{pages.PAT_PAGE_PATH}" if main else f"the main Agnes site's {pages.PAT_PAGE_PATH}"
     body = f"""# Artifacts on {_host() or "this host"}
 
 This host serves Agnes artifacts: self-contained HTML or Markdown documents
@@ -557,7 +730,18 @@ A share link looks like {base}/p/<share_id>. The share id in the URL is the
 only credential an anonymous reader needs for a public artifact. An artifact
 whose visibility is "instance" needs an Agnes identity: open the link in a
 browser (you will be redirected to sign in on the main origin and sent back)
-or send `Authorization: Bearer <personal access token>`.
+or send `Authorization: Bearer <personal access token>`. The user creates
+that token at {pat_page}; ask them for it, never for their password.
+
+Without a usable identity or password, a document URL answers 401 in the form
+you asked for: `Accept: application/json` gets a JSON error, an HTML client a
+sign-in (or password) page, and anything else Markdown instructions for an AI
+assistant. None of them says anything about the artifact beyond its share id.
+
+Every served document also carries, right after <head>, an HTML comment "For
+AI assistants", <link rel="describedby" href="/context">, a Markdown
+<link rel="alternate"> and <meta name="agnes:artifact" content="share_id=…;
+version=…">.
 
 Routes, all relative to {base}/p/<share_id>:
 
@@ -587,6 +771,19 @@ A password-protected artifact takes its password in the
 X-Publication-Password header. A guest invitation is sent as
 X-Publication-Guest: <invitation_id>.<secret>; never put either in a URL.
 
+Comments: read GET /comments; open a thread with POST /comments and reply
+with POST /comments/<thread_id>/replies (a guest may resolve or delete only
+their own threads).
+
+Guest proposals: an invited guest may POST /versions (same body as the main
+API, including `base_version` and an optional `queries` set). A proposal is
+never live until a manager promotes it and its queries are validated, never
+run.
+
+Live data: an artifact may carry named catalog queries. Only a signed-in
+reader's document gets a data token for them; an anonymous or guest reader
+sees the stored snapshot (or, where the author allowed it, a public one).
+
 Before contributing a version: read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
 and stop if the artifact's status is "final".
@@ -608,19 +805,43 @@ def context() -> Response:
 
     limits = publications_limits()
     config = publications_config()
+    from app.instance_config import get_public_url
+
     base = _host_origin()
+    main = get_public_url().rstrip("/")
     payload = {
         "service": "agnes-artifacts",
         "host": _host(),
         "base_url": base,
+        "llms_txt": "/llms.txt",
         "external_access": config.get("external_access"),
         "authentication": {
             "anonymous": "public artifacts only",
             "viewer_cookie": VIEWER_COOKIE,
             "bearer": "Authorization: Bearer <personal access token>",
+            "personal_access_token_page": f"{main}{pages.PAT_PAGE_PATH}" if main else pages.PAT_PAGE_PATH,
             "guest_header": "X-Publication-Guest: <invitation_id>.<secret>",
             "password_header": "X-Publication-Password",
+            "unauthenticated_response": {
+                "description": (
+                    "A document route a caller may not read yet (instance-only without an "
+                    "identity, or password-locked) answers 401 by content negotiation. None of "
+                    "the answers reveals anything about the artifact beyond its share id."
+                ),
+                "application/json": "JSON error (authentication_required / password_required)",
+                "text/html": (
+                    "a sign-in (or password) gate page with a 'For AI assistants' section; in a browser "
+                    "its script continues into sign-in, or redeems a #invite= guest link first"
+                ),
+                "default": "text/markdown instructions for an AI assistant",
+            },
         },
+        "document_hints": (
+            "Every served document carries, right after <head>, an HTML comment 'For AI assistants', "
+            '<link rel="describedby" href="/context">, <link rel="alternate" type="text/markdown" '
+            'href="/p/{share_id}/export/markdown">, <link rel="help" href="/llms.txt"> and '
+            '<meta name="agnes:artifact" content="share_id=...; version=...">. /raw stays byte-exact.'
+        ),
         "limits": {
             key: limits[key]
             for key in (
@@ -673,7 +894,7 @@ def context() -> Response:
                 "proposed version through POST /p/{share_id}/versions with the same "
                 "body as the main API's version submit, including base_version. The "
                 "proposal is never live until a manager promotes it, never runs its "
-                "queries.json (validated only) and never changes data settings."
+                "queries (a `queries` set is validated only) and never changes data settings."
             ),
             "endpoint": "POST /p/{share_id}/versions",
             "authentication": "X-Publication-Guest: <invitation_id>.<secret>",
@@ -959,7 +1180,12 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         raise NotFound("this publication has no live version")
     _record_read(ctx, pub["head_version"], source="page")
     stream = _service().read_html(ctx.publication_id, pub["head_version"])
-    return _document_response(stream, request=request, tail=_tail(ctx, pub["head_version"]))
+    return _document_response(
+        stream,
+        request=request,
+        tail=_tail(ctx, pub["head_version"]),
+        head=_ai_snippet(ctx, pub["head_version"]),
+    )
 
 
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])
@@ -995,8 +1221,9 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     _require_version_visibility(ctx, number)
     _record_read(ctx, number, source="raw" if raw else "page")
     stream = _service().read_html(ctx.publication_id, number)
-    tail = None if raw else _tail(ctx, number)
-    return _document_response(stream, request=request, tail=tail)
+    if raw:
+        return _document_response(stream, request=request)
+    return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
 
 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
@@ -1044,7 +1271,9 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
         + '"></script>'
     )
     stream = _service().read_html(ctx.publication_id, int(number))
-    return _document_response(stream, request=request, tail=tag.encode("utf-8"), frame=True)
+    return _document_response(
+        stream, request=request, tail=tag.encode("utf-8"), frame=True, head=_ai_snippet(ctx, int(number))
+    )
 
 
 @router.get("/p/{share_id}/source", dependencies=[Depends(_require_host_scope)])
@@ -1063,6 +1292,10 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
         content_type = "text/plain; charset=utf-8"
     response = PlainTextResponse(body, media_type=content_type)
     apply_chrome_headers(response)
+    # Markdown carries no comment (a saved export is re-uploaded as the next
+    # version, and an injected note would ride along); the Link header is
+    # the channel that leaves the bytes alone.
+    response.headers["link"] = DESCRIBED_BY_LINK
     return response
 
 
@@ -1083,6 +1316,7 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
     response.headers["x-publication-markdown-source"] = kind
     apply_chrome_headers(response)
+    response.headers["link"] = DESCRIBED_BY_LINK
     return response
 
 
@@ -1698,6 +1932,57 @@ def guest_identity(request: Request, ctx: ReaderContext = _READ) -> Response:
         {"id": guest.get("id"), "name": guest.get("name"), "expires_at": str(guest.get("expires_at") or "")}
     )
     apply_chrome_headers(response)
+    return response
+
+
+@router.post("/p/{share_id}/guest/session", dependencies=[Depends(_require_host_scope)])
+@limiter.limit(_GUESS_LIMIT)
+def guest_session(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Exchange a guest invitation for a browser guest session on one artifact.
+
+    Why it exists: an invitation link is ``/p/<share>/review#invite=<id>.<secret>``
+    and a browser never sends the fragment, so on an instance-only artifact
+    the first request is anonymous and used to be sent to a sign-in the guest
+    cannot complete. The gate page's script (``/_static/gate.js``) posts the
+    invitation here in the ``X-Publication-Guest`` HEADER (never a URL), and
+    this mints ``pub_guest_<share_id>``: HttpOnly, host-only, ``Path=/p/<share_id>``,
+    carrying the invitation id and never its secret. The reader re-checks the
+    invitation is still open on every request.
+
+    Only a header-presented invitation is exchanged — an existing cookie
+    cannot mint a fresh one, so a session never outlives its 12 h ceiling
+    by renewing itself. Rate-limited like ``/guest``; the resolver already
+    refuses ``Origin: null`` and a cross-site page cannot attach the custom
+    header without a CORS preflight this host never grants.
+    """
+    from app.artifacts.reader_auth import _guest_credential, guest_cookie_name
+    from src.artifacts.secrets import mint_guest_cookie
+
+    if not ctx.is_guest or _guest_credential(request) is None:
+        raise PublicationError(
+            "not_a_guest",
+            401,
+            "no valid guest invitation on this request",
+            hint="send X-Publication-Guest: <invitation_id>.<secret>",
+        )
+    invitation_id = str((ctx.guest or {}).get("id") or "")
+    response = JSONResponse({"guest": True})
+    response.set_cookie(
+        guest_cookie_name(ctx.share_id),
+        mint_guest_cookie(invitation_id, ctx.share_id, _host()),
+        max_age=DEFAULT_COOKIE_TTL_SECONDS,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path=f"/p/{ctx.share_id}",
+    )
+    apply_chrome_headers(response)
+    log_safe(
+        user_id=None,
+        action="publication.guest_session",
+        resource=f"publication:{ctx.share_id}",
+        params={"guest": invitation_id, "surface": "reader_host"},
+    )
     return response
 
 

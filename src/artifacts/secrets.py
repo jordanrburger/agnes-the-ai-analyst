@@ -46,6 +46,9 @@ UNLOCK_TOKEN_TYPE = "pubunlock"
 #: The document's live-data credential (wave 2 §2.3). Distinct again, so a
 #: viewer cookie can never be replayed as a data token and vice versa.
 DATA_TOKEN_TYPE = "artdata"
+#: A browser's guest session on ONE artifact, exchanged for the invitation
+#: secret from the link's fragment (a navigation cannot send the header).
+GUEST_TOKEN_TYPE = "pubguest"
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -120,6 +123,39 @@ def read_viewer_cookie(value: str, host: str) -> str | None:
     """
     payload = _payload(value, VIEWER_TOKEN_TYPE)
     if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    subject = payload.get("sub")
+    return str(subject) if subject else None
+
+
+# ---------------------------------------------------------------------------
+# guest session cookie (an invitation, held by a browser)
+# ---------------------------------------------------------------------------
+
+
+def mint_guest_cookie(invitation_id: str, share_id: str, host: str, ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS) -> str:
+    """Record "this browser presented a valid invitation for ``share_id``".
+
+    Carries the invitation ID, never its secret: the reader re-checks that
+    the invitation is still open on every request, so revoking it (or
+    letting it expire) ends the session on the next click, and rotating the
+    share link ends it through the ``share_id`` claim.
+    """
+    return create_access_token(
+        invitation_id,
+        "",
+        timedelta(seconds=ttl_s),
+        typ=GUEST_TOKEN_TYPE,
+        extra_claims={HOST_CLAIM: host, "share_id": share_id},
+    )
+
+
+def read_guest_cookie(value: str, share_id: str, host: str) -> str | None:
+    """The invitation ID this guest cookie names for ``share_id``, or ``None``."""
+    payload = _payload(value, GUEST_TOKEN_TYPE)
+    if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    if str(payload.get("share_id") or "") != str(share_id):
         return None
     subject = payload.get("sub")
     return str(subject) if subject else None
