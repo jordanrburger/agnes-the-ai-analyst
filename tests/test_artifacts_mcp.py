@@ -52,6 +52,7 @@ def test_artifact_tools_registered():
         "artifact_promote",
         "artifact_get",
         "artifact_list",
+        "artifact_tag",
         "artifact_versions",
         "artifact_diff",
         "artifact_comments",
@@ -670,3 +671,70 @@ class TestAdminArtifactsAudienceTool:
 
         assert result == data
         assert mock_put.call_args[1]["json"] == {"group_ids": None}
+
+
+# ── artifact_list (views, search, tags) ────────────────────────────────────────
+
+
+class TestArtifactListTool:
+    def test_defaults_to_the_all_view(self):
+        mod = _import_mod()
+        data = {"data": [], "total": 0, "limit": 50, "offset": 0, "view": "all"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_list())
+
+        assert result == data
+        assert mock_get.call_args[1]["params"] == {"limit": 50}
+
+    def test_forwards_view_search_and_tag(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"data": []}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(mod.artifact_list(view="shared", q="board", tag="q3", status="final", limit=10, offset=20))
+
+        assert mock_get.call_args[0][0].endswith("/api/artifacts")
+        assert mock_get.call_args[1]["params"] == {
+            "limit": 10,
+            "view": "shared",
+            "offset": 20,
+            "status": "final",
+            "q": "board",
+            "tag": "q3",
+        }
+
+
+# ── artifact_tag ──────────────────────────────────────────────────────────────
+
+
+class TestArtifactTagTool:
+    def test_add_and_remove(self):
+        mod = _import_mod()
+        data = {"publication_id": "pub1", "tags": ["board"]}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            result = _run(mod.artifact_tag("pub1", add=["Board"], remove=["old"]))
+
+        assert result == data
+        assert mock_put.call_args[0][0].endswith("/api/artifacts/pub1/tags")
+        assert mock_put.call_args[1]["json"] == {"add": ["Board"], "remove": ["old"]}
+
+    def test_replace_sends_the_full_set(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp({"tags": []}))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            _run(mod.artifact_tag("pub1", tags=[]))
+
+        assert mock_put.call_args[1]["json"] == {"add": [], "remove": [], "tags": []}

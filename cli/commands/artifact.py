@@ -292,17 +292,78 @@ def head(
     typer.echo(f"head_version={row.get('head_version')}")
 
 
+_VIEWS = ("mine", "shared", "all", "instance")
+_SORTS = ("updated", "created", "opens", "title")
+
+
 @artifact_app.command("list")
 def list_publications(
+    query: str | None = typer.Argument(None, help="Search title, owner name/email and your own tags"),
+    view: str = typer.Option(
+        "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
+    ),
+    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
+    sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
     limit: int = typer.Option(50, "--limit"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many rows (page with --limit)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Publications you own, plus those a group of yours can read."""
-    params: dict = {"limit": limit}
+    """Artifacts you own and those shared with you. Server-only: artifacts are
+    server app-state and are never pulled locally, so there is no --scope."""
+    if view not in _VIEWS:
+        typer.echo(f"Error: --view must be one of {', '.join(_VIEWS)}", err=True)
+        raise typer.Exit(2)
+    if sort not in _SORTS:
+        typer.echo(f"Error: --sort must be one of {', '.join(_SORTS)}", err=True)
+        raise typer.Exit(2)
+    params: dict = {"limit": limit, "view": view, "sort": sort}
+    if offset:
+        params["offset"] = offset
+    if query:
+        params["q"] = query
+    if tag:
+        params["tag"] = tag
     if status is not None:
         params["status"] = status
     resp = api_get(_BASE, params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        if query or tag or status:
+            typer.echo("No artifacts match. Drop the search term, --tag or --status to see more.")
+        elif view == "shared":
+            typer.echo("Nothing shared with you yet.")
+        else:
+            typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        typer.echo("source: server")
+        return
+    typer.echo(f"{'ID':<22}{'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
+    for r in rows:
+        opens = r.get("opens_total")
+        owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
+        updated = str(r.get("updated_at") or "")[:10]
+        tags = r.get("my_tags") or []
+        title = str(r.get("title") or "") + (f"  [{', '.join(tags)}]" if tags else "")
+        typer.echo(
+            f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
+            f"{updated:<12}{owner[:21]:<22}{title}"
+        )
+    total = body.get("total")
+    if isinstance(total, int) and offset + len(rows) < total:
+        typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    typer.echo("source: server")
+
+
+@artifact_app.command("tags")
+def my_tags(as_json: bool = typer.Option(False, "--json")):
+    """Your private artifact tags with how many artifacts carry each."""
+    resp = api_get(f"{_BASE}/tags")
     if resp.status_code != 200:
         _fail(resp)
     rows = resp.json().get("data", [])
@@ -310,16 +371,39 @@ def list_publications(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        typer.echo("No tags yet. Add one with: agnes artifact tag <id> --add <tag>")
         return
-    typer.echo(f"{'ID':<22}{'STATUS':<10}{'VISIBILITY':<12}{'HEAD':<6}TITLE")
     for r in rows:
-        typer.echo(
-            f"{r.get('id', ''):<22}{r.get('status', ''):<10}{r.get('visibility', ''):<12}"
-            f"{r.get('head_version', '')!s:<6}{r.get('title', '')}"
-        )
-    if len(rows) >= limit:
-        typer.echo(f"… showing {limit} — raise --limit for more")
+        typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
+
+
+@artifact_app.command("tag")
+def tag_artifact(
+    publication_id: str = typer.Argument(...),
+    add: list[str] = typer.Option([], "--add", help="Tag to add (repeatable)"),
+    remove: list[str] = typer.Option([], "--remove", help="Tag to remove (repeatable)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove all your tags first"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set YOUR private tags on an artifact — labels only you see.
+
+    Trimmed and lower-cased, 1-40 characters, at most 20 per artifact.
+    """
+    if not (add or remove or clear):
+        typer.echo("Error: pass --add, --remove or --clear", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"add": list(add), "remove": list(remove)}
+    if clear:
+        payload["tags"] = []
+    resp = api_put(f"{_BASE}/{publication_id}/tags", json=payload)
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    tags = body.get("tags") or []
+    typer.echo(f"tags: {', '.join(tags)}" if tags else "tags: (none)")
 
 
 @artifact_app.command("show")

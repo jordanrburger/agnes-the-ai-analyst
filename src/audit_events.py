@@ -1844,6 +1844,9 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.webhook.delete": AuditEvent(
         "artifact.webhook.delete", "mutation", "A change webhook was deleted from an artifact."
     ),
+    "artifact.tags.update": AuditEvent(
+        "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
+    ),
     "publication.gc": AuditEvent(
         "publication.gc",
         "system",

@@ -829,6 +829,9 @@ POSTURE: dict[str, str] = {
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
     "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
+    # Personal tags: the caller's private labels on an artifact they can
+    # read. Tag values are the caller's content and never enter params.
+    "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -1751,6 +1754,7 @@ READ_POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
     # 2026-09-22, action strings/table names are frozen) -------------------
     "GET /api/artifacts": "publication.read",
+    "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/{publication_id}": "publication.read",
     "GET /api/artifacts/{publication_id}/versions": "publication.read",
     "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
@@ -2322,6 +2326,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_refresh": "publication.data.refresh",
     "artifact_reads": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
+    "artifact_tag": "artifact.tags.update",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",

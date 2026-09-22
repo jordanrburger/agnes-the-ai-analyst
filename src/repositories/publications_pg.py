@@ -79,6 +79,35 @@ _SETTINGS_WHITELIST = frozenset(
     }
 )
 
+#: The publication columns, qualified for the list query's joins (``users``
+#: also has ``id``/``created_at``, so the bare list would be ambiguous there).
+_PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
+
+#: Sort keys of :meth:`PublicationsPgRepository.list_view`. ``opens`` sorts on
+#: the VISIBLE count, so an artifact whose readership the caller may not see
+#: sorts last rather than leaking its rank.
+_LIST_SORTS = {
+    "updated": "p.updated_at DESC",
+    "created": "p.created_at DESC",
+    "title": "lower(p.title) ASC",
+    "opens": "opens_total DESC NULLS LAST, p.updated_at DESC",
+}
+
+#: Who may see an artifact's open counts in the list: readership must be on,
+#: and the caller must be the owner, hold ``manage`` through a group, or be an
+#: admin — the audience of ``GET /api/artifacts/{id}/reads``.
+_OPENS_VISIBLE = (
+    "(p.readership_enabled AND (:is_admin OR p.owner_user_id = :uid OR EXISTS ("
+    "SELECT 1 FROM publication_grants mg WHERE mg.publication_id = p.id "
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage')))"
+)
+
+
+def _escape_like(value: str) -> str:
+    """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 #: Ordering for "the strongest level these groups give me".
 _LEVEL_RANK = {"contribute": 1, "manage": 2}
 
@@ -210,21 +239,170 @@ class PublicationsPgRepository:
         q: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Publications this user owns, plus those a group of theirs can read.
+        """Every artifact this user can read — :meth:`list_view` with ``view="all"``."""
+        rows, _total = self.list_view(user_id, group_ids=group_ids, view="all", status=status, q=q, limit=limit)
+        return rows
 
-        Plain read is an ordinary ``resource_grants`` row (spec §5), so the
-        existing Share dialog and ``/admin/access`` surface these without a
-        second mechanism. The above-read levels in ``publication_grants`` are
-        a refinement of that read, never a substitute, so they are not part of
-        this union: a row reachable only through ``publication_grants`` would
-        be a grant ``/admin/access`` cannot see or revoke.
+    def list_view(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        q: str | None = None,
+        tag: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        sort: str = "updated",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """One page of the artifacts list, fully decorated, in ONE query.
+
+        ``view`` picks the rows:
+
+        - ``mine`` — the user owns it.
+        - ``shared`` — the user does not own it but can read it: a
+          ``resource_grants`` read grant to one of their groups (or an
+          everyone-scoped one), a ``publication_grants`` contribute/manage
+          level on one of their groups, or instance-wide visibility
+          (``instance`` + ``everyone``). The same four ways
+          ``app.artifacts.access.effective_level`` answers "read", so the
+          list never shows a row the detail page would 404, nor hides one it
+          would open.
+        - ``all`` — ``mine`` plus ``shared``.
+        - ``instance`` — every artifact, no access filter. The CALLER gates
+          this to admins; the repository only runs it.
+
+        Each row carries, beside the publication columns: ``owner_name`` /
+        ``owner_email``; ``via_group_ids`` (the caller's groups the row is
+        reachable through — ``"everyone"`` for an everyone-scoped grant or
+        instance-wide visibility — which is what "Shared with me, by group"
+        groups on); ``open_comments`` / ``open_proposals``; ``opens_total`` /
+        ``opens_unique`` (NULL unless readership is on for the artifact AND
+        the caller may see its readership: owner, manage level, or admin —
+        the same audience as ``GET /api/artifacts/{id}/reads``); ``my_tags``
+        (the caller's private labels); and ``total_count``, the size of the
+        whole filtered set for pagination.
+
+        ``q`` matches title, owner name/email and the caller's own tags,
+        case-insensitively, as a literal substring (``%``/``_`` escaped).
+        ``tag`` must already be normalized. Returns ``(rows, total)``.
         """
-        where = (
-            "(p.owner_user_id = :uid OR EXISTS (SELECT 1 FROM resource_grants g "
-            "WHERE g.resource_type = 'publication' AND g.resource_id = p.id "
-            "AND g.group_id = ANY(:groups)))"
+        if view not in ("mine", "shared", "all", "instance"):
+            raise ValueError(f"unknown view: {view!r}")
+        if sort not in _LIST_SORTS:
+            raise ValueError(f"unknown sort: {sort!r}")
+        params: dict[str, Any] = {
+            "uid": user_id,
+            "groups": list(group_ids),
+            "is_admin": bool(is_admin),
+            "limit": max(1, min(int(limit), 1000)),
+            "offset": max(0, int(offset)),
+        }
+        own = "p.owner_user_id = :uid"
+        reachable = (
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'publication' "
+            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
+            "OR EXISTS (SELECT 1 FROM publication_grants pg WHERE pg.publication_id = p.id "
+            "AND pg.group_id = ANY(:groups)) "
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
         )
-        return self._list(where, {"uid": user_id, "groups": list(group_ids)}, status=status, q=q, limit=limit)
+        where = {
+            "mine": own,
+            "shared": f"(NOT ({own}) AND {reachable})",
+            "all": f"({own} OR {reachable})",
+            "instance": "TRUE",
+        }[view]
+        if status:
+            where += " AND p.status = :status"
+            params["status"] = status
+        elif not include_trashed:
+            where += " AND p.status <> 'trashed'"
+        if has_live_data is not None:
+            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        if tag:
+            where += (
+                " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
+                "AND ut.publication_id = p.id AND ut.tag = :tag)"
+            )
+            params["tag"] = tag
+        if q and q.strip():
+            where += (
+                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
+                "OR u.email ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
+                "WHERE ut.user_id = :uid AND ut.publication_id = p.id AND ut.tag ILIKE :q ESCAPE '\\'))"
+            )
+            params["q"] = f"%{_escape_like(q.strip())}%"
+        sql = f"""
+            SELECT {_PUB_COLS_P},
+                   u.name AS owner_name, u.email AS owner_email,
+                   ARRAY(
+                     SELECT DISTINCT x FROM (
+                       SELECT CASE WHEN g.scope = 'everyone' THEN 'everyone' ELSE g.group_id END AS x
+                         FROM resource_grants g
+                        WHERE g.resource_type = 'publication' AND g.resource_id = p.id
+                          AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')
+                       UNION
+                       SELECT pg.group_id FROM publication_grants pg
+                        WHERE pg.publication_id = p.id AND pg.group_id = ANY(:groups)
+                       UNION
+                       SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
+                     ) via ORDER BY x
+                   ) AS via_group_ids,
+                   (SELECT COUNT(*) FROM publication_comment_threads t
+                     WHERE t.publication_id = p.id AND NOT t.resolved) AS open_comments,
+                   (SELECT COUNT(*) FROM publication_versions v
+                     WHERE v.publication_id = p.id AND v.state = 'proposed') AS open_proposals,
+                   CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
+                   CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
+                   ARRAY(
+                     SELECT ut.tag FROM artifact_user_tags ut
+                      WHERE ut.user_id = :uid AND ut.publication_id = p.id ORDER BY ut.tag
+                   ) AS my_tags,
+                   COUNT(*) OVER () AS total_count
+              FROM publications p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              LEFT JOIN LATERAL (
+                SELECT COUNT(*) AS opens_total,
+                       COUNT(DISTINCT COALESCE(r.user_id, r.guest_id)) FILTER (WHERE NOT r.anonymous) AS opens_unique
+                  FROM artifact_reads r WHERE r.publication_id = p.id
+              ) rd ON TRUE
+             WHERE {where}
+             ORDER BY {_LIST_SORTS[sort]}, p.id
+             LIMIT :limit OFFSET :offset
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        out: list[dict[str, Any]] = []
+        total = 0
+        for r in rows:
+            row = _row(r) or {}
+            total = int(row.pop("total_count") or 0)
+            for key in ("open_comments", "open_proposals"):
+                row[key] = int(row[key] or 0)
+            for key in ("opens_total", "opens_unique"):
+                if row[key] is not None:
+                    row[key] = int(row[key])
+            row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["my_tags"] = list(row["my_tags"] or [])
+            out.append(row)
+        if not out and params["offset"]:
+            # Past the end of the set: the window function had no row to ride
+            # on, so ask for the size directly rather than reporting 0.
+            with self._engine.connect() as conn:
+                total = int(
+                    conn.execute(
+                        sa.text(
+                            "SELECT COUNT(*) FROM publications p LEFT JOIN users u ON u.id = p.owner_user_id "
+                            f"WHERE {where}"
+                        ),
+                        {k: v for k, v in params.items() if k not in ("limit", "offset")},
+                    ).scalar_one()
+                )
+        return out, total
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)
