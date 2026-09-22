@@ -71,6 +71,13 @@
 .td-filter-note { margin: 0; font-size: 12px; color: var(--ds-text-secondary);
   display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .td-filter-note b { color: var(--ds-text-primary); font-weight: 600; }
+/* `display:flex` above outranks the UA sheet's `[hidden]{display:none}`, so
+   these two need their own rule to honour the attribute. A global
+   `[hidden]{display:none!important}` in stack_card.css currently covers it,
+   but that is an unrelated stylesheet's safety net — verified by deleting it
+   at runtime, whereupon the controls leak onto the loading and error states.
+   Own it here, the way filter_toolbar.css does for each of its components. */
+.td-controls[hidden], .td-filter-note[hidden] { display: none; }
 .td-show-all { color: var(--ds-primary); background: none; border: 0; padding: 0;
   font: inherit; font-size: 12px; cursor: pointer; }
 .td-show-all:hover { text-decoration: underline; }
