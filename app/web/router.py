@@ -14089,10 +14089,10 @@ def publications_handoff(
     """
     import json as _json
 
-    from app.coordination.factory import coordination
-    from app.instance_config import publications_config
     from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS
+    from app.coordination.factory import coordination
+    from app.instance_config import publications_config
     from src.artifacts.secrets import handoff_key, new_handoff_code
 
     config = publications_config()
@@ -14212,15 +14212,14 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     """`/artifacts` — mine + shared with me, plus the "New artifact"
     toolbar action and a tab across to the design-system gallery (spec §19).
     """
-    from app.instance_config import publications_config
     from app.artifacts.access import _group_ids, human_id
+    from app.instance_config import publications_config
 
     cfg = publications_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
 
@@ -14271,11 +14270,10 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-    from src.repositories import users_repo
-
     from app.api.design_systems import load_example_design_systems
-    from app.auth.access import is_user_admin
     from app.artifacts.access import human_id
+    from app.auth.access import is_user_admin
+    from src.repositories import users_repo
 
     svc = _service()
     rows = svc.design_systems.list()
@@ -14307,9 +14305,9 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
 async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions/proposals, sharing,
     invitations, trash/restore/purge, rendered by `level` (spec §7, §19)."""
+    from app.artifacts.access import at_least, human_id
     from app.auth.access import is_user_admin
     from app.instance_config import publications_config
-    from app.artifacts.access import at_least, human_id
 
     cfg = publications_config()
     if not cfg.get("enabled"):
@@ -14341,6 +14339,35 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
     from src.repositories import users_repo
 
     owner = users_repo().get_by_id(pub["owner_user_id"])
+
+    # Wave-2 Data panel context: settings + the backing-account picker. Both
+    # are manage-only, mirroring the "invitations" fetch above — a plain
+    # reader gets neither, so the panel below is gated purely by their
+    # ABSENCE from the template, the same convention every other
+    # manage-only section on this page already follows.
+    data_settings = None
+    backing_accounts: list = []
+    if at_least(level, "manage"):
+        try:
+            data_settings = svc.data_settings(pub["id"])
+        except Exception:
+            data_settings = None
+        try:
+            accounts = users_repo().list_artifact_backing_accounts()
+        except Exception:
+            accounts = []
+        try:
+            from src.repositories import user_groups_repo
+
+            group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        except Exception:
+            group_names = {}
+        for account in accounts:
+            account["audience_names"] = [
+                group_names.get(gid, gid) for gid in account.get("artifact_audience_group_ids") or []
+            ]
+        backing_accounts = accounts
+
     return templates.TemplateResponse(
         request,
         "publication_detail.html",
@@ -14358,6 +14385,8 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             # from a link is exactly who wonders "who else has this?".
             "share_visibility": visibility_for("publication", pub["id"]),
             "shared_with": _publication_shared_with(svc.repo, pub["id"]),
+            "data_settings": data_settings,
+            "backing_accounts": backing_accounts,
         },
     )
 

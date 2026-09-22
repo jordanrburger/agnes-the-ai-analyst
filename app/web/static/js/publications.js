@@ -206,7 +206,7 @@
 
       setBusy(submitBtn, true, "Publishing…");
       try {
-        const res = await postJSON("/api/publications", payload);
+        const res = await postJSON("/api/artifacts", payload);
         if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the Artifact")); return; }
         const pub = await res.json();
         window.location.assign("/artifacts/" + encodeURIComponent(pub.id));
@@ -298,7 +298,7 @@
     const page = document.querySelector(".publication-detail-page");
     if (!page) return;
     const pubId = page.dataset.pubId;
-    const base = "/api/publications/" + encodeURIComponent(pubId);
+    const base = "/api/artifacts/" + encodeURIComponent(pubId);
 
     async function reload() { window.location.reload(); }
 
@@ -485,11 +485,244 @@
       withConfirmedAction(
         { title: "Transfer ownership?", message: "The new owner gets full control; you keep your current level.", confirmText: "Transfer", successMsg: "Ownership transferred" },
         function () {
-          return postJSON("/api/admin/publications/" + encodeURIComponent(pubId) + "/transfer-ownership", {
+          return postJSON("/api/admin/artifacts/" + encodeURIComponent(pubId) + "/transfer-ownership", {
             new_owner_user_id: newOwner,
           });
         }
       );
     });
+
+    // Invitations: "may propose" toggle.
+    page.querySelectorAll('[data-pub-action="toggle-may-propose"]').forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        const invId = btn.dataset.invitation;
+        const next = btn.dataset.mayPropose !== "true";
+        const res = await patchJSON(base + "/invitations/" + encodeURIComponent(invId), { may_propose: next });
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not update the invitation")); return; }
+        toast("success", next ? "Proposing enabled" : "Proposing disabled");
+        await reload();
+      });
+    });
+
+    // ── Data panel (wave 2, spec §2.1/§6) ─────────────────────────────────
+    (function dataPanel() {
+      const modeSel = $("pd-data-mode");
+      if (!modeSel) return; // not a manager, or the artifact is trashed
+      const identitySel = $("pd-data-identity");
+      const cadenceInput = $("pd-data-cadence");
+      const remoteCheck = $("pd-data-remote");
+      const saveBtn = $("pd-data-save");
+      const refreshBtn = $("pd-data-refresh");
+      const errEl = $("pd-data-err");
+      const summaryEl = $("pd-data-summary");
+      const tbody = $("pd-data-queries-tbody");
+
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      async function loadManifest() {
+        try {
+          const res = await fetch(base + "/data", { credentials: "same-origin" });
+          if (!res.ok) { tbody.innerHTML = "<tr><td colspan=\"5\">" + escHtml(await errorMessage(res, "Could not load data")) + "</td></tr>"; return; }
+          const body = await res.json();
+          const queries = body.queries || [];
+          if (!queries.length) {
+            tbody.innerHTML = "<tr><td colspan=\"5\">No queries in the head version.</td></tr>";
+          } else {
+            tbody.innerHTML = queries.map(function (q) {
+              return "<tr><td>" + escHtml(q.name) + "</td><td>" + escHtml(q.description || "—") + "</td>"
+                + "<td>" + (q.row_count == null ? "—" : escHtml(q.row_count)) + "</td>"
+                + "<td>" + (q.refreshed_at ? escHtml(q.refreshed_at) : "never") + "</td>"
+                + "<td>" + (q.last_error ? escHtml(q.last_error) : "—") + "</td></tr>";
+            }).join("");
+          }
+          const parts = ["Mode: " + escHtml(body.mode)];
+          if (body.generation) parts.push("generation " + escHtml(body.generation));
+          if (body.next_allowed_at) parts.push("next refresh at " + escHtml(body.next_allowed_at));
+          summaryEl.textContent = parts.join(" · ");
+        } catch (e) {
+          summaryEl.textContent = "Could not load data: " + (e && e.message ? e.message : e);
+        }
+      }
+
+      function toggleIdentityVisibility() {
+        const wrap = $("pd-data-identity-wrap");
+        if (wrap) wrap.style.display = modeSel.value === "shared" ? "" : "none";
+      }
+      modeSel.addEventListener("change", toggleIdentityVisibility);
+      toggleIdentityVisibility();
+
+      if (saveBtn) saveBtn.addEventListener("click", async function () {
+        clearErr(errEl);
+        const payload = {
+          data_mode: modeSel.value,
+          refresh_min_interval_s: Number(cadenceInput.value) || 3600,
+          remote_allowed: remoteCheck.checked,
+        };
+        if (modeSel.value === "shared") payload.data_identity_user_id = identitySel.value || null;
+        setBusy(saveBtn, true, "Saving…");
+        try {
+          const res = await putJSON(base + "/data-settings", payload);
+          if (!res.ok) {
+            // 409 audience_exceeded shows inline, not as a generic toast —
+            // the account's audience is the fixable part.
+            showErr(errEl, await errorMessage(res, "Could not save data settings"));
+            return;
+          }
+          toast("success", "Data settings saved");
+          await loadManifest();
+        } finally {
+          setBusy(saveBtn, false, "Save data settings");
+        }
+      });
+
+      if (refreshBtn) refreshBtn.addEventListener("click", async function () {
+        setBusy(refreshBtn, true, "Refreshing…");
+        try {
+          const res = await postJSON(base + "/data/refresh", {});
+          if (!res.ok) { toast("error", await errorMessage(res, "Could not start the refresh")); return; }
+          // No job-status route at this origin (only the reader host has
+          // one) — poll the manifest itself until its generation/refreshed
+          // timestamps move, a bounded number of times.
+          const before = await (await fetch(base + "/data", { credentials: "same-origin" })).json().catch(function () { return {}; });
+          for (let i = 0; i < 15; i++) {
+            await new Promise(function (r) { setTimeout(r, 2000); });
+            const after = await fetch(base + "/data", { credentials: "same-origin" });
+            if (after.ok) {
+              const body = await after.json();
+              if (body.generation !== before.generation) { await loadManifest(); break; }
+            }
+          }
+          await loadManifest();
+          toast("success", "Refresh requested");
+        } finally {
+          setBusy(refreshBtn, false, "Refresh now");
+        }
+      });
+
+      loadManifest();
+    })();
+
+    // ── Readers panel (wave 2 Task 5) ─────────────────────────────────────
+    (function readersPanel() {
+      const enableCheck = $("pd-readership-enabled");
+      if (!enableCheck) return;
+      const summaryEl = $("pd-readers-summary");
+      const tableWrap = $("pd-readers-table-wrap");
+      const tbody = $("pd-readers-tbody");
+
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      async function loadReads() {
+        if (!enableCheck.checked) {
+          summaryEl.textContent = "Off — Agnes is not recording readers.";
+          tableWrap.hidden = true;
+          return;
+        }
+        try {
+          const res = await fetch(base + "/reads", { credentials: "same-origin" });
+          if (!res.ok) { summaryEl.textContent = await errorMessage(res, "Could not load readers"); return; }
+          const body = await res.json();
+          const s = body.summary || {};
+          summaryEl.textContent = (s.readers || 0) + " reader" + (s.readers === 1 ? "" : "s")
+            + (s.anonymous ? ", " + s.anonymous + " anonymous" : "")
+            + (s.last_read_at ? " · last read " + s.last_read_at : "");
+          const recent = body.recent || [];
+          tableWrap.hidden = recent.length === 0;
+          tbody.innerHTML = recent.map(function (r) {
+            const who = r.user_id || (r.anonymous ? "anonymous" : r.guest_id) || "—";
+            return "<tr><td>" + escHtml(who) + "</td><td>v" + escHtml(r.version_number) + "</td><td>" + escHtml(r.read_at) + "</td></tr>";
+          }).join("");
+        } catch (e) {
+          summaryEl.textContent = "Could not load readers: " + (e && e.message ? e.message : e);
+        }
+      }
+
+      enableCheck.addEventListener("change", async function () {
+        const res = await patchJSON(base, { readership_enabled: enableCheck.checked });
+        if (!res.ok) {
+          toast("error", await errorMessage(res, "Could not change the readership setting"));
+          enableCheck.checked = !enableCheck.checked;
+          return;
+        }
+        toast("success", enableCheck.checked ? "Reader recording enabled" : "Reader recording disabled");
+        await loadReads();
+      });
+
+      loadReads();
+    })();
+
+    // ── Webhooks panel (wave 2 Task 5) ────────────────────────────────────
+    (function webhooksPanel() {
+      const addBtn = $("pd-webhook-add");
+      if (!addBtn) return;
+      const urlInput = $("pd-webhook-url");
+      const errEl = $("pd-webhook-err");
+      const tbody = $("pd-webhooks-tbody");
+      const eventsWrap = $("pd-webhook-events");
+
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      async function loadWebhooks() {
+        try {
+          const res = await fetch(base + "/webhooks", { credentials: "same-origin" });
+          if (!res.ok) { tbody.innerHTML = "<tr><td colspan=\"4\">" + escHtml(await errorMessage(res, "Could not load webhooks")) + "</td></tr>"; return; }
+          const body = await res.json();
+          const rows = body.data || [];
+          tbody.innerHTML = rows.length ? rows.map(function (w) {
+            return "<tr data-webhook-id=\"" + escHtml(w.id) + "\"><td>" + escHtml(w.url) + "</td>"
+              + "<td>" + escHtml((w.events || []).join(", ")) + "</td>"
+              + "<td>" + (w.active ? "yes" : "no") + "</td>"
+              + "<td><button type=\"button\" class=\"btn btn-secondary btn-sm\" data-webhook-remove=\"" + escHtml(w.id) + "\">Remove</button></td></tr>";
+          }).join("") : "<tr><td colspan=\"4\">No webhooks yet.</td></tr>";
+          tbody.querySelectorAll("[data-webhook-remove]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              withConfirmedAction(
+                { title: "Remove this webhook?", message: "It stops receiving change notifications.", confirmText: "Remove", successMsg: "Webhook removed" },
+                function () { return del(base + "/webhooks/" + encodeURIComponent(btn.dataset.webhookRemove)); }
+              );
+            });
+          });
+        } catch (e) {
+          tbody.innerHTML = "<tr><td colspan=\"4\">Could not load webhooks: " + escHtml(e && e.message ? e.message : e) + "</td></tr>";
+        }
+      }
+
+      addBtn.addEventListener("click", async function () {
+        clearErr(errEl);
+        const url = urlInput.value.trim();
+        if (!url) { showErr(errEl, "Enter a URL"); return; }
+        const events = Array.prototype.slice.call(eventsWrap.querySelectorAll("input[type=checkbox]"))
+          .filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
+        if (!events.length) { showErr(errEl, "Pick at least one event"); return; }
+        setBusy(addBtn, true, "Adding…");
+        try {
+          const res = await postJSON(base + "/webhooks", { url: url, events: events });
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the webhook")); return; }
+          const webhook = await res.json();
+          await window.alertModal({
+            title: "Webhook created — signing secret shown once",
+            message: "Store this secret to verify deliveries:\n" + webhook.secret,
+          });
+          urlInput.value = "";
+          await loadWebhooks();
+        } finally {
+          setBusy(addBtn, false, "Add webhook");
+        }
+      });
+
+      loadWebhooks();
+    })();
   })();
 })();

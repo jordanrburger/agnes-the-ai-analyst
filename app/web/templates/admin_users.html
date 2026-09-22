@@ -552,6 +552,7 @@
           <th>Tokens</th>
           <th>Last used</th>
           <th>Soonest expiry</th>
+          <th>Artifact audience</th>
           <th>Active</th>
           <th><span class="pp-sr">Actions</span></th>
         </tr>
@@ -772,6 +773,29 @@
       <div class="modal-actions">
         {{ ds.button('Done', variant='primary', attrs='data-close-modal="sa-token-modal"') }}
       </div>
+    </div>
+  </div>
+</div>
+
+{# ── Artifact audience (wave 2, spec §6) ─────────────────────────────────
+   Which groups a service account's queries may run on behalf of, when an
+   Artifact author sets it as the backing account for shared live data
+   (`app/web/templates/publication_detail.html`'s Data panel). `null`
+   (nothing checked, then saved) means the account may not back an
+   Artifact at all — the default for every account, including this one
+   until an admin opts it in here. #}
+<div class="modal-backdrop" id="sa-audience-modal" role="dialog" aria-modal="true" aria-labelledby="sa-audience-title">
+  <div class="modal-card">
+    <h3 id="sa-audience-title">Artifact audience</h3>
+    <p class="sub" id="sa-audience-target"></p>
+    <p class="sub">Groups an Artifact may be shared with while still using this account as
+      its live-data identity. Leave every group unchecked to keep this account out of
+      the Artifacts Data panel's backing-account picker entirely.</p>
+    <div id="sa-audience-groups" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;"></div>
+    <div class="ds-drawer__err" id="sa-audience-err" hidden></div>
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-audience-modal"') }}
+      {{ ds.button('Save', variant='primary', id='sa-audience-save') }}
     </div>
   </div>
 </div>
@@ -1655,6 +1679,9 @@ function renderServiceAccounts(rows) {
       <td>${a.token_count}</td>
       <td class="date-cell" title="${esc(fmtDateFull(a.last_used_at))}">${a.last_used_at ? fmtDate(a.last_used_at) : "—"}</td>
       <td class="date-cell" title="${esc(fmtDateFull(a.soonest_expiry))}">${a.soonest_expiry ? fmtDate(a.soonest_expiry) : "—"}</td>
+      <td id="sa-audience-cell-${esc(a.id)}">
+        <button type="button" class="btn btn-secondary btn-sm" data-sa-audience="${esc(a.id)}" data-sa-name="${esc(a.name || a.email)}">Set audience</button>
+      </td>
       <td>
         <label class="toggle">
           <input type="checkbox" ${a.active ? "checked" : ""} data-sa-toggle="${esc(a.id)}" data-sa-email="${esc(a.email)}">
@@ -1668,6 +1695,9 @@ function renderServiceAccounts(rows) {
     el.addEventListener("change", () => toggleServiceAccount(el.dataset.saToggle, el.dataset.saEmail, el.checked, el)));
   tbody.querySelectorAll("[data-sa-token]").forEach(btn =>
     btn.addEventListener("click", () => openMintToken(btn.dataset.saToken, btn.dataset.saName)));
+  tbody.querySelectorAll("[data-sa-audience]").forEach(btn =>
+    btn.addEventListener("click", () => openArtifactAudience(btn.dataset.saAudience, btn.dataset.saName)));
+  loadArtifactAudienceLabels(rows);
 }
 
 async function toggleServiceAccount(id, email, active, checkbox) {
@@ -1766,6 +1796,77 @@ async function saMintToken() {
 }
 
 document.getElementById("sa-token-save").addEventListener("click", saMintToken);
+
+// ── Artifact audience (wave 2, spec §6) ──
+let saAudienceTargetId = null;
+let saAudienceGroupsLoaded = null;
+
+async function loadAllGroups() {
+  if (saAudienceGroupsLoaded) return saAudienceGroupsLoaded;
+  const r = await fetch(GROUPS_API, { credentials: "include" });
+  saAudienceGroupsLoaded = r.ok ? await r.json() : [];
+  return saAudienceGroupsLoaded;
+}
+
+async function loadArtifactAudienceLabels(rows) {
+  for (const a of rows) {
+    const cell = document.getElementById(`sa-audience-cell-${a.id}`);
+    if (!cell) continue;
+    try {
+      const r = await fetch(`${SA_API}/${a.id}/artifact-audience`, { credentials: "include" });
+      if (!r.ok) continue;
+      const body = await r.json();
+      const groupIds = body.group_ids;
+      if (groupIds && groupIds.length) {
+        const groups = await loadAllGroups();
+        const names = groupIds.map(gid => (groups.find(g => g.id === gid) || {}).name || gid);
+        const btn = cell.querySelector("[data-sa-audience]");
+        if (btn) btn.insertAdjacentHTML("beforebegin", `<div class="sub" style="margin-bottom:4px;">${esc(names.join(", "))}</div>`);
+      }
+    } catch { /* leave the button as the only indicator */ }
+  }
+}
+
+async function openArtifactAudience(id, label) {
+  saAudienceTargetId = id;
+  document.getElementById("sa-audience-target").textContent = `For ${label}`;
+  document.getElementById("sa-audience-err").hidden = true;
+  const groupsEl = document.getElementById("sa-audience-groups");
+  groupsEl.innerHTML = "Loading groups…";
+  const [groups, current] = await Promise.all([
+    loadAllGroups(),
+    fetch(`${SA_API}/${id}/artifact-audience`, { credentials: "include" }).then(r => r.ok ? r.json() : { group_ids: null }),
+  ]);
+  const selected = new Set(current.group_ids || []);
+  groupsEl.innerHTML = groups.map(g => `
+    <label class="cdw-check">
+      <input type="checkbox" value="${esc(g.id)}" ${selected.has(g.id) ? "checked" : ""}>
+      <span>${esc(g.name)}</span>
+    </label>`).join("") || "<p class=\"sub\">No groups yet.</p>";
+  openModal("sa-audience-modal");
+}
+
+async function saAudienceSave() {
+  const err = document.getElementById("sa-audience-err");
+  err.hidden = true;
+  const checked = Array.from(document.querySelectorAll("#sa-audience-groups input[type=checkbox]:checked"))
+    .map(el => el.value);
+  const r = await fetch(`${SA_API}/${saAudienceTargetId}/artifact-audience`, {
+    method: "PUT", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ group_ids: checked.length ? checked : null }),
+  });
+  if (!r.ok) {
+    err.textContent = await errorText(r);
+    err.hidden = false;
+    return;
+  }
+  closeModal("sa-audience-modal");
+  toast("Artifact audience saved", "success");
+  loadServiceAccounts();
+}
+
+document.getElementById("sa-audience-save").addEventListener("click", saAudienceSave);
 
 loadServiceAccounts();
 </script>
