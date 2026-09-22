@@ -185,3 +185,29 @@ def test_a_reply_still_processing_when_the_service_is_reset_touches_the_new_stat
     assert out["sameState"] and out["busyBefore"] is True
     assert out["busyAfter"] is True, "the old reply must not unlock the new session's turn"
     assert out["msgs"] == ["next"], "the old reply must not land in the new session"
+
+
+def test_a_queued_frame_from_the_old_socket_cannot_touch_the_new_state():
+    """`reset()` swaps the state; a `done` the browser had already queued
+    from the old socket must not unlock the new session's turn."""
+    out = _run(
+        r"""
+(async () => {
+  let finish;
+  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const old = SOCKETS[0]; old.open(); await sent; await tick();
+  old.frame({ type: 'assistant_message', content: 'old reply' });
+  p.reset();
+  const sent2 = p.send('next'); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  old.frame({ type: 'done' });          // queued before close, delivered after reset
+  old.frame({ type: 'token', text: 'zzz' });
+  const busy = p.state.busy, stream = p.state.stream;
+  finish('late'); await tick(); await tick();
+  console.log(JSON.stringify({ busy, stream, busyAfter: p.state.busy, msgs: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["busy"] is True and out["stream"] == "", "a stale done/token must not reach the new state"
+    assert out["busyAfter"] is True and out["msgs"] == ["next"]

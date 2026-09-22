@@ -220,7 +220,15 @@
             var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
             var ws = new WebSocket(proto + location.host + session.ws_url);
             state.socket = ws;
+            /* Every handler below belongs to THIS socket and the state that
+               owns it. `reset()` swaps the closure's `state`, and a frame the
+               browser had already queued from the old socket must not read
+               the new one — a stale `done` would unlock a turn that is not
+               its own. */
+            var own = state;
+            function stale() { return own !== state || own.socket !== ws; }
             ws.onmessage = function (ev) {
+              if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
               if (frame.type === 'token') {
@@ -304,10 +312,12 @@
               if (onFail) onFail(e);
             }
             ws.onerror = function () {
+              if (stale()) return;
               state.err = (opts.noun || 'The preview') + ' lost its connection.'; state.busy = false;
               failOpen(); onUpdate();
             };
             ws.onclose = function () {
+              if (stale()) return;
               if (state.socket === ws && opened) {
                 state.socket = null; state.session = null; state.key = null;
                 if (state.busy) { state.busy = false; state.stream = ''; }
@@ -322,7 +332,7 @@
               }
               failOpen(); onUpdate();
             };
-            ws.onopen = function () { opened = true; state.busy = false; then(); };
+            ws.onopen = function () { if (stale()) return; opened = true; state.busy = false; then(); };
           });
         })
         .catch(function (err) {
