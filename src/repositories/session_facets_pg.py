@@ -173,11 +173,16 @@ class SessionFacetsPgRepository:
         the other direction: a fresh extraction that moved the row on between
         the sweep's read and this write. The verdict was computed against a
         row that no longer exists, so it is dropped rather than applied —
-        returning False, which the caller counts rather than raising on. The
-        conversation is not lost: its feedback is unchanged, so the next
-        sweep past that watermark position, or the re-extraction itself
-        (which reads ``feedback_json`` and reconciles Rule 1 inline), reaches
-        the same verdict.
+        returning False.
+
+        A False is NOT a benign outcome the caller may ignore. The obvious
+        reading — "a newer row replaced it, and that extraction reconciled
+        the same feedback itself" — is false whenever the extraction read the
+        conversation BEFORE the thumb landed: its newer ``conversation_end``
+        wins outright in :meth:`upsert` (the equal-pair downgrade rule above
+        does not apply), so the stored verdict never saw the feedback. The
+        caller re-reads and re-decides against whatever row actually won, and
+        holds its cursor while any remain unresolved.
 
         ``IS NOT DISTINCT FROM``, not ``=``: ``conversation_end`` is
         genuinely NULL for a session whose messages carry no timestamp, and

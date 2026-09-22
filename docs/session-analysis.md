@@ -359,13 +359,13 @@ Four details worth knowing:
 - Rule 1's negative branch needs the model's own `failure_type`/
   `failure_detail`, and reconciliation overwrites those columns with
   whichever rule won — so the row keeps the model's raw output separately in
-  `llm_failure_type` / `llm_failure_detail` (migration 0123), written once at
+  `llm_failure_type` / `llm_failure_detail` (migration 0135), written once at
   extraction and never touched again. That is what makes a swept verdict
   identical to a freshly extracted one however often the thumb flips: a
   *positive* rating deliberately clears the reconciled failure fields (a
   successful row still labelled `capability_gap` contradicts itself), so an
   up-then-down flip would otherwise have nothing left to carry forward.
-  Rows predating 0123 carry NULL and fall back to the reconciled fields,
+  Rows predating 0135 carry NULL and fall back to the reconciled fields,
   trusted only when `success_signal_source` is `llm_verdict` or
   `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
   type (`rate_limit_error`, `abrupt_termination`), and feeding that back
@@ -379,9 +379,12 @@ Four details worth knowing:
   nothing revisits the conversation afterwards. The redundant case is free
   anyway: the recomputed verdict matches what is stored, so no write happens.
 - The write is a compare-and-set on `(conversation_end, prompt_version)`. If
-  a fresh extraction moved the row on in between, the sweep's verdict was
-  computed against a row that no longer exists and is dropped — that
-  extraction reconciles Rule 1 itself, from the same feedback. The reverse
+  a fresh extraction moved the row on in between, the sweep re-reads and
+  decides again against the row that won — it does *not* assume that
+  extraction saw the thumb, because one that read the conversation first
+  stores a newer `conversation_end` that wins outright. While any
+  conversation stays unresolved the sweep holds its cursor rather than
+  stepping past a thumb it has not applied. The reverse
   race is closed in `upsert`: within one generation an extraction may not
   replace an `explicit_feedback` verdict with anything else, so one that read
   the conversation before the thumb arrived and finished after the sweep

@@ -17,5 +17,5 @@
 ### Internal
 
 - `session_facets` gains `llm_failure_type` / `llm_failure_detail`
-  (migration 0123), the model's own failure verdict kept beside the
+  (migration 0135), the model's own failure verdict kept beside the
   reconciled one so re-reconciling a stored row matches a fresh extraction.

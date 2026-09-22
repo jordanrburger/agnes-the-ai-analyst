@@ -1109,34 +1109,6 @@ def test_a_full_feedback_page_resumes_from_the_last_scanned_row(monkeypatch):
     assert facets.rows["c3"]["task_succeeded"] is False
 
 
-def test_a_superseded_row_is_not_rewritten_by_the_sweep(monkeypatch):
-    """A fresh extraction moved the row on between the sweep's read and its
-    write; the verdict was computed against a row that no longer exists."""
-    import app.worker.kinds_session_facets as mod
-
-    facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    _stored(facets, "c1")
-    marks.feedback.updated = [("c1", _feedback_at(0))]
-    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
-
-    real_rows_for_threads = facets.rows_for_threads
-
-    def _move_the_row_after_the_read(source, thread_ids):
-        rows = real_rows_for_threads(source, thread_ids)
-        snapshot = {t: dict(r) for t, r in rows.items()}
-        for t in rows:
-            facets.rows[t]["conversation_end"] = datetime.fromisoformat("2026-09-01T10:09:00+00:00")
-        return snapshot
-
-    facets.rows_for_threads = _move_the_row_after_the_read
-
-    out = run_session_facets({})
-
-    assert out["feedback_refreshed"] == 0
-    assert facets.rows["c1"]["task_succeeded"] is True
-
-
 def test_the_sweep_is_skipped_when_the_feature_is_off(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
@@ -1303,3 +1275,119 @@ def test_a_row_predating_the_raw_columns_falls_back_to_provenance(monkeypatch):
     run_session_facets({})
 
     assert facets.rows["c1"]["failure_type"] == "capability_gap"
+
+
+def test_a_failed_compare_and_set_is_retried_against_the_new_row(monkeypatch):
+    """A re-extraction that moved the row on had not necessarily SEEN the thumb.
+
+    Extraction A reads the conversation before the feedback lands, then stores
+    a NEWER `conversation_end` while the sweep is mid-flight. The sweep's
+    compare-and-set — pinned to the row it read — fails. Treating that as
+    "the fresh row already reconciled it" is the false assumption: A never saw
+    the thumb, and a newer `conversation_end` sails through `upsert`'s guard
+    (the equal-pair downgrade rule does not apply), so the stale verdict
+    stands. The sweep re-reads and reconciles against the new pair instead.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    moved = {"done": False}
+    real_rows_for_threads = facets.rows_for_threads
+
+    def _move_once(source, thread_ids):
+        rows = real_rows_for_threads(source, thread_ids)
+        snapshot = {t: dict(r) for t, r in rows.items()}
+        if not moved["done"]:
+            # A lands between the read and the write, with a NEWER state.
+            moved["done"] = True
+            for t in rows:
+                facets.rows[t]["conversation_end"] = datetime.fromisoformat("2026-09-01T10:09:00+00:00")
+        return snapshot
+
+    facets.rows_for_threads = _move_once
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 1, "the retry must land on the new row"
+    assert facets.rows["c1"]["task_succeeded"] is False
+    assert facets.rows["c1"]["success_signal_source"] == "explicit_feedback"
+
+
+def test_an_unresolvable_row_holds_the_feedback_watermark(monkeypatch):
+    """Never step past a thumb that was not actually applied.
+
+    If the row keeps moving under the sweep, the feedback position stays
+    unresolved — and advancing the cursor past it would lose it for good,
+    because feedback moves neither freshness field and no later walk revisits
+    an unchanged conversation.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    real_rows_for_threads = facets.rows_for_threads
+
+    def _always_move(source, thread_ids):
+        rows = real_rows_for_threads(source, thread_ids)
+        snapshot = {t: dict(r) for t, r in rows.items()}
+        for t in rows:
+            prev = facets.rows[t]["conversation_end"]
+            facets.rows[t]["conversation_end"] = prev + timedelta(minutes=1)
+        return snapshot
+
+    facets.rows_for_threads = _always_move
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 0
+    assert marks.feedback_value is None, "the cursor must not step past an unapplied thumb"
+
+
+def test_a_row_the_extraction_already_reconciled_is_resolved_not_held(monkeypatch):
+    """The benign case must not hold the cursor forever.
+
+    When the re-extraction DID see the feedback, the new row already carries
+    the same verdict — that is resolved, not unresolved, so the sweep advances
+    normally.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    real_rows_for_threads = facets.rows_for_threads
+
+    def _move_and_reconcile(source, thread_ids):
+        rows = real_rows_for_threads(source, thread_ids)
+        snapshot = {t: dict(r) for t, r in rows.items()}
+        for t in rows:
+            if facets.rows[t]["success_signal_source"] != "explicit_feedback":
+                facets.rows[t].update(
+                    conversation_end=datetime.fromisoformat("2026-09-01T10:09:00+00:00"),
+                    task_succeeded=False,
+                    failure_type="quality_issue",
+                    failure_detail="User rated the answer negatively.",
+                    failure_category="behavioral",
+                    is_technical_failure=False,
+                    success_signal_source="explicit_feedback",
+                )
+        return snapshot
+
+    facets.rows_for_threads = _move_and_reconcile
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 0, "nothing to write — the extraction already did it"
+    assert marks.feedback_value is not None, "and the cursor still advances"

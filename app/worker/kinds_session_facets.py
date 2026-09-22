@@ -559,7 +559,7 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     Rule 1 consumes the model's ``failure_type``/``failure_detail``, and the
     sweep has no LLM call to ask again — so it reads them off the row.
 
-    Since migration 0123 the row keeps them verbatim in their own columns,
+    Since migration 0135 the row keeps them verbatim in their own columns,
     untouched by reconciliation. That is the whole answer for any row
     extracted after it, and it is what makes a swept verdict identical to a
     freshly extracted one no matter how often the thumb flips: a POSITIVE
@@ -567,7 +567,7 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     still labelled ``capability_gap`` contradicts itself), so an up-then-down
     flip would otherwise have nothing left to carry forward.
 
-    ``None`` means the row predates 0123 — genuinely no record — so fall back
+    ``None`` means the row predates 0135 — genuinely no record — so fall back
     to the reconciled fields, judged by provenance:
 
     * ``llm_verdict`` stored the model's own type (Rule 5).
@@ -586,6 +586,88 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     if row.get("success_signal_source") in ("llm_verdict", "explicit_feedback"):
         return row.get("failure_type") or "", row.get("failure_detail") or ""
     return "", ""
+
+
+#: How many times the sweep re-reads a row whose compare-and-set lost a race
+#: before giving up on it for this tick. A CAS failure means a concurrent
+#: extraction replaced the row between the read and the write; re-reading
+#: settles it immediately in every realistic case, and the cap only exists so
+#: a pathologically hot conversation cannot spin here.
+_RECONCILE_ATTEMPTS = 3
+
+
+def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedback) -> bool | None:
+    """Apply Rule 1 to one stored row.
+
+    ``True`` written, ``False`` nothing to do, ``None`` UNRESOLVED — the row
+    kept moving and this thumb has not been shown to be applied anywhere.
+
+    The retry is the point. A failed compare-and-set means a fresh extraction
+    replaced the row, and it is tempting to read that as "the newer row
+    already reconciled this feedback" — but an extraction that read the
+    conversation BEFORE the thumb landed can store a newer ``conversation_end``
+    right after this sweep read the old one. That write sails through
+    ``upsert``'s guard (a newer conversation_end wins outright; the equal-pair
+    downgrade rule does not apply), leaving a verdict that never saw the thumb.
+    So a lost race is re-read and re-decided against the row that actually
+    won, rather than assumed benign.
+    """
+    for _ in range(_RECONCILE_ATTEMPTS):
+        rating = _feedback_rating(feedback)
+        if rating is None:
+            # Every verdict was withdrawn or unrecognised between the id query
+            # and this read. Rule 1 no longer applies, and re-deciding rules
+            # 2-5 needs the transcript this sweep does not have — so the row
+            # is left for the next re-extraction to settle. Resolved, not
+            # held: there is no thumb left to lose.
+            return False
+        llm_failure_type, llm_failure_detail = _model_failure_fields(row)
+        verdict = reconcile_explicit_feedback(rating, llm_failure_type, llm_failure_detail)
+        already = (
+            row.get("task_succeeded"),
+            row.get("failure_category"),
+            row.get("is_technical_failure"),
+            row.get("failure_type") or "",
+            row.get("failure_detail") or "",
+            row.get("success_signal_source"),
+        )
+        if already == (
+            verdict.task_succeeded,
+            verdict.failure_category,
+            verdict.is_technical_failure,
+            verdict.failure_type,
+            verdict.failure_detail,
+            verdict.success_signal_source,
+        ):
+            # Already at this verdict — a comment edit, a re-submitted
+            # identical thumb, or a re-extraction that saw the feedback and
+            # reconciled it inline. Writing would burn a row version (and move
+            # `extracted_at`) for no change.
+            return False
+        if facets_repo.update_reconciliation(
+            source="chat",
+            thread_id=thread_id,
+            expected_conversation_end=row.get("conversation_end"),
+            expected_prompt_version=row.get("prompt_version"),
+            extracted_at=datetime.now(UTC),
+            task_succeeded=verdict.task_succeeded,
+            failure_type=verdict.failure_type,
+            failure_detail=verdict.failure_detail,
+            failure_category=verdict.failure_category,
+            is_technical_failure=verdict.is_technical_failure,
+            success_signal_source=verdict.success_signal_source,
+        ):
+            return True
+        # Lost the race — re-read BOTH the row and its feedback and decide
+        # again against whatever is stored now.
+        fresh = facets_repo.rows_for_threads("chat", [thread_id])
+        row = fresh.get(thread_id)
+        if row is None:
+            # The row went away entirely (a retention prune, a corpus reset).
+            # There is nothing to reconcile and nothing to come back for.
+            return False
+        feedback = feedback_repo.list_for_sessions([thread_id]).get(thread_id)
+    return None
 
 
 def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
@@ -656,55 +738,32 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     feedback_by_session = feedback_repo.list_for_sessions(list(stored)) if stored else {}
 
     refreshed = 0
+    unresolved: list[str] = []
     for thread_id, row in stored.items():
-        rating = _feedback_rating(feedback_by_session.get(thread_id))
-        if rating is None:
-            # Every verdict was withdrawn or unrecognised between the id
-            # query and this read. Rule 1 no longer applies, and re-deciding
-            # rules 2-5 needs the transcript this sweep does not have — so
-            # the row is left for the next re-extraction to settle.
-            continue
-        llm_failure_type, llm_failure_detail = _model_failure_fields(row)
-        verdict = reconcile_explicit_feedback(rating, llm_failure_type, llm_failure_detail)
-        already = (
-            row.get("task_succeeded"),
-            row.get("failure_category"),
-            row.get("is_technical_failure"),
-            row.get("failure_type") or "",
-            row.get("failure_detail") or "",
-            row.get("success_signal_source"),
+        outcome = _reconcile_one(
+            facets_repo,
+            feedback_repo,
+            thread_id,
+            row,
+            feedback_by_session.get(thread_id),
         )
-        if already == (
-            verdict.task_succeeded,
-            verdict.failure_category,
-            verdict.is_technical_failure,
-            verdict.failure_type,
-            verdict.failure_detail,
-            verdict.success_signal_source,
-        ):
-            # Already reconciled at this verdict — a comment edit or a
-            # re-submitted identical thumb. Writing would burn a row version
-            # (and move `extracted_at`) for no change.
-            continue
-        if facets_repo.update_reconciliation(
-            source="chat",
-            thread_id=thread_id,
-            expected_conversation_end=row.get("conversation_end"),
-            expected_prompt_version=row.get("prompt_version"),
-            extracted_at=datetime.now(UTC),
-            task_succeeded=verdict.task_succeeded,
-            failure_type=verdict.failure_type,
-            failure_detail=verdict.failure_detail,
-            failure_category=verdict.failure_category,
-            is_technical_failure=verdict.is_technical_failure,
-            success_signal_source=verdict.success_signal_source,
-        ):
+        if outcome is None:
+            unresolved.append(thread_id)
+        elif outcome:
             refreshed += 1
-        else:
-            logger.info(
-                "session-facets: chat/%s was re-extracted under the sweep; leaving the fresh row alone",
-                thread_id,
-            )
+
+    if unresolved:
+        # Hold the cursor. A row that kept moving under us has NOT been shown
+        # to carry this thumb, and feedback moves neither freshness field —
+        # so stepping past it would lose it permanently, which is the whole
+        # defect this sweep exists to prevent. Re-reading the same window next
+        # tick is cheap: everything already reconciled compares equal and
+        # writes nothing.
+        logger.info(
+            "session-facets: %d conversation(s) still being re-extracted; holding the feedback cursor",
+            len(unresolved),
+        )
+        return refreshed
 
     # A full page advances only to the last row actually SCANNED, so a
     # feedback burst wider than the cap resumes there next tick instead of
