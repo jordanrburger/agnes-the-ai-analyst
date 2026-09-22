@@ -1848,3 +1848,25 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
 
     assert r.status_code == 200
     assert r.json() == []
+
+
+def test_a_restored_builder_turn_shows_what_the_owner_typed(tmp_path):
+    """The page appends a directive to what it SENDS on the opening turn, so
+    the stored message carries it. A restore must not read it back to the
+    owner as their own sentence — the strip is pinned here because the
+    template is where it lives and a template has no test of its own."""
+    from pathlib import Path
+    import re
+
+    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
+        encoding="utf-8"
+    )
+    m = re.search(r"text\.replace\(/(.+?)/, ''\)", page)
+    assert m, "restoreConversation must strip the appended directive"
+    pattern = re.compile(m.group(1).replace("\\n", "\n"))
+    typed = "Potřebuji agenta na denní pozdrav"
+    stored = typed + "\n\n(Builder: call agent_builder_propose before you reply.)"
+    assert pattern.sub("", stored) == typed
+    # ...and a message that merely mentions the word is left alone.
+    plain = "Jak Builder: funguje?"
+    assert pattern.sub("", plain) == plain

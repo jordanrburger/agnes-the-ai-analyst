@@ -1695,6 +1695,12 @@
             var restored = [];
             msgs.forEach(function (m) {
               var text = String((m && m.content) || '');
+              /* What the page appends to a turn rides on what was SENT, so
+                 the stored message carries it and a restore would read it
+                 back to the owner as their own sentence. Matched on shape
+                 rather than on the constant, so this holds whatever the
+                 opening directive happens to say. */
+              if (m.role === 'user') text = text.replace(/\n\n\(Builder:[^)]*\)\s*$/, '');
               /* Only what a reader wrote or read. A tool call carries no
                  prose of its own, and the patch it proposed is already in
                  the configuration panel — replaying it as a message would
