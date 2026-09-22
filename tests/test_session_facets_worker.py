@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from app.worker.kinds_session_facets import record_from_conversation, run_session_facets
 
@@ -1391,3 +1391,40 @@ def test_a_row_the_extraction_already_reconciled_is_resolved_not_held(monkeypatc
 
     assert out["feedback_refreshed"] == 0, "nothing to write — the extraction already did it"
     assert marks.feedback_value is not None, "and the cursor still advances"
+
+
+def test_the_feedback_window_lags_now_so_in_flight_commits_are_not_skipped(monkeypatch):
+    """`updated_at` is the transaction's START time, not its commit time.
+
+    `chat_message_feedback.upsert` stamps `updated_at` from PostgreSQL's
+    `current_timestamp`, which is fixed at transaction start. A transaction
+    can therefore carry an `updated_at` earlier than a freshly-read `now()`
+    while still being invisible to this sweep's SELECT snapshot — and if the
+    cursor then advanced to that `now()`, the row would belong to no window
+    at all and the thumb would be lost.
+
+    So the window's upper bound lags real time. Anything stamped before it
+    started long enough ago to have committed.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    assert mod.FEEDBACK_VISIBILITY_LAG > timedelta(0)
+
+    seen = {}
+    _facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+
+    real_query = marks.feedback.session_ids_updated_between
+
+    def _capture(since, until, **kw):
+        seen["until"] = until
+        return real_query(since, until, **kw)
+
+    marks.feedback.session_ids_updated_between = _capture
+    run_session_facets({})
+
+    lag = datetime.now(UTC) - seen["until"]
+    assert lag >= mod.FEEDBACK_VISIBILITY_LAG
+    # The cursor parks at that same lagged bound, so the next window starts
+    # exactly where this one stopped — no gap for a late commit to fall into.
+    assert marks.feedback_value == (seen["until"], "-")

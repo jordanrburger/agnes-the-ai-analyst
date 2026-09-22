@@ -86,7 +86,40 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         insert = pg_insert(table).values(**row)
-        update_cols = {c.name: insert.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
+
+        # An extraction may already have been running on a LATER conversation
+        # state when a thumb arrived: it carries a pre-feedback record, but its
+        # newer `conversation_end` takes the first branch of the freshness
+        # guard below and is accepted unconditionally — restoring the model's
+        # verdict after the sweep applied Rule 1, with the feedback cursor
+        # already past it. Refusing the whole write would be wrong (the newer
+        # transcript facets are genuinely fresher), so only the six VERDICT
+        # columns are held back, and only when the incoming row is not itself
+        # feedback-derived. An extraction that saw the thumb reconciles Rule 1
+        # inline and writes `explicit_feedback` too, so it is unaffected; a
+        # newer prompt generation rewrites everything, as a bump must.
+        keeps_stored_verdict = sa.and_(
+            table.c.success_signal_source == "explicit_feedback",
+            insert.excluded.success_signal_source.is_distinct_from("explicit_feedback"),
+            insert.excluded.prompt_version <= table.c.prompt_version,
+        )
+        verdict_cols = (
+            "task_succeeded",
+            "failure_type",
+            "failure_detail",
+            "failure_category",
+            "is_technical_failure",
+            "success_signal_source",
+        )
+        update_cols = {
+            c.name: (
+                sa.case((keeps_stored_verdict, table.c[c.name]), else_=insert.excluded[c.name])
+                if c.name in verdict_cols
+                else insert.excluded[c.name]
+            )
+            for c in table.columns
+            if c.name not in ("source", "thread_id")
+        }
         stmt = insert.on_conflict_do_update(
             index_elements=["source", "thread_id"],
             set_=update_cols,

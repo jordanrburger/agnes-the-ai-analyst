@@ -854,3 +854,87 @@ def test_a_newer_prompt_generation_still_overrides_explicit_feedback(pg_engine, 
 
     assert written is True
     assert repo.rows_for_threads("chat", ["t1"])["t1"]["success_signal_source"] == "llm_verdict"
+
+
+def test_a_newer_extraction_keeps_the_user_verdict_but_updates_its_facets(pg_engine, monkeypatch):
+    """The equal-pair guard is not enough on its own.
+
+    An extraction can already be running on a LATER conversation state when
+    the thumb arrives. It carries a pre-feedback record, but its newer
+    `conversation_end` takes the freshness guard's first branch and is
+    accepted unconditionally — restoring the model's verdict after the sweep
+    wrote Rule 1, with the feedback cursor already past it.
+
+    The newer transcript facets are genuinely fresher and must land. Only the
+    six verdict columns are held back, and only when the incoming row is NOT
+    itself feedback-derived: an extraction that saw the thumb reconciles Rule
+    1 inline and writes `explicit_feedback` too, so it is unaffected.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    written = repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            failure_category=None,
+            success_signal_source="llm_verdict",
+            task_summary="the continued conversation",
+        )
+    )
+
+    assert written is True, "the newer state must land"
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_summary"] == "the continued conversation", "fresher facets applied"
+    assert row["conversation_end"] == datetime(2026, 9, 1, 10, 9, tzinfo=UTC)
+    # ...but the user's own verdict survives.
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+
+
+def test_a_newer_extraction_that_saw_the_feedback_writes_its_verdict(pg_engine, monkeypatch):
+    """The hold-back must not freeze a legitimately feedback-derived update."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            success_signal_source="explicit_feedback",
+        )
+    )
+
+    repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            success_signal_source="explicit_feedback",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True, "an up-thumb on the newer state must apply"
+    assert row["failure_type"] == ""
+
+
+def test_a_newer_generation_still_replaces_a_user_verdict_outright(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            prompt_version=2,
+            task_succeeded=True,
+            success_signal_source="llm_verdict",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["success_signal_source"] == "llm_verdict"
+    assert row["task_succeeded"] is True

@@ -53,7 +53,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_session_analysis_config
@@ -109,6 +109,23 @@ FEEDBACK_WATERMARK_NAME = f"{WATERMARK_NAME}:feedback"
 #: ``max_conversations_per_run``, which bounds LLM CALLS — this sweep makes
 #: none, so it is bounded only to keep one tick's database work predictable.
 FEEDBACK_SWEEP_LIMIT = 500
+
+#: How far the feedback window's upper bound lags real time.
+#:
+#: ``chat_message_feedback.updated_at`` is stamped from PostgreSQL's
+#: ``current_timestamp``, which is fixed at TRANSACTION START — so a feedback
+#: write can carry an ``updated_at`` earlier than a freshly-read ``now()`` and
+#: still be invisible to this sweep's own SELECT snapshot. Sweeping up to
+#: ``now()`` and parking the cursor there would leave that row in NO window:
+#: too late for the sweep that ran, too old for the one that follows. Since
+#: feedback moves neither freshness field, nothing else would ever revisit it.
+#:
+#: Lagging the bound closes the gap for any transaction shorter than the lag,
+#: which a single-row feedback upsert always is by orders of magnitude. The
+#: cost is that a thumb is picked up one tick later than it might have been —
+#: against a sweep whose whole purpose is catching feedback that arrives
+#: minutes or days late, that is not a cost worth optimising.
+FEEDBACK_VISIBILITY_LAG = timedelta(seconds=60)
 
 #: Failure classes worth holding the watermark for. A rate limit or a
 #: timeout is the provider saying "not now", so the conversation deserves
@@ -712,7 +729,7 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
         # "-" is the no-keyset sentinel written when a window is exhausted,
         # mirroring the export sink's own encoding.
         after = None if watermark_cursor_id == "-" else (watermark_ts, watermark_cursor_id)
-    until = datetime.now(UTC)
+    until = datetime.now(UTC) - FEEDBACK_VISIBILITY_LAG
     if not since < until:
         return 0
 
