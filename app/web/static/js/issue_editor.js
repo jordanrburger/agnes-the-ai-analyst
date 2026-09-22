@@ -174,10 +174,35 @@
   /** What opens a line before its text: indentation, quote markers, and a
    *  list marker with its task box. Every alternative consumes at least one
    *  character it starts with, so the repetition cannot backtrack badly. */
-  var LINE_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))*[ \t]*/;
+  var LINE_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))*[ \t]*(?:#{1,6}[ \t]+)?/;
+
+  var FENCE_LINE = /^(`{3,}|~{3,})/;
+  // Lines a mark cannot go round without breaking them: a horizontal rule
+  // and a table row (a row with leading pipe, or the delimiter row).
+  var UNWRAPPABLE_LINE = /^(?:([-*_])(?:[ \t]*\1){2,}[ \t]*|\|.*|[|: \t-]*-[|: \t-]*\|[|: \t-]*)$/;
+
+  /** For each line of `doc` from `start`, whether it is inside a code block
+   *  or is a fence itself, which a mark must leave alone: a `**` round a
+   *  fence line ends the block and one round a code line prints. The fence
+   *  state is carried from the top of the document, so a selection opening
+   *  inside a block knows it. */
+  function codeLines(doc, start) {
+    var open = null;
+    var flags = [];
+    doc.split("\n").forEach(function (line) {
+      var fence = FENCE_LINE.exec(line.slice(LINE_PREFIX.exec(line)[0].length));
+      var code = !!open || !!fence;
+      if (fence && !open) open = fence[1].charAt(0);
+      else if (fence && fence[1].charAt(0) === open) open = null;
+      flags.push(code);
+    });
+    var skip = doc.slice(0, start).split("\n").length - 1;
+    return flags.slice(skip);
+  }
 
   /** A mark over a selection spanning lines: each line's text wrapped on
-   *  its own, after that line's prefix.
+   *  its own, after that line's prefix, or taken back off when every such
+   *  line already carries it.
    *
    *  One pair round the whole selection only works inside one paragraph.
    *  Across list items the opening `**` landed in front of the first `- `,
@@ -190,17 +215,31 @@
     var lineStart = lineBounds(doc, from, from).start;
     var midLine = !!doc.slice(lineStart, from).trim();
     var start = midLine ? from : lineStart;
-    var insert = doc
+    var code = codeLines(doc, lineStart);
+    var parts = doc
       .slice(start, to)
       .split("\n")
       .map(function (line, i) {
         var prefix = i === 0 && midLine ? "" : LINE_PREFIX.exec(line)[0];
         var body = line.slice(prefix.length);
         var text = body.trim();
-        if (!text) return line;
+        if (!text || code[i] || UNWRAPPABLE_LINE.test(text)) return { line: line };
         var lead = body.slice(0, body.indexOf(text));
-        var tail = body.slice(lead.length + text.length);
-        return prefix + lead + m + text + m + tail;
+        return { line: line, head: prefix + lead, text: text, tail: body.slice(lead.length + text.length) };
+      });
+    var marked = parts.filter(function (p) {
+      return p.text !== undefined;
+    });
+    var stripping =
+      marked.length > 0 &&
+      marked.every(function (p) {
+        return wrappedIn(p.text, m) > 0;
+      });
+    var insert = parts
+      .map(function (p) {
+        if (p.text === undefined) return p.line;
+        var text = stripping ? p.text.slice(m.length, p.text.length - m.length) : m + p.text + m;
+        return p.head + text + p.tail;
       })
       .join("\n");
     return { from: start, to: to, insert: insert, selFrom: start, selTo: start + insert.length };
@@ -224,6 +263,19 @@
     return n === m.length || (m.charAt(0) === "*" && n === 3);
   }
 
+  /** The length of the delimiter run `text` starts and ends with when that
+   *  run carries mark `m` round text free of its character, else 0. */
+  function wrappedIn(text, m) {
+    var ch = m.charAt(0);
+    var n = runAfter(text, 0, ch);
+    var ok =
+      n === runBefore(text, text.length, ch) &&
+      runCarries(n, m) &&
+      text.length > 2 * n &&
+      text.slice(n, text.length - n).indexOf(ch) < 0;
+    return ok ? n : 0;
+  }
+
   /** The edit that takes mark `m` back off [from, to], or null when the
    *  selection is not exactly inside it (or exactly over it).
    *
@@ -244,15 +296,8 @@
     if (text.indexOf(ch) < 0 && outside === runAfter(doc, to, ch) && runCarries(outside, m)) {
       return { from: from - k, to: to + k, insert: text, selFrom: from - k, selTo: from - k + text.length };
     }
-    var lead = runAfter(text, 0, ch);
-    if (
-      outside === 0 &&
-      runAfter(doc, to, ch) === 0 &&
-      lead === runBefore(text, text.length, ch) &&
-      runCarries(lead, m) &&
-      text.length > 2 * lead &&
-      text.slice(lead, text.length - lead).indexOf(ch) < 0
-    ) {
+    var lead = wrappedIn(text, m);
+    if (outside === 0 && runAfter(doc, to, ch) === 0 && lead) {
       var inner = text.slice(k, text.length - k);
       var at = from + lead - k;
       return {

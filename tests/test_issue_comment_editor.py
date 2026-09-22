@@ -246,6 +246,50 @@ def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, en
 
 
 @pytest.mark.parametrize(
+    "doc,expected",
+    [
+        ("intro\n```\ncode\n```\nend", "**intro**\n```\ncode\n```\n**end**"),
+        ("intro\n~~~\n```\n~~~\nend", "**intro**\n~~~\n```\n~~~\n**end**"),
+        ("# Title\nbody", "# **Title**\n**body**"),
+        ("above\n---\nbelow", "**above**\n---\n**below**"),
+        ("| a | b |\n|---|---|\n| 1 | 2 |\nafter", "| a | b |\n|---|---|\n| 1 | 2 |\n**after**"),
+    ],
+)
+def test_a_mark_over_several_lines_leaves_block_structure_alone(doc: str, expected: str):
+    """Wrapping each line put `**` round fence lines, which ended the block
+    and printed the code's markers, and round `# `, which unmade the
+    heading. Fences, code, rules and table rows are stepped over and a
+    heading's hashes count as its prefix."""
+    after, _ = _applied("bold", doc, 0, len(doc))
+    assert after == expected
+    assert "*" not in text_of(render(after)), render(after)
+
+
+def test_a_mark_over_several_lines_inside_a_code_block_changes_nothing():
+    """The fence opened above the selection still makes these code lines."""
+    doc = "```\none\ntwo\n```"
+    after, _ = _applied("bold", doc, 4, 11)
+    assert after == doc
+
+
+@pytest.mark.parametrize(
+    "action_id,doc",
+    [
+        ("bold", "one\ntwo"),
+        ("italic", "- one\n- two"),
+        ("code", "> one\n>\n> two"),
+        ("bold", "# Title\n```\nx\n```\nbody"),
+    ],
+)
+def test_a_mark_over_several_lines_pressed_again_comes_back_off(action_id: str, doc: str):
+    """The single-line toggle did not reach a multi-line selection, which
+    wrapped a second time and gave `****one****`."""
+    once, _ = _applied(action_id, doc, 0, len(doc))
+    twice, _ = _applied(action_id, once, 0, len(once))
+    assert twice == doc
+
+
+@pytest.mark.parametrize(
     "action_id,doc,start,end,expected",
     [
         ("bold", "make **this** bold", 7, 11, "make this bold"),

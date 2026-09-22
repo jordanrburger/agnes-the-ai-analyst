@@ -23,10 +23,12 @@
   the asterisks showing.
 - **Bold, italic and inline code over several lines mark each line.** One
   pair of markers round list items, quoted lines or two paragraphs broke the
-  first list item and left both markers printed in the thread.
+  first list item and left both markers printed in the thread. Code blocks,
+  headings, rules and table rows in the selection keep their structure.
 - **Bold, italic and inline code take their mark back off when pressed
   again.** A second press wrapped the word a second time, giving
   `****word****`, so un-bolding meant deleting hidden characters by hand.
+  This holds for a selection over several lines too.
   A different mark still nests, so Italic inside bold adds italic.
 - **Code block no longer adds a blank line for a triple-clicked line.** The
   newline the selection picked up landed inside the block.
