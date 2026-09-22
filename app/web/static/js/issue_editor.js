@@ -562,7 +562,16 @@
     // showed tildes for a construct the thread renders as strikethrough,
     // and the StrikethroughMark entry above was dead. The extensions are
     // in the package either way; only the base has to say so.
-    return CM.markdown({ base: CM.markdownLanguage });
+    //
+    // Minus two CommonMark blocks js/issue_markdown.js does not render: a
+    // setext heading (a line underlined with `===` or `---`) and an
+    // indented code block. Parsed here, the first previewed as a heading
+    // with its underline hidden and the second in monospace, and the thread
+    // showed a paragraph (plus a rule, for `---`) in both cases.
+    return CM.markdown({
+      base: CM.markdownLanguage,
+      extensions: { remove: ["SetextHeading", "IndentedCode"] },
+    });
   }
 
   /** What the box shows for `doc` with the caret at `anchor`: the text
@@ -933,5 +942,16 @@
     /** The preview rule, for the same tests: what the box shows for a
      *  document and a caret, driven through the real parser. */
     _preview: previewText,
+    /** The node names the box's parser produces for `doc`, same tests. */
+    _nodes: function (mod, doc) {
+      CM = CM || mod;
+      var names = [];
+      CM.syntaxTree(CM.EditorState.create({ doc: doc, extensions: [markdownLanguage()] })).iterate({
+        enter: function (node) {
+          names.push(node.name);
+        },
+      });
+      return names;
+    },
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -609,6 +609,34 @@ def test_the_link_look_is_not_a_highlight_rule():
     assert "t.link" not in body
 
 
+def _parsed_as(docs: list[str]) -> list[list[str]]:
+    """The node names the box's parser gives each document."""
+    script = (
+        BUNDLE.read_text(encoding="utf-8")
+        + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + "\nprocess.stdout.write(JSON.stringify("
+        + json.dumps(docs)
+        + ".map(function (d) { return globalThis.AgnesIssueEditor._nodes(globalThis.AgnesCodeMirror, d); })));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def test_the_box_does_not_parse_blocks_the_thread_never_renders():
+    """The renderer knows ATX headings only and has no indented code block.
+    The box's parser knew both, so `Title` over `===` previewed as a heading
+    with the underline hidden, `text` over `---` as a heading where the
+    thread draws a paragraph and a rule, and a line indented four spaces in
+    monospace where the thread shows an ordinary paragraph."""
+    setext = "Title\n===\n\nnext"
+    assert _shown(setext, len(setext)) == setext
+    trees = _parsed_as(["Title\n===", "text\n---", "    indented", "## atx"])
+    assert not any(n.startswith("SetextHeading") for n in trees[0])
+    assert "HorizontalRule" in trees[1] and not any(n.startswith("SetextHeading") for n in trees[1])
+    assert "CodeBlock" not in trees[2]
+    assert "ATXHeading2" in trees[3], "ATX headings are the renderer's, and stay"
+
+
 def test_hiding_a_fence_never_touches_the_document():
     """The fences are hidden by DECORATION. The document, which is what
     `getValue` returns, what the counter counts and what gets posted, still

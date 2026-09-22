@@ -13,3 +13,7 @@
   their brackets hidden, then reached the reader as literal source. The box
   now asks the thread's renderer, and a link's title and padding no longer
   linger in the preview.
+- **Underlined headings and indented code no longer preview as formatting
+  the thread will not show.** A line underlined with `===` or `---` previewed
+  as a heading and a four-space indent as code, while the thread renders
+  both as ordinary text.
