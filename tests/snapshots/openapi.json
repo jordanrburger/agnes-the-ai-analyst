@@ -1358,6 +1358,17 @@
       },
       "Body_update_entity_api_store_entities__entity_id__put": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access"
+          },
           "category": {
             "anyOf": [
               {
@@ -4141,6 +4152,18 @@
             ],
             "title": "Profile"
           },
+          "profile_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Context"
+          },
           "surface": {
             "default": "web",
             "title": "Surface",
@@ -4978,6 +5001,57 @@
           "paused"
         ],
         "title": "ElevationRequest",
+        "type": "object"
+      },
+      "EngineReplyRequest": {
+        "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "plugin_candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Candidates"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 60000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "EngineReplyRequest",
         "type": "object"
       },
       "EnqueueJobRequest": {
@@ -45454,6 +45528,79 @@
         ]
       }
     },
+    "/api/agents/{agent_id}/builder/engine-reply": {
+      "post": {
+        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe engine-backed conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
+        "operationId": "builder_engine_reply_api_agents__agent_id__builder_engine_reply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Builder Engine Reply",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/agents/{agent_id}/builder/turn": {
       "post": {
         "description": "Run one builder turn against an agent the caller owns.",
@@ -66066,7 +66213,7 @@
         ]
       },
       "put": {
-        "description": "Edit a flea-market entity. Owner or admin.\n\nv37 edit feature semantics:\n\n* **Type is locked** \u2014 passing ``type`` that differs from the\n  stored row returns 400 ``type_locked``. Replacing one form\n  factor with another is a fresh upload, not an edit.\n* **Display-name change** is allowed. Without a bundle change it\n  flips the live slug immediately (mirrors rename-on-archive).\n  Combined with a bundle change the rename is deferred \u2014 only the\n  staged version dir is renamed; live keeps the prior slug until\n  promotion, so existing installers never see a slug\u2260content pair\n  mid-review.\n* **Bundle change** creates a new version: bake into\n  ``versions/v<N+1>/plugin/``, run guardrails, on approval copy\n  to the live ``plugin/`` dir + bump ``version_no`` + append\n  ``version_history``. The prior version dir stays so rollback\n  can copy it forward.\n* **Block-while-pending**: gates on the latest submission's status\n  directly (``status IN ('pending_inline','pending_llm')``),\n  independent of ``visibility_status``. Under deferred promotion\n  v2+ edits leave the entity ``approved`` through the LLM review\n  window, so a visibility-only check would never fire. Returns 409\n  ``prior_version_pending``; owner waits for the verdict; the\n  detail page auto-refreshes.\n* **Metadata-only edit** (no ``file`` posted) skips the bundle\n  pipeline and the version bump.",
+        "description": "Edit a flea-market entity. Owner or admin.\n\nv37 edit feature semantics:\n\n* **Type is locked** \u2014 passing ``type`` that differs from the\n  stored row returns 400 ``type_locked``. Replacing one form\n  factor with another is a fresh upload, not an edit.\n* **Display-name change** is allowed. Without a bundle change it\n  flips the live slug immediately (mirrors rename-on-archive).\n  Combined with a bundle change the rename is deferred \u2014 only the\n  staged version dir is renamed; live keeps the prior slug until\n  promotion, so existing installers never see a slug\u2260content pair\n  mid-review.\n* **Bundle change** creates a new version: bake into\n  ``versions/v<N+1>/plugin/``, run guardrails, on approval copy\n  to the live ``plugin/`` dir + bump ``version_no`` + append\n  ``version_history``. The prior version dir stays so rollback\n  can copy it forward.\n* **Access-tier change** (``private`` <-> ``everyone``, issue #1133):\n  private\u2192everyone re-enters the same guardrail/LLM review pipeline a\n  fresh ``access=everyone`` upload does and lands on ``pending`` \u2014 it\n  NEVER jumps straight to ``approved``, which would publish an\n  unreviewed bundle. everyone\u2192private is cheap: a plain visibility\n  flip, no review. See :func:`_apply_access_tier_change`.\n* **Block-while-pending**: gates on the latest submission's status\n  directly (``status IN ('pending_inline','pending_llm')``),\n  independent of ``visibility_status``. Under deferred promotion\n  v2+ edits leave the entity ``approved`` through the LLM review\n  window, so a visibility-only check would never fire. Returns 409\n  ``prior_version_pending``; owner waits for the verdict; the\n  detail page auto-refreshes.\n* **Metadata-only edit** (no ``file`` posted) skips the bundle\n  pipeline and the version bump.",
         "operationId": "update_entity_api_store_entities__entity_id__put",
         "parameters": [
           {
