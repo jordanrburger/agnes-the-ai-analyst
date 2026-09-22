@@ -301,6 +301,11 @@
   }
 
   function editFence(doc, from, to, action) {
+    // Newlines only, unlike trimSelection: indentation inside a block is
+    // part of the code. A triple-clicked line brings its newline, which
+    // otherwise became a blank line inside the block.
+    while (from < to && doc.charAt(from) === "\n") from++;
+    while (to > from && doc.charAt(to - 1) === "\n") to--;
     var text = doc.slice(from, to) || action.sample;
     // A fence owns its line at BOTH ends. Opening one was handled from the
     // start; the closing one was not, so selecting a word out of the middle

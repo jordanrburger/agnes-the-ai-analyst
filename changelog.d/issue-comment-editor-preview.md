@@ -28,3 +28,5 @@
   again.** A second press wrapped the word a second time, giving
   `****word****`, so un-bolding meant deleting hidden characters by hand.
   A different mark still nests, so Italic inside bold adds italic.
+- **Code block no longer adds a blank line for a triple-clicked line.** The
+  newline the selection picked up landed inside the block.

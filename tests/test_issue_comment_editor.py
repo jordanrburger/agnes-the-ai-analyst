@@ -309,6 +309,23 @@ def test_a_fence_at_the_end_of_a_document_adds_no_trailing_blank_line():
     assert after == "before \n```\ncode\n```"
 
 
+@pytest.mark.parametrize(
+    "doc,start,end,expected",
+    [
+        # A triple-click takes the line's newline with it.
+        ("run this\nthen that", 0, 9, "```\nrun this\n```\nthen that"),
+        ("before\nrun this", 6, 15, "before\n```\nrun this\n```"),
+        # Indentation inside a block is meaningful, so only newlines go.
+        ("  indented\nnext", 0, 11, "```\n  indented\n```\nnext"),
+    ],
+)
+def test_a_code_block_leaves_out_the_newline_a_selection_picked_up(doc: str, start: int, end: int, expected: str):
+    """Bold and link already trim a selection's edges. The fence did not, so
+    a triple-clicked line came out with a blank line inside the block."""
+    after, _ = _applied("fence", doc, start, end)
+    assert after == expected
+
+
 def test_a_fence_at_the_start_of_a_line_does_not_add_a_blank_one():
     after, _ = _applied("fence", "", 0, 0)
     assert after == "```\ncode\n```"
