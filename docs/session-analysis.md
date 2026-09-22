@@ -330,13 +330,21 @@ conversation that actually changed.
 
 Four details worth knowing:
 
-- The model's failure fields are carried forward only when the stored row's
-  `success_signal_source` is `llm_verdict` or `explicit_feedback` — i.e. when
-  they are the model's own, or Rule 1's `quality_issue` fallback, both of
-  which re-apply idempotently. A row decided by Rule 2 or Rule 3 stores a
-  *derived* type (`rate_limit_error`, `abrupt_termination`); feeding that back
+- Rule 1's negative branch needs the model's own `failure_type`/
+  `failure_detail`, and reconciliation overwrites those columns with
+  whichever rule won — so the row keeps the model's raw output separately in
+  `llm_failure_type` / `llm_failure_detail` (migration 0123), written once at
+  extraction and never touched again. That is what makes a swept verdict
+  identical to a freshly extracted one however often the thumb flips: a
+  *positive* rating deliberately clears the reconciled failure fields (a
+  successful row still labelled `capability_gap` contradicts itself), so an
+  up-then-down flip would otherwise have nothing left to carry forward.
+  Rows predating 0123 carry NULL and fall back to the reconciled fields,
+  trusted only when `success_signal_source` is `llm_verdict` or
+  `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
+  type (`rate_limit_error`, `abrupt_termination`), and feeding that back
   through Rule 1 would store the self-contradictory `rate_limit_error` /
-  `behavioral` pairing, so those fall back to `quality_issue` instead.
+  `behavioral` pairing.
 - **Every scanned conversation is reconciled, including one the same tick just
   extracted.** Skipping those reads as an obvious saving — their record
   already carried the feedback visible when the page was read — but it loses
@@ -347,7 +355,12 @@ Four details worth knowing:
 - The write is a compare-and-set on `(conversation_end, prompt_version)`. If
   a fresh extraction moved the row on in between, the sweep's verdict was
   computed against a row that no longer exists and is dropped — that
-  extraction reconciles Rule 1 itself, from the same feedback.
+  extraction reconciles Rule 1 itself, from the same feedback. The reverse
+  race is closed in `upsert`: within one generation an extraction may not
+  replace an `explicit_feedback` verdict with anything else, so one that read
+  the conversation before the thumb arrived and finished after the sweep
+  cannot restore the pre-feedback outcome. A prompt-version bump still
+  rewrites the row outright.
 - A conversation with no stored facet row yet is skipped: the main walk will
   extract it with the feedback already folded in.
 

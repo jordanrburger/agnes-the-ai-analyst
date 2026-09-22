@@ -1091,3 +1091,71 @@ def test_a_derived_technical_type_is_still_not_trusted_as_the_models(monkeypatch
 
     assert facets.rows["c1"]["failure_type"] == "quality_issue"
     assert facets.rows["c1"]["is_technical_failure"] is False
+
+
+def test_a_reversal_restores_the_models_own_diagnosis(monkeypatch):
+    """Thumbs-up then thumbs-down must not degrade to the generic fallback.
+
+    A positive rating deliberately CLEARS `failure_type`/`failure_detail` —
+    a row reading `task_succeeded=True` while still labelled `capability_gap`
+    is self-contradictory. But that erases the only copy of the model's
+    diagnosis, so a later negative rating had nothing to carry forward and
+    stored `quality_issue`, while a fresh extraction — which still holds the
+    LLM's own facets — would restore `capability_gap`.
+
+    The row now keeps the model's raw output in its own columns, untouched by
+    reconciliation, so the two paths agree however many times the verdict
+    flips.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        success_signal_source="explicit_feedback",
+        llm_failure_type="capability_gap",
+        llm_failure_detail="Unsupported operation.",
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    run_session_facets({})
+
+    assert facets.rows["c1"]["failure_type"] == "capability_gap"
+    assert facets.rows["c1"]["failure_detail"] == "Unsupported operation."
+
+
+def test_a_row_predating_the_raw_columns_falls_back_to_provenance(monkeypatch):
+    """Rows extracted before the migration carry NULL there.
+
+    They must still reconcile — from the stored reconciled fields, exactly as
+    before — rather than every legacy row degrading to `quality_issue` on the
+    first sweep after deploy.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(
+        facets,
+        "c1",
+        task_succeeded=False,
+        failure_type="capability_gap",
+        failure_detail="Asked for X, got Y.",
+        failure_category="behavioral",
+        success_signal_source="llm_verdict",
+        llm_failure_type=None,
+        llm_failure_detail=None,
+    )
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    run_session_facets({})
+
+    assert facets.rows["c1"]["failure_type"] == "capability_gap"

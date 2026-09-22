@@ -60,10 +60,18 @@ class SessionFacetsPgRepository:
         ``session_facets:v2`` watermark, then A lands last and replaces it
         with v1 — permanently, since nothing at v2 revisits it.
 
-        Within one generation the version comparison is ``>=``, never ``>``: a
-        re-extraction at the same version is an equivalent result, and a
-        prompt-version BUMP must rewrite at the same ``conversation_end`` —
-        that rewrite is the entire point of the bump.
+        A prompt-version BUMP rewrites the row outright at the same
+        ``conversation_end`` — that rewrite is the entire point of the bump.
+        Within ONE generation a re-extraction is an equivalent result and
+        still writes, with one exception: it may not replace an
+        ``explicit_feedback`` verdict with anything else. An extraction that
+        read the conversation before a thumb arrived, and lands after the
+        late-feedback sweep reconciled it, carries exactly this equal pair;
+        letting it through would restore the pre-feedback verdict for good,
+        since feedback moves neither freshness field and the sweep's
+        watermark is already past that update. Rule 1's precedence, expressed
+        at the storage layer. An extraction that DID see the feedback
+        reconciles to ``explicit_feedback`` itself and is unaffected.
 
         Null policy — ``conversation_end`` is genuinely absent for a chat
         session whose last records carry no timestamp. A stored NULL is
@@ -87,10 +95,39 @@ class SessionFacetsPgRepository:
                     insert.excluded.conversation_end.isnot(None),
                     sa.or_(
                         insert.excluded.conversation_end > table.c.conversation_end,
-                        # Same state: the newer EXTRACTION GENERATION wins.
+                        # Same state: the newer EXTRACTION GENERATION wins —
+                        # except that it may not DOWNGRADE a verdict a real
+                        # user's thumb produced. An extraction that read the
+                        # conversation before the feedback arrived, and lands
+                        # after the sweep reconciled it, carries the same
+                        # freshness pair and would otherwise replace every
+                        # verdict column with its pre-feedback result. Nothing
+                        # repairs that: feedback moves neither freshness
+                        # field, and the sweep's watermark is already past the
+                        # update. This is Rule 1's precedence expressed at the
+                        # storage layer — at one conversation state and one
+                        # prompt generation, an explicit thumb outranks a
+                        # verdict inferred without it. A NEWER generation is
+                        # unaffected (the branch above), and an extraction
+                        # that DID see the feedback reconciles to
+                        # `explicit_feedback` itself and still writes.
                         sa.and_(
                             insert.excluded.conversation_end == table.c.conversation_end,
-                            insert.excluded.prompt_version >= table.c.prompt_version,
+                            sa.or_(
+                                # A newer GENERATION rewrites the row outright
+                                # — that is the entire point of a bump.
+                                insert.excluded.prompt_version > table.c.prompt_version,
+                                # Within one generation, an equivalent
+                                # re-extraction still writes, but may not
+                                # downgrade a user's own verdict.
+                                sa.and_(
+                                    insert.excluded.prompt_version == table.c.prompt_version,
+                                    sa.or_(
+                                        table.c.success_signal_source.is_distinct_from("explicit_feedback"),
+                                        insert.excluded.success_signal_source == "explicit_feedback",
+                                    ),
+                                ),
+                            ),
                         ),
                     ),
                 ),

@@ -179,6 +179,8 @@ def test_to_row_keys_are_stable():
         "user_sentiment",
         "task_success_confidence",
         "explicit_feedback",
+        "llm_failure_type",
+        "llm_failure_detail",
         "task_succeeded",
         "failure_type",
         "failure_category",

@@ -153,6 +153,13 @@ class Facets:
             "user_sentiment": llm.user_sentiment,
             "task_success_confidence": llm.task_success_confidence,
             "explicit_feedback": llm.explicit_feedback,
+            # The model's own failure verdict, kept beside the reconciled one
+            # below rather than replaced by it: reconciliation overwrites
+            # `failure_type`/`failure_detail` with whichever rule won, and the
+            # late-feedback sweep re-applies Rule 1 to a stored row with no
+            # LLM call, so it needs what the MODEL said preserved somewhere.
+            "llm_failure_type": llm.failure_type,
+            "llm_failure_detail": llm.failure_detail,
             # reconciled — these WIN over the llm's own fields of the same name
             "task_succeeded": rec_.task_succeeded,
             "failure_type": rec_.failure_type,

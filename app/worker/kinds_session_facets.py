@@ -542,6 +542,41 @@ def run_session_facets(payload: dict) -> dict:
     }
 
 
+def _model_failure_fields(row: dict) -> tuple[str, str]:
+    """What the MODEL said about the failure, for Rule 1's negative branch.
+
+    Rule 1 consumes the model's ``failure_type``/``failure_detail``, and the
+    sweep has no LLM call to ask again — so it reads them off the row.
+
+    Since migration 0123 the row keeps them verbatim in their own columns,
+    untouched by reconciliation. That is the whole answer for any row
+    extracted after it, and it is what makes a swept verdict identical to a
+    freshly extracted one no matter how often the thumb flips: a POSITIVE
+    rating deliberately clears the reconciled failure fields (a successful row
+    still labelled ``capability_gap`` contradicts itself), so an up-then-down
+    flip would otherwise have nothing left to carry forward.
+
+    ``None`` means the row predates 0123 — genuinely no record — so fall back
+    to the reconciled fields, judged by provenance:
+
+    * ``llm_verdict`` stored the model's own type (Rule 5).
+    * ``explicit_feedback`` stored either the model's own or Rule 1's
+      ``quality_issue`` fallback; re-applying the rule to either is
+      idempotent.
+    * ``recorded_error`` / ``abrupt_termination`` stored a type
+      reconciliation DERIVED, never one the model produced. Feeding that back
+      through Rule 1 — which hardcodes ``failure_category="behavioral"`` —
+      would store the contradictory ``rate_limit_error`` / ``behavioral``
+      pairing, so these fall back to Rule 1's own default instead.
+    """
+    stored_type = row.get("llm_failure_type")
+    if stored_type is not None:
+        return stored_type, row.get("llm_failure_detail") or ""
+    if row.get("success_signal_source") in ("llm_verdict", "explicit_feedback"):
+        return row.get("failure_type") or "", row.get("failure_detail") or ""
+    return "", ""
+
+
 def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     """Re-decide stored verdicts for conversations whose feedback moved.
 
@@ -618,29 +653,8 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
             # rules 2-5 needs the transcript this sweep does not have — so
             # the row is left for the next re-extraction to settle.
             continue
-        # Which stored rows hold failure fields that came from the MODEL.
-        # `llm_verdict` is the obvious one. `explicit_feedback` belongs here
-        # too: Rule 1 either carried the model's own fields onto that row or
-        # wrote its `quality_issue` fallback, and re-applying the rule to
-        # EITHER is idempotent (`x or "quality_issue"`). Trusting only
-        # `llm_verdict` looked stricter but silently DEGRADED data — a second
-        # feedback event on an already-reconciled row (a comment edit bumps
-        # `updated_at` without changing a verdict, and the first sweep after
-        # deploy revisits every historical thumb) replaced a specific
-        # `capability_gap` with the generic fallback, drifting away from what
-        # a fresh extraction would have kept.
-        #
-        # `recorded_error` and `abrupt_termination` stay untrusted: those
-        # failure types are reconciliation's own, never the model's, and
-        # feeding one back through Rule 1 — which hardcodes
-        # `failure_category="behavioral"` — would store the contradictory
-        # `rate_limit_error` / `behavioral` pairing.
-        from_model = row.get("success_signal_source") in ("llm_verdict", "explicit_feedback")
-        verdict = reconcile_explicit_feedback(
-            rating,
-            (row.get("failure_type") or "") if from_model else "",
-            (row.get("failure_detail") or "") if from_model else "",
-        )
+        llm_failure_type, llm_failure_detail = _model_failure_fields(row)
+        verdict = reconcile_explicit_feedback(rating, llm_failure_type, llm_failure_detail)
         already = (
             row.get("task_succeeded"),
             row.get("failure_category"),

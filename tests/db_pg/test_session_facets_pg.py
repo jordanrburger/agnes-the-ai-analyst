@@ -775,3 +775,82 @@ def test_update_reconciliation_on_a_missing_row_is_false_not_an_error(pg_engine,
         )
         is False
     )
+
+
+def test_upsert_does_not_downgrade_an_explicit_feedback_verdict(pg_engine, monkeypatch):
+    """A concurrent extraction that never saw the feedback must not win.
+
+    Extraction A reads a conversation at 10:00 with no feedback and starts its
+    LLM call. A thumb lands at 10:01. The sweep reconciles the row to
+    `explicit_feedback` and advances its cursor past 10:01. A then finishes
+    and upserts at the SAME `(conversation_end, prompt_version)` — which the
+    freshness guard accepts, because equal versions pass its `>=` test — and
+    replaces every verdict column with its pre-feedback result. Nothing
+    repairs the row afterwards: feedback moves neither freshness field, and
+    the sweep's watermark is already past the update.
+
+    Rule 1's precedence is what settles this, expressed at the storage layer:
+    at one conversation state and one prompt generation, a verdict backed by a
+    real user thumb outranks one inferred without it.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 1, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    # The slow extraction lands last, carrying the pre-feedback verdict.
+    written = repo.upsert(_row("t1", task_succeeded=True, success_signal_source="llm_verdict"))
+
+    assert written is False, "the stale extraction must not replace a user's own verdict"
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+
+
+def test_upsert_may_still_write_its_own_explicit_feedback_verdict(pg_engine, monkeypatch):
+    """The guard is about DOWNGRADES, not about freezing the row.
+
+    An extraction that DID see the feedback reconciles Rule 1 itself and
+    stores `explicit_feedback` too — that write must still land, or a
+    re-extraction of a thumbed conversation could never refresh its facets.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    written = repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            success_signal_source="explicit_feedback",
+            task_summary="a fresher extraction of the same state",
+        )
+    )
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_summary"] == "a fresher extraction of the same state"
+
+
+def test_a_newer_prompt_generation_still_overrides_explicit_feedback(pg_engine, monkeypatch):
+    """A PROMPT_VERSION bump must rewrite everything — that is its whole point.
+
+    The downgrade guard is scoped to an equal freshness pair, so it must not
+    block a newer generation from replacing the row.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    written = repo.upsert(_row("t1", prompt_version=2, task_succeeded=True, success_signal_source="llm_verdict"))
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["success_signal_source"] == "llm_verdict"
