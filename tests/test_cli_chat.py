@@ -1673,9 +1673,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0), "the first line must be queued before the card opens"
 
@@ -1691,9 +1689,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0, count=2), "both lines must be queued before the card opens"
 
@@ -3269,3 +3265,96 @@ class TestUploadContentTypeParity:
                 assert is_accepted(kind, guessed, name), (
                     f"`agnes chat upload {name} --kind {kind}` would be refused: the CLI guesses {guessed!r}"
                 )
+
+
+class TestPlanApprovalPrompt:
+    """`agnes chat`'s side of the plan card (#2693).
+
+    An APPROVAL_REQUEST carrying a `plan` is a different decision from one
+    carrying a `command`: the user has to read the plan, and "allow for
+    this session" is not on offer because the runner does not remember a
+    plan. The branch is on the FIELD, so a future tool that proposes a
+    plan gets the same prompt without a change here.
+    """
+
+    def _events(self, extra: dict) -> list[dict]:
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "ExitPlanMode",
+                "reason": "the agent has finished planning",
+                "timeout_seconds": 120,
+                **extra,
+            },
+            {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_a_plan_is_printed_and_offers_approve_or_deny(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        monkeypatch.setattr(
+            chat_mod,
+            "_iter_turn_events",
+            lambda *a, **k: iter(self._events({"command": "Rename the widget", "plan": plan})),
+        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+
+        out = capsys.readouterr().out
+        assert "asks to leave plan mode" in out
+        assert "Update the callers" in out, "the plan itself has to be on screen to be approvable"
+        assert "[a]pprove / [d]eny" in out
+        assert "[s]ession" not in out, "a plan is never remembered for the session"
+        assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
+
+    def test_session_is_refused_on_a_plan_card(self, monkeypatch, capsys):
+        """`s` was never offered, and the runner would not honour it — so
+        re-prompt rather than quietly turning it into a plain approval."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events({"plan": "do the thing"})))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("s\n")))
+
+        out = capsys.readouterr().out
+        assert "please type a or d" in out
+        assert "please type a, s or d" not in out, "the command prompt's letters must not leak onto a plan card"
+        # The point of the test: `s` is refused outright. It must never be
+        # posted as `allow_session` (the runner would drop the memo and
+        # silently make it a plain approval) nor upgraded to `allow`.
+        assert posted == [], f"`s` on a plan card must decide nothing, got {posted}"
+
+    def test_a_command_card_keeps_its_own_prompt(self, monkeypatch, capsys):
+        """The plan wording must not leak onto an ordinary approval."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(
+            chat_mod,
+            "_iter_turn_events",
+            lambda *a, **k: iter(self._events({"tool": "Bash", "command": "rm -rf /tmp/x"})),
+        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+
+        out = capsys.readouterr().out
+        assert "wants to run" in out and "rm -rf /tmp/x" in out
+        assert "[a]llow / [s]ession / [d]eny" in out
+        assert "plan mode" not in out
