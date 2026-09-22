@@ -6954,6 +6954,7 @@ def register_foundation_tools(
         data_identity_user_id: str | None = None,
         refresh_min_interval_s: int | None = None,
         remote_allowed: bool | None = None,
+        public_snapshot_allowed: bool | None = None,
     ) -> dict:
         """Read (no arguments beyond the id) or change an artifact's live-data settings — owner or manager only.
 
@@ -6970,6 +6971,7 @@ def register_foundation_tools(
             data_identity_user_id:    Service account id backing ``"shared"`` mode.
             refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
             remote_allowed:           Whether queries may touch ``query_mode='remote'`` tables.
+            public_snapshot_allowed:  Whether public-link visitors get the ``"shared"`` snapshot.
 
         Returns ``{"data_mode", "data_identity_user_id",
         "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed",
@@ -6986,6 +6988,8 @@ def register_foundation_tools(
             fields["refresh_min_interval_s"] = refresh_min_interval_s
         if remote_allowed is not None:
             fields["remote_allowed"] = remote_allowed
+        if public_snapshot_allowed is not None:
+            fields["public_snapshot_allowed"] = public_snapshot_allowed
         async with httpx.AsyncClient() as c:
             if fields:
                 r = await c.put(

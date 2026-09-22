@@ -233,3 +233,42 @@ def test_concurrent_reads_in_one_window_count_once(repos):
         t.join()
     assert results.count(True) <= 1
     assert len(reads.list(pub["id"])) == 1
+
+
+def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
+    """The boundary race: a concurrent read whose uncommitted row sits in the
+    PREVIOUS window slot. The unique index cannot catch it (different slot)
+    and the sliding NOT EXISTS cannot see it (uncommitted), so only the
+    per-(artifact, reader) advisory lock makes the second read wait and then
+    count as already-read. Simulated by a transaction that holds that lock
+    with its row in flight, exactly as a concurrent ``record`` would."""
+    import threading
+    import time
+
+    pubs, reads = repos
+    pub = _mk(pubs)
+    results: list[bool] = []
+    with pg_engine.connect() as held:
+        tx = held.begin()
+        held.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(CAST(:pid AS TEXT) || ':' || 'u:u1'))"),
+            {"pid": pub["id"]},
+        )
+        held.execute(
+            sa.text(
+                "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, guest_id, anonymous, "
+                "source, read_at, window_bucket) VALUES ('ard_held', :pid, 1, 'u1', NULL, false, 'page', "
+                "now(), to_timestamp(floor(extract(epoch FROM now()) / 900) * 900) - interval '900 seconds')"
+            ),
+            {"pid": pub["id"]},
+        )
+        worker = threading.Thread(
+            target=lambda: results.append(reads.record(publication_id=pub["id"], version_number=1, user_id="u1"))
+        )
+        worker.start()
+        time.sleep(0.5)
+        assert worker.is_alive(), "record() must wait for the in-flight read of the same reader"
+        tx.commit()
+    worker.join(timeout=10)
+    assert results == [False]
+    assert len(reads.list(pub["id"])) == 1
