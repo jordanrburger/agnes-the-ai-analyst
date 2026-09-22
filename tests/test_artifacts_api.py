@@ -262,8 +262,12 @@ class FakePublicationsRepo:
     def list_versions(self, publication_id: str, *, states=("live", "proposed")) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == publication_id and v["state"] in states]
 
-    def set_version_state(self, conn, publication_id: str, number: int, state: str) -> None:
-        self._versions[(publication_id, number)]["state"] = state
+    def set_version_state(self, conn, publication_id: str, number: int, state: str, *, from_state=None) -> bool:
+        v = self._versions.get((publication_id, number))
+        if v is None or (from_state is not None and v["state"] != from_state):
+            return False
+        v["state"] = state
+        return True
 
     def delete_version(self, conn, publication_id: str, number: int) -> dict:
         row = self._versions.pop((publication_id, number), None)

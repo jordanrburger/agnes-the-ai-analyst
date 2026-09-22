@@ -585,6 +585,17 @@ def reader_menu_script_tag(
     )
 
 
+def read_notice_script_tag() -> str:
+    """The readership disclosure alone, for a document with the menu off.
+
+    Reads are recorded whether or not the reader menu is shown, so when an
+    owner hides the menu this static tag -- served from the reader host's own
+    allowlisted assets, appended after the author's bytes like the menu --
+    still says "Reads are recorded". It takes no parameters on purpose.
+    """
+    return '<script src="/_static/read-notice.js"></script>'
+
+
 def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1088,6 +1099,7 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "read_notice_script_tag",
     "reader_menu_script_tag",
     "review_page",
     "sign_in_page",

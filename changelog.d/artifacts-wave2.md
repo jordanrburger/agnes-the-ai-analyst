@@ -47,3 +47,6 @@
 - **Artifacts live data:** in viewer mode, a query that fails on refresh keeps that reader's last good rows, labelled with the error and their original refresh time, instead of replacing them with an empty result.
 - **Artifacts live data:** the coordination lease of a shared refresh now covers the longest run the limits allow (every query at its timeout), so a long refresh no longer loses its lease mid-run.
 - **Artifacts:** a document view is counted as a read (and fires the readership webhook) only once the stored document was actually fetched; a version whose stored object is missing answers `404` and is not counted.
+- **Artifacts live data:** query results with dates, timestamps, decimals, UUIDs or binary values are stored, cached and returned the way `POST /api/query` returns them (as text), instead of failing a shared refresh or breaking a viewer-mode refresh; a non-finite number becomes null.
+- **Artifacts:** two promotions reviewed against the same head can no longer both go live — the head and the proposal's state are re-checked under a lock, and the request that loses the race is refused as a stale head.
+- **Artifacts:** when an owner turns the reader menu off but reads are recorded, the document still shows a small "Reads are recorded" notice.

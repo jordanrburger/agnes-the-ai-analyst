@@ -171,6 +171,33 @@ def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, read
     assert _without_ai_snippet(head) == reader_state["service"].html
 
 
+def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_client, reader_state):
+    """Recording reads does not depend on the menu, so neither may saying so:
+    with the menu off and readership on, a minimal trusted notice is appended
+    in its place -- from the reader host's own static assets, outside the
+    author's bytes."""
+    reader_state["publication"].update(reader_menu=False, readership_enabled=True)
+    head = _without_ai_snippet(reader_client.get(f"/p/{SHARE}").content)
+    stored = reader_state["service"].html
+    assert head.startswith(stored)
+    tail = head[len(stored) :]
+    assert b"reader-menu.js" not in tail
+    assert b'<script src="/_static/read-notice.js"></script>' in tail
+    version = _without_ai_snippet(reader_client.get(f"/p/{SHARE}/v/1").content)
+    assert b"/_static/read-notice.js" in version
+    # The raw bytes stay exact; the notice rides on the rendered response only.
+    assert reader_client.get(f"/p/{SHARE}/raw").content == stored
+    asset = reader_client.get("/_static/read-notice.js")
+    assert asset.status_code == 200
+    assert asset.headers["content-type"].startswith("application/javascript")
+    assert b"Reads are recorded" in asset.content
+
+
+def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):
+    reader_state["publication"].update(reader_menu=False, readership_enabled=False)
+    assert b"read-notice.js" not in reader_client.get(f"/p/{SHARE}").content
+
+
 def test_review_frame_appends_only_the_helper_bound_to_this_origin(reader_client, reader_state):
     body = reader_client.get(f"/p/{SHARE}/review/frame").content
     assert _without_ai_snippet(body).startswith(reader_state["service"].html)

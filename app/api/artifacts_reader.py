@@ -111,6 +111,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "highlight.min.js": ("vendor/highlight.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.css": ("vendor/highlight.min.css", "text/css; charset=utf-8"),
     "reader-menu.js": ("publications/reader-menu.js", "application/javascript; charset=utf-8"),
+    "read-notice.js": ("publications/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("publications/review-helper.js", "application/javascript; charset=utf-8"),
     "review.js": ("publications/review.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
@@ -1131,9 +1132,15 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     script regardless of where ``</body>`` sits, and appending rather than
     splicing means the stored object is never parsed, never rewritten, and
     ``/raw`` stays byte-exact.
+
+    With the menu off, reads are still recorded when readership is on, so the
+    menu's "Reads are recorded" disclosure is appended on its own instead --
+    the owner may hide the menu, not the fact that reads are tracked.
     """
     pub = ctx.publication
     if not pub.get("reader_menu"):
+        if pub.get("readership_enabled"):
+            return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),

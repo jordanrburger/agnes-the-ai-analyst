@@ -855,3 +855,76 @@ def test_two_runs_claiming_the_same_generation_commit_exactly_once(svc, repos, l
     assert {r["generation"] for r in rows} == {1}
     # Every published row belongs to ONE run: the winner's objects.
     assert len({r["object_key"].split("/")[3] for r in rows}) == 1
+
+
+# -- typed values are JSON-safe at the source -----------------------------
+
+
+def _typed_result() -> FakeResult:
+    import uuid
+    from datetime import date
+    from decimal import Decimal
+
+    return FakeResult(
+        columns=["d", "t", "x", "u", "b", "nan", "n", "s", "f", "ok", "none"],
+        rows=[
+            [
+                date(2026, 9, 22),
+                datetime(2026, 9, 22, 10, 30, tzinfo=UTC),
+                Decimal("1.50"),
+                uuid.UUID("12345678-1234-5678-1234-567812345678"),
+                b"ab",
+                float("nan"),
+                7,
+                "x",
+                2.5,
+                True,
+                None,
+            ]
+        ],
+    )
+
+
+# What ``POST /api/query`` returns for the same cells: primitives pass
+# through, everything else is ``str()`` -- so an artifact reading a query sees
+# exactly what an analyst running it sees. A non-finite float has no JSON form
+# at all, so it becomes null rather than an unparseable ``NaN``.
+_TYPED_ROW = [
+    "2026-09-22",
+    "2026-09-22 10:30:00+00:00",
+    "1.50",
+    "12345678-1234-5678-1234-567812345678",
+    "b'ab'",
+    None,
+    7,
+    "x",
+    2.5,
+    True,
+    None,
+]
+
+
+def test_typed_values_are_stored_json_safe_by_a_shared_refresh(svc, repos, live, runner, store):
+    runner.default = _typed_result()
+    pub = _artifact(svc, repos, mode="shared")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] is None
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] is None
+    payload = json.loads(store.objects[row["object_key"]])
+    assert payload["rows"] == [_TYPED_ROW]
+
+
+def test_typed_values_are_cached_and_returned_json_safe_by_a_viewer_refresh(svc, repos, live, runner, cache):
+    runner.default = _typed_result()
+    pub = _artifact(svc, repos, mode="viewer")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["results"]["revenue"]["error"] is None
+    assert out["results"]["revenue"]["rows"] == [_TYPED_ROW]
+    # Strict encoding: what the reader route hands to JSONResponse must
+    # encode with no ``default=`` fallback and no NaN.
+    json.dumps(out, allow_nan=False)
+    cached = json.loads(next(iter(cache.values.values())))
+    assert cached["results"]["revenue"]["rows"] == [_TYPED_ROW]

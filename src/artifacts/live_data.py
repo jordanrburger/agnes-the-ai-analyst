@@ -37,9 +37,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from src.artifacts.errors import PublicationError
@@ -472,7 +474,7 @@ class LiveDataService:
                 # Same per-query cap as shared mode: the result is cached and
                 # returned whole, so an oversized one becomes that query's
                 # error before it is held, cached or returned.
-                self._assert_result_size(json.dumps(entry, default=str).encode("utf-8"))
+                self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
@@ -494,7 +496,7 @@ class LiveDataService:
         # cadence and ``stale_seconds`` both come from the stored stamps.
         self.cache.kv_set(
             self._viewer_cache_key(publication, viewer),
-            json.dumps(payload),
+            json.dumps(payload, allow_nan=False),
             ttl_s=_VIEWER_CACHE_CADENCES * self._interval(publication),
         )
         return {
@@ -529,11 +531,21 @@ class LiveDataService:
     # ------------------------------------------------------------------
 
     def _run(self, query: Any, user: dict) -> Any:
-        return self.runner.run(
+        result = self.runner.run(
             query.sql,
             user=user,
             max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
+        )
+        # Normalized ONCE, here, so the size check, the stored object, the
+        # viewer cache and the reader's JSON response all encode the same
+        # values. The runner is a protocol: the catalog runner already
+        # returns JSON-safe cells, but a date, Decimal or UUID from any other
+        # runner would otherwise reach ``json.dumps`` raw.
+        return SimpleNamespace(
+            columns=list(result.columns),
+            rows=[[_json_cell(v) for v in row] for row in result.rows],
+            truncated=bool(result.truncated),
         )
 
     def _payload(self, name: str, result: Any, generation: int) -> bytes:
@@ -545,7 +557,8 @@ class LiveDataService:
                 "rows": [list(row) for row in result.rows],
                 "truncated": bool(result.truncated),
                 "refreshed_at": datetime.now(UTC).isoformat(),
-            }
+            },
+            allow_nan=False,
         ).encode("utf-8")
 
     def _assert_result_size(self, payload: bytes) -> None:
@@ -805,6 +818,21 @@ def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:
     if "refreshed_at" in result:
         return result.get("refreshed_at")
     return cached.get("refreshed_at")
+
+
+def _json_cell(value: Any) -> Any:
+    """One result cell as ``POST /api/query`` returns it: JSON-safe.
+
+    Primitives pass through and everything else (date, datetime, Decimal,
+    UUID, bytes) becomes ``str()`` -- the query API's own rule, so an artifact
+    shows the same value an analyst running the SQL sees. A non-finite float
+    has no JSON form, so it becomes null rather than an unparseable ``NaN``.
+    """
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    return str(value)
 
 
 def _viewer_carry_forward(prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str) -> dict:

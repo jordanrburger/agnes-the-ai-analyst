@@ -256,6 +256,63 @@ def test_promote_refuses_a_stale_expected_head(svc):
     assert exc.value.code == "stale_head"
 
 
+def test_concurrent_promotions_reviewed_against_the_same_head_accept_only_one(svc, monkeypatch):
+    """Both requests pass the pre-transaction ``expected_head`` check; the
+    re-check against the LOCKED row must reject the one that loses the lock,
+    or two reviews of v1 both go live and the second silently replaces the
+    first's accepted head."""
+    import threading
+
+    pub = _create(svc, accept_versions_mode="shared")
+    first = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
+    second = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
+    head = svc.repo.get(pub["id"])["head_version"]
+
+    # Hold both requests between the unlocked checks and the transaction,
+    # so both have read the same head before either commits.
+    barrier = threading.Barrier(2, timeout=10)
+    original = svc._stored_queries
+
+    def gated(version):
+        barrier.wait()
+        return original(version)
+
+    monkeypatch.setattr(svc, "_stored_queries", gated)
+    outcomes: dict[int, object] = {}
+
+    def run(number: int) -> None:
+        try:
+            outcomes[number] = svc.promote(actor=U1, publication_id=pub["id"], number=number, expected_head=head)
+        except PublicationError as exc:
+            outcomes[number] = exc.code
+
+    threads = [threading.Thread(target=run, args=(v["number"],)) for v in (first, second)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+
+    codes = sorted(o if isinstance(o, str) else "ok" for o in outcomes.values())
+    assert codes == ["ok", "stale_head"], outcomes
+    winner = next(n for n, o in outcomes.items() if not isinstance(o, str))
+    loser = next(n for n, o in outcomes.items() if isinstance(o, str))
+    assert svc.repo.get(pub["id"])["head_version"] == winner
+    assert svc.repo.get_version(pub["id"], loser)["state"] == "proposed"
+
+
+def test_a_proposal_promoted_meanwhile_is_not_promoted_twice(svc, monkeypatch):
+    """The version's state is re-checked inside the locked transaction too."""
+    pub = _create(svc, accept_versions_mode="shared")
+    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
+    stale = svc.repo.get_version(pub["id"], proposal["number"])
+    svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
+    # A request that read the version before the first promotion committed.
+    monkeypatch.setattr(svc, "_require_version", lambda _pid, _n: dict(stale))
+    with pytest.raises(PublicationError) as exc:
+        svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
+    assert exc.value.code == "invalid_state"
+
+
 def test_promote_refuses_anything_but_a_proposal(svc):
     pub = _create(svc)
     with pytest.raises(PublicationError) as exc:

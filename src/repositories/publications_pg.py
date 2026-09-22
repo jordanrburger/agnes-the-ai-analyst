@@ -689,11 +689,22 @@ class PublicationsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def set_version_state(self, conn: Connection, publication_id: str, number: int, state: str) -> None:
-        conn.execute(
-            sa.text("UPDATE publication_versions SET state = :state WHERE publication_id = :pid AND number = :n"),
-            {"state": state, "pid": publication_id, "n": number},
-        )
+    def set_version_state(
+        self, conn: Connection, publication_id: str, number: int, state: str, *, from_state: str | None = None
+    ) -> bool:
+        """Set a version's state; with ``from_state``, only if it still has it.
+
+        The conditional form is a compare-and-set: promotion passes
+        ``from_state="proposed"`` so a proposal a concurrent request already
+        promoted (or withdrew) is reported as changed rather than moved again.
+        Returns whether a row was updated.
+        """
+        sql = "UPDATE publication_versions SET state = :state WHERE publication_id = :pid AND number = :n"
+        params: dict[str, Any] = {"state": state, "pid": publication_id, "n": number}
+        if from_state is not None:
+            sql += " AND state = :from_state"
+            params["from_state"] = from_state
+        return bool(conn.execute(sa.text(sql), params).rowcount)
 
     def delete_version(self, conn: Connection, publication_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""

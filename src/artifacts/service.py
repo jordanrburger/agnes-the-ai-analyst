@@ -526,10 +526,24 @@ class PublicationsService:
         # the verdict and the head move.
         stored_queries = self._stored_queries(version)
         with self.repo.engine.begin() as conn:
+            # Locked unconditionally, and the checks above repeated against
+            # the locked row: two promotions reviewed against the same head
+            # both pass the unlocked reads, and only this re-check makes the
+            # one that waits for the lock see the head the other just moved.
+            locked = self.repo.lock_in(conn, publication_id) or publication
+            self._refuse_if_finalized(locked)
+            self._refuse_if_trashed(locked)
+            if expected_head is not None and locked["head_version"] != expected_head:
+                raise StaleHead(
+                    f"the head moved to v{locked['head_version']} while you were reviewing v{number}",
+                    hint="re-read the current head and promote again",
+                )
             if stored_queries is not None:
-                locked = self.repo.lock_in(conn, publication_id) or publication
                 self._validate_queries(stored_queries, remote_allowed=bool(locked.get("remote_allowed")))
-            self.repo.set_version_state(conn, publication_id, number, "live")
+            # Compare-and-set: a proposal another request promoted or
+            # withdrew first is no longer ``proposed``.
+            if not self.repo.set_version_state(conn, publication_id, number, "live", from_state="proposed"):
+                raise InvalidState(f"v{number} is no longer a proposal, only a proposed version can be promoted")
             head = self.repo.recompute_head(conn, publication_id)
             self.repo.update_settings_in(conn, publication_id, design_system_ref=version["design_system_ref"])
         promoted = self.repo.get_version(publication_id, number) or {}

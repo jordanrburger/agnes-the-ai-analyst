@@ -293,6 +293,7 @@ def test_the_six_publication_assets_exist_and_are_the_static_allowlist():
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("publications/")}
     assert ours == {
         "reader-menu.js",
+        "read-notice.js",
         "agnes-artifact.js",
         "gate.js",
         "embed-gate.js",
