@@ -5099,8 +5099,8 @@ def _rebuild_databricks_remote_extract() -> str | None:
 
 
 def _rebuild_keboola_remote_extract() -> str | None:
-    """Refresh ``extracts/keboola/extract.duckdb``'s local+remote surface;
-    return a note for the response.
+    """Refresh ``extracts/keboola/extract.duckdb``'s `remote` surface AND the
+    analytics master views over it; return a note for the response.
 
     Called after a ``query_mode='remote'`` Keboola row is registered. Unlike
     the Databricks/Snowflake extracts (built solely from ``remote`` rows,
@@ -5109,6 +5109,12 @@ def _rebuild_keboola_remote_extract() -> str | None:
     synchronously, rather than waiting for the next scheduler tick's bare
     sweep (see ``app.api.sync._run_sync``, which now folds ``remote`` rows
     into that sweep too — #2624).
+
+    Devin review on #2624/#2711 (BUG_..._0001): rewriting the extract alone
+    is not enough — analysts query the MASTER view in ``analytics.duckdb``,
+    which only ``SyncOrchestrator.rebuild()`` creates from the extract's
+    ``_meta``. Mirrors ``_materialize_bigquery_extract``, the one other
+    synchronous-registration path that already does both steps.
 
     Never raises: the registry row is already committed and correct, and the
     only thing a failure here costs is the view being stale until the next
@@ -5125,6 +5131,13 @@ def _rebuild_keboola_remote_extract() -> str | None:
     if result.get("skipped"):
         return None
     errors = result.get("errors") or []
+    try:
+        from src.orchestrator import SyncOrchestrator
+
+        SyncOrchestrator().rebuild()
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("keboola remote extract rebuilt but master-view rebuild failed: %s", e)
+        return "Registered. The extract was rebuilt but the master view could not be; see server logs."
     if errors:
         return f"Registered. Keboola extract rebuilt with {len(errors)} error(s); see server logs."
     return None

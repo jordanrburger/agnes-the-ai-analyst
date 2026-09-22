@@ -1336,37 +1336,52 @@ def _run_locked(
                     stats["tables_failed"] += 1
                     stats["errors"].append({"table": table_name, "error": "unsafe bucket/source_table"})
                     continue
-                if remote_use_extension and bucket:
-                    # The extension validates the referenced table eagerly at
-                    # CREATE VIEW. Isolate the failure per row: unguarded, one
-                    # bad row raised out of run(), skipped the atomic
-                    # extract.duckdb rename, and took every other table of this
-                    # source down with it — every sibling branch degrades to
-                    # tables_failed and continues.
-                    try:
-                        # `remote_alias` (#2624) is the alias THIS run()
-                        # call's `_remote_attach` row was written under
-                        # (`kbc` for the global project, `kbc_<connection_
-                        # id>` for a named one), and is also attached in
-                        # THIS session under that same name
-                        # (`remote_use_extension` above) — so the persisted
-                        # view text and what a LATER process's re-ATTACH
-                        # resolves against always agree.
-                        conn.execute(
-                            f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-                            f"SELECT * FROM {remote_alias}.{quote_ident(bucket)}.{quote_ident(source_table)}"
-                        )
-                    except Exception as view_err:
-                        logger.warning(
-                            "Remote view creation failed for %s (%s.%s): %s",
-                            table_name,
-                            bucket,
-                            source_table,
-                            view_err,
-                        )
-                        stats["tables_failed"] += 1
-                        stats["errors"].append({"table": table_name, "error": f"remote view failed: {view_err}"})
-                        continue
+                if not remote_use_extension:
+                    # Devin review on #2624/#2711 (BUG_..._0003): a named
+                    # connection's group attaches the SAME credential twice —
+                    # once as `kbc` (still needed for any `full_refresh` rows
+                    # sharing this group), once again under its own
+                    # `remote_alias` — and the second attach can fail
+                    # independently of the first. Falling through to the
+                    # unconditional `_meta` insert below would then report
+                    # this row as successfully extracted with no view behind
+                    # it at all. Fail it loudly instead — bucket is already
+                    # known non-empty here (validated above).
+                    stats["tables_failed"] += 1
+                    stats["errors"].append(
+                        {"table": table_name, "error": f"remote extension attach unavailable for alias {remote_alias}"}
+                    )
+                    continue
+                # The extension validates the referenced table eagerly at
+                # CREATE VIEW. Isolate the failure per row: unguarded, one
+                # bad row raised out of run(), skipped the atomic
+                # extract.duckdb rename, and took every other table of this
+                # source down with it — every sibling branch degrades to
+                # tables_failed and continues.
+                try:
+                    # `remote_alias` (#2624) is the alias THIS run()
+                    # call's `_remote_attach` row was written under
+                    # (`kbc` for the global project, `kbc_<connection_
+                    # id>` for a named one), and is also attached in
+                    # THIS session under that same name
+                    # (`remote_use_extension` above) — so the persisted
+                    # view text and what a LATER process's re-ATTACH
+                    # resolves against always agree.
+                    conn.execute(
+                        f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
+                        f"SELECT * FROM {remote_alias}.{quote_ident(bucket)}.{quote_ident(source_table)}"
+                    )
+                except Exception as view_err:
+                    logger.warning(
+                        "Remote view creation failed for %s (%s.%s): %s",
+                        table_name,
+                        bucket,
+                        source_table,
+                        view_err,
+                    )
+                    stats["tables_failed"] += 1
+                    stats["errors"].append({"table": table_name, "error": f"remote view failed: {view_err}"})
+                    continue
                 conn.execute(
                     "INSERT INTO _meta VALUES (?, ?, 0, 0, ?, 'remote')",
                     [table_name, tc.get("description", ""), now],

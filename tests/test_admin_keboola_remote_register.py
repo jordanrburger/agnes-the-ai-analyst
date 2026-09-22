@@ -1,31 +1,59 @@
 """#2624: registering a `query_mode='remote'` Keboola row must make it
 queryable SYNCHRONOUSLY — `app.api.admin._rebuild_keboola_remote_extract`,
 wired into `register_table`'s Keboola branch, mirrors the existing
-Databricks/Snowflake post-register rebuild calls."""
+Databricks/Snowflake post-register rebuild calls.
+
+Devin review on #2624/#2711 (BUG_..._0001): rewriting the extract alone
+leaves the row unqueryable — analysts read the MASTER view in
+`analytics.duckdb`, which only `SyncOrchestrator.rebuild()` creates. Every
+test here stubs `SyncOrchestrator` (never lets a real one run against a
+tmp/nonexistent DATA_DIR) and asserts it was actually called on a non-skip
+result."""
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+
+def _stub_orchestrator(monkeypatch):
+    """Stub `src.orchestrator.SyncOrchestrator` — the class is imported
+    LOCALLY inside `_rebuild_keboola_remote_extract`, so the patch target is
+    the source module, mirroring the same pattern already used for
+    `resolve_remote_attach_token` in `tests/test_keboola_remote_attach_
+    named_connection.py`."""
+    import src.orchestrator as orchestrator_mod
+
+    instance = MagicMock()
+    cls = MagicMock(return_value=instance)
+    monkeypatch.setattr(orchestrator_mod, "SyncOrchestrator", cls)
+    return cls, instance
+
 
 class TestRebuildKeboolaRemoteExtract:
-    def test_delegates_to_extract_init_and_reports_nothing_on_success(self, monkeypatch):
+    def test_delegates_to_extract_init_and_rebuilds_master_views_on_success(self, monkeypatch):
         from app.api import admin as admin_mod
 
         monkeypatch.setattr(
             "connectors.keboola.extract_init.rebuild_from_registry",
             lambda: {"skipped": False, "tables_extracted": 1, "tables_failed": 0, "errors": []},
         )
+        cls, instance = _stub_orchestrator(monkeypatch)
 
         assert admin_mod._rebuild_keboola_remote_extract() is None
+        cls.assert_called_once()
+        instance.rebuild.assert_called_once()
 
-    def test_a_skip_is_also_silent(self, monkeypatch):
+    def test_a_skip_never_triggers_a_master_view_rebuild(self, monkeypatch):
         from app.api import admin as admin_mod
 
         monkeypatch.setattr(
             "connectors.keboola.extract_init.rebuild_from_registry",
-            lambda: {"skipped": True, "reason": "no_rows"},
+            lambda: {"skipped": True, "reason": "no_remote_rows"},
         )
+        cls, _instance = _stub_orchestrator(monkeypatch)
 
         assert admin_mod._rebuild_keboola_remote_extract() is None
+        cls.assert_not_called()
 
     def test_per_row_errors_are_surfaced_as_a_message_not_a_500(self, monkeypatch):
         from app.api import admin as admin_mod
@@ -39,6 +67,7 @@ class TestRebuildKeboolaRemoteExtract:
                 "errors": [{"table": "kbc_live", "error": "boom"}],
             },
         )
+        _stub_orchestrator(monkeypatch)
 
         message = admin_mod._rebuild_keboola_remote_extract()
         assert message is not None
@@ -55,6 +84,20 @@ class TestRebuildKeboolaRemoteExtract:
         message = admin_mod._rebuild_keboola_remote_extract()
         assert message is not None
         assert "could not be rebuilt" in message
+
+    def test_a_master_view_rebuild_failure_is_also_surfaced_not_raised(self, monkeypatch):
+        from app.api import admin as admin_mod
+
+        monkeypatch.setattr(
+            "connectors.keboola.extract_init.rebuild_from_registry",
+            lambda: {"skipped": False, "tables_extracted": 1, "tables_failed": 0, "errors": []},
+        )
+        cls, instance = _stub_orchestrator(monkeypatch)
+        instance.rebuild.side_effect = RuntimeError("analytics db busy")
+
+        message = admin_mod._rebuild_keboola_remote_extract()
+        assert message is not None
+        assert "master view" in message
 
 
 class TestRegisterTableWiresKeboolaRemoteRebuild:
