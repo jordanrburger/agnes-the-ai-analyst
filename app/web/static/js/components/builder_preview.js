@@ -153,15 +153,21 @@
        it. Kept outside the pane state so `reset()` — which swaps that state —
        can still settle a send made while the socket was connecting. */
     var pendingOpen = null;
-    function closeSocket() {
+    function cancelledError() {
+      var e = new Error('The conversation was closed before it connected.');
+      e.kind = 'cancelled';
+      return e;
+    }
+    /* `keep` is the open that is doing the closing (a fresh open replaces
+       the previous socket before it connects its own) — everything else in
+       flight is cancelled. */
+    function closeSocket(keep) {
       if (state.socket) {
         try { state.socket.close(); } catch (e) { /* already gone */ }
       }
-      if (pendingOpen) {
+      if (pendingOpen && pendingOpen !== keep) {
         var p = pendingOpen; pendingOpen = null;
-        var cancelled = new Error('The conversation was closed before it connected.');
-        cancelled.kind = 'cancelled';
-        p.fail(cancelled);
+        p.fail(cancelledError());
       }
       state.socket = null;
       state.session = null;
@@ -182,9 +188,24 @@
        falls back to its one-shot transport) rather than a caller that only
        renders. */
     function open(then, onFail) {
+      /* `own` is the state this open belongs to. `reset()` swaps `state`,
+         so every step after an await checks it is still ours — a late
+         session response must not install a socket into a state that was
+         created after this open began. The cancel handle is installed
+         BEFORE the first await, so a reset during resolveSlug or the
+         session POST settles the send that started this open. */
+      var own = state;
+      var handle = {
+        settled: false,
+        fail: function (e) { if (handle.settled) return; handle.settled = true; if (onFail) onFail(e); },
+        done: function () { handle.settled = true; if (pendingOpen === handle) pendingOpen = null; },
+      };
+      pendingOpen = handle;
+      function gone() { return own !== state; }
       Promise.resolve()
         .then(function () { return resolveSlug(); })
         .then(function (slug) {
+          if (gone()) throw cancelledError();
           /* `null`/`undefined` means "there is nothing to preview"; an EMPTY
              STRING means "no named agent — the caller's default", which is
              how a skill preview runs (the skill is added to a normal session
@@ -196,8 +217,8 @@
              version under the new one's name — the failure is silent, which
              is what makes it worth a key rather than a comment. */
           var key = sessionKey ? String(sessionKey()) : slug + '|' + JSON.stringify(sessionExtras() || {});
-          if (state.session && state.socket && state.key === key) { then(); return null; }
-          closeSocket();
+          if (state.session && state.socket && state.key === key) { handle.done(); then(); return null; }
+          closeSocket(handle);
           state.err = null; state.busy = true; onUpdate();
           return fetch('/api/chat/sessions', {
             method: 'POST',
@@ -226,6 +247,7 @@
             }
             return r.json();
           }).then(function (session) {
+            if (gone()) throw cancelledError();
             state.session = session; state.slug = slug; state.key = key;
             var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
             var ws = new WebSocket(proto + location.host + session.ws_url);
@@ -235,9 +257,7 @@
                browser had already queued from the old socket must not read
                the new one — a stale `done` would unlock a turn that is not
                its own. */
-            var own = state;
             function stale() { return own !== state || own.socket !== ws; }
-            pendingOpen = { fail: function (e) { if (onFail) onFail(e); } };
             ws.onmessage = function (ev) {
               if (stale()) return;
               var frame;
@@ -317,11 +337,10 @@
             function failOpen() {
               if (opened || failed) return;
               failed = true;
-              pendingOpen = null;   // settled below, not by closeSocket
-              closeSocket();
+              closeSocket(handle);
               var e = new Error(state.err || ((opts.noun || 'The preview') + ' could not connect.'));
               e.kind = 'socket';
-              if (onFail) onFail(e);
+              handle.done(); handle.settled = false; handle.fail(e);
             }
             ws.onerror = function () {
               if (stale()) return;
@@ -344,13 +363,20 @@
               }
               failOpen(); onUpdate();
             };
-            ws.onopen = function () { if (stale()) return; opened = true; pendingOpen = null; state.busy = false; then(); };
+            ws.onopen = function () { if (stale()) return; opened = true; handle.done(); state.busy = false; then(); };
           });
         })
         .catch(function (err) {
+          if (pendingOpen === handle) pendingOpen = null;
+          if (gone() || (err && err.kind === 'cancelled')) {
+            /* The pane belongs to someone else now: settle the send, touch
+               nothing on screen. */
+            handle.fail(err && err.kind === 'cancelled' ? err : cancelledError());
+            return;
+          }
           console.error(label + ': preview session failed', err);
           state.err = err.message; state.busy = false; onUpdate();
-          if (onFail) onFail(err);
+          handle.fail(err);
         });
     }
 

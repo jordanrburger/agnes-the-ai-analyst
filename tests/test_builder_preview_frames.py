@@ -231,3 +231,31 @@ def test_reset_while_connecting_settles_the_pending_send():
     )
     assert out["settled"] == "cancelled"
     assert out["newBusy"] is False
+
+
+def test_reset_during_the_session_post_cancels_the_open_and_leaves_the_new_state_alone():
+    """The phases BEFORE the socket exists (resolveSlug, the session POST)
+    used to run against the mutable state: a reset during the POST let the
+    late response install a socket into the replacement state and its reply
+    reach the new pane. Every phase now belongs to the state it started on."""
+    out = _run(
+        r"""
+(async () => {
+  let resolveFetch;
+  global.fetch = () => new Promise((r) => { resolveFetch = r; });
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  let settled = null;
+  const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
+  await tick(); await tick();            // resolveSlug done, session POST pending
+  p.reset();
+  const fresh = p.state;
+  resolveFetch({ ok: true, status: 201, json: async () => ({ id: 'late', ws_url: '/late' }) });
+  await sent; await tick(); await tick();
+  console.log(JSON.stringify({ settled, socketsOpened: SOCKETS.length, newSession: fresh.session, newSocket: fresh.socket, newBusy: fresh.busy, newErr: fresh.err }));
+})();
+"""
+    )
+    assert out["settled"] == "cancelled"
+    assert out["socketsOpened"] == 0, "a late session response must not open a socket into the new state"
+    assert out["newSession"] is None and out["newSocket"] is None
+    assert out["newBusy"] is False and out["newErr"] is None
