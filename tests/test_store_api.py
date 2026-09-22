@@ -812,6 +812,155 @@ class TestUpdateAccessTier:
         assert latest_sub["id"] != original_sub["id"], "no fresh submission was minted"
         assert latest_sub["status"] == "pending_llm"
 
+    # -- Devin review follow-ups on #2715 (issue #1133) ---------------------
+
+    def test_rejected_combined_update_leaves_access_unchanged(self, web_client):
+        """A PUT combining a valid ``access`` with an invalid OTHER field
+        must fail atomically — no partial mutation. Regression for
+        Finding 1: ``_apply_access_tier_change`` used to run before the
+        rest of the request validated, so an invalid ``category`` in the
+        same request still flipped visibility/submission state before the
+        400 was raised."""
+        _, cookies = _create_user(web_client, "acc-atomic@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("acc-atomic-skill"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+        assert r.json()["visibility_status"] == "approved"
+
+        from src.repositories import store_submissions_repo
+
+        before_sub = store_submissions_repo().latest_for_entity(eid)
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private", "category": "Not A Category"},
+            cookies=cookies,
+        )
+        assert u.status_code == 400
+        assert u.json()["detail"]["code"] == "invalid_category"
+
+        from src.repositories import store_entities_repo
+
+        after = store_entities_repo().get(eid)
+        assert after["visibility_status"] == "approved", "rejected request still changed access"
+        after_sub = store_submissions_repo().latest_for_entity(eid)
+        assert after_sub["id"] == before_sub["id"], "rejected request still touched the submission"
+
+    def test_access_and_file_not_combinable(self, web_client):
+        """Finding 2: ``access`` + a bundle replacement (``file``) enter two
+        independent workflows that interact badly — reject the combination
+        outright rather than trying to reconcile them."""
+        _, cookies = _create_user(web_client, "acc-combo@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-combo-skill")
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("s2.zip", _make_skill_zip("acc-combo-skill-v2"), "application/zip")},
+            data={"access": "everyone"},
+            cookies=cookies,
+        )
+        assert u.status_code == 400
+        assert u.json()["detail"] == "access_and_file_not_combinable"
+
+    def test_access_change_rejected_on_archived_entity(self, web_client):
+        """Finding 3: ``_current_access`` maps ``archived`` to "everyone",
+        so an ``access=private`` PUT on an archived row would call
+        ``set_visibility(id, "hidden")`` — which un-archives the row as a
+        side effect (clears ``archived_at``/``archived_by`` and reverses
+        the archive rename). Reject the change outright instead."""
+        _, cookies = _create_user(web_client, "acc-archived@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("acc-archived-skill"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        d = web_client.delete(f"/api/store/entities/{eid}", cookies=cookies)
+        assert d.status_code == 204, d.text
+
+        from src.repositories import store_entities_repo
+
+        assert store_entities_repo().get(eid)["visibility_status"] == "archived"
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private"},
+            cookies=cookies,
+        )
+        assert u.status_code == 400
+        assert u.json()["detail"]["code"] == "entity_archived"
+
+        # And the entity must still actually be archived — no un-archive
+        # side effect from the rejected attempt.
+        row = store_entities_repo().get(eid)
+        assert row["visibility_status"] == "archived"
+        assert row["archived_at"] is not None
+
+    def test_privatizing_org_published_entity_is_rejected(self, web_client):
+        """Finding 4: privatizing an ``everyone``-visible, organization-
+        published entity would leave a hidden-but-organization-published
+        row — a combination creation-time coercion and
+        ``set_entity_publisher`` both treat as invalid. Reuse the same
+        conflict ``set_entity_publisher`` already raises for it."""
+        from tests.helpers.auth import grant_admin
+
+        _, owner_cookies = _create_user(web_client, "acc-org-owner@x.com")
+        admin_id, admin_cookies = _create_user(web_client, "acc-org-admin@x.com")
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        grant_admin(conn, admin_id)
+        conn.close()
+
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("acc-org-skill"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=owner_cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        pub = web_client.put(
+            f"/api/store/entities/{eid}/publisher",
+            json={"publisher_kind": "organization"},
+            cookies=admin_cookies,
+        )
+        assert pub.status_code == 200, pub.text
+        assert pub.json()["publisher_kind"] == "organization"
+
+        # Owner tries to go private.
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private"},
+            cookies=owner_cookies,
+        )
+        assert u.status_code == 409
+        assert u.json()["detail"] == "private_entity_cannot_be_org_published"
+
+        # Same refusal for an admin caller.
+        u2 = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private"},
+            cookies=admin_cookies,
+        )
+        assert u2.status_code == 409
+        assert u2.json()["detail"] == "private_entity_cannot_be_org_published"
+
+        from src.repositories import store_entities_repo
+
+        row = store_entities_repo().get(eid)
+        assert row["visibility_status"] == "approved", "publisher_kind was not silently changed"
+        assert row["publisher_kind"] == "organization"
+
 
 class TestStoreSkillFileUpload:
     """A single ``.skill`` file (a lone SKILL.md document) is accepted as an

@@ -285,7 +285,8 @@ def update_entity(
         "--access",
         help="private | everyone. private→everyone re-enters guardrail review and "
         "lands on 'pending', never straight to 'approved'; everyone→private is a "
-        "plain, review-free visibility flip.",
+        "plain, review-free visibility flip. Cannot be combined with --zip in the "
+        "same call — see the docstring.",
     ),
 ):
     """In-place edit a Flea Market entity. Owner or admin only.
@@ -296,6 +297,15 @@ def update_entity(
     --video-url / --photo / --zip / --access; omitted fields are left
     untouched (note: an empty string clears nothing — there's no API
     affordance to clear a field back to NULL via PUT today).
+
+    --access cannot be combined with --zip in the same call: a bundle
+    replacement and an access-tier change are two independent review
+    workflows that are not currently safe to combine (400
+    ``access_and_file_not_combinable``). Run them as two separate calls.
+    An access-tier change is also refused on an archived entity (400
+    ``entity_archived``) and when privatizing an organization-published
+    entity (409 ``private_entity_cannot_be_org_published`` — change
+    publisher attribution back to the owner first).
     """
     files: dict = {}
     data: dict = {}

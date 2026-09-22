@@ -3554,6 +3554,52 @@ async def _update_entity_locked(
     if access is not None and access not in ("private", "everyone"):
         raise HTTPException(status_code=400, detail="invalid_access")
 
+    # `access` + a bundle replacement (`file`) enter two independent
+    # workflows that interact badly: private->everyone's access-transition
+    # review would review the OLD (live) bundle while the file-replacement
+    # path separately stages a review for the NEW bundle — either racing
+    # each other or, on everyone->private, stranding an approved
+    # replacement bundle staged forever (the LLM review runner only
+    # promotes a staged replacement once the entity is 'approved', and
+    # everyone->private flips it to 'hidden' first). Implementing one true
+    # atomic combined transition is out of proportion to this PR's scope —
+    # reject the combination outright instead. This is a deliberate scope
+    # boundary (Devin review follow-up on #2715), not a TODO.
+    if access is not None and file is not None:
+        raise HTTPException(status_code=400, detail="access_and_file_not_combinable")
+
+    # An access-tier change on an archived entity would resurrect it:
+    # `_current_access` reads an archived row as "everyone", so
+    # `access=private` would call `set_visibility(id, "hidden")` — which
+    # explicitly clears archived_at/archived_by and reverses the archive
+    # rename as a side effect, un-deleting a soft-deleted entity. Reject the
+    # change outright rather than let a visibility-tier request silently
+    # un-archive.
+    if access is not None and entity.get("visibility_status") == "archived":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "entity_archived",
+                "message": "This entity is archived — its access tier can no longer be changed.",
+            },
+        )
+
+    # everyone -> private on an organization-published entity would leave a
+    # hidden-but-organization-published row — the same combination creation
+    # time coercion and set_entity_publisher both treat as invalid. Reuse
+    # set_entity_publisher's own conflict rather than silently changing
+    # publisher_kind out from under the caller. Applies to both owner and
+    # admin callers.
+    if (
+        access == "private"
+        and _current_access(entity) == "everyone"
+        and (entity.get("publisher_kind") or "user") == "organization"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="private_entity_cannot_be_org_published",
+        )
+
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
         raise HTTPException(
@@ -3593,19 +3639,14 @@ async def _update_entity_locked(
             },
         )
 
-    if access is not None:
-        _apply_access_tier_change(
-            entity=entity,
-            access=access,
-            latest_sub=latest_sub,
-            user=user,
-            conn=conn,
-            background_tasks=background_tasks,
-        )
-        # The visibility flip is not reflected in the in-memory ``entity``
-        # dict used further down (e.g. by the rename path's description
-        # fallback), so re-read it once the transition has landed.
-        entity = repo.get(entity_id) or entity
+    # The access-tier mutation itself runs LAST, after every other field
+    # below has validated successfully — see the call site right before the
+    # final audit/etag-invalidate/response. A request combining a valid
+    # `access` with e.g. an invalid `category` must not partially apply:
+    # running this mutation up front (the pre-#2715-followups behaviour)
+    # let a since-rejected request still flip visibility_status, create or
+    # release a submission, and schedule an LLM review before the 400 was
+    # ever raised (Devin review follow-up on #2715).
 
     if category:
         canonical_category = normalize_category(category)
@@ -3966,6 +4007,23 @@ async def _update_entity_locked(
                 audit_version_no = new_version_no
         else:
             audit_version_no = new_version_no
+
+    # Access-tier mutation runs LAST — every other field above has already
+    # validated successfully (and, per the guard near the top of this
+    # function, `access` is never combined with a bundle replacement), so
+    # nothing below this point can still raise a 400/409 that would leave a
+    # partially-applied request. See the comment at the old, removed call
+    # site for why this ordering matters (Devin review follow-up on #2715).
+    if access is not None:
+        _apply_access_tier_change(
+            entity=entity,
+            access=access,
+            latest_sub=latest_sub,
+            user=user,
+            conn=conn,
+            background_tasks=background_tasks,
+        )
+
     _audit(
         conn,
         user["id"],

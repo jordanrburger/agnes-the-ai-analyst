@@ -3404,7 +3404,13 @@ def register_foundation_tools(
                          private→everyone re-enters guardrail review and lands
                          on ``pending``, never straight to ``approved``;
                          everyone→private is a plain, review-free visibility
-                         flip.
+                         flip. Refused on an archived entity, and refused when
+                         privatizing an organization-published entity (change
+                         publisher attribution back to the owner first). This
+                         tool has no bundle-replacement param, so the
+                         access+file combination restriction on
+                         ``agnes store update --access --zip`` doesn't apply
+                         here.
 
         Returns the updated entity ``{"id", "version", …}``.
         """

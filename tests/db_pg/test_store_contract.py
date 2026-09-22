@@ -208,6 +208,68 @@ def test_store_entity_access_tier_transitions(store_repos):
     assert se.get("entity-1")["visibility_status"] == "hidden"
 
 
+def test_access_tier_change_via_real_handler_round_trip(store_repos, monkeypatch):
+    """Same transitions as :func:`test_store_entity_access_tier_transitions`,
+    but driven through the REAL access-tier-change handler
+    (``app.api.store._apply_access_tier_change``) instead of calling
+    ``set_visibility`` directly — so a regression in access inference,
+    submission handling, or review scheduling is actually caught here, on
+    both backends (Devin review follow-up on #2715 / issue #1133)."""
+    from fastapi import BackgroundTasks
+
+    from app.api.store import _apply_access_tier_change
+
+    repos, _, backend = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"], visibility_status="hidden")
+
+    monkeypatch.setattr("app.api.store.store_entities_repo", lambda: repos["entities"])
+    monkeypatch.setattr("app.api.store.store_submissions_repo", lambda: repos["submissions"])
+    # Guardrails off — deterministic, no network call, mirrors the
+    # existing API-level TestClient coverage in test_store_api.py.
+    monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+    monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+
+    user = {"id": "user-1", "email": "alice@x.com"}
+    subs = repos["submissions"]
+    entities = repos["entities"]
+
+    # private -> everyone: must re-enter review and land on 'approved'
+    # only because guardrails are off here (never a silent skip of the
+    # pipeline — see the guardrails-held coverage in test_store_api.py).
+    entity = entities.get("entity-1")
+    _apply_access_tier_change(
+        entity=entity,
+        access="everyone",
+        latest_sub=subs.latest_for_entity("entity-1"),
+        user=user,
+        conn=None,
+        background_tasks=BackgroundTasks(),
+    )
+    row = entities.get("entity-1")
+    assert row["visibility_status"] == "approved"
+    sub = subs.latest_for_entity("entity-1")
+    assert sub is not None
+    assert sub["status"] == "approved"
+
+    # everyone -> private: plain, review-free visibility flip. The
+    # submission row must be untouched.
+    before_sub_id = sub["id"]
+    entity = entities.get("entity-1")
+    _apply_access_tier_change(
+        entity=entity,
+        access="private",
+        latest_sub=subs.latest_for_entity("entity-1"),
+        user=user,
+        conn=None,
+        background_tasks=BackgroundTasks(),
+    )
+    row = entities.get("entity-1")
+    assert row["visibility_status"] == "hidden"
+    after_sub = subs.latest_for_entity("entity-1")
+    assert after_sub["id"] == before_sub_id, "everyone->private touched the submission row"
+
+
 def test_synthetic_name_taken(store_repos):
     repos, _, _ = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")

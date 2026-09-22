@@ -8,3 +8,20 @@
   re-enters the same guardrail/LLM review pipeline a fresh
   `access=everyone` upload does and lands on `pending`, never straight to
   `approved`.
+
+### Fixed
+- **An access-tier change is now atomic with the rest of the same `PUT`
+  request** — an invalid `category` (or any other field) in the same
+  request no longer leaves the entity's visibility/submission state
+  partially changed before the 400 is returned.
+- **`access` can no longer be combined with a bundle replacement (`file`
+  / `--zip`) in the same request** (400 `access_and_file_not_combinable`)
+  — the two are independent review workflows that could otherwise race or
+  strand an approved replacement bundle.
+- **An access-tier change on an archived entity is refused** (400
+  `entity_archived`) instead of silently un-archiving it as a side effect
+  of the visibility flip.
+- **Privatizing an organization-published entity is refused** (409
+  `private_entity_cannot_be_org_published`, same conflict `PUT
+  /api/store/entities/{id}/publisher` already uses) instead of leaving a
+  hidden-but-organization-published row.
