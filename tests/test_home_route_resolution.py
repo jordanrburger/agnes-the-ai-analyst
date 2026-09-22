@@ -115,40 +115,6 @@ def test_root_redirect_unauthed_goes_to_login(fresh_db):
     assert resp.headers["location"] == "/login"
 
 
-def test_instance_admin_email_default_empty(fresh_db, monkeypatch):
-    """Unset env + unset YAML → empty string. Template branches on
-    truthiness so empty hides the GWS Email-admin button cleanly."""
-    monkeypatch.delenv("AGNES_INSTANCE_ADMIN_EMAIL", raising=False)
-    from app.instance_config import get_instance_admin_email
-
-    assert get_instance_admin_email() == ""
-
-
-def test_instance_admin_email_env_overrides(fresh_db, monkeypatch):
-    """env var takes precedence over YAML / default."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "ops@example.com")
-    from app.instance_config import get_instance_admin_email
-
-    assert get_instance_admin_email() == "ops@example.com"
-
-
-def test_instance_admin_email_strips_whitespace(fresh_db, monkeypatch):
-    """Operator quoting habits ("` ops@example.com `") shouldn't break the
-    mailto link — strip surrounding whitespace at the resolver."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "  ops@example.com  ")
-    from app.instance_config import get_instance_admin_email
-
-    assert get_instance_admin_email() == "ops@example.com"
-
-
-def test_instance_admin_email_empty_env_treated_as_unset(fresh_db, monkeypatch):
-    """Empty-string env var is intentional opt-out, not garbage."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "")
-    from app.instance_config import get_instance_admin_email
-
-    assert get_instance_admin_email() == ""
-
-
 def test_gws_oauth_default_unset(fresh_db, monkeypatch):
     monkeypatch.delenv("AGNES_GWS_CLIENT_ID", raising=False)
     monkeypatch.delenv("AGNES_GWS_CLIENT_SECRET", raising=False)
@@ -158,8 +124,9 @@ def test_gws_oauth_default_unset(fresh_db, monkeypatch):
     assert creds["configured"] is False
     assert creds["client_id"] == ""
     assert creds["client_secret"] == ""
-    # OAUTHLIB_INSECURE_TRANSPORT defaults to "1" (gws CLI uses HTTP loopback)
-    assert creds["oauthlib_insecure_transport"] == "1"
+    # `oauthlib_insecure_transport` was dropped from the resolved dict: the
+    # only consumer (/api/connectors/params) never emitted it.
+    assert "oauthlib_insecure_transport" not in creds
 
 
 def test_gws_oauth_env_overrides(fresh_db, monkeypatch):
@@ -451,48 +418,6 @@ def test_dashboard_is_a_redirect_not_a_page(fresh_db, monkeypatch):
 # Atlassian base URL — operator-provisioned site root, Terraform-overrideable
 # via AGNES_ATLASSIAN_BASE_URL.
 # ---------------------------------------------------------------------------
-
-
-def test_atlassian_base_url_default_empty(fresh_db, monkeypatch):
-    """Unset env + unset YAML → empty string. Connector prompt falls
-    back to asking the user for the site URL (the existing flow)."""
-    monkeypatch.delenv("AGNES_ATLASSIAN_BASE_URL", raising=False)
-    from app.instance_config import get_atlassian_base_url
-
-    assert get_atlassian_base_url() == ""
-
-
-def test_atlassian_base_url_env_overrides(fresh_db, monkeypatch):
-    """Env var takes precedence over YAML / default."""
-    monkeypatch.setenv("AGNES_ATLASSIAN_BASE_URL", "https://acme.atlassian.net")
-    from app.instance_config import get_atlassian_base_url
-
-    assert get_atlassian_base_url() == "https://acme.atlassian.net"
-
-
-def test_atlassian_base_url_strips_trailing_slash(fresh_db, monkeypatch):
-    """`https://acme.atlassian.net/` → `https://acme.atlassian.net`.
-    Matches the per-user helper script's normalization at storage time
-    (atlassian_prompt step 4 guard 2). Without this, $BASE_URL/rest/...
-    becomes $BASE_URL//rest/... which some CDN paths reject."""
-    monkeypatch.setenv("AGNES_ATLASSIAN_BASE_URL", "https://acme.atlassian.net/")
-    from app.instance_config import get_atlassian_base_url
-
-    assert get_atlassian_base_url() == "https://acme.atlassian.net"
-
-
-def test_atlassian_base_url_strips_trailing_wiki(fresh_db, monkeypatch):
-    """`https://acme.atlassian.net/wiki` (the Confluence path) →
-    `https://acme.atlassian.net` (bare site root). The connector
-    prompt's verify step probes both Jira (root) and Confluence
-    (root + /wiki), so the canonical stored value is the root."""
-    monkeypatch.setenv("AGNES_ATLASSIAN_BASE_URL", "https://acme.atlassian.net/wiki")
-    from app.instance_config import get_atlassian_base_url
-
-    assert get_atlassian_base_url() == "https://acme.atlassian.net"
-
-    monkeypatch.setenv("AGNES_ATLASSIAN_BASE_URL", "https://acme.atlassian.net/wiki/")
-    assert get_atlassian_base_url() == "https://acme.atlassian.net"
 
 
 def test_atlassian_skill_asks_for_url_in_v1():

@@ -38,7 +38,7 @@
         Pick your agent, copy the prompt, paste it into your agent &mdash; it does the rest.
         {{ instance_brand | e }} will create a workspace folder, download the company data you are
         allowed to see, and set up session sync: non-private transcripts and your personal
-        workspace notes (<code>CLAUDE.local.md</code>) are uploaded to your organisation's
+        workspace notes (<code>CLAUDE.local.md</code>) are uploaded to your organization's
         {{ instance_brand | e }} server; sessions you mark private are skipped. Your agent may ask
         you to approve the installation steps &mdash; your existing permission mode is kept; afterwards
         the workspace pre-approves <code>agnes</code> commands only. Agents that can't run a terminal get the connector link instead.
@@ -270,7 +270,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
             credentials: 'include',
         });
         if (resp.status === 401) {
-            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname);
+            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
             throw new Error('redirecting to login');
         }
         if (!resp.ok) {

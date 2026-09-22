@@ -91,11 +91,17 @@ def test_the_global_toast_composes_the_shared_notice():
 
 
 def test_the_transcript_derives_its_tone_from_the_cause():
-    """`renderSystemNote(copy, "error")` was the whole bug on this surface."""
+    """`renderSystemNote(copy, "error")` was the whole bug on this surface.
+
+    Pinned on the two ARGUMENTS rather than on one line of source: the call
+    grew a third argument (the Continue action) and wrapped, which says
+    nothing about where the tone comes from — and a guard that a reformat can
+    break is one the next person deletes instead of reading."""
     chat = _read(CHAT_JS)
-    assert (
-        "renderSystemNote(chatErrorCopy(frame.message, frame.kind), chatErrorTone(frame.message, frame.kind))" in chat
-    )
+    block = chat[chat.index('case "error": {') : chat.index('case "done":')]
+    assert "chatErrorCopy(frame.message, frame.kind" in block
+    assert "chatErrorTone(frame.message, frame.kind)" in block
+    assert 'renderSystemNote(\n        "' not in block, "the note took a literal sentence + tone again"
 
 
 def test_the_dialogs_derive_their_tone_from_the_same_response_as_their_sentence():

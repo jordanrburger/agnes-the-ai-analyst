@@ -1,9 +1,14 @@
 """Vocabulary and helpers for ``agent_runs`` — the record of an agent run.
 
-One row per agent execution, whatever triggered it. Wave 1 writes the rows
+One row per agent execution, whatever triggered it. Wave 1 wrote the rows
 for the two paths that dispatch through the ``agent_response`` job queue —
-``POST /responses`` (manual or API) and a due ``agent_schedules`` row. A
-``delegation`` gets NO row yet and is not claimed to:
+``POST /responses`` (manual or API) and a due ``agent_schedules`` row —
+and #2594 added the third: a turn taken in CHAT against an agent-bound
+session (``app/chat/agent_run_chat.py``). That one was the surface most
+people actually use, and it left no row at all while ``GET
+/api/v1/agents/{slug}/usage`` happily counted its tokens, so the two
+metering surfaces disagreed and an agent used daily read as an agent that
+had never run. A ``delegation`` still gets NO row and is not claimed to:
 ``ChatManager.handle_delegation`` spawns its child session directly rather
 than through that queue, so it has neither a dispatch nor a close seam to
 hook. The trigger kind is reserved below and every read surface already
@@ -32,6 +37,15 @@ from typing import Any
 TRIGGER_KINDS = frozenset(
     {
         "manual",  # the owner (or a user the agent is shared with) asked
+        # A turn typed at the agent in a conversation — web chat, Slack,
+        # Telegram. Deliberately its OWN kind rather than folded into
+        # `manual`: both are "a person asked", but only one of them had a
+        # person watching the answer arrive, and that difference decides
+        # whether a bad outcome is worth interrupting someone over (see
+        # `app/chat/agent_run_chat.py`). Keeping them apart also keeps
+        # `?trigger_kind=` a useful filter — "what did the API do last
+        # night" stops being drowned by every chat message.
+        "chat",
         "schedule",  # an `agent_schedules` row came due
         "webhook",  # an inbound trigger fired (reserved, wave 4)
         # Reserved: delegation does not go through the `agent_response` job

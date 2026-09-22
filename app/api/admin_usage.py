@@ -15,8 +15,8 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -32,8 +32,11 @@ from connectors.llm.exceptions import (
 )
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd, resolve_price
+from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
+from src.next_actions import extract_next_actions, normalize_suggestion
+from src.usage_events import collect_server_events
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
     usage_repo,
     use_pg,
@@ -45,7 +48,6 @@ from src.usage_ask import (
     validate_select_only,
 )
 
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
@@ -56,10 +58,10 @@ _FORMATS = ("csv", "json", "parquet")
 @router.get("/export")
 def export_usage(
     format: Literal["csv", "json", "parquet"] = Query("csv"),
-    since: Optional[str] = Query(None, description="ISO date or datetime; events with occurred_at >= since"),
-    until: Optional[str] = Query(None, description="ISO date or datetime; events with occurred_at < until"),
-    user_id: Optional[str] = Query(None, description="Filter to a single user_id"),
-    source: Optional[Literal["curated", "flea", "builtin"]] = Query(None),
+    since: str | None = Query(None, description="ISO date or datetime; events with occurred_at >= since"),
+    until: str | None = Query(None, description="ISO date or datetime; events with occurred_at < until"),
+    user_id: str | None = Query(None, description="Filter to a single user_id"),
+    source: Literal["curated", "flea", "builtin"] | None = Query(None),
     user: dict = Depends(require_admin),
 ):
     """Stream usage_events filtered by since/until/user_id/source.
@@ -449,14 +451,16 @@ def prune_usage(
     return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after}
 
 
-_CHAT_COST_WINDOWS = {"1d": 1, "7d": 7, "30d": 30, "all": 0}
+# Alias kept for the two sibling endpoints below (llm_cost, feedback) that
+# validate/derive `since` inline rather than through src/chat_cost.py.
+_CHAT_COST_WINDOWS = CHAT_COST_WINDOWS
 
 
 @router.get("/chat-cost")
 def chat_cost(
     request: Request,
     window: str = Query("7d", description="1d|7d|30d|all"),
-    user: Optional[str] = Query(None, description="Restrict to one session owner's email."),
+    user: str | None = Query(None, description="Restrict to one session owner's email."),
     limit: int = Query(50, ge=1, le=500, description="Max (session, model) rows."),
     admin: dict = Depends(require_admin),
 ):
@@ -482,10 +486,9 @@ def chat_cost(
     averages derived here and ``timing_accounting`` playing the same
     honesty role for them (migration 0117: NULL is unknown, not instant).
     """
-    if window not in _CHAT_COST_WINDOWS:
-        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
-    days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    if window not in CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(CHAT_COST_WINDOWS)}")
+    since = window_since(window)
 
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
@@ -496,136 +499,29 @@ def chat_cost(
     # is the honest answer here — never cache-blind zeros.
     rows = repo.cost_breakdown(since=since, user_email=user, limit=limit)
 
-    sessions: list[dict[str, Any]] = []
-    totals: dict[str, Any] = {
-        "messages": 0,
-        "cache_recorded_messages": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_read_tokens": 0,
-        "cache_creation_tokens": 0,
-        "cost_usd": 0.0,
-        "timing_recorded_messages": 0,
-        "llm_calls": 0,
-        "llm_duration_ms": 0,
-        "llm_ttfb_ms": 0,
-    }
-    for r in rows:
-        row_cost = cost_usd(
-            model=r.get("model"),
-            input_tokens=int(r.get("tokens_in") or 0),
-            output_tokens=int(r.get("tokens_out") or 0),
-            cache_read_tokens=int(r.get("cache_read_tokens") or 0),
-            cache_creation_tokens=int(r.get("cache_creation_tokens") or 0),
-        )
-        messages = int(r.get("messages") or 0)
-        recorded = int(r.get("cache_recorded_messages") or 0)
-        if recorded == 0:
-            accounting = "unavailable"
-        elif recorded < messages:
-            accounting = "partial"
-        else:
-            accounting = "recorded"
-        timing_recorded = int(r.get("timing_recorded_messages") or 0)
-        llm_calls = int(r.get("llm_calls") or 0)
-        llm_duration_ms = int(r.get("llm_duration_ms") or 0)
-        llm_ttfb_ms = int(r.get("llm_ttfb_ms") or 0)
-        if timing_recorded == 0:
-            timing_accounting = "unavailable"
-        elif timing_recorded < messages:
-            timing_accounting = "partial"
-        else:
-            timing_accounting = "recorded"
-        price = resolve_price(r.get("model"))
-        sessions.append(
-            {
-                "session_id": r.get("session_id"),
-                "user_email": r.get("user_email"),
-                "model": r.get("model"),
-                "priced_as": {
-                    "input_per_mtok": price.input_per_mtok,
-                    "output_per_mtok": price.output_per_mtok,
-                    "cache_read_per_mtok": round(price.cache_read_per_mtok, 6),
-                    "cache_write_per_mtok": round(price.cache_write_per_mtok, 6),
-                },
-                "messages": messages,
-                "cache_recorded_messages": recorded,
-                "cache_accounting": accounting,
-                "input_tokens": int(r.get("tokens_in") or 0),
-                "output_tokens": int(r.get("tokens_out") or 0),
-                "cache_read_tokens": int(r.get("cache_read_tokens") or 0),
-                "cache_creation_tokens": int(r.get("cache_creation_tokens") or 0),
-                "cost_usd": round(row_cost, 6),
-                "timing_recorded_messages": timing_recorded,
-                "timing_accounting": timing_accounting,
-                "llm_calls": llm_calls,
-                "llm_duration_ms": llm_duration_ms,
-                "llm_ttfb_ms": llm_ttfb_ms,
-                "avg_completion_ms": round(llm_duration_ms / llm_calls) if llm_calls else None,
-                "avg_ttfb_ms": round(llm_ttfb_ms / llm_calls) if llm_calls else None,
-                "last_message_at": r.get("last_message_at"),
-            }
-        )
-        totals["timing_recorded_messages"] += timing_recorded
-        totals["llm_calls"] += llm_calls
-        totals["llm_duration_ms"] += llm_duration_ms
-        totals["llm_ttfb_ms"] += llm_ttfb_ms
-        totals["messages"] += messages
-        totals["cache_recorded_messages"] += recorded
-        totals["input_tokens"] += int(r.get("tokens_in") or 0)
-        totals["output_tokens"] += int(r.get("tokens_out") or 0)
-        totals["cache_read_tokens"] += int(r.get("cache_read_tokens") or 0)
-        totals["cache_creation_tokens"] += int(r.get("cache_creation_tokens") or 0)
-        totals["cost_usd"] += row_cost
-
-    totals["cost_usd"] = round(totals["cost_usd"], 6)
-    read_input = totals["input_tokens"] + totals["cache_read_tokens"] + totals["cache_creation_tokens"]
-    # Share of everything the model READ this window that came from cache.
-    # A high share is the signal that a per-turn context re-read is cheap —
-    # the term a hand-built cost model is most likely to price at 10x.
-    totals["cached_input_share"] = round(totals["cache_read_tokens"] / read_input, 4) if read_input else None
-    calls = totals["llm_calls"]
-    totals["avg_completion_ms"] = round(totals["llm_duration_ms"] / calls) if calls else None
-    totals["avg_ttfb_ms"] = round(totals["llm_ttfb_ms"] / calls) if calls else None
-
-    notes = [
+    # Per-model pricing, the accounting labels, and the totals/notes
+    # arithmetic all live in src/chat_cost.py — the same builder the
+    # self-service GET /api/chat/sessions/{chat_id}/cost route uses, so the
+    # two never compute a session's cost by slightly different rules.
+    payload = build_payload(rows, window=window, since=since)
+    payload["notes"].insert(
+        0,
         "Chat only. For every workload (builders, extraction, corporate memory, …) see "
-        "GET /api/admin/telemetry/llm-cost."
-    ]
-    if totals["messages"] and totals["cache_recorded_messages"] < totals["messages"]:
-        notes.append(
-            f"{totals['messages'] - totals['cache_recorded_messages']} of {totals['messages']} assistant "
-            "messages carry no prompt-cache figures (written before migration 0092). Their cached tokens "
-            "are unknown, NOT zero, so cost_usd for those rows is a floor rather than a measurement."
-        )
-    if totals["messages"] and totals["timing_recorded_messages"] < totals["messages"]:
-        notes.append(
-            f"{totals['messages'] - totals['timing_recorded_messages']} of {totals['messages']} assistant "
-            "messages carry no completion timing (written before migration 0117, or by a turn whose "
-            "completions never transited the broker). Their LLM latency is unknown, NOT zero; the "
-            "averages describe only the timed messages."
-        )
-    if not rows:
-        notes.append("No assistant messages in this window.")
+        "GET /api/admin/telemetry/llm-cost.",
+    )
 
     try:
         audit_repo().log(
             user_id=admin.get("id"),
             action="usage.chat_cost",
-            params={"window": window, "user": user, "row_count": len(sessions)},
+            params={"window": window, "user": user, "row_count": len(payload["sessions"])},
             result="success",
             client_kind="web",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.chat_cost; continuing")
 
-    return {
-        "window": window,
-        "since": since,
-        "totals": totals,
-        "sessions": sessions,
-        "notes": notes,
-    }
+    return payload
 
 
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
@@ -653,6 +549,128 @@ def _feedback_repo() -> Any:
     return chat_message_feedback_repo()
 
 
+_NEXT_ACTIONS_CONTENT_CAP = 50000
+#: Most accept/offer events one read walks (keyset-paged, newest included).
+_NEXT_ACTIONS_EVENT_CAP = 200000
+
+
+def summarise_next_actions(
+    accepts: list[dict],
+    offers: list[dict],
+    contents: list[str],
+    *,
+    window: str,
+    capped: bool,
+    events_capped: bool = False,
+) -> dict[str, Any]:
+    """The numbers behind GET /api/admin/telemetry/next-actions. Pure: takes the
+    three reads, returns the response body."""
+    offered = {"model": sum(len(extract_next_actions(c)) for c in contents), "memory": len(offers)}
+    accepted = {"model": 0, "memory": 0}
+    edited = {"model": 0, "memory": 0}
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in accepts:
+        p = ev.get("props") or {}
+        source = "memory" if p.get("source") == "memory" else "model"
+        accepted[source] += 1
+        if p.get("edited"):
+            edited[source] += 1
+        text = str(p.get("text") or "").strip()
+        if not text:
+            continue
+        g = groups.setdefault((normalize_suggestion(text), source), {"spellings": {}, "users": set(), "count": 0})
+        g["spellings"][text] = g["spellings"].get(text, 0) + 1
+        g["users"].add(ev.get("user_id") or ev.get("username"))
+        g["count"] += 1
+    top = sorted(
+        (
+            {
+                "text": max(g["spellings"], key=g["spellings"].get),
+                "source": source,
+                "users": len(g["users"]),
+                "count": g["count"],
+            }
+            for (_key, source), g in groups.items()
+        ),
+        key=lambda r: (-r["users"], -r["count"], r["text"]),
+    )[:10]
+    rate = {s: (round(accepted[s] / offered[s], 3) if offered[s] else None) for s in ("model", "memory")}
+    notes = [
+        (
+            "offered.model is derived from the next_actions blocks persisted in assistant messages; "
+            "offered.memory counts chat.next_action.offer events; accepted/edited count "
+            "chat.next_action.accept events (edited = the reader changed the text before sending)."
+        ),
+        "The memory chip always sits third, so its rate is not directly comparable to the first model chip's.",
+        (
+            "Units: offered.model counts every chip line persisted in a web answer (one per reader for a "
+            "single-reader session; a co-driven session under-counts); offered.memory counts one offer per "
+            "reader, turn and item. Compare per chip, not across sources as a whole."
+        ),
+    ]
+    if capped:
+        notes.append(
+            f"offered.model was capped at {_NEXT_ACTIONS_CONTENT_CAP} assistant messages; "
+            "narrow the window for an exact count."
+        )
+    if events_capped:
+        notes.append(
+            f"accept/offer events were capped at {_NEXT_ACTIONS_EVENT_CAP}; the counts above are a floor — "
+            "narrow the window for an exact count."
+        )
+    return {
+        "window": window,
+        "offered": offered,
+        "accepted": accepted,
+        "edited": edited,
+        "acceptance_rate": rate,
+        "top_accepted": top,
+        "notes": notes,
+    }
+
+
+@router.get("/next-actions")
+def next_actions(
+    request: Request,
+    window: str = Query("7d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+):
+    """Offered / accepted / edited suggested-action chips per source (spec
+    2026-09-16 §1.4) — a measurement of whether the chips are any good.
+
+    Postgres-only: the accept signal keys on ``turn_id``, which the frozen
+    DuckDB backend does not store, so the typed 501 is the honest answer there
+    (and it is raised before the window is even validated, as chat-cost does).
+    """
+    if not use_pg():
+        raise RequiresPostgresBackend("next-action telemetry")
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+    events_since = since or datetime(1970, 1, 1, tzinfo=UTC)
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        raise HTTPException(status_code=503, detail="chat_unavailable: this instance has no chat repository")
+    # Web answers only: the accept endpoint is a web-chat affordance, so a
+    # Slack or API answer's chips are offers nobody could have taken.
+    contents = repo.assistant_contents_since(since, limit=_NEXT_ACTIONS_CONTENT_CAP, surface="web")
+    accepts, a_capped = collect_server_events(
+        usage_repo(), "chat.next_action.accept", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
+    )
+    offers, o_capped = collect_server_events(
+        usage_repo(), "chat.next_action.offer", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
+    )
+    return summarise_next_actions(
+        accepts,
+        offers,
+        contents,
+        window=window,
+        capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP,
+        events_capped=a_capped or o_capped,
+    )
+
+
 @router.get("/llm-cost")
 def llm_cost(
     window: str = Query("7d", description="1d|7d|30d|all"),
@@ -672,7 +690,7 @@ def llm_cost(
     if by not in _LLM_COST_GROUPS:
         raise HTTPException(status_code=400, detail=f"by must be one of {list(_LLM_COST_GROUPS)}")
     days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
@@ -714,13 +732,13 @@ def llm_cost(
 
 @router.get("/llm-calls")
 def llm_calls(
-    session_id: Optional[str] = Query(None),
-    turn_id: Optional[str] = Query(None),
-    job_id: Optional[str] = Query(None),
-    user_id: Optional[str] = Query(None),
+    session_id: str | None = Query(None),
+    turn_id: str | None = Query(None),
+    job_id: str | None = Query(None),
+    user_id: str | None = Query(None),
     limit: int = Query(100, ge=1, le=1000),
-    before: Optional[str] = Query(None, description="ISO timestamp cursor; fetch rows older than this."),
-    before_id: Optional[str] = Query(
+    before: str | None = Query(None, description="ISO timestamp cursor; fetch rows older than this."),
+    before_id: str | None = Query(
         None, description="Row-id tiebreaker for `before`; pass the previous page's `next_before_id`."
     ),
     admin: dict = Depends(require_admin),
@@ -782,7 +800,7 @@ def llm_calls(
 @router.get("/feedback")
 def feedback(
     window: str = Query("7d", description="1d|7d|30d|all"),
-    verdict: Optional[str] = Query(None, description="up|down"),
+    verdict: str | None = Query(None, description="up|down"),
     limit: int = Query(100, ge=1, le=1000),
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_feedback_repo),
@@ -796,7 +814,7 @@ def feedback(
     if verdict is not None and verdict not in ("up", "down"):
         raise HTTPException(status_code=400, detail="verdict must be one of ['up', 'down']")
     days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
 
     rows = repo.list_feedback(since=since, verdict=verdict, limit=limit)
 

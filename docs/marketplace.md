@@ -19,9 +19,39 @@ FastAPI can read their contents from disk.
   scheduler container raced the app's long-lived DB handle and 500-ed on
   `Could not set lock on file`.
 - Manual re-sync from the UI ("Sync now") hits `POST /api/marketplaces/{id}/sync`.
-- PATs for private repos persist to `${DATA_DIR}/state/.env_overlay` (chmod 600)
-  as `AGNES_MARKETPLACE_<SLUG>_TOKEN`. DuckDB stores only the env-var name
-  (`token_env`), never the secret.
+- PATs for private repos persist through the shared `persist_overlay_token`
+  helper (`app/secrets.py`), whose backend depends on `$AGNES_VAULT_KEY` —
+  the registry stores only the env-var name (`token_env`), never the secret,
+  in every case:
+  - **key present and a valid Fernet key** (production): Fernet-encrypted into
+    the `system_secrets` table, namespaced `env_overlay/<name>`, and an
+    `env-overlay-changed` event tells the other processes to re-read it.
+  - **key absent** (deliberately keyless / single-process): the legacy path —
+    `${DATA_DIR}/state/.env_overlay` (chmod 600) as
+    `AGNES_MARKETPLACE_<SLUG>_TOKEN`.
+  - **key set but malformed**: the write is refused with
+    `VaultKeyInvalidError` rather than silently falling back to that plaintext
+    file.
+- **Any git host, not just GitHub.** The token is handed to git through a
+  per-invocation credential helper reading `$AGNES_TOKEN` / `$AGNES_USERNAME`
+  from the subprocess environment — never argv, never `.git/config`. The Basic
+  auth *username* defaults to GitHub's `x-access-token`; a host that requires
+  its own takes it from the registered URL's userinfo, which Agnes strips
+  before git sees the URL:
+
+  | Host / credential | Register as |
+  |---|---|
+  | GitHub PAT or App installation token | `https://github.com/org/repo.git` |
+  | Bitbucket Cloud repository/project/workspace access token | `https://x-token-auth@bitbucket.org/ws/repo.git` |
+  | Bitbucket Cloud app password | `https://<account>@bitbucket.org/ws/repo.git` |
+  | Bitbucket Cloud API token | `https://<account-email>@bitbucket.org/ws/repo.git` |
+  | GitLab project/group access token | `https://oauth2@gitlab.com/group/repo.git` |
+
+  A *password* in the URL is refused with a 400 (`POST`/`PATCH` alike) — the URL
+  is persisted verbatim into `marketplace_registry.url`, the audit log and the
+  admin table, so the token belongs in the access-token field. Putting the
+  username in the URL is not merely a convenience: git lets a credential helper
+  override a URL-supplied username, so the URL alone would not reach git.
 - Registry lives in DuckDB table `marketplace_registry`.
 - A marketplace can be pinned to a fixed **tag name or full 40-char commit
   SHA** via `ref` (mutually exclusive with `branch` — 400 if both are set).
@@ -163,6 +193,77 @@ the plugin detail page's file list and bundle size apply the same exclusion.
 **Cache:** content-addressed bare repos at `${DATA_DIR}/marketplaces/git-cache/`
 keyed by sha256(filtered content). Two users with the same RBAC view share one
 repo; content change → new repo next to the old one. No TTL / prune yet.
+
+## Updating an uploaded plugin
+
+"Can I change a plugin I already published, or do I have to publish it as a
+new one?" depends on which of the two distinct publishing paths the plugin
+came in through — Agnes has no single "upload a package" action.
+
+**Curated marketplace plugin (this doc's subject — a git repo an admin
+registered under `/admin/marketplaces`).** There is no upload step to redo:
+the plugin's files are whatever is on disk in the curator's own git repo at
+the ref Agnes has checked out. To change it, the curator pushes new commits
+to that repo (same file paths, same plugin `name` in
+`.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json`) and lets
+Agnes re-read them — there is no versioning or review step in between, the
+next successful sync simply serves whatever is now in the clone:
+
+- Nightly sync (`daily 03:00 UTC`) picks it up automatically.
+- An admin can force it immediately: **"Sync now"** in `/admin/marketplaces`,
+  `POST /api/marketplaces/{id}/sync`, or `agnes admin marketplace sync
+  <slug>`.
+- A marketplace pinned to a `ref` (tag or commit SHA) does **not** pick up
+  new commits on its default branch — bump the pinned `ref` first, or the
+  update is invisible to every synced instance.
+- `marketplace-metadata.json` fields (`display_name`, `tagline`,
+  `description`, `use_cases`, `sample_interaction`) are read live from the
+  working tree on each page request, so those specifically update on the
+  next page load without waiting for a sync; the visual fields
+  (`cover_photo`, `video_url`, `category`, `doc_links`) and the plugin list
+  itself only refresh at sync time. See
+  [`curated-marketplace-format.md`](curated-marketplace-format.md).
+- Renaming the plugin (changing `name` in `plugin.json`) is not an update —
+  Claude Code's catalog keys a plugin by that name, so a rename is
+  indistinguishable from retiring the old plugin and publishing a new one.
+
+**Store-uploaded plugin/skill/agent** (the community "flea market" —
+`POST /api/store/entities`, any authenticated user, see
+[`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md)). This one genuinely supports
+in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
+bundle onto the **same entity** rather than requiring a new one.
+
+- The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
+  change it is rejected (400 `type_locked`); that really is "publish a new
+  entity instead."
+- A bundle change is versioned, not overwritten: it's baked into
+  `versions/v<N+1>/plugin/` and re-run through the full guardrails pipeline
+  (inline checks + LLM security review) before it goes live. Existing
+  installers keep being served the prior approved version through that
+  review window; the new version is only promoted to live on an approved
+  verdict (or immediately, if `guardrails.enabled: false`).
+- A second PUT (or a version restore) is refused with 409
+  `prior_version_pending` while an earlier edit is still under review.
+- **Approved** prior versions are kept and restorable — `POST
+  /api/store/entities/{entity_id}/versions/{version_no}/restore` rolls back
+  to one, re-running today's guardrails against it (rules tighten over
+  time, so an old, already-approved version isn't grandfathered in).
+  Restore is deliberately limited to approved versions: a rejected edit is
+  refused with `400 version_not_approved`, so a version that never passed
+  review cannot be reinstated by rolling back to it.
+- A **rejected** edit's bundle bytes are not kept forever. The daily
+  blocked-bundle purge (`store-blocked-purge`, 04:00 UTC) reclaims the
+  `versions/v<N>/` bytes of a submission in a terminal-blocked state once it
+  is older than `guardrails.blocked_bundle_ttl_days` (default 30; `0` retains
+  indefinitely), leaving the item, its live bundle and every install
+  untouched. The submission row, its SHA-256 and its size are preserved on
+  purpose, so the history of the rejection survives even though the bytes do
+  not.
+- A metadata-only PUT (no `file` field — just name/description/category/etc.)
+  skips the bundle pipeline and version bump entirely.
+- Both paths feed the same served `marketplace.zip` / `marketplace.git`; a
+  promoted update invalidates the served ETag so `marketplace.zip`
+  consumers see it on their next fetch.
 
 ## User registration inside Claude Code
 

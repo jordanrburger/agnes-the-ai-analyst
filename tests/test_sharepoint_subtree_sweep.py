@@ -763,6 +763,40 @@ def _install_single_child_sweep(monkeypatch, *, flag: "bool | None", name: str =
     monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
 
 
+def _install_nested_sweep(monkeypatch) -> None:
+    """Graph fakes for a scope root with a NESTED excluded folder:
+    ``root -> Dept`` (inheritance intact, so the walk descends) ``-> Secret``
+    (unknown probe signal, so it is excluded outright, fail-closed) plus a
+    ``Secretish`` sibling that must survive component-safe matching.
+
+    The resulting exclusion entry's ``rel_path`` is two segments deep —
+    which is the only shape that can tell per-segment derivation apart from
+    whole-string derivation.
+    """
+    monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+    async def fake_children(token, drive_id, item_id):
+        if item_id == "root":
+            return [{"id": "Dept", "name": "Dept", "is_folder": True, "child_count": 2}]
+        if item_id == "Dept":
+            return [
+                {"id": "Secret", "name": "Secret", "is_folder": True, "child_count": 0},
+                {"id": "Secretish", "name": "Secretish", "is_folder": True, "child_count": 0},
+            ]
+        if item_id in ("Secret", "Secretish"):
+            return []
+        raise AssertionError(f"unexpected list_item_children call for item_id={item_id!r}")
+
+    async def fake_probe(token, drive_id, item_ids):
+        # `Dept` and `Secretish` inherit cleanly; `Secret` answers nothing at
+        # all, which the sweep treats fail-closed as an outright exclusion.
+        flags = {"Dept": False, "Secretish": False}
+        return {i: flags[i] for i in item_ids if i in flags}
+
+    monkeypatch.setattr(graph_client, "list_item_children", fake_children)
+    monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
+
+
 class TestRetroactiveCleanupAnonymizedScope:
     def test_folder_exclusion_purges_the_anonymized_rows(self, sweep_env, monkeypatch, anonymize_seam):
         conn_id = _make_connection()
@@ -839,3 +873,69 @@ class TestRetroactiveCleanupAnonymizedScope:
         assert result["errors"] == []
         assert _corpus_file_paths(col_id) == {"REDACTED[Secret]/REDACTED[a].docx"}
         assert _last_run(conn_id)["removed_files"] == 1
+
+    def test_a_nested_excluded_folder_purges_the_anonymized_rows_under_it(self, sweep_env, monkeypatch, anonymize_seam):
+        """The derived prefix is built SEGMENT BY SEGMENT, exactly as the
+        crawl built the stored one — for anything deeper than one folder that
+        is the whole fix. Every other case here excludes a single-segment
+        folder, for which per-segment and whole-string anonymization are
+        byte-identical, so none of them can see this (the seam's own unit
+        tests are in ``tests/test_sharepoint_anonymized_prefix.py``)."""
+        conn_id = _make_connection()
+        col_id = _make_collection("Anon Nested Col")
+        _add_scope(conn_id, source_scope_id="root", collection_id=col_id, display_path="Root", anonymize=True)
+
+        _add_corpus_file(col_id, path="REDACTED[Dept]/REDACTED[Secret]/REDACTED[a].docx")
+        _add_corpus_file(col_id, path="REDACTED[Dept]/REDACTED[Secret]/REDACTED[deep]/REDACTED[b].docx")
+        _add_corpus_file(col_id, path="REDACTED[Dept]/REDACTED[open]/REDACTED[keep].docx")
+        # A sibling whose REAL name merely starts with the excluded one —
+        # component-safe matching must leave it alone on the anonymized side
+        # too, and per-segment derivation is what keeps that true.
+        _add_corpus_file(col_id, path="REDACTED[Dept]/REDACTED[Secretish]/REDACTED[keep2].docx")
+
+        _install_nested_sweep(monkeypatch)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"] == []
+        entry = next(e for e in _connection_scope(conn_id, "root")["excluded_subtrees"] if e.get("item_id") == "Secret")
+        assert (entry["kind"], entry["rel_path"]) == ("folder", "Dept/Secret"), "the config side stays REAL"
+        assert _corpus_file_paths(col_id) == {
+            "REDACTED[Dept]/REDACTED[open]/REDACTED[keep].docx",
+            "REDACTED[Dept]/REDACTED[Secretish]/REDACTED[keep2].docx",
+        }
+        assert _last_run(conn_id)["removed_files"] == 2
+
+    def test_an_unresolvable_key_degrades_to_real_paths_instead_of_failing(
+        self, sweep_env, monkeypatch, anonymize_seam, caplog
+    ):
+        """Losing the anonymization key costs the cleanup its anonymized half
+        and nothing else: the pass still runs, the stable-id half and every
+        real-path row are still purged, and the surviving redacted rows are
+        announced in the log rather than passed over silently."""
+        import logging
+
+        from connectors.sharepoint import crawler
+
+        def boom(scopes):
+            raise RuntimeError("vault unreachable")
+
+        monkeypatch.setattr(crawler, "resolve_anonymizer", boom)
+
+        conn_id = _make_connection()
+        col_id = _make_collection("Anon Degraded Col")
+        _add_scope(conn_id, source_scope_id="root", collection_id=col_id, display_path="Root", anonymize=True)
+
+        _add_corpus_file(col_id, path="Secret/pre-flip.docx")  # ingested before the flag was set
+        _add_corpus_file(col_id, path="REDACTED[Secret]/REDACTED[a].docx")
+
+        _install_single_child_sweep(monkeypatch, flag=None)
+
+        with caplog.at_level(logging.WARNING, logger=acl_sync.logger.name):
+            result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"] == [], "a missing key must never fail the sweep"
+        assert _corpus_file_paths(col_id) == {"REDACTED[Secret]/REDACTED[a].docx"}
+        assert _last_run(conn_id)["removed_files"] == 1
+        assert "anonymization key unavailable" in caplog.text
+        assert "matching real paths only" in caplog.text

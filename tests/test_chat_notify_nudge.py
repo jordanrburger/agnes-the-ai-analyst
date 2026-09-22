@@ -54,7 +54,7 @@ def test_nudge_is_armed_after_the_onboarding_takeover_check():
     # file line to `text`, and the gap resolver matches on what was typed.
     # `composedText` rides along separately, only for the resolver's own
     # resubmit (#2446 — "Onboarding resubmit drops attachments").
-    takeover = js.index("if (await onboardingOnUserMessage(rawText, { composedText: text }))")
+    takeover = js.index("if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble }))")
     armed = js.index("onboardingNoteTurnStarted()")
     ready_wait = js.index("serverReadyPromise,")
     assert takeover < armed < ready_wait
@@ -76,16 +76,33 @@ def test_every_terminal_path_disarms_the_nudge():
 
 def test_nudge_is_gated_on_config_link_state_and_prior_answer():
     """noteTurnStarted must bail on every "nothing to ask" condition rather than
-    arm a timer that renders an offer the user can't or shouldn't act on."""
+    arm a timer that renders an offer the user can't or shouldn't act on.
+
+    There are TWO channels now, so the gate is "nothing is offerable" rather
+    than the Telegram-only pair of bails this used to assert. The two
+    conditions it named did not disappear — they moved into
+    `telegramOfferable()`, which the next test pins — and the change is what
+    lets an instance with no bot configured make the offer at all, through the
+    browser's own notifications.
+    """
     js = _onboarding_js()
     body = js.split("export function noteTurnStarted() {", 1)[1].split("\n}", 1)[0]
     # A resubmit mid-turn must not leave two timers armed.
     assert "noteTurnEnded()" in body
     assert "if (!chatMode) return" in body
     assert "nudgeOffered || nudgeDismissed()" in body
-    assert "if (!telegramBot()) return" in body
-    assert "if (notifyLinked === true) return" in body
+    assert "if (!telegramOfferable() && !browserNotifyOfferable()) return" in body
     assert "setTimeout(scheduleNudge, LONG_RUN_MS)" in body
+
+
+def test_telegram_offerability_still_means_configured_and_unlinked():
+    """The two bails the gate above used to spell out, in the one place that
+    now owns them. `notifyLinked === true` is the only "already reachable"
+    state — null is unknown and still worth offering."""
+    js = _onboarding_js()
+    body = js.split("function telegramOfferable() {", 1)[1].split("\n}", 1)[0]
+    assert "telegramBot()" in body, "an instance with no bot configured offers no Telegram"
+    assert "notifyLinked !== true" in body, "an already-linked user is not asked again"
 
 
 def test_nudge_waits_for_a_visible_tab():
@@ -127,12 +144,16 @@ def test_deferred_offers_do_not_stack_listeners():
 
 
 def test_nudge_rechecks_link_state_before_offering():
-    """The page-load snapshot goes stale — the user may have linked in another
-    tab since boot. Re-read, and bail if they're already reachable."""
+    """The page-load snapshot goes stale — the user may have linked Telegram in
+    another tab, or granted browser permission from their profile, in the 45 s
+    since the timer was armed. Re-read BOTH channels at offer time, and bail
+    when neither is left to offer."""
     js = _onboarding_js()
     body = js.split("async function showNotifyNudge() {", 1)[1].split("\n}", 1)[0]
     assert "await loadNotifyState()" in body
-    assert "if (notifyLinked === true) return" in body
+    assert "const telegram = telegramOfferable();" in body
+    assert "const browser = browserNotifyOfferable();" in body
+    assert "if (!telegram && !browser) return" in body
     # One offer per page load whatever becomes of it.
     assert "if (nudgeOffered) return" in body
     assert "nudgeOffered = true" in body

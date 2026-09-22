@@ -215,6 +215,48 @@
     });
   }
 
+  /* `data_app` is the one resource type whose sharing endpoint can answer a
+     structured 409 asking for confirmation (`_guard_data_app_broad_share`,
+     `app/api/sharing.py`) — a `broad_share_needs_confirmation` or
+     `recipient_missing_package_grant` error naming what's risky, with a
+     `hint`. No other shareable type (`collection`, `corpus_file`, `agent`)
+     has `confirm_broad_share` at all, so this is scoped to `data_app` by
+     error code rather than by status alone: a plain 409 elsewhere (or a
+     `data_app` 409 with a different error) falls through to the generic
+     "Could not save" handling unchanged. */
+  var DATA_APP_CONFIRM_ERRORS = ['broad_share_needs_confirmation', 'recipient_missing_package_grant'];
+
+  function isDataAppConfirmable(resourceType, status, body) {
+    return resourceType === 'data_app' && status === 409 && body && body.detail
+      && DATA_APP_CONFIRM_ERRORS.indexOf(body.detail.error) !== -1;
+  }
+
+  function askDataAppConfirm(detail) {
+    var opts = {
+      title: 'This share needs confirmation',
+      message: detail.hint || 'Resend with confirmation to proceed anyway.',
+      confirmText: 'Share anyway',
+      cancelText: 'Cancel',
+      danger: true,
+    };
+    if (typeof window.confirmModal === 'function') return window.confirmModal(opts);
+    return Promise.resolve(window.confirm(opts.title + '\n\n' + opts.message));
+  }
+
+  function putShareState(opts, body) {
+    return fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/'
+          + encodeURIComponent(opts.resourceId), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    });
+  }
+
   function save() {
     if (!current) return;
     var checkboxes = Array.prototype.slice.call(els.groups.querySelectorAll('input[type=checkbox]'));
@@ -238,20 +280,24 @@
       });
       body.levels = levels;
     }
-    fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/'
-          + encodeURIComponent(opts.resourceId), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify(body),
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+
+    putShareState(opts, body).then(function (res) {
+      if (isDataAppConfirmable(opts.resourceType, res.status, res.data)) {
+        return askDataAppConfirm(res.data.detail).then(function (proceed) {
+          if (!proceed) return { ok: false, status: res.status, data: res.data, cancelled: true };
+          return putShareState(opts, Object.assign({}, body, { confirm_broad_share: true }));
+        });
+      }
+      return res;
+    }).then(function (res) {
+      if (res.cancelled) return null;
+      if (!res.ok) throw new Error(window.apiDetailText ? window.apiDetailText(res.data && res.data.detail, 'HTTP ' + res.status) : ('HTTP ' + res.status));
       // Track C6: 202 means at least one group was queued for admin
       // approval rather than granted — carry the status through so the
       // toast can say so instead of claiming sharing is already updated.
-      var queued = r.status === 202;
-      return r.json().then(function (state) { return { state: state, queued: queued }; });
+      return { state: res.data, queued: res.status === 202 };
     }).then(function (result) {
+      if (!result) return; // cancelled — nothing changed, dialog stays open
       var state = result.state;
       if (typeof opts.onSaved === 'function') opts.onSaved(state, opts.trigger);
       else refreshBadge(opts.trigger, state.visibility);

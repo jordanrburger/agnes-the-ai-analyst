@@ -3,26 +3,24 @@
 import logging
 import uuid
 
+import duckdb
+from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-import duckdb
-from argon2 import PasswordHasher
-
-from app.auth.jwt import create_access_token
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.db import SYSTEM_ADMIN_GROUP
-from src.user_identity import normalize_email
-
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +227,7 @@ async def bootstrap(
         raise HTTPException(
             status_code=403,
             detail=(
-                "Bootstrap disabled — this instance is already initialised (an "
+                "Bootstrap disabled — this instance is already initialized (an "
                 "admin or a password-holding user exists). Provision the first "
                 "admin via SEED_ADMIN_EMAIL / sign in and manage admins under "
                 "/admin/access, or present a valid X-Bootstrap-Token header when "

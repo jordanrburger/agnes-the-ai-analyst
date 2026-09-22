@@ -23,10 +23,11 @@ read by nothing. ``/api/sharing/skill/...`` must 404 rather than pretend.
 """
 
 from __future__ import annotations
-import pytest
 
 import re
 from pathlib import Path
+
+import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -222,9 +223,26 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
     `default_agent_undeletable`). Without the flag on the wire the page renders
     a delete control anyway, and clicking it optimistically removes the row,
     fails, restores it, and toasts a bare "HTTP 400" — so the guard reads as a
-    glitch. Assert both halves: the projection, and that the two render sites
-    branch on it.
+    glitch. Assert all three: the raw `is_default` projection, the `card`
+    projection the page's two render sites actually branch on today, and (a
+    source check, since this harness has no JS engine to execute `agents.html`'s
+    render functions) that both sites still gate their delete control on it.
+
+    The `tpl.count("a.is_default") >= 2` this replaces started failing after
+    Task 8's ruling: the list card (`trailingControlHtml`) and the builder
+    header (`headActionsHtml`) were moved to read `cardOf(a).ownership.kind`
+    instead of re-deriving the same precedence from `a.mine`/`a.is_default`
+    themselves (review fix round 1, Important 2 / coordinator ruling 1,
+    commits 8998ba1cf/a9a8e1a93) — a correctness improvement, not a
+    regression, since the raw `is_default`/`mine` fields could disagree with
+    the server's own `ownership` precedence for a shared row. The literal
+    string `a.is_default` was always going to drop to a single occurrence (a
+    comment) once both call sites shared one derivation; the old test's count
+    check was pinned to source text the ruling deliberately retired, not to
+    the actual guarantee (delete hidden for the default agent, in both
+    places).
     """
+    import re
     from pathlib import Path
 
     from src.repositories import agents_repo
@@ -236,12 +254,42 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
     listed = c.get("/api/v1/agents", headers=_auth(tok)).json()["data"]
     by_id = {a["id"]: a for a in listed}
     assert by_id[default_id]["is_default"] is True
-    # A user-created agent is not the default — the flag has to discriminate.
+    assert by_id[default_id]["card"]["ownership"]["kind"] == "default", (
+        "the card projection both render sites read must also mark the default agent"
+    )
+    # A user-created agent is not the default — both the raw flag and the
+    # card must discriminate it from the seeded one.
     mine = _create_agent(seeded_app, tok, name="Ordinary")
-    assert c.get(f"/api/v1/agents/{mine['id']}", headers=_auth(tok)).json()["is_default"] is False
+    mine_row = c.get(f"/api/v1/agents/{mine['id']}", headers=_auth(tok)).json()
+    assert mine_row["is_default"] is False
+    assert mine_row["card"]["ownership"]["kind"] != "default"
 
+    # The API-level guarantee the render sites exist to reflect: deleting the
+    # default answers the typed refusal, never a raw 500 the page would have
+    # to paper over with an optimistic-then-restore dance.
+    rdel = c.delete(f"/api/v1/agents/{default_id}", headers=_auth(tok))
+    assert rdel.status_code == 400
+    assert rdel.json()["detail"]["code"] == "default_agent_undeletable"
+
+    # Source check, scoped to each named render function (not a whole-file
+    # grep): both `trailingControlHtml` (the list card) and `headActionsHtml`
+    # (the builder header) must gate their delete control on the SAME
+    # `cardOf(a).ownership.kind` the wire assertions above just proved marks
+    # the default agent — the expression the template actually uses today,
+    # not the retired `a.is_default`/`a.mine` one.
     tpl = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-    assert tpl.count("a.is_default") >= 2, "both the list card and the builder header must branch on is_default"
+
+    def _function_body(name: str) -> str:
+        m = re.search(r"\n  function " + re.escape(name) + r"\(a\) \{\n(.*?\n  \}\n)", tpl, re.DOTALL)
+        assert m, f"{name}(a) not found in agents.html — render-site layout changed"
+        return m.group(1)
+
+    for fn_name in ("trailingControlHtml", "headActionsHtml"):
+        body = _function_body(fn_name)
+        assert "cardOf(a).ownership.kind" in body, (
+            f"{fn_name} must read the card's ownership.kind to decide the delete control"
+        )
+        assert "'default'" in body, f"{fn_name} must gate on the 'default' ownership kind"
 
 
 def test_agent_named_default_does_not_claim_the_reserved_slug(seeded_app):
@@ -784,7 +832,7 @@ def _css_rule(sheet: str, selector: str, containing: str = "") -> str:
         if "{" not in chunk:
             continue
         head, body = chunk.rsplit("{", 1)
-        head = re.sub(r"/\*.*?\*/", "", head, flags=re.S)
+        head = re.sub(r"/\*.*?\*/", "", head, flags=re.DOTALL)
         if selector in {s.strip() for s in head.split(",")} and containing in body:
             return body
     raise AssertionError(f"no rule for {selector!r} containing {containing!r}")
@@ -829,7 +877,9 @@ def test_page_header_carries_the_controls_and_the_bands_own_the_top(seeded_app):
     head_rule = text.split(".library-page .idx-head {", 1)[1].split("}", 1)[0]
     assert "position: sticky" not in head_rule
     band_rule = text.split(".lib-band { position: sticky;", 1)[1].split("}", 1)[0]
-    assert "top: 0;" in band_rule
+    # 0px under the column rail; under `nav_style: topbar` the same rule reads
+    # the bar's height, so "own the top" means "own the top below any chrome".
+    assert "top: var(--app-header-height, 0px);" in band_rule
 
     # The dock is gone from THIS page — markup, veil and the card the retired
     # resize animation observed.
@@ -842,6 +892,7 @@ def test_page_header_carries_the_controls_and_the_bands_own_the_top(seeded_app):
     assert 'class="fbar-dock"' not in text
     assert "fbar-dock__veil" not in text
     assert "fbar-dock__card" not in text
+
 
 def test_library_title_carries_no_setup_caveat(seeded_app):
     """The caveat never rides the TITLE: no `.pnote` panel under the lede, and no
@@ -872,8 +923,7 @@ def test_library_title_carries_no_setup_caveat(seeded_app):
     # is the name and nothing else, which is the property the old literal was
     # really expressing.
     assert re.search(r"<h1[^>]*>Library</h1>", text), (
-        "the Library h1 must contain the page name alone — a pill or badge "
-        "inside it is what this guards against"
+        "the Library h1 must contain the page name alone — a pill or badge inside it is what this guards against"
     )
     # The title stands alone. The prose lede that used to follow it is gone —
     # what it became is the count, and the count belongs on the list.
@@ -895,7 +945,7 @@ def test_library_title_carries_no_setup_caveat(seeded_app):
     # Copy checks run against the VISIBLE page: the page-local <style> block
     # documents the wording this replaced, and a whole-document substring search
     # would match that commentary rather than anything a reader sees.
-    body = re.sub(r"<(style|script)\b.*?</\1>", "", text, flags=re.S | re.I)
+    body = re.sub(r"<(style|script)\b.*?</\1>", "", text, flags=re.DOTALL | re.IGNORECASE)
     assert "may be incomplete" not in body
     assert "still being prepared" not in body
     assert "What this means" not in body
@@ -927,6 +977,7 @@ def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
         "the note is nested inside #lib-item-count; the filter toolbar's count "
         "rewrite will delete it on the first facet click"
     )
+
 
 def test_data_apps_schedule_badge_retired_when_the_kind_shipped(seeded_app):
     """The "Data apps coming soon" badge promised the kind would land in the

@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from cli.lib.pull import run_pull
+from src.semantic.cache_render import read_cache_header
 
 
 @pytest.fixture(autouse=True)
@@ -209,6 +210,26 @@ def test_bundle_fetch_error_is_recorded_and_does_not_abort_the_pull(tmp_path, mo
     # A best-effort failure must not prevent the rest of the pull from
     # completing — the DuckDB file is still the load-bearing artifact.
     assert (tmp_path / "user" / "duckdb" / "analytics.duckdb").exists()
+
+
+def test_written_brief_header_is_read_cache_header_parseable(tmp_path, monkeypatch):
+    """`read_cache_header` (src/semantic/cache_render.py) is the read-side
+    counterpart of the header `_sync_semantic_cache`/`render_semantic_cache`
+    write on every `agnes pull` — round-trip check, no behavior change."""
+    _server(
+        monkeypatch,
+        bundle=_bundle([_model_row(content_hash="deadbeef")], ttl_seconds=3600, generated_at="2026-01-01T00:00:00Z"),
+    )
+    run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    header = read_cache_header(tmp_path / "semantic" / "retail" / "_brief.md")
+
+    assert header == {
+        "generated_at": "2026-01-01T00:00:00Z",
+        "content_hash": "deadbeef",
+        "source_slug": "retail",
+        "ttl_seconds": 3600,
+    }
 
 
 def test_dry_run_writes_nothing(tmp_path, monkeypatch):

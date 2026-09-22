@@ -122,6 +122,7 @@
         desc: els.desc.value,
         status: els.status.value,
         category: els.category.value,
+        questions: els.questions.value,
         tables: Array.from(st.tablesSelected),
         /* Every table id the registry held when we left. Diffing it on the
            way back is what lets the trip's registrations come back ALREADY
@@ -230,6 +231,25 @@
       '        <div id="pdw-tables" class="pdw-tables"></div>' +
       '        <p class="ds-drawer__hint" id="pdw-tables-reach" hidden></p>' +
       '      </div>' +
+      /* What to ASK of it — and until now there was nowhere in the product to
+         write one. The chat landing offers these under the composer, four at a
+         time, round-robin across the packages a reader can reach; the only
+         writers were POST/PUT /api/data-packages, so any instance that had not
+         scripted against the API had none, and the first screen fell back to
+         questions derived from the metric catalog. That fallback is good and
+         stays; it just should not be the only thing an instance can offer.
+
+         A textarea, one per line. A list of short strings in a form is a
+         textarea — a repeater with + and x buttons would be a widget standing
+         in for the Enter key. */
+      '      <div class="ds-drawer__field" id="pdw-questions-field">' +
+      '        <label for="pdw-questions">Questions to suggest <span class="ds-drawer__opt">(optional)</span></label>' +
+      '        <p class="ds-drawer__hint" style="margin:0 0 8px;">One per line. These appear under the chat' +
+      '          composer for anyone who can reach this package, so write them the way a person would ask' +
+      '          them &mdash; and only ones this data can answer.</p>' +
+      '        <textarea id="pdw-questions" autocomplete="off" rows="4"' +
+      '          placeholder="Which accounts churned last quarter?&#10;How did paid search convert last month?"></textarea>' +
+      '      </div>' +
       /* Access opens in the picker modal, the way every other "choose from a
          list" in these builders does — it was the one inline disclosure among
          them, and a <details> that hides the whole access model behind a
@@ -287,6 +307,7 @@
       desc: root.querySelector('#pdw-desc'),
       status: root.querySelector('#pdw-status'),
       category: root.querySelector('#pdw-category'),
+      questions: root.querySelector('#pdw-questions'),
       access: root.querySelector('#pdw-access'),
       groups: root.querySelector('#pdw-groups'),
       tablesField: root.querySelector('#pdw-tables-field'),
@@ -597,6 +618,7 @@
     els.desc.value = d.desc || '';
     if (d.status) els.status.value = d.status;
     els.category.value = d.category || '';
+    els.questions.value = d.questions || '';
     // A slug that no longer follows the name was edited by hand; keep it off
     // the auto-derive path, exactly as `applyMode('edit')` does.
     st.slugTouched = !!(d.slug && d.slug !== slugify(d.name || ''));
@@ -1046,7 +1068,7 @@
           '<a class="pdw-pickfoot__opt" href="/admin/tables">' +
             '<span class="pdw-pickfoot__label">Register a table</span>' +
             '<span class="pdw-pickfoot__hint">It is in a source you have already connected, ' +
-            'but nothing has catalogued it yet.</span>' +
+            'but nothing has cataloged it yet.</span>' +
           '</a>' +
           '<button type="button" class="pdw-pickfoot__opt" data-pdw-connect>' +
             '<span class="pdw-pickfoot__label">Connect a source</span>' +
@@ -1568,6 +1590,11 @@
           name: els.name.value || '',
           description: els.desc.value || '',
           tables: Array.from(st.tablesSelected),
+          // What is in the box now, for the same reason the groups below are
+          // sent: a turn that cannot see the questions already written
+          // re-proposes them, and the admin watches their own edits be
+          // overwritten by a near-duplicate.
+          example_questions: questionLines(),
           // What is TICKED, not only what was already saved. `grantsOriginal`
           // is the edit-mode baseline and is empty in create mode, so sending
           // it meant the conversation never saw the groups on screen — and
@@ -1612,6 +1639,17 @@
       syncSubmitGate();
     }
     if (typeof patch.description === 'string' && !mine(els.desc)) els.desc.value = patch.description;
+    /* Proposed questions REPLACE the box rather than appending to it: a turn
+       answers with the whole set it thinks belongs (the server sanitizes the
+       count and the length — see `_sanitize_patch`), and appending would grow
+       the list past the cap every time the admin asked for another pass. The
+       admin still edits or deletes any line before Save, which is the review
+       step that makes a generated suggestion safe to ship. An empty array is
+       a real answer — "I cannot write one from these tables" — so it clears
+       the box rather than being ignored. */
+    if (Array.isArray(patch.example_questions) && !mine(els.questions)) {
+      els.questions.value = patch.example_questions.join('\n');
+    }
     if (Array.isArray(patch.tables)) {
       patch.tables.forEach(function (id) { st.tablesSelected.add(id); });
       renderTables();
@@ -1713,6 +1751,13 @@
     els.desc.value = '';
     els.status.value = 'prod';
     els.category.value = '';
+    /* The one field the reset forgot. Every other value here is cleared per
+       open, so the previous package's suggested questions survived into the
+       next CREATE and were POSTed with it — an admin who edited Revenue and
+       then made a new package shipped Revenue's questions on it, silently, and
+       the landing then offered them against data they were not written for.
+       Edit mode overwrites this from the API in `hydratePackage`. */
+    els.questions.value = '';
     els.groups.innerHTML = '';
     els.err.hidden = true;
     syncSubmitGate();
@@ -1776,6 +1821,9 @@
       els.desc.value = pkg.description || '';
       els.status.value = pkg.status || 'prod';
       els.category.value = pkg.category || '';
+      // The API answers with `example_questions: []` for a package that has
+      // none (see `_serialize`), so this is empty rather than "undefined".
+      els.questions.value = (pkg.example_questions || []).join('\n');
       els.submit.disabled = false;
     }).catch(function (e) {
       fail('Could not load the package: ' + e.message);
@@ -1839,6 +1887,38 @@
     els.err.textContent = msg;
     els.err.hidden = false;
     els.submit.disabled = false;
+  }
+
+  /* The suggestion textarea as the API's array of strings.
+     Blank lines are how people separate thoughts, so they are dropped rather
+     than sent as empty questions — an empty string would reach the landing
+     page as a row with no words in it. The two caps are the server's own
+     (`EXAMPLE_QUESTIONS_MAX_COUNT` / `EXAMPLE_QUESTION_MAX_CHARS` in
+     app/api/data_packages.py) and are checked here as well so a long paste
+     comes back as a sentence instead of a 422 the admin has to decode.
+     Restated rather than imported — this file cannot read Python — so
+     `tests/test_package_builder_example_questions.py` asserts the two numbers
+     against the endpoint's own constants. */
+  var QUESTIONS_MAX = 12;
+  var QUESTION_CHARS = 200;
+
+  function questionLines() {
+    return (els.questions.value || '').split('\n').map(function (q) {
+      return q.trim();
+    }).filter(function (q) { return !!q; });
+  }
+
+  function questionsProblem(list) {
+    if (list.length > QUESTIONS_MAX) {
+      return 'Up to ' + QUESTIONS_MAX + ' suggested questions — this has ' + list.length + '.';
+    }
+    var long = list.filter(function (q) { return q.length > QUESTION_CHARS; });
+    if (long.length) {
+      return long.length === 1
+        ? 'One question is longer than ' + QUESTION_CHARS + ' characters — shorten it, or move the detail into the description.'
+        : long.length + ' questions are longer than ' + QUESTION_CHARS + ' characters.';
+    }
+    return null;
   }
 
   /* ── Who gets it ──────────────────────────────────────────────────────
@@ -1967,6 +2047,13 @@
       els.slug.focus({ preventScroll: true });
       return;
     }
+    var questions = questionLines();
+    var badQuestions = questionsProblem(questions);
+    if (badQuestions) {
+      fail(badQuestions);
+      els.questions.focus({ preventScroll: true });
+      return;
+    }
 
     if (st && st.mode === 'edit') {
       els.submit.disabled = true;
@@ -1983,6 +2070,11 @@
           description: els.desc.value.trim() || null,
           status: els.status.value || 'prod',
           category: els.category.value.trim(),
+          // ALWAYS sent in edit mode, `[]` included: the repo writes any
+          // non-None value, so an emptied box has to send the empty list or
+          // there would be no way to take a suggestion back off the landing
+          // page once it was written.
+          example_questions: questions,
         }),
       }).then(function (saved) {
         // Membership diff, after the metadata write. Both directions are
@@ -2098,6 +2190,10 @@
         description: els.desc.value.trim() || null,
         status: els.status.value || 'prod',
         category: els.category.value.trim() || null,
+        // `null` rather than `[]` on create, so a package nobody wrote
+        // questions for keeps the column NULL exactly as before this field
+        // existed. Both read back as "none"; this one does not rewrite rows.
+        example_questions: questions.length ? questions : null,
       }),
     }).then(function (created) {
       // The create endpoint answers with `{id}` and nothing else, so the

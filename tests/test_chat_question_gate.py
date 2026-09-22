@@ -13,6 +13,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from app.chat.runner import (
     MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
     QUESTION_DISMISSED_MESSAGE,
@@ -60,6 +62,49 @@ def test_answered_roundtrip():
         resolved = [f for f in emitted if f["type"] == "question_resolved"]
         assert resolved and resolved[0]["decision"] == "answered"
         assert resolved[0]["answers"] == {"Which color?": "Red"}
+        assert gate.awaiting_answer() is False
+
+    asyncio.run(_run())
+
+
+def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped():
+    """Devin review round 3, the QuestionGate twin: the future must exist
+    before the request frame is published, or an immediate answer is dropped
+    by `resolve()` and the question parks until its own timeout."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = QuestionGate(lambda f: None, timeout_seconds=5)
+        answered: list[bool] = []
+
+        def _emit_and_answer_at_once(frame: dict) -> None:
+            emitted.append(frame)
+            if frame["type"] == "question_request":
+                answered.append(gate.resolve(frame["request_id"], {"Which color?": "Red"}))
+
+        gate._emit = _emit_and_answer_at_once
+        outcome, answers = await gate.ask(_tool_input())
+
+        assert answered == [True], "the gate did not know its own request id when the answer arrived"
+        assert (outcome, answers) == ("answered", {"Which color?": "Red"})
+        assert gate.awaiting_answer() is False
+
+    asyncio.run(_run())
+
+
+def test_a_question_whose_emit_fails_leaves_nothing_pending():
+    """Registering before emitting must not leak a future nobody can resolve —
+    `awaiting_answer()` pins the turn watchdog open while it is there."""
+
+    async def _run():
+        gate = QuestionGate(lambda f: None, timeout_seconds=5)
+
+        def _broken_emit(frame: dict) -> None:
+            raise RuntimeError("stdout is gone")
+
+        gate._emit = _broken_emit
+        with pytest.raises(RuntimeError):
+            await gate.ask(_tool_input())
         assert gate.awaiting_answer() is False
 
     asyncio.run(_run())
@@ -393,6 +438,9 @@ def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
         assert by_type["question_resolved"]["decision"] == "timeout"
         assert by_type["error"]["kind"] == "human_input_timeout"
         assert by_type["error"]["message"] == TURN_STOPPED_NO_ANSWER
+        # The stop landed, so the web client may offer to pick up from here
+        # (its Continue button keys on this, not on the sentence).
+        assert by_type["error"]["resumable"] is True
         assert "done" in by_type
         # The point of the whole change: no answer was invented.
         assert "assistant_message" not in by_type, f"the turn produced an answer anyway: {frames}"

@@ -1,0 +1,549 @@
+"""Inbound receiver for an external support tracker — ``POST /api/support/changes``.
+
+The other half of the ``support`` config block (``app/support_config.py``).
+An instance mirrors its issue reports to a configured tracker; when something
+changes there, the tracker pushes a snapshot here and this route applies it to
+``issue_reports`` / ``issue_comments``.
+
+Vendor-neutral throughout (``CONTRIBUTING.md`` -> "Vendor-agnostic public
+repo"): a configured endpoint and a shared secret, never a named product.
+
+Seven things about this route, each of which has a failure mode behind it:
+
+* **200 means durably applied.** A non-2xx costs the sender nothing — its
+  sweep re-pushes whatever did not land — while a premature 200 loses the
+  change in silence, because the sender never re-sends what it believes
+  arrived. So the whole batch is validated first and each change is applied
+  in its own transaction before the response is built.
+
+* **The push secret is checked before ANY repository is resolved**, which is
+  deliberately the opposite of ``app/api/issues.py``, where the repo is a
+  FastAPI dependency so a DuckDB instance answers a typed 501 rather than a
+  422. Here auth comes first, so an unauthenticated caller learns nothing
+  about this instance — not even which app-state backend it runs. It is also
+  what keeps the mutation parity sweep clean with no exemption: with no
+  secret configured both backends answer the same 503.
+
+* **Unconfigured is 503**, not 404 and not 401. An operator who has not set
+  ``AGNES_SUPPORT_PUSH_SECRET`` has a misconfiguration; saying so beats
+  pretending the route is absent or that the caller guessed wrong. Same
+  posture as ``app/api/jira_webhooks.py``'s missing-secret branch.
+
+* **``author_kind`` is taken from the sender and refused if unrecognised.**
+  The sender classifies identity-first: on an instance whose reporter holds a
+  staff account, re-deriving the kind locally would label that reporter's own
+  emailed reply as support in their own thread. Defaulting an unknown value
+  picks one of those two lies silently; a 400 is visible.
+
+* **A comment's attachments arrive as REFS, never as bytes.** The push names
+  each file (id, filename, media type, size) and this instance fetches the
+  bytes afterwards, through the outbound credentials it already holds. A
+  thread carrying three screenshots therefore costs the same push as one
+  carrying none, and a push that is refused for any other reason has not
+  moved a single byte of anybody's file.
+
+* **The sender's ``admin`` is stored as ``support``**, since 2026-09-22, and
+  that is a translation rather than a re-derivation. The kind still comes from
+  the sender; only its name is mapped into the vocabulary this side stores,
+  because ``admin`` already means something else here — an administrator of
+  THIS instance, who on a customer-run instance is the customer's own staff.
+  One word for both badged a tracker agent's reply **Admin** to a reporter who
+  administers nothing.
+
+  **It is allowed because it is total.** This route is the only path that
+  writes an externally supplied ``author_kind``: ``apply_external_change`` has
+  exactly one caller, below, and its only client is the tracker-side app,
+  which emits two values and never ``support``. So every ``admin`` that
+  reaches here is a tracker-side agent.
+
+  The alternative was for that sender to put ``support`` on the wire, which is
+  the ``awaiting_customer`` ordering exactly: this receiver validates a batch
+  whole, so an instance that had not shipped the new value yet would refuse
+  every change in the push, and "running on every mirroring instance" is not a
+  fact any deploy can check.
+
+  **``support`` is accepted anyway, as itself**, which is what gives the
+  translation an exit rather than making it permanent. Refusing it would have
+  left one wire word meaning opposite parties depending on direction, for
+  ever. Accepting it costs one entry and means that the day a sender is known
+  to be new enough to say the word this side stores, it can, and the alias
+  goes.
+
+* **An unknown issue is skipped, not fatal.** A report deleted locally must
+  not wedge the rest of the batch: the sweep would re-push the same batch
+  every hour and every other change in it would fail behind the one that
+  cannot apply.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+
+from app import support_config
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUSES, WIRE_AUTHOR_KINDS
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["support"])
+
+#: The only contract this endpoint speaks. A sender on a newer one is refused
+#: rather than best-effort parsed: a field whose meaning changed would be
+#: applied under its old meaning, silently.
+CONTRACT_VERSION = 1
+
+#: A snapshot carries every public comment on a report, each capped at 8000
+#: chars by the local comment API. This is a hard ceiling against a hostile or
+#: misbehaving caller, not a working-set estimate. Enforced by STREAMING the
+#: body, so an oversized one is never buffered whole first — same discipline
+#: as ``app/api/sharepoint_webhooks.py``.
+_MAX_BODY_BYTES = 5 * 1024 * 1024
+
+#: Per-field caps. `_MAX_COMMENT_BODY` deliberately equals the 8000 that
+#: `CommentCreate` (`app/api/issues.py`) imposes on a locally written
+#: comment: the two land in the same column and are rendered by the same
+#: surfaces, so a synced thread must not be able to hold something a
+#: reporter could never have typed. The other two are generous bounds on
+#: values nothing parses — an identifier and a human-facing label — sized
+#: to refuse abuse rather than to constrain a real tracker.
+_MAX_COMMENT_BODY = 8000
+_MAX_ID = 128
+_MAX_NAME = 300
+
+#: How many files one comment may name. A ref costs nothing to store and the
+#: bytes are fetched afterwards, so this bounds abuse rather than a real
+#: reply — an agent attaching more than a couple of screenshots to one
+#: message is already unusual, and a push naming thousands would have this
+#: instance fetch them one at a time for as long as it took.
+_MAX_ATTACHMENTS = 25
+
+#: A media type is stored and handed back as a response header; nothing here
+#: parses it. Long enough for a real ``application/vnd.…`` carrying
+#: parameters.
+_MAX_MEDIA_TYPE = 255
+
+#: A sanity bound on a number that is shown to a reporter and reserved
+#: against, NOT a mirror of the sender's own fetch ceiling — that one is the
+#: sender's to enforce and may change without this receiver hearing about it,
+#: which is the cross-repo coupling `_MAX_COMMENT_BODY` deliberately accepts
+#: and this one deliberately does not.
+_MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
+
+#: How long the request-path fetch may run before it leaves the rest to the
+#: worker. Comfortably more than one file on a healthy link, and far less than
+#: a worker tick.
+_REQUEST_FETCH_BUDGET_SECONDS = 60.0
+
+#: The one constraint whose violation means "a concurrent push won the race",
+#: which is retryable. Matched by name against the driver's error text so any
+#: OTHER integrity failure stays a 500 rather than being mislabelled as a
+#: conflict the sender should retry for ever. Defined in migration
+#: ``0124_issue_reports_external``.
+_DEDUP_INDEX = "uq_issue_comments_external_id"
+
+
+class _Invalid(Exception):
+    """A payload this endpoint will not act on. Carries no caller data."""
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": code, "message": message}, status_code=status)
+
+
+class _TooLarge(Exception):
+    """Body past the cap. Its own type so the handler can answer in this
+    route's envelope — ``HTTPException`` would return FastAPI's ``detail``
+    shape, and a caller parsing one error shape would find a different one
+    for this single status."""
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    total = 0
+    chunks: list[bytes] = []
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > _MAX_BODY_BYTES:
+            raise _TooLarge
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _bearer(request: Request) -> str:
+    header = (request.headers.get("authorization") or "").strip()
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+def _authenticated(request: Request, secret: str) -> bool:
+    """Constant-time comparison, on BYTES.
+
+    ``hmac.compare_digest`` raises ``TypeError`` on a non-ASCII ``str``, and
+    the header is fully caller-supplied — comparing the strings directly
+    would turn any non-ASCII bearer into an unhandled 500, which is a
+    different answer from 401 and therefore an oracle.
+    """
+    return hmac.compare_digest(_bearer(request).encode("utf-8"), secret.encode("utf-8"))
+
+
+def _timestamp(value: Any, field: str) -> datetime:
+    """Parse an ISO-8601 timestamp, and REFUSE one with no offset.
+
+    The columns these land in are ``timestamptz``, so a naive value is
+    resolved against whatever the session's timezone happens to be. For
+    ``external_updated_at`` that is the ordering fence itself: the same
+    instant sent naively by two senders, or by one sender either side of a
+    timezone change, orders differently, and the losing snapshot applies
+    stale tracker state (CWE-20).
+
+    Refusing rather than assuming UTC, which is the opposite of what
+    ``support_config.cutover_at()`` does, and deliberately: that value is
+    typed by an operator who means local midnight, while this one is
+    machine-generated by a sender that always emits an offset. A naive value
+    here means the sender is wrong, and saying so beats guessing correctly
+    most of the time.
+    """
+    if not isinstance(value, str):
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
+        raise _Invalid(f"{field} must carry a UTC offset (e.g. 2026-09-10T12:00:00+00:00)")
+    return parsed
+
+
+def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> str | None:
+    """A string field, bounded.
+
+    ``max_length`` is mandatory rather than defaulted: every string on this
+    payload is stored in a column a local caller reaches through a capped
+    API, and a cap that is easy to forget is one that gets forgotten. The
+    5 MiB body limit bounds the request, not the field — without this one
+    comment could arrive hundreds of times longer than
+    ``CommentCreate`` (``app/api/issues.py``) permits anyone to write, and
+    be stored and served back on every issue-detail surface.
+    """
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise _Invalid(f"{field} must be a non-empty string" if required else f"{field} must be a string or null")
+    # Blank-is-absent is decided BEFORE the length check, and the order is
+    # the point. A whitespace-only optional value carries no content at any
+    # length, so measuring it first rejects a snapshot over a field that
+    # means nothing — and since the sender re-pushes every 400, it would
+    # retry that snapshot for ever.
+    #
+    # Blank OPTIONAL means absent, not present-and-empty: storing `""` in
+    # `external_key` would make the report look mirrored to `resolve()`'s
+    # `external_key IS NULL` guard, which then refuses the local Resolve on
+    # a report no tracker holds, naming the empty string as where to close
+    # it instead.
+    if not required and not value.strip():
+        return None
+    if len(value) > max_length:
+        raise _Invalid(f"{field} must be at most {max_length} characters")
+    return value
+
+
+def _canonical_key(value: str | None) -> str | None:
+    """The tracker's key, stored the way every surface hands it back.
+
+    This is the only place the key ENTERS, and every surface that offers it
+    to a reader trims what they give back: the drawer, `agnes issue show`,
+    the `?report=` deep link, the MCP tools. Stored padded, the key shown and
+    the key stored differ and nobody can act on what they see — the lookup's
+    own `BTRIM` (`IssueReportsPgRepository.get`) is the belt to this brace.
+
+    Deliberately NOT folded into `_text`: that is shared with the comment
+    BODY, which is the tracker user's prose. Trimming an identifier is
+    canonicalization; trimming prose is editing it, and this receiver has no
+    business doing that silently. Blank is already `None` by the time it gets
+    here (`_text`'s `required=False` branch), which must stay — `''` reads as
+    externally managed to `resolve()`'s `external_key IS NULL` guard.
+    """
+    return value.strip() if value else None
+
+
+def _size(value: Any, field: str) -> int:
+    """A byte count, as an integer, bounded at both ends.
+
+    ``bool`` is excluded explicitly because it is an ``int`` in Python, and a
+    payload carrying ``true`` here is malformed rather than one byte long —
+    the same trap ``_parse`` sidesteps on ``contract_version``.
+    """
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise _Invalid(f"{field} must be an integer number of bytes")
+    if value < 0 or value > _MAX_ATTACHMENT_SIZE:
+        raise _Invalid(f"{field} must be between 0 and {_MAX_ATTACHMENT_SIZE} bytes")
+    return value
+
+
+def _attachments(raw: Any) -> list[dict[str, Any]]:
+    """The files one comment names. Refs only — the bytes are fetched later.
+
+    Absent and empty are the same thing, deliberately: every comment written
+    before this field existed carries no key, and a sender that has nothing
+    to declare should not have to send an empty list to say so.
+
+    Duplicate ids within one comment are refused rather than collapsed. They
+    cannot come from a well-formed snapshot, the unique index would abort the
+    whole transaction on the second one anyway, and answering 400 here says
+    which payload was wrong instead of surfacing as a retryable-looking 409
+    the sender would repeat for ever.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise _Invalid("comment attachments must be a list")
+    if len(raw) > _MAX_ATTACHMENTS:
+        raise _Invalid(f"a comment may carry at most {_MAX_ATTACHMENTS} attachments")
+
+    parsed: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _Invalid("each attachment must be an object")
+        # `_canonical_key` for the reason it exists: this is an identifier,
+        # not prose. Stored padded it would pass here and then fail the
+        # sender's own path check, so the file would be stamped permanently
+        # and lost to a space, and the minted URL in the comment body could
+        # never match it either.
+        external_id = _canonical_key(_text(item.get("id"), "attachment id", max_length=_MAX_ID))
+        # **Refused here rather than stored and stamped later.** Three layers
+        # enforce this shape (the fetch will not build a path from it, the
+        # serve route will not read one back), so a ref outside it is a row
+        # whose only future is a `fetch_error` recording that validation was
+        # skipped. Saying 400 tells the sender which payload was wrong, which
+        # is what this receiver does with every other unusable value.
+        if not external_id or not ATTACHMENT_ID_RE.match(external_id):
+            raise _Invalid("attachment id must be 1-128 characters of A-Z, a-z, 0-9, _ or -")
+        if external_id in seen:
+            raise _Invalid("attachment ids must be unique within a comment")
+        seen.add(external_id)
+        parsed.append(
+            {
+                "external_attachment_id": external_id,
+                "filename": _text(item.get("filename"), "attachment filename", max_length=_MAX_NAME),
+                "media_type": _text(item.get("media_type"), "attachment media_type", max_length=_MAX_MEDIA_TYPE),
+                "size_bytes": _size(item.get("size"), "attachment size"),
+            }
+        )
+    return parsed
+
+
+def _comment(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _Invalid("each comment must be an object")
+    # `isinstance` first: a dict lookup on an unhashable value (a list, an
+    # object) raises `TypeError`, which would answer a bare 500 to what is an
+    # ordinary bad payload. The tuple membership test this replaced could not.
+    wire_kind = raw.get("author_kind")
+    kind = WIRE_AUTHOR_KINDS.get(wire_kind) if isinstance(wire_kind, str) else None
+    # From the sender, but not unchecked: an unrecognised kind is refused
+    # rather than defaulted. See the module docstring.
+    if kind is None:
+        raise _Invalid(f"comment author_kind must be one of {', '.join(WIRE_AUTHOR_KINDS)}")
+    return {
+        "id": _text(raw.get("id"), "comment id", max_length=_MAX_ID),
+        "body": _text(raw.get("body"), "comment body", max_length=_MAX_COMMENT_BODY),
+        "author_kind": kind,
+        "author_display_name": _text(
+            raw.get("author_display_name"), "comment author_display_name", required=False, max_length=_MAX_NAME
+        ),
+        "created_at": _timestamp(raw.get("created_at"), "comment created_at"),
+        "attachments": _attachments(raw.get("attachments")),
+    }
+
+
+def _change(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _Invalid("each change must be an object")
+    status = raw.get("status")
+    if status not in ISSUE_STATUSES:
+        raise _Invalid(f"status must be one of {', '.join(ISSUE_STATUSES)}")
+    comments = raw.get("comments", [])
+    if not isinstance(comments, list):
+        raise _Invalid("comments must be a list")
+    return {
+        "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
+        "external_key": _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)),
+        "status": status,
+        "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
+        "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
+        "comments": [_comment(c) for c in comments],
+    }
+
+
+def _parse(body: bytes) -> list[dict[str, Any]]:
+    """Validate the WHOLE batch before anything is written.
+
+    A bad change in the middle would otherwise leave the ones before it
+    applied behind a 400, and the sender treats a 400 as "nothing happened".
+    """
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise _Invalid("body must be JSON") from exc
+    if not isinstance(payload, dict):
+        raise _Invalid("body must be a JSON object")
+    version = payload.get("contract_version")
+    # A MISSING or non-integer version is a malformed envelope, not a sender
+    # speaking a newer contract — those are different problems and the
+    # operator reading the log should not have to guess which one happened.
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise _Invalid("contract_version must be an integer")
+    if version != CONTRACT_VERSION:
+        raise _Invalid("unsupported_version")
+    changes = payload.get("changes")
+    if not isinstance(changes, list):
+        raise _Invalid("changes must be a list")
+    return [_change(c) for c in changes]
+
+
+@router.post("/api/support/changes")
+async def receive_support_changes(request: Request, background: BackgroundTasks) -> JSONResponse:
+    """Apply a batch of external-tracker changes; 200 only once durable."""
+    secret = support_config.push_secret()
+    if not secret:
+        # Fail closed BEFORE looking at the request at all, so an instance
+        # with the feature off never compares anything against an empty
+        # secret (which an empty bearer token would match).
+        logger.warning("AGNES_SUPPORT_PUSH_SECRET is not set — refusing support change push")
+        return _error(503, "not_configured", "This instance does not accept support changes.")
+
+    # Authenticate on the HEADERS, before a single byte of the body is read.
+    # The bearer token is all `_authenticated` needs, so buffering first only
+    # let an unauthenticated caller make this process hold up to 5 MiB per
+    # request, as often as it liked (CWE-400). Rejecting first costs an
+    # attacker the whole body and costs us nothing.
+    if not _authenticated(request, secret):
+        logger.warning("support change push rejected: bad push secret")
+        return _error(401, "unauthorized", "Invalid push secret.")
+
+    try:
+        body = await _read_bounded_body(request)
+    except _TooLarge:
+        return _error(413, "payload_too_large", f"Body must be under {_MAX_BODY_BYTES // (1024 * 1024)} MiB.")
+
+    try:
+        changes = _parse(body)
+    except _Invalid as exc:
+        code = "unsupported_version" if str(exc) == "unsupported_version" else "invalid_payload"
+        return _error(400, code, str(exc))
+
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    applied = stale = unknown = conflicts = comments_added = attachments_added = 0
+    for change in changes:
+        try:
+            result = repo.apply_external_change(**change)
+        except IntegrityError as exc:
+            # ONLY the deduplication index is a conflict worth retrying. Any
+            # other constraint failure is a defect in the payload or the
+            # schema, and answering `apply_conflict` to it would put the
+            # sender in a retry loop that can never succeed, behind an error
+            # code describing something that did not happen. Re-raised so it
+            # surfaces as a real 500 with a stack trace somebody can read.
+            if _DEDUP_INDEX not in str(getattr(exc, "orig", exc)):
+                raise
+            # The partial unique index on (issue_id, external_comment_id)
+            # fired, which means a CONCURRENT push inserted one of these
+            # comments between this call's deduplication read and its
+            # insert. That change's transaction is already rolled back.
+            #
+            # Caught per change rather than left to propagate, for three
+            # reasons: an unhandled error would answer a bare 500 that is
+            # indistinguishable from a crash, it would abandon every later
+            # change in the batch, and it would skip the audit row below.
+            # The batch continues and the response is non-2xx, so the
+            # sender re-pushes; by then the losing comment is present and
+            # the deduplication read sees it.
+            logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
+            conflicts += 1
+            continue
+        if result["applied"]:
+            applied += 1
+            comments_added += result["comments_added"]
+            attachments_added += result["attachments_added"]
+        elif result["reason"] == "unknown_issue":
+            unknown += 1
+        else:
+            stale += 1
+
+    if unknown:
+        # Worth a line: it means the tracker holds an item for a report this
+        # instance no longer has, which nothing else will ever surface.
+        logger.info("support change push referenced %d issue(s) this instance does not have", unknown)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="issue.external_changes_applied",
+        resource="support/changes",
+        params={
+            "applied": applied,
+            "stale": stale,
+            "unknown": unknown,
+            "conflicts": conflicts,
+            "comments_added": comments_added,
+            "attachments_added": attachments_added,
+        },
+    )
+
+    if attachments_added:
+        # **After the response, never inside it.** The push is 200 once the
+        # refs are durable; the bytes are a second, slower conversation with
+        # the tracker, and making the sender wait for it would put a file
+        # download inside a request whose timeout the sender chose for a JSON
+        # write. The refs are already stored, so if this task never runs — a
+        # restart, an instance that cannot reach the tracker outbound — the
+        # ``support-sync`` worker fetches them on its next tick and the only
+        # cost is the delay.
+        #
+        # Bounded by `fetch_pending_attachments`'s own batch: this is a
+        # synchronous callable, so Starlette runs it in the bounded anyio
+        # worker pool, and an unbounded drain here would hold a request
+        # thread for as long as the tracker took to hand over every file.
+        import time
+
+        from app.services.support_sender import fetch_pending_attachments
+
+        # **Bounded in TIME as well as in count.** This runs on the bounded
+        # anyio worker pool, shared with every synchronous route handler and
+        # every blocking auth dependency, and a batch of ten against a slow
+        # tracker would hold one of those threads for minutes. A short budget
+        # takes the files this push is most likely waiting on and leaves the
+        # rest to the worker, which exists for exactly that.
+        background.add_task(
+            fetch_pending_attachments,
+            limit=min(attachments_added, 3),
+            deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
+        )
+    body: dict[str, Any] = {
+        "ok": not conflicts,
+        "applied": applied,
+        "stale": stale,
+        "unknown": unknown,
+        "conflicts": conflicts,
+        "comments_added": comments_added,
+        "attachments_added": attachments_added,
+    }
+    if conflicts:
+        # Non-2xx on purpose, and the counts still ride along so an operator
+        # reading the sender's log can see what DID land. A 200 here would
+        # tell the sender everything arrived and it would never re-push the
+        # changes this batch lost — the one failure mode this endpoint is
+        # built to avoid.
+        body["error"] = "apply_conflict"
+        return JSONResponse(body, status_code=409)
+    return JSONResponse(body)

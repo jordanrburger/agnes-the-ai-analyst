@@ -936,6 +936,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import is_orphan_sync_state_row, registry_row_for_sync_state_row
 
     all_tables = table_registry_repo().list_all()
     registry_by_id = {t["id"]: t for t in all_tables}
@@ -956,7 +957,25 @@ def _run_distribution_mirror(payload: dict) -> None:
         # pass's own filename contract, unrelated to this key), so every
         # filesystem / object-store touch below resolves that STEM off the
         # registry row, never off the raw sync_state key.
-        reg = registry_by_id.get(raw_table_id) or registry_by_name.get(raw_table_id) or {}
+        #
+        # #2606: which of the two the key is comes off the row's own
+        # `key_kind` through the shared resolver, so an orphan keyed by the
+        # NAME of an unregistered table can no longer land, id-first, on an
+        # unrelated live table and mirror ITS object under the orphan's hash.
+        reg = registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) or {}
+        if is_orphan_sync_state_row(state, registry_by_id, registry_by_name):
+            # Same decided policy as the manifest: a row that declares a
+            # provenance no registry row answers to is an orphan, and an
+            # orphan is not distributed — either kind, since an id-keyed row
+            # whose id is gone is what a failed unregister cleanup leaves.
+            # A legacy `'unknown'` row keeps falling through to the
+            # local/materialized checks below exactly as before.
+            logger.info(
+                "distribution mirror: skipping %r — sync_state row whose declared provenance "
+                "matches no table_registry row (see #2606)",
+                raw_table_id,
+            )
+            continue
         stem = reg.get("name") or raw_table_id
         query_mode = reg.get("query_mode") or "local"
         if query_mode not in ("local", "materialized"):
@@ -1685,6 +1704,25 @@ def _run_conversation_export(payload: dict) -> dict:
     return run_conversation_export(payload)
 
 
+def _run_session_facets(payload: dict) -> dict:
+    """``session-facets`` — extract conversation facets for the chat corpus
+    (design 2026-09-14). All logic lives in
+    ``app.worker.kinds_session_facets.run_session_facets``; this shim keeps
+    the import lazy so a worker on an instance without the feature never
+    pays for it."""
+    from app.worker.kinds_session_facets import run_session_facets
+
+    return run_session_facets(payload)
+
+
+def _run_next_action_mining(payload: dict) -> dict:
+    """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
+    posture as ``_run_session_facets``."""
+    from app.worker.kinds_next_action_mining import run_next_action_mining
+
+    return run_next_action_mining(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -1771,6 +1809,17 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_support_sync(payload: dict) -> dict | None:
+    """Retry half of the outbound support mirror.
+
+    No-ops when no tracker is configured; the scheduler omits the row
+    entirely on such an instance, so this only catches a stale enqueue.
+    """
+    from app.worker.kinds_support_sync import run_support_sync
+
+    return run_support_sync(payload)
+
+
 def register_all_kinds() -> None:
     """Register the real job kinds. Idempotent — safe to call more than
     once (e.g. across test re-imports); ``register_kind`` replaces any
@@ -1815,6 +1864,19 @@ def register_all_kinds() -> None:
             handler=_run_data_refresh,
             lane=HEAVY_LANE,
             lease_seconds=_data_refresh_lease_seconds(),
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # LIGHT: network-bound, one request per queued item, no DuckDB
+            # rebuild. A tick's budget can exceed this lease; the worker's
+            # heartbeat is what renews it mid-run, not the handler's own
+            # deadline.
+            name="support-sync",
+            handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )
     )
@@ -2096,6 +2158,30 @@ def register_all_kinds() -> None:
             # Heartbeat-protected, same default as the other LIGHT kinds —
             # bounded by the destination endpoint's own responsiveness plus
             # a fixed number of retries, not multi-minute by design.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # design 2026-09-14: chat-corpus facet extraction. Registered
+            # UNCONDITIONALLY, same no-op posture as conversation-export above
+            # — the handler returns a skipped result when the feature is off,
+            # when the chat corpus is excluded, or on a DuckDB-backed instance.
+            name="session-facets",
+            handler=_run_session_facets,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
+            # a DuckDB-backed instance, so registering unconditionally is safe.
+            name="next-action-mining",
+            handler=_run_next_action_mining,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )

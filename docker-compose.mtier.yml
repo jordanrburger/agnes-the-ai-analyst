@@ -183,7 +183,7 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     profiles: [mtier]
   caddy-mtier:
-    image: caddy:2-alpine
+    image: ${AGNES_CADDY_IMAGE:-caddy:2-alpine}
     ports: ["8080:8080"]
     volumes:
       - ./deploy/caddy/Caddyfile.mtier:/etc/caddy/Caddyfile:ro

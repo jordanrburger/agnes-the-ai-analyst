@@ -419,13 +419,73 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
     )
 
 
-def test_a_document_citation_that_resolves_to_nothing_says_both_reasons(seeded_app):
-    """Zero matches and more-than-one both resolve to no link, and the reader
-    cannot tell them apart from here — so the sentence says both rather than
-    guessing which."""
+def test_a_document_citation_that_matches_nothing_says_only_that(seeded_app):
+    """Zero matches is `status="missing"`, and the sentence states only that
+    reason — it must not also hedge about an ambiguous match that did not
+    happen here (#2591: the two outcomes used to share one message, which was
+    false in the OTHER branch; a reader must not learn to distrust either)."""
     body = _cite(seeded_app["client"], seeded_app["analyst_token"], "document", "nothing_here.pdf").json()
     assert body["status"] == "missing"
-    assert "more than one" in body["detail"]
+    assert "nothing here is named that" in body["detail"]
+    assert "more than one" not in body["detail"]
+    assert body["candidates"] == []
+
+
+def _make_collection(*, owner: str, slug: str) -> str:
+    from src.repositories import file_corpora_repo
+
+    return file_corpora_repo().create(name=slug, slug=slug, description=None, created_by=owner)
+
+
+def _add_file(corpus_id: str, filename: str) -> str:
+    from src.repositories import corpus_files_repo
+
+    return corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename=filename,
+        sha256="s",
+        file_type="pdf",
+        size_bytes=10,
+        storage_path=f"/blobs/{filename}",
+    )
+
+
+def test_a_document_citation_matching_more_than_one_file_lists_them_to_pick_from(seeded_app):
+    """The common case on a real corpus (#2591): the same deliverable filed in
+    more than one place. Caller is an admin — `accessible_collection_ids`
+    already returns "everything" for them, matching the issue's own repro, so
+    this is not an RBAC narrowing artifact."""
+    cid_a = _make_collection(owner="admin1", slug="finance-a")
+    cid_b = _make_collection(owner="admin1", slug="finance-b")
+    fid_a = _add_file(cid_a, "Report.pdf")
+    fid_b = _add_file(cid_b, "Report.pdf")
+
+    body = _cite(seeded_app["client"], seeded_app["admin_token"], "document", "Report.pdf").json()
+
+    assert body["status"] == "ambiguous"
+    # Neither of the old branch's two claims: something DID match, and it did
+    # not match only once.
+    assert "No file" not in body["detail"]
+    assert body["href"] is None, "no single door — the candidates are the doors"
+    urls = {c["url"] for c in body["candidates"]}
+    assert urls == {f"/library/finance-a/f/{fid_a}", f"/library/finance-b/f/{fid_b}"}
+    collections = {c["collection"] for c in body["candidates"]}
+    assert collections == {"finance-a", "finance-b"}, "each candidate says WHERE it lives, not just its name"
+
+
+def test_an_inaccessible_copy_never_pads_the_ambiguous_list(seeded_app):
+    """The ambiguous branch is scoped by the same RBAC rule as the single-match
+    case — a file the caller cannot reach must not appear as one of the
+    choices, and must not even flip an otherwise-single match into a false
+    ambiguity."""
+    _add_file(_make_collection(owner="someone_else", slug="private-docs"), "Report.pdf")
+    cid = _make_collection(owner="analyst1", slug="analyst-owned")
+    fid = _add_file(cid, "Report.pdf")
+
+    body = _cite(seeded_app["client"], seeded_app["analyst_token"], "document", "Report.pdf").json()
+
+    assert body["status"] == "ok"
+    assert body["href"] == f"/library/analyst-owned/f/{fid}"
 
 
 def test_the_panel_asks_the_collections_endpoint_for_a_documents_text(seeded_app):
@@ -657,6 +717,85 @@ process.stdout.write(JSON.stringify({
     assert res["cols"] == ["amount", "email"]
     assert res["masked"] == ["masked"]
     assert "Columns (2)" in res["heading"]
+
+
+_AMBIGUOUS_DOCUMENT = {
+    **_METRIC,
+    "kind": "document",
+    "ref": "Report.pdf",
+    "status": "ambiguous",
+    "title": "Report.pdf",
+    "subtitle": None,
+    "summary": None,
+    "detail": "2 files you can open match this citation by name — pick the one the answer meant.",
+    "defined_in": [],
+    "defined_in_label": None,
+    "blocks": [],
+    "terms": [],
+    "columns": [],
+    "candidates": [
+        {
+            "title": "Report.pdf",
+            "path": "Finance A/Report.pdf",
+            "collection": "finance-a",
+            "url": "/library/finance-a/f/1",
+        },
+        {"title": "Report.pdf", "path": None, "collection": "finance-b", "url": "/library/finance-b/f/2"},
+    ],
+    "href": None,
+    "href_label": "Open the file page",
+    "preview": None,
+}
+
+
+def test_an_ambiguous_document_lists_every_candidate_as_a_real_link_not_a_guess():
+    """The panel's own answer to #2591: several accessible files share the
+    name, so it offers every one of them as somewhere to actually go, rather
+    than a dead label or a single guessed link."""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+M.openCitationPanel({kind: "document", ref: "Report.pdf"});
+await settle();
+process.stdout.write(JSON.stringify({
+  stateTitle: panel().find("cloud-chat-cite-state-title").map((n) => n.text),
+  stateBody: panel().find("cloud-chat-cite-state-body").map((n) => n.text),
+  candidates: panel().find("cloud-chat-cite-candidate").map((n) => [n.text, n.href, n.target, n.rel]),
+  meta: panel().find("cloud-chat-cite-candidate-meta").map((n) => n.text),
+  notes: panel().find("cloud-chat-cite-note").map((n) => n.text),
+}));
+"""
+        % json.dumps(_AMBIGUOUS_DOCUMENT)
+    )
+    assert res["stateTitle"] == ["More than one file matches this citation"]
+    assert "pick the one" in res["stateBody"][0]
+    assert res["candidates"] == [
+        ["Report.pdf", "/library/finance-a/f/1", "_blank", "noopener"],
+        ["Report.pdf", "/library/finance-b/f/2", "_blank", "noopener"],
+    ]
+    assert res["meta"] == ["finance-a — Finance A/Report.pdf", "finance-b"]
+    # The state block already said `detail` — a second, unheaded copy of the
+    # same sentence would be the panel repeating itself.
+    assert res["notes"] == []
+
+
+def test_an_ambiguous_documents_candidate_carries_the_conversation_back(seeded_app=None):
+    """Same rule as the foot's door and a followed cross-reference: leaving
+    the panel for a candidate's own page must not lose the way back to the
+    conversation the reader opened it from."""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+M.setCitationReturn("chat_xyz-9");
+M.openCitationPanel({kind: "document", ref: "Report.pdf"});
+await settle();
+process.stdout.write(JSON.stringify({
+  href: panel().find("cloud-chat-cite-candidate")[0].href,
+}));
+"""
+        % json.dumps(_AMBIGUOUS_DOCUMENT)
+    )
+    assert res["href"] == "/library/finance-a/f/1?from_chat=chat_xyz-9"
 
 
 def test_a_denial_renders_the_servers_sentence_and_nothing_of_the_thing():

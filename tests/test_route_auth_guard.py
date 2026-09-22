@@ -48,6 +48,17 @@ _EXEMPT: dict[str, str] = {
         "distinguishable from a made-up one on the proxy itself. Rate-limited. "
         "See app/api/data_apps_proxy.py::tls_check"
     ),
+    "/api/support/changes": (
+        "inbound receiver for the configured external support tracker — the "
+        "caller is a machine, not a person, so there is no session or PAT to "
+        "require. The instance's push secret is compared in the handler body "
+        "with hmac.compare_digest on bytes, BEFORE any repository is resolved, "
+        "so an unauthenticated caller cannot even learn which app-state backend "
+        "this instance runs; an unset secret fails closed with 503 rather than "
+        "matching an empty bearer. Same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
+        "app/api/support.py::receive_support_changes"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "

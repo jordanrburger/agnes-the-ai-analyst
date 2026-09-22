@@ -698,6 +698,15 @@ session's own trigger prompt tells it to do (`src/semantic_autodraft.py`'s
 `apply_semantic_model` itself, unattended — safe only because the caller's
 own authority caps the outcome at "queued for review", not "live").
 
+The same identity keeps those sessions out of the analyst-sessions store: the
+chat-export bridge behind `/admin/sessions` (`app/chat/session_export.py`,
+`sessions.include_chat`) refuses a session owned by a seeded system identity,
+so the drafter's own modelling turns never appear as somebody's analysis,
+never inflate the sessions KPIs or usage rollups, and never feed the
+corporate-memory verification detector. What an admin reviews is the filed
+suggestion, not the transcript that produced it — see
+[`docs/observability.md`](observability.md) → *Audit & activity trails*.
+
 Dedup uses a `table_registry.semantic_draft_pending_at` stamp (**Postgres-only**
 — see `docs/migrations.md` → "Adding a PG-only feature"; the sweep answers a
 clean `501 requires_postgres_backend` on a DuckDB-backend instance before any

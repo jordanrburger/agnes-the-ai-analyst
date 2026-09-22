@@ -161,6 +161,31 @@ class TestConfigSurfaceSourceResolution:
         )
         assert knob["source"] == "default"
 
+    def test_a_name_derived_from_the_brand_does_not_claim_to_be_yaml(self, seeded_app):
+        """`instance_name` resolves from `instance.brand` when the operator
+        never set `instance.name` (#2596), and `_source_for` would infer
+        `yaml` from "the value differs from the catalogued default".
+
+        That inference is wrong here in the way that costs someone time: this
+        endpoint is what operator tooling reads, so it would send a person
+        looking for a `name:` key that is not in their file. A knob nobody
+        set reports `default`.
+        """
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        env = {k: v for k, v in os.environ.items() if k != "AGNES_INSTANCE_BRAND"}
+        env["AGNES_INSTANCE_BRAND"] = "Acme IQ"
+        with patch.dict("os.environ", env, clear=True):
+            resp = c.get("/api/admin/config-surface", headers=_auth(token))
+        data = resp.json()
+        knob = next((k for k in data["knobs"] if k["resolver"] == "get_instance_name"), None)
+        assert knob is not None
+        assert knob["current_value"] == "Acme IQ", "the name should derive from the customized brand"
+        assert knob["source"] == "default", (
+            "instance_name was never set, so its source is not yaml — reporting yaml points an "
+            "operator at a key that does not exist in their instance.yaml"
+        )
+
     def test_source_is_env_when_env_var_set(self, seeded_app):
         """When AGNES_HOME_ROUTE is set, source=env and current_value matches."""
         c = seeded_app["client"]

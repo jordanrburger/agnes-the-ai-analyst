@@ -165,6 +165,23 @@ _DEFAULTS = {
     "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL": 15 * 60,
     "SCHEDULER_USAGE_PROCESSOR_INTERVAL": 10 * 60,
     "SCHEDULER_CORPORATE_MEMORY_INTERVAL": 17 * 60,
+    # Conversation facet extraction (design 2026-09-14), BOTH corpora: the
+    # `session-processor:facets` row (analyst JSONL) and the `session-facets`
+    # enqueue row (chat). Hourly, an order of magnitude slower than the
+    # cadences above, because every tick can spend real LLM money — it
+    # mirrors `FacetsProcessor.cadence_minutes = 60`, which nothing reads on
+    # its own (no processor's cadence is derived from that attribute; the
+    # scheduler's env intervals are the source of truth for all of them).
+    # Deliberately NOT in the `smallest` min() below — hour-grain cadence
+    # needs no minute-tick constraint, same judgement as `_acl_sync_schedule`.
+    # Both rows are omitted entirely when session_analysis is off or the
+    # corpus is excluded; see `_session_facets_schedule`.
+    "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
+    # next-action-mining (spec 2026-09-16 §3): daily. Deterministic and
+    # LLM-free, so cadence is about freshness, not cost; deliberately NOT in
+    # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
+    # a DuckDB-backed instance; see `_next_action_mining_schedule`.
+    "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -410,6 +427,44 @@ def _acl_sync_schedule() -> str:
     return schedule if is_valid_schedule(schedule) else "every 4h"
 
 
+def _support_sync_schedule() -> "str | None":
+    """``every Nm`` row for ``support-sync``, or ``None`` when no tracker is
+    configured.
+
+    Off by default, same registration discipline as
+    :func:`_conversation_export_schedule`: absent config means no scheduler
+    row at all rather than a guessed cadence. The cadence is the operator's
+    own ``support.retry_interval`` — this is the retry path, and the
+    immediate sends are what decide how long a reporter actually waits.
+    """
+    try:
+        from app import support_config
+        from src.repositories import use_pg
+
+        # Both credentials, and the backend. ONE predicate, shared with the
+        # handler's own re-check, so the two cannot restate the condition
+        # differently and drift — which is what #2669 is really about.
+        #
+        # Not the cutover: the handler's comment phase never consults one,
+        # so an instance that lost its cutover still has deliverable
+        # reporter follow-ups and needs this row to retry them. See
+        # `support_config.outbound_can_reach_tracker`.
+        #
+        # `issue_reports` is Postgres-only (A3), so on a DuckDB instance the
+        # handler can only skip — and a row that enqueues a job every
+        # interval to be told that is a standing red mark for nothing. A
+        # backend mismatch must not be attempted, the same reason
+        # `_session_facets_schedule` gates on `use_pg()`.
+        if not support_config.outbound_can_reach_tracker():
+            return None
+        if not use_pg():
+            return None
+        return _seconds_to_schedule(support_config.retry_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support config")
+        return None
+
+
 def _conversation_export_schedule() -> Optional[str]:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
@@ -434,6 +489,88 @@ def _conversation_export_schedule() -> Optional[str]:
     if config is None:
         return None
     return _seconds_to_schedule(config["interval_minutes"] * 60)
+
+
+def _session_facets_schedule(corpus: str) -> "str | None":
+    """``every Nh``/``every Nm`` row for one facet-extraction corpus (design
+    2026-09-14), or ``None`` when that corpus should not be scheduled at all.
+
+    ``corpus`` is ``"analyst"`` (the ``session-processor:facets`` row, which
+    POSTs the parametrized run-session-processor endpoint like every other
+    session-pipeline processor) or ``"chat"`` (the ``session-facets`` enqueue
+    row). Returns ``None`` when ``session_analysis`` is off, when this corpus
+    is excluded from ``session_analysis.corpora``, or when the config cannot
+    be read at all — so the row is OMITTED rather than emitted-and-no-oped,
+    the same off-by-default registration discipline as
+    :func:`_conversation_export_schedule` and :func:`_extraction_schedule`.
+
+    Omitting matters more here than the usual "harmless unconditional
+    enqueue" posture: an unregistered processor answers the analyst endpoint
+    with a 400 on every tick, which would turn a feature nobody enabled into
+    a permanent scheduler error in ``/admin/scheduler-runs``.
+
+    Both handlers ALSO re-check the same config before doing any work
+    (``services/session_processors/__init__.py`` simply omits the processor;
+    ``app/worker/kinds_session_facets.py`` returns a ``"skipped"`` result) —
+    belt-and-braces against a stray or manual trigger, exactly as the
+    conversation-export sink does.
+    """
+    try:
+        from app.instance_config import get_session_analysis_config
+
+        cfg = get_session_analysis_config()
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis config")
+        return None
+    if cfg is None or corpus not in cfg["corpora"]:
+        return None
+    # `session_facets` is Postgres-only, so on a DuckDB app-state instance the
+    # feature cannot run at all and neither row should be registered. The chat
+    # job would at least skip cleanly, but the analyst row posts to the generic
+    # run-session-processor endpoint — and `_build_registry` has already
+    # swallowed the `RequiresPostgresBackend` raised while building the
+    # processor, so that endpoint sees no processor and answers 400 "unknown
+    # processor" every hour. A backend mismatch must fail as a typed 501 or not
+    # be attempted; an hourly 400 in the audit log is neither.
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            logger.info(
+                "scheduler: session_analysis is enabled but the app-state backend is "
+                "not Postgres — the feature is Postgres-only, so no %s row is registered",
+                corpus,
+            )
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to resolve the app-state backend")
+        return None
+    # `session_analysis.interval_minutes` is the operator-facing knob — it
+    # sits in the same instance.yaml block as the switch that turns the
+    # feature on, so enabling and pacing are one decision in one place
+    # rather than a config key plus an environment variable. The env var
+    # stays as an override for a deployment that needs to pace one instance
+    # differently without editing its config, matching how every other
+    # cadence in this file behaves.
+    env_override = os.environ.get("SCHEDULER_SESSION_FACETS_INTERVAL", "").strip()
+    if env_override:
+        return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_FACETS_INTERVAL"))
+    return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
+
+
+def _next_action_mining_schedule() -> "str | None":
+    """Daily enqueue row for ``next-action-mining`` — Postgres only, because
+    the job reads a Postgres-only signal and writes a Postgres-only table; on
+    DuckDB the row is OMITTED rather than enqueued-and-no-oped."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
+        return None
+    return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -649,6 +786,27 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "conversation-export": {
         "kind": "conversation-export",
         "idempotency_key": "conversation-export",
+    },
+    # The outbound support mirror's retry half. The write paths deliver
+    # immediately; this picks up whatever they did not finish. Registered only
+    # when a tracker is configured AND the app-state backend is Postgres (see
+    # _support_sync_schedule); the handler re-checks both itself.
+    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
+    # design 2026-09-14: chat-corpus conversation facet extraction. The
+    # handler (app/worker/kinds_session_facets.py) no-ops when
+    # session_analysis is off, when the chat corpus is excluded, or on a
+    # DuckDB-backed instance. Like conversation-export above, this row is
+    # registered only when the feature IS on (see _session_facets_schedule)
+    # rather than enqueued unconditionally.
+    "session-facets": {
+        "kind": "session-facets",
+        "idempotency_key": "session-facets",
+    },
+    # next-action-mining (spec 2026-09-16 §3): registered on Postgres only —
+    # the job reads a Postgres-only signal and writes a Postgres-only table.
+    "next-action-mining": {
+        "kind": "next-action-mining",
+        "idempotency_key": "next-action-mining",
     },
 }
 
@@ -1077,6 +1235,67 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["conversation-export"],
+            )
+        )
+
+    # The outbound support mirror's retry half. `_support_sync_schedule()` ->
+    # None omits this row entirely — no tracker configured, or a DuckDB
+    # app-state backend the PG-only tables cannot live on.
+    support_sync_sched = _support_sync_schedule()
+    if support_sync_sched is not None:
+        jobs.append(
+            (
+                "support-sync",
+                support_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
+    # design 2026-09-14: conversation facet extraction, one row per corpus.
+    # Both are omitted entirely when `session_analysis.enabled` is false or
+    # the corpus is not in `session_analysis.corpora` — see
+    # `_session_facets_schedule` for why these are registered conditionally
+    # rather than unconditionally-with-a-no-op handler. Without these two
+    # rows nothing ever drives either driver, and an operator who turns the
+    # feature on gets an empty aggregate forever with no error anywhere.
+    analyst_facets_sched = _session_facets_schedule("analyst")
+    if analyst_facets_sched is not None:
+        jobs.append(
+            (
+                "session-processor:facets",
+                analyst_facets_sched,
+                "/api/admin/run-session-processor?processor=facets",
+                "POST",
+                900,
+            )
+        )
+    chat_facets_sched = _session_facets_schedule("chat")
+    if chat_facets_sched is not None:
+        jobs.append(
+            (
+                "session-facets",
+                chat_facets_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-facets"],
+            )
+        )
+    # next-action-mining (spec 2026-09-16 §3) — daily; Postgres only, see
+    # `_next_action_mining_schedule`.
+    mining_sched = _next_action_mining_schedule()
+    if mining_sched is not None:
+        jobs.append(
+            (
+                "next-action-mining",
+                mining_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["next-action-mining"],
             )
         )
 

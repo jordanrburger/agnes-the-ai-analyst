@@ -8,11 +8,20 @@ calls process_session() once per unprocessed file and persists state on success.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import duckdb
+
+
+#: Monotonic deadline (``time.monotonic()`` clock) of the runner's current
+#: tick, set around every ``process_session`` call by ``run_processor`` when
+#: it has a ``time_budget_seconds``; ``None`` outside a budgeted tick (the
+#: one-shot path, tests). A processor that makes an LLM call derives its
+#: per-call budget from it instead of overrunning the tick with a fixed cap.
+TICK_DEADLINE: ContextVar[float | None] = ContextVar("session_pipeline_tick_deadline", default=None)
 
 
 @dataclass(frozen=True)

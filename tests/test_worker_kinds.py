@@ -98,6 +98,9 @@ class TestRegisterAllKinds:
         "publications-blob-delete",
         "publications-reserved-expire",
         "publications-reconcile",
+        "session-facets",
+        "next-action-mining",
+        "support-sync",
     }
 
     def test_registers_unconditional_kinds_without_chat_manager(self):

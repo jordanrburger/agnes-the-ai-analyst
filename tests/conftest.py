@@ -1484,3 +1484,17 @@ def _deterministic_mcp_url_resolver(monkeypatch):
         return ["93.184.216.34"]
 
     monkeypatch.setattr(_m, "_default_resolver", _resolver)
+
+
+# --------------------------------------------------------------------------
+# Per-test outcome, exposed to fixture teardown (standard pytest recipe:
+# https://docs.pytest.org/en/stable/example/simple.html#test-outcome).
+# `tests/test_cli_chat_jsonl.py`'s `child_factory` fixture uses this to
+# print a spawned subprocess's stderr only when the test that owned it
+# failed, instead of always (which would drown passing runs in noise).
+# --------------------------------------------------------------------------
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    setattr(item, f"rep_{rep.when}", rep)

@@ -21,6 +21,7 @@ import pytest
 
 from app.chat import agent_profile
 from app.chat.profiles import ChatProfile
+from src.chat_upload_types import accepted_extensions
 
 # ---------------------------------------------------------------------------
 # build_profile
@@ -83,6 +84,44 @@ def test_build_profile_appends_data_access_rails():
     assert "agnes catalog --metrics" in md
     # Depth is one command away rather than inlined.
     assert "agnes skills show agnes-data-querying" in md
+
+
+def test_build_profile_appends_writing_locale_rails(monkeypatch):
+    """#2499: nothing else a persona carries pins a spelling convention, so
+    nothing stopped the model reaching for its own default — sometimes
+    British ("artefact", "organise", "colour") — in a reply or a generated
+    document that leaves the building in the reader's own client's hands."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert agent_profile.WRITING_LOCALE_RAILS in md
+    assert "## Spelling convention" in md
+    assert "American English" in agent_profile.WRITING_LOCALE_RAILS
+    # Additive, never a replacement, and immediately after the data floor —
+    # nothing between the persona and the convention it must write in.
+    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index(agent_profile.WRITING_LOCALE_RAILS)
+
+
+def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
+    """Unlike the facts rails, a spelling convention is not a switch: there
+    is no instance where writing in the model's own default rather than the
+    product's is the honest answer."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
+    row = _agent_row(system_prompt="You write poems.")
+    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row).claude_md
+
+
+def test_workspace_prompt_also_settles_the_spelling_convention():
+    """The default-agent carrier of the same instruction — a persona
+    REPLACES `config/claude_md_template.txt` wholesale, so both must say
+    it or the surface a user is more likely to hit (the default agent)
+    misses it."""
+    from pathlib import Path
+
+    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
+    assert "Write American English" in template
+    assert "organize" in template and "artifact" in template
 
 
 def test_build_profile_rails_are_not_added_without_a_persona():
@@ -243,6 +282,26 @@ def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
     monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
     assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row).claude_md
+
+
+def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
+    """#2492: a persona'd agent has no OTHER text mentioning `uploads/` at
+    all — the default Workspace Prompt's "Directory Structure" section
+    (`config/claude_md_template.txt`) is part of what a persona replaces,
+    the same gap #1975 fixed for `outputs/` one section over. So its only
+    source for "what can the user hand me" was its own general knowledge,
+    which is how a user was told a `.pptx` was fine to attach while the
+    upload endpoint's allowlist did not yet accept it.
+
+    The list here is computed from `src/chat_upload_types.py` — the SAME
+    allowlist `POST /api/chat/uploads` validates against — so the prompt and
+    the endpoint cannot drift silently apart again."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert "uploads/" in md
+    for ext in accepted_extensions("document"):
+        assert ext in md, f"accepted document extension {ext!r} missing from the agent prompt"
 
 
 def test_build_profile_appends_provenance_rails(monkeypatch):
@@ -786,6 +845,34 @@ def test_build_profile_appends_document_search_rails(monkeypatch):
     assert agent_profile.DATA_ACCESS_RAILS in md
 
 
+def test_document_search_rails_say_connected_sources_are_collections():
+    """TEAG-21: a persona'd agent asked for a document "in SharePoint" must
+    not go looking for a mount or a connector CLI — the rails state, before
+    the folder recipe, that a connected file source is reachable only
+    through its collection and name the tool that says which one."""
+    rails = agent_profile.DOCUMENT_SEARCH_RAILS
+    assert "Connected file sources ARE collections" in rails
+    assert "SharePoint" in rails
+    assert "`collections_list`" in rails
+    assert "no mount, no connector CLI, no Microsoft" in rails
+    assert "Never tell a user you have no access to a named system" in rails
+
+
+def test_workspace_prompt_says_connected_sources_are_collections():
+    """The analyst-facing carrier of the same rule (the shipped template),
+    which also renders the caller's collection inventory with each one's
+    source — see tests/test_claude_md_renderer.py for the rendered form."""
+    from pathlib import Path
+
+    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
+    assert "### Connected file sources ARE collections" in template
+    assert "{% for c in collections.entries" in template
+    assert "c.source.label" in template
+    import re
+
+    assert "Never tell a user you have no access to a named system" in re.sub(r"\s+", " ", template)
+
+
 def test_document_search_rails_name_no_fact_tool(monkeypatch):
     """The document rails are UNGATED, so they ship to instances with `facts`
     off — where every fact tool 404s
@@ -807,3 +894,93 @@ def test_workspace_prompt_teaches_folder_scoping_before_searching():
     assert "path_prefix" in template
     assert "Never offer scope you have not verified" in template
     assert "capped_no_match" in template
+
+
+# ---------------------------------------------------------------------------
+# The picker is a THIRD copy of the allowlist, and it is the one a user meets
+# first. Devin Review on #2505: the endpoint began accepting .pptx/.rtf while
+# the browse dialog still listed PDF, images, TXT and MD — so the format the
+# agent said it could take was one the user could not select. Drag-and-drop
+# bypassed the hint and worked, which made the file look like the problem.
+# ---------------------------------------------------------------------------
+
+
+def test_the_picker_offers_every_document_and_image_type_the_endpoint_takes():
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, picker_accept
+
+    accept = picker_accept("image", "document")
+    for ct in ALLOWED_CONTENT_TYPES["document"] | ALLOWED_CONTENT_TYPES["image"]:
+        assert ct in accept, f"{ct} is accepted by the endpoint but hidden from the picker"
+    for ext in (".pptx", ".rtf", ".docx", ".doc", ".pdf", ".png", ".md"):
+        assert ext in accept, f"{ext} missing from the picker"
+
+
+def test_the_picker_does_not_offer_what_the_endpoint_refuses():
+    """The other direction: an `accept` wider than the allowlist invites a file
+    that is then rejected after the upload, which is a worse failure than not
+    offering it."""
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, picker_accept
+
+    accept = picker_accept("image", "document")
+    allowed = ALLOWED_CONTENT_TYPES["document"] | ALLOWED_CONTENT_TYPES["image"]
+    for entry in accept.split(","):
+        if "/" in entry:  # a Content-Type, not an extension
+            assert entry in allowed, f"picker offers {entry}, which the endpoint refuses"
+
+
+def test_accepted_extensions_returns_extensions_not_mime_strings():
+    """The helper's whole contract. `application/octet-stream` used to fall
+    through as a raw MIME label into both the picker and the agent prompt."""
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, accepted_extensions
+
+    for kind in ALLOWED_CONTENT_TYPES:
+        for ext in accepted_extensions(kind):
+            assert "/" not in ext, f"{kind}: {ext!r} is a Content-Type, not an extension"
+
+
+def test_the_visible_hint_names_the_same_formats():
+    from src.chat_upload_types import picker_hint
+
+    hint = picker_hint("image", "document")
+    for label in ("PPTX", "RTF", "PDF", "PNG", "MD"):
+        assert label in hint, f"{label} accepted but not named under the drop zone"
+
+
+def test_the_chat_template_derives_the_picker_instead_of_listing_it():
+    """The drift Devin found was a hard-coded `accept` list in the template
+    going stale against the endpoint's allowlist. Rendering `/chat` here is not
+    possible (the route needs `app.state.chat_config`, which the test app does
+    not set up), so this pins the wiring that makes the drift impossible: the
+    template must read the server-derived values, and must not carry its own
+    list of formats."""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
+    assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
+    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
+    assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
+
+
+
+def test_a_jpeg_is_never_described_as_unsupported():
+    """`image/jpeg` is accepted, so a file named `.jpeg` is as accepted as one
+    named `.jpg`. The label map keeps one canonical label per type, which made
+    the alias look unsupported on every surface that lists labels — and the
+    agent prompt tells the model to REFUSE what is not listed (Devin Review on
+    #2505). Covers all three surfaces that tell a person what they may attach.
+    """
+    from src.chat_upload_types import accepted_extensions, picker_accept
+
+    assert "jpeg" in accepted_extensions("image"), "the prompt would refuse a .jpeg"
+    assert "markdown" in accepted_extensions("document"), "same for the .markdown alias"
+    assert ".jpeg" in picker_accept("image", "document"), "the picker would hide a .jpeg"
+
+
+def test_the_visible_hint_stays_compact():
+    """The hint is the one surface where completeness is NOT the goal: a reader
+    skimming a drop zone does not need JPG and JPEG side by side."""
+    from src.chat_upload_types import picker_hint
+
+    hint = picker_hint("image", "document")
+    assert "JPG" in hint and "JPEG" not in hint
+    assert "MD" in hint and "MARKDOWN" not in hint

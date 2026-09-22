@@ -21,13 +21,19 @@ import re
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
+    "chat_session_not_found_hint",
+    "collection_name_conflict_hint",
     "column_not_found_hint",
     "facts_not_found_hint",
+    "library_not_found_hint",
     "missing_table",
     "publication_not_found_hint",
+    "policied_auto_snapshot_skip_hint",
+    "policied_table_snapshot_hint",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
+    "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
     "unregistered_table_hint",
 ]
@@ -69,6 +75,36 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
     )
 
 
+def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: bool = True) -> str:
+    """Hint for a table that just flipped to `server_only` and dropped out of
+    `agnes pull`'s auto-sync -- printed by `agnes pull` (cli/commands/pull.py)
+    when `PullResult.server_only_removed` names it.
+
+    `agnes snapshot create` already runs the policy through `/api/v2/scan`
+    (app/api/v2_scan.py) for local/materialized AND remote tables alike --
+    this is not a new access path, only a nudge that it exists now that the
+    raw-parquet auto-sync is gone for this table.
+
+    `server_only` alone does not mean a policy is attached -- a registry
+    table can be globally `server_only` with no policy at all, or a package
+    can simply be unsubscribed for this analyst. `policied` (from
+    `PullResult.server_only_policied`) gates the wording: calling an
+    unpolicied fetch "policy-applied" would claim `/api/v2/scan` filters rows
+    it does not (Devin review, PR #2519).
+    """
+    filtered_copy = "your own filtered, policy-applied copy" if policied else "your own copy"
+    if surface == "mcp":
+        return (
+            f"`{table}` is now server_only -- it will not auto-sync via pull. "
+            f"Use the snapshot tool to fetch {filtered_copy}."
+        )
+    return (
+        f"`{table}` is now server_only -- agnes pull will not download its raw "
+        f"parquet anymore. Fetch {filtered_copy} instead:\n"
+        f'  agnes snapshot create {table} --where "<predicate>" --ttl 4h'
+    )
+
+
 def issue_not_found_hint() -> str:
     """Hint for a `404 issue_not_found` from `agnes issue show|comment` (or the
     `get_issue`/`issue_comment` MCP tools). Deliberately one wording for both
@@ -92,6 +128,40 @@ def publication_not_found_hint(ref: str) -> str:
         f"No publication {ref}. List yours with `agnes artifact list`; a share id "
         "from a link is not the API id — ask the owner for the publication id."
     )
+
+
+def library_not_found_hint() -> str:
+    """Hint for a `404 not_found` from `agnes library show|add|remove` (spec
+    §5.2). One wording for both causes — the kind is wrong, or the id names
+    something this caller cannot reach — so the hint can never be used to
+    probe for an id's existence."""
+    return "Not found. List what you can reach: agnes library list"
+
+
+def collection_name_conflict_hint(name: str, slug: str) -> str:
+    """Hint for a `409 collection_slug_conflict` from `POST /api/collections`
+    (`app/api/collections.py::create_collection` — a bare string `detail`,
+    not the typed `{"error","message"}` shape, so this is entirely a
+    client-side classification; see `agnes library upload`, task-11
+    review I-2).
+
+    `agnes library upload` defaults the collection name to the uploaded
+    file's own (extension-stripped) name, so re-uploading the same
+    basename twice is the single most likely real-world trigger of this
+    conflict — worth a real hint, not a raw slug string."""
+    return (
+        f"You already have a Library item named '{name}' (slug '{slug}'). "
+        "Retry with `--as <other name>`, or find the existing one: "
+        f"agnes library list --query {name!r}"
+    )
+
+
+def chat_session_not_found_hint() -> str:
+    """Hint for a `404` from `agnes chat sessions <verb> <id>` /
+    `agnes chat transcript <id>` (spec §5.3). The routes answer 404 for both
+    a wrong id and someone else's conversation, never 403 — so this wording
+    covers both without confirming which."""
+    return "Not found. List your conversations: agnes chat sessions"
 
 
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:
@@ -125,6 +195,45 @@ def facts_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
     if surface == "mcp":
         return base + " Use the `fact_search` tool to find a valid id, or ask an admin about the `facts` feature flag."
     return base + " Check the id with `agnes facts search <type>`, or ask an admin whether `facts` is enabled here."
+
+
+def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int | None = None) -> str:
+    """Hint printed by `agnes pull` (#2536, follow-up to #1979) when it
+    declines to auto-snapshot an access-policied `server_only` table
+    because the estimated scan either exceeds `access_policies.
+    max_bytes_per_auto_snapshot` or could not be priced at all.
+
+    `pull` never silently skips a policied table the way it silently skips
+    an ordinary `server_only` one -- it names the table and points at the
+    manual escape hatch with a narrower shape.
+    """
+    if estimated_scan_bytes is not None:
+        reason = f"the estimated scan ({estimated_scan_bytes:,} bytes) exceeds the configured cost cap"
+    else:
+        reason = "its scan cost could not be estimated"
+    return (
+        f"`{table_id}` carries an access policy and has no local copy, but {reason}, "
+        "so `agnes pull` did not auto-fetch it. Fetch a narrower slice yourself: "
+        f'agnes snapshot create {table_id} --select ... --where "..."'
+    )
+
+
+def scan_truncated_error(table_id: str) -> str:
+    """Shared error text for a `/api/v2/scan` response that carried
+    `X-Agnes-Scan-Truncated: 1` (Devin review, PR #2618, rounds 6-7):
+    `/api/v2/scan` silently truncates near `api.scan.max_result_bytes`
+    (default 2 GiB), independent of any narrower cost cap a caller applied
+    up front -- passing a cost check is never the same guarantee as
+    getting the whole result back. Every caller that can end up writing
+    this result to disk as if it were complete (`agnes pull`'s
+    auto-snapshot, `agnes snapshot create`/`refresh`) shares this one
+    message rather than three near-identical ones.
+    """
+    return (
+        f"the server truncated `{table_id}`'s scan result before the whole table could be "
+        f"fetched -- refusing to store an incomplete slice. Narrow the shape yourself with "
+        f"--select/--where, or ask an admin to raise api.scan.max_result_bytes."
+    )
 
 
 def row_scope_note(row_scope: dict | None) -> str | None:

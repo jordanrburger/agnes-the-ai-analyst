@@ -1,13 +1,15 @@
 """`agnes issue …` — report a problem and follow your own reports.
 
-Subcommand → route (all accept the default `agnes login` credential):
+Subcommand → route (all accept the default `agnes auth login` credential):
 
     issue report TITLE      POST /api/issues (+ PUT /api/issues/{id}/screenshot)
     issue list               GET  /api/issues/mine
     issue show ID            GET  /api/issues/{id}
     issue comment ID TEXT    POST /api/issues/{id}/comments
 
-ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
+ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
+case-insensitive) — every subcommand accepts any of them, because one
+resolver (`IssueReportsPgRepository.get`) serves every surface.
 The admin queue is `agnes admin issue …` (placement follows authority — same
 split as `semantic-model feedback` vs `admin semantic feedback`: this group
 is any signed-in user's own reports, the admin group is every report).
@@ -22,13 +24,15 @@ from pathlib import Path
 
 import typer
 
+from cli import issue_status_filter
 from cli.client import api_get, api_post, api_put
 from cli.error_render import render_error
+from cli.issue_render import fit as _fit
+from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
 issue_app = typer.Typer(help="Report a problem and follow your own reports", no_args_is_help=True)
 
-KINDS = ("bug", "wrong_answer", "request", "question", "other")
 _CLIENT_HEADER = {"X-Agnes-Client": "cli"}
 _ISSUES_PATH = "/api/issues"
 _MINE_PATH = "/api/issues/mine"
@@ -65,10 +69,21 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    """Normalize `#42` / `42` / `iss_…` to whatever the API path segment
-    accepts — the server resolves all three forms itself, so this only
-    strips the leading `#` a caller may have typed."""
-    return issue_id.lstrip("#")
+    """Normalize a ref into a safe URL path segment.
+
+    The server resolves every form itself (`42`, `#42`, `iss_…`, a tracker
+    key), so this only strips the leading `#` a caller may have typed and then
+    percent-encodes what is left — the same treatment the MCP tools already
+    give it (`app/api/mcp/foundation_tools.py::_issue_ref`). Encoding stopped
+    mattering only in theory once tracker keys became resolvable: their
+    alphabet is the tracker's, and an unencoded `?` or `#` in one re-shapes
+    the request instead of naming a report. A key containing `/` is still not
+    addressable by ref at all — no single path segment can carry it — and
+    `agnes issue show <iss_ id>` is the way to reach such a report.
+    """
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:
@@ -112,8 +127,9 @@ def _replies_label(count: int) -> str:
 def report(
     title: str = typer.Argument(..., help="One line: what is wrong"),
     body: str | None = typer.Option(None, "-m", "--body", help="What happened"),
-    kind: str = typer.Option("bug", "--kind", help="bug | wrong_answer | request | question | other"),
-    url: str | None = typer.Option(None, "--url", help="Page or object the problem is about"),
+    url: str | None = typer.Option(
+        None, "--url", help="URL of the page the problem is on (http/https, or a path on this instance)"
+    ),
     screenshot: Path | None = typer.Option(None, "--screenshot", exists=True, dir_okay=False, help="PNG to attach"),
     attach_doctor: bool = typer.Option(
         False, "--attach-doctor", help="Embed the client section of `agnes doctor` (auth/workspace/local-delivery)"
@@ -128,10 +144,6 @@ def report(
     timestamp are attached automatically — `--attach-doctor` additionally
     embeds the client half of a support bundle.
     """
-    if kind not in KINDS:
-        typer.echo(f"--kind must be one of: {', '.join(KINDS)}", err=True)
-        raise typer.Exit(2)
-
     # Validate the screenshot BEFORE the report is created. Checking it at the
     # upload site meant an oversized file still filed the report, told the
     # server to expect a screenshot — so the operator mirror waited 20 s for an
@@ -163,7 +175,6 @@ def report(
         json={
             "title": title,
             "body": body,
-            "kind": kind,
             "page_url": url,
             "context": context,
             # The upload is a separate PUT below, so the operator mirror has
@@ -203,15 +214,12 @@ def report(
 
 @issue_app.command("list")
 def list_issues(
-    status: str = typer.Option("open", "--status", help="open | resolved | all"),
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Your own issue reports, most recently active first."""
-    params: dict = {"limit": limit}
-    if status != "all":
-        params["status"] = status
-    resp = api_get(_MINE_PATH, params=params)
+    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -224,10 +232,16 @@ def list_issues(
         typer.echo('No issues yet. Report one with: agnes issue report "<what is wrong>"')
         return
 
-    typer.echo(f"{'#':<6}{'KIND':<14}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
+    # TICKET and CATEGORY are both blank until the support tracker has the
+    # report: `external_key` lands when the outbound send does, the category
+    # when triage classifies it. The KIND column these replaced was a
+    # reporter's own guess, and since no client sends one any more it would
+    # read `bug` on every row for ever.
+    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
     for r in rows:
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{r.get('kind', ''):<14}{r.get('status', ''):<10}"
+            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
             f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -237,7 +251,7 @@ def list_issues(
 
 @issue_app.command("show")
 def show_issue(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """One issue report — header, body, then comments."""
@@ -249,10 +263,7 @@ def show_issue(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
 
-    typer.echo(
-        f"#{row.get('number')} · {row.get('kind')} · {row.get('status')} · filed {row.get('created_at')} "
-        f"by {row.get('created_by_email') or row.get('created_by')}"
-    )
+    typer.echo(_header_line(row))
     if row.get("body"):
         typer.echo("")
         typer.echo(row["body"])
@@ -260,13 +271,16 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        typer.echo(f"[{c.get('author_kind')}] {c.get('author_email') or c.get('author_id')} {c.get('created_at')}")
+        # `author_display_name` first — a synced comment has no local
+        # identity, so the other two are None and this printed "None".
+        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
+        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
 @issue_app.command("comment")
 def add_comment(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     text: str = typer.Argument(..., metavar="TEXT", help="Comment text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

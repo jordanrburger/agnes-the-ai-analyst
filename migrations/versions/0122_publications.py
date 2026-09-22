@@ -39,7 +39,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0122_publications"
-down_revision: str | None = "0121_agent_runs"
+down_revision: str | None = "0136_session_facets_llm_failure"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

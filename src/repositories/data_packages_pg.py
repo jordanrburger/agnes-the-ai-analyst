@@ -488,6 +488,45 @@ class DataPackagesPgRepository:
             out.setdefault(pkg_id, []).append(table_id)
         return out
 
+    def list_connection_ids_bulk(self) -> Dict[str, List[str]]:
+        """``{package_id -> [connection_id, ...]}`` for every live package.
+
+        The join key from a package to the health of the sources behind it.
+        ``list_tables`` deliberately does NOT carry ``connection_id``: it feeds
+        ``GET /api/data-packages/{id}``, and the id of a source connection is
+        not something every reader of a package should be handed.
+
+        Only PINNED tables appear. A ``table_registry`` row with a NULL
+        ``connection_id`` is not attributable to a managed connection and so
+        contributes nothing here -- callers must read an absent or empty entry
+        as "nothing to health-check", not as "unhealthy". That is not a
+        shortcut: the unpinned rows are the internal, BigQuery and webhook
+        tables, which are either local parquet or ambient-auth and stay
+        readable with no connection secret at all. ``connection_id`` arrived
+        in v79 with no backfill, so treating NULL as a failure would suppress
+        those tables forever.
+
+        Empty packages are omitted; callers must default to ``[]``.
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT DISTINCT dpt.package_id, tr.connection_id
+                    FROM data_package_tables dpt
+                    JOIN data_packages dp ON dp.id = dpt.package_id
+                    JOIN table_registry tr ON tr.id = dpt.table_id
+                    WHERE dp.deleted_at IS NULL
+                      AND tr.connection_id IS NOT NULL
+                    ORDER BY dpt.package_id
+                    """
+                )
+            ).all()
+        out: Dict[str, List[str]] = {}
+        for pkg_id, connection_id in rows:
+            out.setdefault(pkg_id, []).append(connection_id)
+        return out
+
     def list_packages_of_table(self, table_id: str) -> List[Dict[str, Any]]:
         """Packages a given table belongs to (name-ordered)."""
         with self._engine.connect() as conn:

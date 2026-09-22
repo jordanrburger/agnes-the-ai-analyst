@@ -382,7 +382,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    the same level paint in DOM order, so the hub and its two rings painted
    THROUGH the open panel: ring strokes crossing the labels, over an opaque
    backdrop. The panel is a flyout and must own the top layer. */
-.hiw-toc { display: block; position: sticky; top: 24px; font-size: 13px; height: 0; z-index: 20; }
+.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: 13px; height: 0; z-index: 20; }
 .hiw-toc-inner { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 8px 9px; border: 1px solid transparent; border-radius: 10px; transition: background var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), border-color var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), box-shadow var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 /* Open state — a floating layer over the gutter. Backdropped because on a
    narrow window the labels reach across the content column's right margin,
@@ -628,7 +628,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          neither has a nav entry under the rail chrome, and this page was the
          only thing in the product still linking them. #}
       <div class="hiw-toc-foot">
-        <a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>
+        {# Gated on the same predicate as the rail's own chat row: on an
+           instance with chat off this link sent the reader in a circle, back
+           to the page they were already reading. #}
+        {% if can_chat %}<a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>{% endif %}
         <a href="/library"><span class="hiw-toc-label">Your Library &rarr;</span></a>
         {# Same `can_agent_profiles` gate as the topnav dropdown, the rail row and
            the command palette: with the flag off `GET /agents` redirects home, so
@@ -721,7 +724,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           <div>
             <p class="aic-eyebrow">Your workspace</p>
             <h2>What {{ instance_brand_short }} knows</h2>
-            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable in chat here <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
+            {# The third claim of the same kind, one section up from the two
+               above: with chat off, "reachable in chat here" names the one
+               route this instance does not have. What is "here" without chat
+               is the Library — which is what this section is about. #}
+            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable {% if can_chat %}in chat here{% else %}in your Library here{% endif %} <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -779,8 +786,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="hiw-surface is-here">
           <p class="hiw-surface-ey">No setup &middot; you're here</p>
           <h3>Here, in {{ instance_brand_short }}</h3>
-          <p>Ask in chat, browse your Library, build agents. Everything below this card is optional.</p>
-          <a href="/chat">Start a chat &rarr;</a>
+          {# The card describes what this surface offers, so its list has to
+             match what the instance actually has. With chat off it named web
+             chat first and the reader had no way to open it — the gated link
+             below removed the door but left the promise. #}
+          <p>{% if can_chat %}Ask in chat, browse{% else %}Browse{% endif %} your Library{% if can_agent_profiles %}, build agents{% endif %}. Everything below this card is optional.</p>
+          {% if can_chat %}<a href="/chat">Start a chat &rarr;</a>{% endif %}
         </div>
         {% if can_mcp_connector_ui %}
         <div class="hiw-surface">
@@ -843,7 +854,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          that tax is most of why this page felt heavy. The choice is made
          above; this line now carries only what is new — that it is optional,
          and that each route ends in a check. #}
-            <p class="hiw-lede">Optional &mdash; chat above already works. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
+            {# "chat above already works" is only true where chat exists; on an
+               instance with it switched off the sentence told the reader a
+               route was live that the page itself cannot open. The optional-ness
+               is the part that is true either way, so that is what stays. #}
+            <p class="hiw-lede">Optional{% if can_chat %} &mdash; chat above already works{% endif %}. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -1475,7 +1490,10 @@ FROM agnes_sessions GROUP BY 1"</pre>
     <section class="hiw-sec" id="next">
       <p class="aic-eyebrow">Keep going</p>
       <div class="hiw-next">
-        <a href="/chat">Ask your first question</a>
+        {# Same `can_chat` gate as the TOC foot and the surface card above.
+           With chat off this was the FIRST thing in "Keep going", and it sent
+           the reader back to the page they were already on. #}
+        {% if can_chat %}<a href="/chat">Ask your first question</a>{% endif %}
         <a href="/library">Browse your Library</a>
         {% if can_agent_profiles %}<a href="/agents">Build an agent</a>{% endif %}
         <a href="#connect">Set up your tools</a>

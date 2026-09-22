@@ -518,6 +518,12 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/sessions"],
             },
             {
+                "label": "Session analysis",
+                "href": "/admin/session-analysis",
+                "gloss": "Task categories, failures and sentiment across conversations",
+                "match": ["/admin/session-analysis"],
+            },
+            {
                 "label": "Chat runners",
                 "href": "/admin/chat",
                 "gloss": "Tail or kill a running session",

@@ -58,9 +58,20 @@ Triggered by the user / main agent saying "review the release-cut PR" or
    - **Report:** print the version, the branch/PR, and tell the user: "cut PR
      opened. Merge it yourself when ready."
 
-You do NOT run `gh pr merge`.
+You do NOT run `gh pr merge` — on the cut PR, `daily-cut.yml` already armed
+auto-merge when it opened it, so the PR needs an approving review and nothing
+else. Report it as awaiting approval, and never approve it yourself.
 
-## Phase 2 — post-merge
+## Phase 2 — post-merge (now automatic; this is the repair path)
+
+`tag-release.yml` fires itself when a version bump lands on `main`, so the
+tag, the GitHub Release and the MCP-registry publish normally happen without
+anyone asking. Run this phase only when that did not happen — the workflow
+failed, or the cut landed some other way. Check first:
+
+```bash
+gh run list --workflow=tag-release.yml --limit 3
+```
 
 Triggered by the user / main agent saying "tag it" or similar after the cut
 PR has merged.
@@ -95,7 +106,8 @@ PR has merged.
 
 ## Never do
 
-- Never run `gh pr merge`.
+- Never run `gh pr merge` (the cut PR already has auto-merge armed) and never
+  approve the cut PR yourself.
 - Never `git push --force`.
 - Never amend commits that are already on `main`.
 - Never tag before merge.

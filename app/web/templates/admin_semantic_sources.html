@@ -352,11 +352,21 @@ function fmtOwnedModels(s) {
   // A count with something behind it is a DOOR. The number is exactly where
   // an admin asks "which two?", and the only answer this page offered was the
   // words "Semantic models" in its subtitle — so the cell stating the fact was
-  // the one thing that could not open it (#2200). `/semantic-layer` has no
-  // per-source filter yet, so this lands on every model the caller can read
-  // with the Models tab already selected; the filter is a follow-up.
+  // the one thing that could not open it (#2200). `/semantic-layer?source_ref=`
+  // (#2534) narrows the Models tab to just this source's models, rather than
+  // landing on every model the caller can read.
+  //
+  // The link value is `owned_model_source_ref` (src/semantic/ownership.py),
+  // NOT `s.id`: they agree for a normal source, but a migrated legacy source
+  // can carry a `config.provenance` override whose resolved ref differs from
+  // its own row id — the same override `owned_model_count` already resolves
+  // to get the count right. Sending `s.id` there would open a filter that
+  // matches nothing while the cell beside it states a positive count (Devin
+  // review, #2534). Falls back to `s.id` only when the ref could not be
+  // resolved at all, which the count already reports as unknown above.
   if (n > 0) {
-    return `<a class="ss-models ss-models-neutral ss-models-link" href="/semantic-layer?tab=models" title="See the imported models.">${esc(label)}</a>`;
+    const ref = s.owned_model_source_ref || s.id;
+    return `<a class="ss-models ss-models-neutral ss-models-link" href="/semantic-layer?tab=models&source_ref=${encodeURIComponent(ref)}" title="See the imported models.">${esc(label)}</a>`;
   }
   return `<span class="ss-models ss-models-neutral" title="Nothing imported yet.">${esc(label)}</span>`;
 }

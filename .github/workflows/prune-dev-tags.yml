@@ -3,7 +3,7 @@ name: Prune dev tags
 # Weekly housekeeping: prune legacy CalVer git tags + GHCR images
 # (dev-YYYY.MM.N / stable-YYYY.MM.N) on a KEEP_MONTHS retention window
 # (current + previous month by default). Manual trigger supports a
-# dry-run and a KEEP_MONTHS override. Floating aliases (:stable, :standard, :dev,
+# dry-run and a KEEP_MONTHS override. Floating aliases (:stable, :rapid, :daily, :dev,
 # *-latest) are git-tagless and never matched, so they are never pruned.
 # Scheduled runs always prune for real; use workflow_dispatch with
 # dry_run=true to preview.

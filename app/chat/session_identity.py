@@ -1,0 +1,117 @@
+"""Whose authority does a session's DELIVERED CONTENT resolve against?
+
+Not "who may call this endpoint" — the auth layer answers that. This answers
+the narrower question every content-delivery seam has to ask before it writes
+text into a sandbox: *for which identity* is this marketplace tree, this set of
+corporate-memory rules, this catalog listing?
+
+Three answers, and the difference between them is the whole point:
+
+- a plain solo conversation → the session user themselves;
+- a co-drive session → a ``SessionPrincipal`` carrying the live participants'
+  grant INTERSECTION, because the stored owner's full stack must not ship
+  into a guest-driven turn;
+- an agent session that is not explicitly passthrough (or whose session user
+  is not the agent's owner — a Slack channel binding, where the mentioner
+  drives someone else's agent) → an ``AgentPrincipal`` carrying the agent's
+  resolved authority.
+
+That last case is the one that keeps being re-learned. A scoped agent's tool
+seams enforce the narrower authority at call time, so it is tempting to treat
+the static text a session STARTS with as harmless and ship the caller's whole
+stack. It is not harmless: the text is the content, and an agent scoped to one
+memory domain that begins its turn holding every rule its caller can reach has
+been handed exactly what its scope was declared to withhold. The marketplace
+overlay learned this first; corporate memory (#2293) is the same lesson one
+directory over, and sharing this resolver is what stops a third surface from
+learning it a third time.
+
+**Fail-closed.** Any resolution failure — a deleted agent row, an unresolvable
+owner, a co-session with no live participants — answers ``None``, which every
+caller must read as "deliver nothing", never as "deliver the un-narrowed
+caller's".
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
+    """The identity this session's delivered content resolves for.
+
+    Returns ``owner`` unchanged for a plain solo session, a restricted
+    principal for a co-session or a narrowing agent session, or ``None`` when
+    the identity cannot be resolved (deliver nothing).
+
+    Mirrors ``_mint_identity_jwt``'s decision exactly, so the text a sandbox
+    receives and the authority its tool calls run under cannot disagree about
+    who the session is.
+    """
+    if session is None or owner is None:
+        return owner
+    if getattr(session, "is_co_session", False):
+        try:
+            from app.auth.session_principal import SessionPrincipal
+            from src.grant_intersection import compute_grant_intersection
+            from src.repositories import chat_session_participants_repo
+
+            # The same construction the co-session token resolver performs
+            # (`app.auth.pat_resolver`): live participants are the whole
+            # authority, no single owner.
+            participants = chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
+            participants = [p for p in participants if getattr(p, "left_at", None) is None]
+            if not participants:
+                return None
+            emails = [p.user_email for p in participants]
+            return SessionPrincipal(
+                session_id=getattr(session, "id", ""),
+                participant_user_ids=[p.user_id for p in participants],
+                participant_emails=emails,
+                intersection=compute_grant_intersection(emails),
+            )
+        except Exception:
+            logger.warning("session identity: co-session narrowing failed — resolving to nothing", exc_info=True)
+            return None
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return owner
+    try:
+        from app.auth.session_principal import AgentPrincipal
+        from src.agent_scope_intersection import agent_is_passthrough, resolve_agent_authority
+        from src.repositories import agents_repo, users_repo
+
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            return None
+        if agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
+            return owner
+        agent_owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
+        if agent_owner is None:
+            return None
+        return AgentPrincipal(
+            session_id=getattr(session, "id", ""),
+            agent_id=agent_id,
+            owner_user_id=agent_owner["id"],
+            owner_email=agent_owner["email"],
+            intersection=resolve_agent_authority(agent_id),
+            caller_user_id=owner.get("id"),
+            caller_email=owner.get("email"),
+        )
+    except Exception:
+        logger.warning("session identity: agent narrowing failed — resolving to nothing", exc_info=True)
+        return None
+
+
+def narrows_the_caller(principal: Any, owner: dict[str, Any] | None) -> bool:
+    """Does :func:`content_principal`'s answer restrict what ``owner`` holds?
+
+    ``True`` for a restricted principal AND for an unresolvable identity — the
+    fail-closed ``None`` is the most restrictive answer there is, and a caller
+    that treated it as "nothing to narrow" would deliver the caller's whole
+    stack on exactly the path that could not identify the session.
+    """
+    return principal is not owner

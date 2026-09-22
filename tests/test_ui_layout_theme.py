@@ -264,7 +264,7 @@ class TestRailBodyClearance:
                 r"/\*.*?\*/",
                 lambda m: "\n" * m.group(0).count("\n"),
                 path.read_text(encoding="utf-8"),
-                flags=re.S,
+                flags=re.DOTALL,
             )
             for lineno, line in enumerate(code.splitlines(), 1):
                 if re.search(r"(?<![-\w])(left|right)\s*:\s*240px", line):
@@ -418,18 +418,26 @@ class TestRailOptIn:
         assert 'id="lib-scope"' not in text
         assert "container: '#lib-scope'" not in text
 
-    def test_rail_has_no_studio_or_marketplace_entry(self, web_client, admin_cookie, monkeypatch):
-        """Studio is retired from the rail and Marketplace is no longer a rail
-        entry. Studio was a hover dropdown holding Agents (now its own top-level
-        item), the Skill and Plugin builders (now reached from the Library
-        header's "+ Add" menu) and a non-interactive "Corporate Memory builder"
-        concept label. Both the trigger markup and the dead .rail-studio-*
-        styling must be gone, not merely hidden."""
+    def test_rail_has_no_studio_entry(self, web_client, admin_cookie, monkeypatch):
+        """Studio is retired from the rail. It was a hover dropdown holding
+        Agents (now its own top-level item), the Skill and Plugin builders
+        (now reached from the Library header's "+ Add" menu) and a
+        non-interactive "Corporate Memory builder" concept label. Both the
+        trigger markup and the dead .rail-studio-* styling must be gone, not
+        merely hidden.
+
+        Marketplace WAS also retired as a rail entry in the same wave, folded
+        into the Library's `?scope=available` view with no row of its own —
+        that half of this test's original name is no longer true. It came
+        back as a Library sibling (see tests/test_rail_nav_vocabulary.py),
+        because the fold removed the only way to find it without already
+        knowing the query string; Studio's own entries did not have that
+        problem (they moved to the "+ Add" menu, a discoverable door of their
+        own), so Studio's retirement is unaffected and still pinned here."""
         text = web_client.get("/library", cookies=admin_cookie).text
         assert "rail-studio" not in text
         assert ">Studio<" not in text
         assert "Corporate Memory builder" not in text
-        assert ">Marketplace<" not in text
         assert 'id="nav-catalog"' not in text
         # /catalog and /skills stay live routes — they are simply not rail
         # entries any more, so nothing in the rail should link to them.
@@ -630,7 +638,7 @@ class TestRailOptIn:
         # EXISTING agent's actions. Scoped to that branch on purpose: the
         # new-agent branch above it also mentions data-ag-status, so a
         # whole-file index comparison measures source order, not screen order.
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.S)
+        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
@@ -695,7 +703,7 @@ class TestRailChatHistory:
     def _enable_chat(self, web_client, monkeypatch):
         """Make can_chat true: chat enabled AND an explicit CHAT grant (admin
         god-mode does NOT short-circuit has_explicit_grant, so patch it)."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1061,7 +1069,7 @@ class TestRailTwoZones:
     """
 
     def _enable_chat(self, web_client, monkeypatch):
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1408,7 +1416,7 @@ class TestRailChatsDestination:
     def _enable_chat(self, web_client, monkeypatch) -> None:
         """Same recipe as TestRailHistory's — chat enabled AND an explicit grant
         (admin god-mode does not short-circuit has_explicit_grant)."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1668,9 +1676,7 @@ class TestRailChatsDestination:
                 # cards. On an admin page the analyst entry is gone (the row it
                 # re-arms is not rendered there), so there is no pair to order.
                 if path == "/library":
-                    assert rail.index("rail-restart-onboarding") < rail.index(
-                        "rail-restart-setupchain"
-                    )
+                    assert rail.index("rail-restart-onboarding") < rail.index("rail-restart-setupchain")
                 else:
                     assert "rail-restart-onboarding" not in rail
                 # The module that wires both. Asserted on the whole PAGE, not
@@ -1697,8 +1703,7 @@ class TestRailChatsDestination:
                 head = rail.split('id="railSetupChain"', 1)[0]
                 guard = head[head.rindex("<script") :]
                 assert "src=" not in guard, (
-                    f"the pre-paint guard is an external script, so it cannot beat "
-                    f"first paint: {guard[:120]}"
+                    f"the pre-paint guard is an external script, so it cannot beat first paint: {guard[:120]}"
                 )
                 assert 'localStorage.getItem("agnes.setupchain.skipped")' in guard, (
                     "the script before the card does not read the dismissal — the "
@@ -1745,17 +1750,14 @@ class TestRailChatsDestination:
         css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
         rail_scope = 'html[data-ui-layout="rail"]'
         # No flag → the standby is hidden, so the chain is alone on screen.
-        assert (
-            f'{rail_scope}:not([data-setupchain-skipped="1"]) '
-            ".rail-getstarted[data-chain-alternate] {" in css
-        ), "nothing hides the standby card — both journeys would render stacked"
+        assert f'{rail_scope}:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {{' in css, (
+            "nothing hides the standby card — both journeys would render stacked"
+        )
         # Flag → the chain is hidden, so the standby is alone on screen.
         assert f'{rail_scope}[data-setupchain-skipped="1"] .rail-setupchain {{' in css
 
-    def test_the_restart_entry_is_absent_where_it_could_not_work(
-        self, web_client, admin_cookie, monkeypatch
-    ):
-        """"Start over onboarding" is gated on the card it re-arms.
+    def test_the_restart_entry_is_absent_where_it_could_not_work(self, web_client, admin_cookie, monkeypatch):
+        """ "Start over onboarding" is gated on the card it re-arms.
 
         On an admin page the analyst row is deliberately absent and
         chat_onboarding.js — which owns the click — is not loaded, so the entry
@@ -1828,9 +1830,7 @@ class TestRailChatsDestination:
         later edit reorders them without looking wrong.
         """
         js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
+        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
         onboarding = (js / "chat_onboarding.js").read_text()
 
         # The admin chain's, in its own head row above the steps.
@@ -1842,9 +1842,9 @@ class TestRailChatsDestination:
         # The analyst panel's, after the replay button.
         actions = onboarding.split("cloud-chat-journey-actions", 1)[1].split("</div>", 1)[0]
         assert "data-rail-popover-collapse" in actions
-        assert actions.index("data-journey-replay") < actions.index(
-            "data-rail-popover-collapse"
-        ), "the chevron must sit to the RIGHT of the refresh button"
+        assert actions.index("data-journey-replay") < actions.index("data-rail-popover-collapse"), (
+            "the chevron must sit to the RIGHT of the refresh button"
+        )
 
         # Rail only: the inline /chat panel is part of the page, not a popover
         # hanging off a launcher, so it keeps "×" (a different action) instead.
@@ -1883,9 +1883,7 @@ class TestRailChatsDestination:
         provides. Two controls that do different things cannot both be called
         hiding.
         """
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
+        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
         # `data-setupchain-skip>` with the closing bracket: the bare attribute
         # name is a PREFIX of the pre-paint flag `data-setupchain-skipped`, so
         # splitting on it lands in the inline script instead of on the button.
@@ -1994,7 +1992,7 @@ class TestDashboardLandingRedirect:
     conversations, so without a grant it would be a dead shell)."""
 
     def test_rail_dashboard_redirects_to_chat_with_grant(self, web_client, admin_cookie, monkeypatch):
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -2027,7 +2025,7 @@ class TestRailDashboard:
 
     def _enable_chat(self, web_client, monkeypatch):
         """Make can_chat true — same recipe as TestRailChatHistory."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -2071,9 +2069,26 @@ class TestRailDashboard:
         which has none — the state in which /chat shows the "no data is
         registered yet" notice. Tests about the ordinary landing page say so
         with this; the notice has its own tests below.
+
+        TWO signals, because the page reads two: the setup journey's `tables`
+        step, and the count of NON-INTERNAL registry rows. The second exists
+        because the first counts Agnes's own `agnes_*` telemetry tables, which
+        a fresh instance registers at boot — so the journey reports "tables
+        done" on an instance with no company data at all, and the state was
+        unreachable in production (see
+        tests/test_web_chat_empty_state.py::TestWhatCountsAsAnEmptyInstance).
         """
         import app.services.admin_dashboard as admin_dashboard
+        import app.web.router as web_router
 
+        class _HasCompanyTables:
+            def count_non_internal(self):
+                return 3
+
+            def list_all(self):
+                return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
+
+        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasCompanyTables())
         monkeypatch.setattr(
             admin_dashboard,
             "resolve_journey",
@@ -2143,22 +2158,23 @@ class TestRailDashboard:
         # product-shaped and turns the sentence into a bug.
         assert "your company's data" in text
         assert "AI Data Analyst answers" not in text
-        # ONE action, in the setup card. The hero used to carry a chip and a
-        # "Full checklist" link as well; three routes into the same job meant
-        # choosing between them before starting any of it.
-        assert "cld-door--setup" in text, "the setup card is the admin's action now"
-        assert 'class="cld-door-btn"' in text, "…and it carries a primary button"
+        # ONE action, and it closes the introduction rather than opening a card
+        # above the composer. The hero used to carry a chip and a "Full
+        # checklist" link as well, then a "Set up Agnes" CARD that rendered
+        # above the input in this state and below it in every other — three
+        # routes into the same job, and a page whose slot order depended on
+        # instance state.
+        assert 'class="cld-act"' in text, "the zero state's one action is missing"
+        assert "cld-door" not in text, "the retired setup card is back"
+        _act = text.split('class="cld-act"', 1)[1].split("</p>", 1)[0]
+        assert "btn btn-primary" in _act, "…and it is a filled design-system button"
         # That button is the CONNECT action, never the journey's current step:
         # `admin_notice.cta` can read "Invite people" on a partly-set-up
         # instance, which is incoherent beside "nothing is registered yet".
-        # Scoped to the hero, not the document: the rail's setup-chain row
+        # Scoped to the action, not the document: the rail's setup-chain row
         # lists every step by name — "Invite people" among them — which is
-        # correct there and says nothing about this button. Before that row
-        # existed the whole page was a safe proxy for the hero; it is not any
-        # more, and a document-wide assertion would have started failing for a
-        # reason unrelated to what it is checking.
-        _hero = text.split("cld-door--setup", 1)[1].split("</section>", 1)[0]
-        assert "Invite people" not in _hero
+        # correct there and says nothing about this button.
+        assert "Invite people" not in _act
         assert "/admin/data-sources?add=" in text
         # The composer must not advertise the one thing that cannot work here.
         assert "summarize revenue trends" not in text, "the zero state still offers a data example"
@@ -2190,9 +2206,16 @@ class TestRailDashboard:
         text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
         # …and the page itself is unchanged: it is the same landing page for
-        # everyone, which is the point of retiring the two-hero split.
-        assert 'class="cld-doors"' in text
-        assert 'class="rdb-ask-heading"' in text
+        # everyone, which is the point of retiring the two-hero split. With the
+        # cards gone the zero state's ONE action is what disappears with the
+        # notice — nothing else on the landing is gated on instance state.
+        assert 'class="cld-act"' not in text, "the zero state's action outlived the fact"
+        # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
+        # the switcher — not `.rdb-ask-heading`, which is now the zero state's
+        # own heading and disappears with it.
+        assert 'class="cld-identity"' in text
+        assert 'class="rdb-ask-heading"' not in text
+        assert 'id="chat-input"' in text
 
     def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
         """A member cannot act on it, so it would be a dead end."""
@@ -2214,7 +2237,7 @@ class TestRailDashboard:
         # and every "not in text" assertion below would pass against an empty
         # body — proving nothing. Let them through the gate so the test actually
         # exercises the render.
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
 
@@ -2226,8 +2249,12 @@ class TestRailDashboard:
         text = page.text
         assert "Set up Agnes for your team" not in text, "a non-admin was shown the admin notice"
         assert "cset-devsw" not in text, "a non-admin was shown the dev audience switch"
-        # They get the same landing page as everyone else.
-        assert 'class="cld-doors"' in text
+        # They get the same landing page as everyone else — and no admin-only
+        # card in place of one, which is what the member's "See what Agnes
+        # knows" door used to be.
+        assert 'class="cld-identity"' in text, "a member gets no agent identity"
+        assert "cld-door" not in text
+        assert 'class="cld-act"' not in text
 
     def test_dev_preview_member_hides_the_admin_notice(self, web_client, admin_cookie, monkeypatch):
         """`?preview=member` under LOCAL_DEV_MODE lets one account look at the
@@ -2286,8 +2313,12 @@ class TestRailDashboard:
         assert resp.status_code == 200
         text = resp.text
         assert 'id="rdb-actions-loading"' in text
-        assert 'id="rdb-actions-empty"' in text
-        assert "No suggested actions yet" in text
+        # No empty panel. "No suggested actions yet — add more relevant sources
+        # to your Stack" was a dead end for a member, who cannot add any; when
+        # there is nothing to suggest the section collapses and the hero's
+        # reach line carries the reason.
+        assert 'id="rdb-actions-empty"' not in text
+        assert "No suggested actions yet" not in text
         # js/chat_dashboard.js drives the list through chat.js's one flow.
         assert "js/chat_dashboard.js" not in text  # loaded via chat.js import, not a script tag
 

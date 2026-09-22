@@ -5921,6 +5921,28 @@ class TestSplitApply:
         existing_ids = {s["collection_id"] for s in scopes}
         assert minted_id not in existing_ids  # a genuinely NEW collection, not one of the source's own two
 
+        # The minted collection says where its files come from, twice over
+        # (TEAG-21): the human-readable description names the source that
+        # was split, and the derived `source` aggregates BOTH sibling parts
+        # as one family — every folder, one connection display — rather
+        # than keeping the first part's folders and calling the second a
+        # clash (Devin Review on #2577).
+        minted = c.get(f"/api/collections/{minted_id}", headers=_auth(token)).json()
+        assert minted["description"] == "SharePoint · split-apply-mint-default"
+        assert minted["source"]["type"] == "sharepoint"
+        assert minted["source"]["paths"] == ["Big", "Small"]
+        # Which parts feed it depends on how the plan packed the folders (an
+        # empty-count plan may put both into one part); every feeder must be
+        # one of this split's siblings and the label must name the family.
+        feeders = [x["name"] for x in minted["source"]["connections"]]
+        assert feeders
+        assert set(feeders) <= {
+            "split-apply-mint-default — part 1/2",
+            "split-apply-mint-default — part 2/2",
+        }
+        assert minted["source"]["label"].startswith("SharePoint · split-apply-mint-default")
+        assert minted["source"]["label"].endswith(" · Big, Small")
+
         for entry in body["connections"]:
             detail = c.get(f"/api/admin/source-connections/{entry['id']}", headers=_auth(token)).json()
             assert all(scope["collection_id"] == minted_id for scope in detail["config"]["scopes"])

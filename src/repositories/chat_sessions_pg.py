@@ -53,6 +53,12 @@ def _row_to_session(row) -> ChatSession:
     )
 
 
+#: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every
+#: real timestamp" stand-in for a NULL, tz-aware because these columns are
+#: ``timestamptz``.
+_NULL_TS_SENTINEL = datetime(1, 1, 1, tzinfo=timezone.utc)  # noqa: UP017 — module-wide style
+
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -109,16 +115,42 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
-    def list_sessions(self, user_email: str, *, include_archived: bool = False) -> list[ChatSession]:
+    def list_sessions(
+        self,
+        user_email: str,
+        *,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        after: tuple | None = None,
+        limit: int | None = None,
+    ) -> list[ChatSession]:
+        """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
+        contract, same ordering, same keyset semantics (one page of work per
+        page of output). The NULL sentinel is tz-aware here because these
+        columns are ``timestamptz``."""
         sql = "SELECT * FROM chat_sessions WHERE user_email = :user_email"
-        if not include_archived:
+        params: dict = {"user_email": user_email, "null_ts": _NULL_TS_SENTINEL}
+        if archived_only:
+            sql += " AND archived = TRUE"
+        elif not include_archived:
             sql += " AND archived = FALSE"
-        # Pinned first, most-recently-pinned leading; then plain recency. The
-        # explicit NULLS LAST matters more here than on DuckDB: PG's default for
-        # DESC is NULLS FIRST, which would sort every unpinned row to the top.
-        sql += " ORDER BY pinned_at DESC NULLS LAST, last_message_at DESC NULLS LAST, started_at DESC"
+        if after is not None:
+            sql += (
+                " AND (COALESCE(pinned_at, :null_ts), COALESCE(last_message_at, :null_ts), started_at, id)"
+                " < (COALESCE(:a_pinned, :null_ts), COALESCE(:a_last, :null_ts), :a_started, :a_id)"
+            )
+            params["a_pinned"], params["a_last"], params["a_started"], params["a_id"] = after
+        # COALESCE rather than NULLS LAST so the ordering and the keyset
+        # predicate above are the same expression; `id` closes the order.
+        sql += (
+            " ORDER BY COALESCE(pinned_at, :null_ts) DESC, COALESCE(last_message_at, :null_ts) DESC,"
+            " started_at DESC, id DESC"
+        )
+        if limit is not None:
+            sql += " LIMIT :limit"
+            params["limit"] = int(limit)
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"user_email": user_email}).mappings().all()
+            rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
@@ -206,7 +238,7 @@ class ChatSessionPgRepository:
             )
         return bool(result.rowcount)
 
-    def hard_delete_session(self, chat_id: str) -> bool:
+    def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
@@ -222,8 +254,24 @@ class ChatSessionPgRepository:
         while ``llm_calls`` is the spend record — deleting those rows would
         rewrite cost history retroactively, so the row stays and only its
         identity (session, turn, user) is scrubbed.
+
+        ``require_archived=True`` puts the condition INSIDE the delete
+        (Devin Review on #2529, round 10), which is what makes the
+        permanent-delete precondition safe against a concurrent restore: the
+        route cannot check `archived` and delete afterwards without a gap,
+        because the awaited sandbox teardown sits between the two. The
+        cascade means the parent can be deleted FIRST here, so when the
+        condition does not hold nothing at all is touched — the two
+        non-cascading tables are only reached once the row is known to be
+        going.
         """
+        sql = "DELETE FROM chat_sessions WHERE id = :id"
+        if require_archived:
+            sql += " AND archived = TRUE"
         with self._engine.begin() as conn:
+            result = conn.execute(sa.text(sql), {"id": chat_id})
+            if not result.rowcount:
+                return False
             conn.execute(
                 sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
                 {"id": chat_id},
@@ -234,11 +282,7 @@ class ChatSessionPgRepository:
                 ),
                 {"id": chat_id},
             )
-            result = conn.execute(
-                sa.text("DELETE FROM chat_sessions WHERE id = :id"),
-                {"id": chat_id},
-            )
-        return bool(result.rowcount)
+        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         with self._engine.begin() as conn:
@@ -416,16 +460,32 @@ class ChatSessionPgRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out BEFORE the cap,
+        with the same predicate ``list_completed_between`` uses: the sweep
+        cannot export them anyway (``export_chat_session_jsonl`` refuses
+        them), and letting them occupy the capped page would let a run of
+        drafter turns starve an older analyst session the kill hook missed
+        out of every sweep, for as long as the drafter stays busier.
         """
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE last_message_at IS NOT NULL "
+                        "AND lower(user_email) <> ALL(:system_emails) "
+                        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
+                        "AND u.kind = :system_kind) "
                         "ORDER BY last_message_at DESC LIMIT :limit"
                     ),
-                    {"limit": limit},
+                    {
+                        "limit": limit,
+                        "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+                        "system_kind": SYSTEM_IDENTITY_KIND,
+                    },
                 )
                 .mappings()
                 .all()
@@ -464,9 +524,35 @@ class ChatSessionPgRepository:
         a resumable walk lets an excluded row's position get skipped
         without ever being reflected in what the caller can safely resume
         from (push-sink defect fix, design 2026-09-08 §3.12).
+
+        A session owned by a seeded system identity is left out here, in
+        the query, for the same keyset reason: the semantic drafter's
+        headless auto-draft turns (``app.auth.system_users``) are Agnes
+        talking to itself, and every consumer of this page -- the
+        conversation-corpus export, the chat-corpus facet extraction --
+        reads it as what people said. Filtering the returned rows instead
+        would let a page consist entirely of plumbing and hand the caller
+        nothing to advance its watermark past. The predicate is
+        ``src.service_accounts.is_system_identity`` in SQL: ``users.kind =
+        'system'`` OR the e-mail on the canonical list, so a row that
+        predates the 0098 backfill is still recognised.
         """
-        clauses = ["last_message_at IS NOT NULL", "last_message_at >= :since", "last_message_at < :until"]
-        params: dict = {"since": since, "until": until, "limit": limit}
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
+        clauses = [
+            "last_message_at IS NOT NULL",
+            "last_message_at >= :since",
+            "last_message_at < :until",
+            "lower(user_email) <> ALL(:system_emails)",
+            "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
+        ]
+        params: dict = {
+            "since": since,
+            "until": until,
+            "limit": limit,
+            "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+            "system_kind": SYSTEM_IDENTITY_KIND,
+        }
         if surfaces:
             clauses.append("surface = ANY(:surfaces)")
             params["surfaces"] = list(surfaces)
