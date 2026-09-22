@@ -257,9 +257,7 @@ def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: 
         await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
         row = manager._repo.get_session(abandoned.id)
-        assert row is not None and row.archived is False, (
-            "the sweep ran on a partial view of what is live"
-        )
+        assert row is not None and row.archived is False, "the sweep ran on a partial view of what is live"
 
     asyncio.run(_run())
 
@@ -588,9 +586,7 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    monkeypatch.setattr(
-        ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window")
-    )
+    monkeypatch.setattr(ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window"))
 
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)
@@ -5880,6 +5876,16 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "appr-7", "decision": "deny"})
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
+    # …which is why the runner now sends the CLI's tool id alongside it.
+    # Pair on that when it is there, and the native runner's decisions stop
+    # being invisible on the transcript.
+    _record_approval_on_tool_call(
+        buffer,
+        {"type": "approval_resolved", "request_id": "appr-8", "tool_use_id": "call-1", "decision": "deny"},
+    )
+    assert buffer[1]["approval"] == "deny"
+    del buffer[1]["approval"]
+
     # A turn that ended before anyone answered says nothing on the row.
     _record_approval_on_tool_call(
         buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
@@ -6072,7 +6078,7 @@ def test_an_engine_question_id_the_handle_no_longer_holds_reports_unknown_reques
 
 
 def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: ChatManager):
-    """"Cannot tell" is not "unknown": a broken probe must not turn a real
+    """ "Cannot tell" is not "unknown": a broken probe must not turn a real
     answer into a false `unknown_request` (same posture as the approval
     path)."""
 
@@ -6147,9 +6153,7 @@ def test_a_card_answered_during_its_own_fan_out_is_accepted(manager: ChatManager
                 await super().send_json(data)
                 if data.get("type") == "approval_request":
                     outcomes.append(
-                        await manager.deliver_approval_decision(
-                            s.id, data["request_id"], "allow", sender_email="u@x"
-                        )
+                        await manager.deliver_approval_decision(s.id, data["request_id"], "allow", sender_email="u@x")
                     )
 
         ws = _AnswersImmediately()

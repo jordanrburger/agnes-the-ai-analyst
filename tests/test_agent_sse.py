@@ -131,6 +131,18 @@ class TestFrameToAgui:
         out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
         assert "plan" not in out
 
+    def test_approval_frames_forward_the_tool_use_id(self):
+        # What lets a client stamp the decision onto the tool row it gated.
+        req = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert req["tool_use_id"] == "toolu_1"
+        res = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "a1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert res["tool_use_id"] == "toolu_1"
+        # Optional on the wire, like every other optional here.
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_request", "request_id": "a1"})
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
+
     def test_approval_request_never_forwards_attended(self):
         # `attended` is server-internal bookkeeping (ChatManager._approval_attended);
         # a client must never read it as a claim about itself.

@@ -6860,7 +6860,10 @@ function resolveApprovalCard(frame) {
   // Undo renderApprovalRequest's "waiting for approval" on the matching
   // tool card: the call either resumes (allow) or is about to land its
   // error result, which overwrites the meta anyway.
-  const inflightCard = frame.request_id ? inFlightToolCalls.get(frame.request_id) : null;
+  // The engine provider's request_id IS the tool id; the native runner
+  // sends the tool id separately (its `appr-…` ids name nothing on screen).
+  const toolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = toolKey ? inFlightToolCalls.get(toolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "running…";

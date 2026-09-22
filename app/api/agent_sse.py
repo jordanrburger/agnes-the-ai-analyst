@@ -116,6 +116,8 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         # every ordinary approval would make that check meaningless.
         if frame.get("plan"):
             request["plan"] = frame.get("plan")
+        if frame.get("tool_use_id"):
+            request["tool_use_id"] = frame.get("tool_use_id")
         return request
     if ftype == "approval_resolved":
         resolved: dict[str, Any] = {
@@ -123,6 +125,8 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
             "request_id": frame.get("request_id"),
             "decision": frame.get("decision"),
         }
+        if frame.get("tool_use_id"):
+            resolved["tool_use_id"] = frame.get("tool_use_id")
         # Optional on the wire, not null-filled: a client reconciling cards by
         # request_id checks presence, and a `reason: null` on every clean
         # resolution is noise on the most frequent event of the pair.

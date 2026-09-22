@@ -1736,3 +1736,74 @@ def test_the_matcher_margin_covers_the_longest_wait_any_class_can_ask_for():
     assert matcher.timeout > runner._PLAN_MIN_TIMEOUT_SECONDS, (
         "the CLI would time the hook out while a plan card was still unanswered"
     )
+
+
+def test_approval_frames_carry_the_tool_use_id(tmp_path):
+    """The SDK hands the PreToolUse callback the CLI's id for the tool call.
+    The runner used to drop it, which is why NO decision taken in a
+    docker-provider session was ever recorded on a transcript row: the
+    manager pairs on exactly this id, and `appr-…` request ids match
+    nothing."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme"), "toolu_01abc", {}))
+        req = await _wait_for_request(emitted)
+        assert req["tool_use_id"] == "toolu_01abc"
+        gate.resolve(req["request_id"], "deny")
+        await task
+        resolved = [f for f in emitted if f["type"] == "approval_resolved"][0]
+        assert resolved["tool_use_id"] == "toolu_01abc"
+
+    asyncio.run(_run())
+
+
+def test_a_plan_card_carries_the_tool_use_id_too(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("do the thing"), "toolu_plan", {}))
+        req = await _wait_for_request(emitted)
+        assert req["tool_use_id"] == "toolu_plan"
+        gate.resolve(req["request_id"], "allow")
+        await task
+
+    asyncio.run(_run())
+
+
+def test_the_tool_use_id_is_omitted_when_the_sdk_gives_none(tmp_path):
+    """Optional on the wire, not null-filled: the manager checks presence,
+    and a `tool_use_id: null` on every frame would make that meaningless."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
+        req = await _wait_for_request(emitted)
+        assert "tool_use_id" not in req
+        gate.resolve(req["request_id"], "deny")
+        await task
+        assert "tool_use_id" not in [f for f in emitted if f["type"] == "approval_resolved"][0]
+
+    asyncio.run(_run())
+
+
+def test_a_cancelled_approval_still_names_its_tool_call(tmp_path):
+    """The cancellation path builds its own resolved frame; it must not be
+    the one place the id goes missing (the two used to be separate
+    literals)."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=30)
+        task = asyncio.create_task(gate.check(_bash("askme"), "toolu_cancel", {}))
+        await _wait_for_request(emitted)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        resolved = [f for f in emitted if f["type"] == "approval_resolved"][0]
+        assert resolved["decision"] == "cancelled"
+        assert resolved["tool_use_id"] == "toolu_cancel"
+
+    asyncio.run(_run())
