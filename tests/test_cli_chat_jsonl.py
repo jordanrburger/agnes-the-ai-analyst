@@ -919,12 +919,25 @@ class TestNonTurnAndShutdown:
         """stdout closed by the client mid-turn: the next record the CLI
         writes gets EPIPE and the process must exit 1, not sit there.
 
-        Synchronised on the SERVER being parked at its hold point (`fake
-        .holding`), not on "an EVENT arrived": reading one record proves
-        nothing about whether anything is still to come, and if the turn had
-        already finished there would be no write left to fail on — the child
-        would simply keep running and the assertion below would blame the
-        product for the test's own race (CI run 35409252138, shard 3).
+        Two distinct races had to be closed to make this deterministic, and
+        both presented as the same "child did not exit within timeout".
+
+        It is synchronised on the SERVER being parked at its hold point
+        (`fake.holding`), not on "an EVENT arrived": reading one record
+        proves nothing about whether anything is still to come, and if the
+        turn had already finished there would be no write left to fail on —
+        the child would simply keep running and the assertion below would
+        blame the product for the test's own race (CI run 35409252138,
+        shard 3).
+
+        And it closes stdout through `close_stdout()`, which joins the
+        harness's reader thread first, rather than closing `proc.stdout`
+        underneath it: on Linux that parked `select()` holds the pipe's
+        read end open for as long as the syscall lasts, so the child's
+        remaining records were written *successfully* into a pipe the test
+        believed it had closed — no EPIPE, no exit, and a dump of the hung
+        child showed exactly that, an idle `_main_loop` with the turn long
+        finished. See `Child.close_stdout`.
         """
         turn = _turn_ok()
         turn["hold_after"] = 2
@@ -934,7 +947,7 @@ class TestNonTurnAndShutdown:
         c.read_until("EVENT", "t1")
         assert fake.holding.wait(10), "the turn never parked — nothing would be written after the close"
 
-        c.proc.stdout.close()
+        c.close_stdout()
         fake.release.set()  # the held events now flow into a closed pipe
         assert c.exit_code(timeout=10) == 1
 
