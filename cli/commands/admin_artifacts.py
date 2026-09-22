@@ -1,7 +1,10 @@
-"""`agnes admin artifacts …` — usage, ownership transfer, GC trigger.
+"""`agnes admin artifacts …` — usage, ownership transfer, GC trigger, and the
+service-account live-data audience (wave 2 Task 7).
 
-Thin wrappers over `app/api/publications_admin.py` (usage, transfer-ownership)
-and `app/api/publications_gc.py` (gc) — `require_admin` on every route.
+Thin wrappers over `app/api/publications_admin.py` (usage, transfer-ownership),
+`app/api/publications_gc.py` (gc), and
+`app/api/admin_service_accounts.py::set_service_account_artifact_audience`
+(audience) — `require_admin` on every route.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ import json
 
 import typer
 
-from cli.client import api_get, api_post
+from cli.client import api_get, api_post, api_put
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC", no_args_is_help=True)
 
@@ -72,6 +75,32 @@ def transfer(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"{publication_id} now owned by {to}")
+
+
+@admin_artifacts_app.command("audience")
+def audience(
+    service_account_id: str = typer.Argument(...),
+    groups: str | None = typer.Option(None, "--groups", help="Comma-separated group ids this account may serve"),
+    clear: bool = typer.Option(False, "--clear", help="Clear the audience — the account backs no shared artifact"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set or clear the groups a service account may serve artifact live
+    data to (spec §2.1) — `PUT /api/admin/service-accounts/{id}/artifact-audience`."""
+    if bool(groups) == clear:
+        typer.echo("Pass exactly one of --groups or --clear.", err=True)
+        raise typer.Exit(2)
+    group_ids = None if clear else [g.strip() for g in groups.split(",") if g.strip()]
+    resp = api_put(
+        f"/api/admin/service-accounts/{service_account_id}/artifact-audience",
+        json={"group_ids": group_ids},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"service_account_id={row.get('service_account_id')} group_ids={row.get('group_ids')}")
 
 
 @admin_artifacts_app.command("gc")

@@ -849,9 +849,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_comments",
     "artifact_comment",
     "artifact_share",
+    "artifact_data",
+    "artifact_refresh",
+    "artifact_data_settings",
+    "artifact_reads",
+    "artifact_webhook_add",
     "design_system_list",
     "design_system_get",
     "admin_artifacts_gc",
+    "admin_artifacts_audience",
     # Deprecated aliases of the twelve `artifact_*`/`admin_artifacts_gc`
     # names above — same handlers, kept registered so an existing agent
     # calling the old `publication_*` name is not broken by the rename.
@@ -6447,6 +6453,7 @@ def register_foundation_tools(
         title: str | None = None,
         visibility: Literal["instance", "public"] | None = None,
         design_system: str | None = None,
+        queries: list[dict] | None = None,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
@@ -6474,6 +6481,18 @@ def register_foundation_tools(
             design_system:   A design system ref (``slug`` or ``ds_...`` id,
                               optionally ``@<version>``) to author against —
                               see ``design_system_get``.
+            queries:         Optional live-data bundle — a list of
+                              ``{"name", "sql", "description"?, "max_rows"?}``
+                              (spec §2.2). ``sql`` is DuckDB-flavoured SELECT
+                              over catalog ids, exactly as ``query`` accepts;
+                              a statement naming a ``query_mode='remote'``
+                              table is refused unless the artifact later
+                              turns on ``remote_allowed`` via
+                              ``artifact_data_settings``. Once set, use
+                              ``artifact_data``/``artifact_refresh`` to read
+                              and refresh results — see the
+                              ``artifact-live-data`` skill for how to write
+                              this and render freshness in the document.
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -6489,6 +6508,8 @@ def register_foundation_tools(
             payload["visibility"] = visibility
         if design_system is not None:
             payload["design_system"] = design_system
+        if queries is not None:
+            payload["queries"] = queries
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
@@ -6503,6 +6524,7 @@ def register_foundation_tools(
         markdown_source: str | None = None,
         title: str | None = None,
         note: str | None = None,
+        queries: list[dict] | None = None,
     ) -> dict:
         """Submit a new version of a artifact you own or manage.
 
@@ -6529,6 +6551,9 @@ def register_foundation_tools(
             markdown_source: The same document as Markdown, alongside ``html`` only.
             title:           New title for this version, if changing it.
             note:            One-line description of what changed (max 500 characters).
+            queries:         Optional live-data bundle replacing this
+                              version's ``queries.json`` — omit to carry no
+                              queries in this version (see ``artifact_create``).
 
         Returns ``{"number", "state", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}`` — ``state`` is ``"live"`` or
@@ -6541,6 +6566,8 @@ def register_foundation_tools(
             payload["title"] = title
         if note is not None:
             payload["note"] = note
+        if queries is not None:
+            payload["queries"] = queries
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/versions",
@@ -6563,6 +6590,7 @@ def register_foundation_tools(
         markdown_source: str | None = None,
         title: str | None = None,
         note: str | None = None,
+        queries: list[dict] | None = None,
     ) -> dict:
         """Propose a new version of a artifact you can read but do not manage.
 
@@ -6589,6 +6617,8 @@ def register_foundation_tools(
             title:           New title for this version, if changing it.
             note:            One-line description of what changed (max 500 characters) —
                               the reviewer's first clue about what your proposal does.
+            queries:         Optional live-data bundle replacing this
+                              version's ``queries.json`` (see ``artifact_create``).
 
         Returns ``{"number", "state", "url", ...}`` — ``state`` is almost
         always ``"proposed"`` for this caller. Mirrors
@@ -6600,6 +6630,8 @@ def register_foundation_tools(
             payload["title"] = title
         if note is not None:
             payload["note"] = note
+        if queries is not None:
+            payload["queries"] = queries
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/versions",
@@ -6864,6 +6896,163 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    # -----------------------------------------------------------------
+    # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
+    # the `artifact-live-data` skill for how to author `queries.json`,
+    # render "Data as of …" and re-render charts on `Agnes.onData`.
+    # -----------------------------------------------------------------
+    # Explicit `title=` on these three: none of "Data"/"Settings"/"Reads" is
+    # in _TITLE_VERBS, so the default noun-only title fails
+    # test_every_tool_title_says_what_calling_it_does.
+    @tool(read_only=True, title="Get Artifact Data")
+    async def artifact_data(publication_id: str) -> dict:
+        """Read an artifact's live-data manifest and current snapshots.
+
+        Args:
+            publication_id: The artifact's id.
+
+        Returns ``{"data_mode", "queries": [{"name", "description", ...}],
+        "snapshots": {<name>: {"columns", "rows", "row_count",
+        "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
+        ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
+        signed-in reader's own refresh and has no single value here. Mirrors
+        ``GET /api/artifacts/{id}/data`` and ``agnes artifact data``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/artifacts/{publication_id}/data", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def artifact_refresh(publication_id: str) -> dict:
+        """Enqueue a refresh of an artifact's ``shared``-mode live data — owner or manager only.
+
+        Runs every registered query under the artifact's ``data_identity``
+        service account and stores the results as the artifact's snapshot,
+        which every reader then sees. Refused inside the author-set
+        ``refresh_min_interval_s`` cadence window — read ``artifact_data``
+        first to see the last successful refresh.
+
+        Args:
+            publication_id: The artifact's id.
+
+        Returns ``{"job_id"}``. Mirrors
+        ``POST /api/artifacts/{id}/data/refresh`` and
+        ``agnes artifact data ID --refresh``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/data/refresh", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Data Settings")
+    async def artifact_data_settings(
+        publication_id: str,
+        data_mode: Literal["none", "shared", "viewer"] | None = None,
+        data_identity_user_id: str | None = None,
+        refresh_min_interval_s: int | None = None,
+        remote_allowed: bool | None = None,
+    ) -> dict:
+        """Read (no arguments beyond the id) or change an artifact's live-data settings — owner or manager only.
+
+        ``"shared"`` needs ``data_identity_user_id`` — a service account
+        whose admin-managed artifact audience covers every group this
+        artifact is currently shared with, or the call is refused
+        (``409 audience_exceeded``). ``"viewer"`` runs each query as the
+        signed-in reader looking at the page and never stores a shared
+        snapshot.
+
+        Args:
+            publication_id:          The artifact's id.
+            data_mode:                ``"none"`` | ``"shared"`` | ``"viewer"``. Omit to leave unchanged.
+            data_identity_user_id:    Service account id backing ``"shared"`` mode.
+            refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
+            remote_allowed:           Whether queries may touch ``query_mode='remote'`` tables.
+
+        Returns ``{"data_mode", "data_identity_user_id",
+        "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed",
+        "share_generation"}``. Mirrors
+        ``GET``/``PUT /api/artifacts/{id}/data-settings`` and
+        ``agnes artifact data-settings``.
+        """
+        fields: dict[str, Any] = {}
+        if data_mode is not None:
+            fields["data_mode"] = data_mode
+        if data_identity_user_id is not None:
+            fields["data_identity_user_id"] = data_identity_user_id
+        if refresh_min_interval_s is not None:
+            fields["refresh_min_interval_s"] = refresh_min_interval_s
+        if remote_allowed is not None:
+            fields["remote_allowed"] = remote_allowed
+        async with httpx.AsyncClient() as c:
+            if fields:
+                r = await c.put(
+                    f"{base_url}/api/artifacts/{publication_id}/data-settings",
+                    json=fields,
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+            else:
+                r = await c.get(
+                    f"{base_url}/api/artifacts/{publication_id}/data-settings", headers=headers_fn(), timeout=30
+                )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Get Artifact Reads")
+    async def artifact_reads(publication_id: str) -> dict:
+        """Read an artifact's readership — who opened it and when — owner or manager only.
+
+        Args:
+            publication_id: The artifact's id.
+
+        Returns ``{"summary": {"total", "unique_readers", ...}, "recent":
+        [{"read_at", "version_number", "user_id"|"guest_id"|null,
+        "source"}, ...]}``. Mirrors ``GET /api/artifacts/{id}/reads`` and
+        ``agnes artifact reads``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/artifacts/{publication_id}/reads", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def artifact_webhook_add(
+        publication_id: str,
+        url: str,
+        events: list[Literal["read", "version", "comment", "proposal"]] | None = None,
+    ) -> dict:
+        """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
+
+        Up to 5 webhooks per artifact. The response's ``secret`` is shown
+        ONCE — the receiver derives its verification key as
+        ``sha256(secret)`` and HMAC-SHA256s the raw delivery body with it,
+        comparing against the ``x-agnes-signature`` header; Agnes never
+        stores the plaintext beyond this call.
+
+        Args:
+            publication_id: The artifact's id.
+            url:            The receiver URL Agnes will POST deliveries to.
+            events:         Which change kinds to subscribe to. Defaults to
+                             all four: ``read``, ``version``, ``comment``, ``proposal``.
+
+        Returns ``{"id", "url", "events", "secret", ...}``. Mirrors
+        ``POST /api/artifacts/{id}/webhooks`` and
+        ``agnes artifact webhook add``.
+        """
+        payload = {"url": url, "events": events or ["read", "version", "comment", "proposal"]}
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/webhooks",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def design_system_list() -> dict:
         """List the design-system catalogue — brand tokens, guidance and components any artifact may author against.
@@ -6922,6 +7111,40 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/admin/artifacts/gc", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Data Audience")
+    async def admin_artifacts_audience(
+        service_account_id: str, group_ids: list[str] | None = None, clear: bool = False
+    ) -> dict:
+        """Set (or clear) the groups a service account may serve artifact live data to — admin only.
+
+        This is the guard behind ``artifact_data_settings``'s ``"shared"``
+        mode: an artifact backed by this account cannot be shared beyond
+        these groups (spec §2.1). Pass ``clear=True`` to remove the account's
+        authority to back any ``"shared"`` artifact at all; otherwise pass
+        ``group_ids`` (an empty list is a real, narrower value — "may serve
+        no group").
+
+        Args:
+            service_account_id: The service account's user id.
+            group_ids:          Group ids this account may serve. Ignored when ``clear=True``.
+            clear:               Remove the audience entirely instead of setting it.
+
+        Returns ``{"service_account_id", "group_ids"}`` (``group_ids`` is
+        ``null`` after a clear). Mirrors
+        ``PUT /api/admin/service-accounts/{id}/artifact-audience`` and
+        ``agnes admin artifacts audience``.
+        """
+        payload = {"group_ids": None if clear else (group_ids or [])}
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/service-accounts/{service_account_id}/artifact-audience",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

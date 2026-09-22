@@ -110,6 +110,7 @@ class PublicationCreate(BaseModel):
     reader_menu: bool | None = None
     password: str | None = None
     design_system: str | None = None
+    queries: list[dict] | None = None
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -123,6 +124,7 @@ class VersionSubmit(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     base_version: int
     design_system: str | None = None
+    queries: list[dict] | None = None
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -207,6 +209,7 @@ async def create_publication(
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
             password=body.password,
             design_system_ref=body.design_system,
+            queries=body.queries,
         )
     except PublicationError as exc:
         raise _translate(exc) from exc
@@ -340,6 +343,7 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
             base_version=body.base_version,
             title=body.title,
             design_system_ref=body.design_system,
+            queries=body.queries,
         )
     except PublicationError as exc:
         raise _translate(exc) from exc

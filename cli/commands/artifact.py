@@ -23,7 +23,8 @@ from typing import Any
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.deprecation import deprecated_group_notice
 from cli.query_hints import publication_not_found_hint
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
@@ -80,6 +81,26 @@ def _print_publish_result(row: dict, *, as_json: bool) -> None:
         typer.echo(url)
 
 
+def _queries_body(queries: Path | None) -> list[dict] | None:
+    """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
+    spec §2.2 — and return the list the REST body's ``queries`` field wants.
+    Server-side validation (``src/artifacts/queries.py``) is the source of
+    truth; this only parses the file and extracts the array."""
+    if queries is None:
+        return None
+    try:
+        data = json.loads(queries.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Could not read --queries {queries}: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if isinstance(data, dict) and "queries" in data:
+        return data["queries"]
+    if isinstance(data, list):
+        return data
+    typer.echo('--queries file must be {"schema": 1, "queries": [...]} or a bare array.', err=True)
+    raise typer.Exit(2)
+
+
 @artifact_app.command("create")
 def create(
     html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False, help="HTML source file"),
@@ -94,6 +115,9 @@ def create(
     comments: str | None = typer.Option(None, "--comments", help="anyone | shared | off"),
     password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a viewer password"),
     design_system: str | None = typer.Option(None, "--design-system", help="Design system id or slug"),
+    queries: Path | None = typer.Option(
+        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
@@ -112,6 +136,9 @@ def create(
         body["design_system"] = design_system
     if password:
         body["password"] = typer.prompt("Password", hide_input=True)
+    q = _queries_body(queries)
+    if q is not None:
+        body["queries"] = q
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
         _fail(resp)
@@ -128,6 +155,7 @@ def _submit_version(
     note: str | None,
     base_version: int,
     design_system: str | None,
+    queries: Path | None = None,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
@@ -138,6 +166,9 @@ def _submit_version(
         body["note"] = note
     if design_system is not None:
         body["design_system"] = design_system
+    q = _queries_body(queries)
+    if q is not None:
+        body["queries"] = q
     resp = api_post(f"{_BASE}/{publication_id}/versions", json=body)
     if resp.status_code != 201:
         _fail(resp, ref=publication_id)
@@ -161,6 +192,9 @@ def update(
     note: str | None = typer.Option(None, "--note"),
     base_version: int = typer.Option(..., "--base-version", help="Version this edit was made against"),
     design_system: str | None = typer.Option(None, "--design-system"),
+    queries: Path | None = typer.Option(
+        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Submit a new version. Lands `live` for a manager, `proposed` otherwise."""
@@ -173,6 +207,7 @@ def update(
         note=note,
         base_version=base_version,
         design_system=design_system,
+        queries=queries,
         as_json=as_json,
     )
 
@@ -187,6 +222,9 @@ def propose(
     note: str | None = typer.Option(None, "--note"),
     base_version: int = typer.Option(..., "--base-version"),
     design_system: str | None = typer.Option(None, "--design-system"),
+    queries: Path | None = typer.Option(
+        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Alias of `update` — same endpoint; lands as a proposal unless you manage it."""
@@ -199,6 +237,7 @@ def propose(
         note=note,
         base_version=base_version,
         design_system=design_system,
+        queries=queries,
         as_json=as_json,
     )
 
@@ -536,9 +575,15 @@ def purge(
 
 
 @artifact_app.command("invite")
-def invite(publication_id: str = typer.Argument(...), name: str = typer.Option(..., "--name")):
+def invite(
+    publication_id: str = typer.Argument(...),
+    name: str = typer.Option(..., "--name"),
+    propose: bool = typer.Option(
+        True, "--propose/--no-propose", help="Whether this guest may submit proposed versions (spec §4)"
+    ),
+):
     """Mint a guest invitation. The guest link is shown ONCE — save it now."""
-    resp = api_post(f"{_BASE}/{publication_id}/invitations", json={"name": name})
+    resp = api_post(f"{_BASE}/{publication_id}/invitations", json={"name": name, "may_propose": propose})
     if resp.status_code != 201:
         _fail(resp, ref=publication_id)
     row = resp.json()
@@ -547,6 +592,24 @@ def invite(publication_id: str = typer.Argument(...), name: str = typer.Option(.
     if guest_url:
         typer.echo(guest_url)
         typer.echo("(shown once — save it now)")
+
+
+@artifact_app.command("invitation-update")
+def invitation_update(
+    publication_id: str = typer.Argument(...),
+    invitation_id: str = typer.Argument(...),
+    propose: bool = typer.Option(..., "--may-propose/--no-may-propose", help="Whether this guest may propose versions"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Flip whether a guest invitation may submit proposed versions."""
+    resp = api_patch(f"{_BASE}/{publication_id}/invitations/{invitation_id}", json={"may_propose": propose})
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"invitation {invitation_id} — may_propose={row.get('may_propose')}")
 
 
 @artifact_app.command("invitations")
@@ -565,7 +628,8 @@ def invitations(publication_id: str = typer.Argument(...), as_json: bool = typer
         return
     for i in rows:
         status = "revoked" if i.get("revoked_at") else "open"
-        typer.echo(f"[{i.get('id')}] {i.get('name')} — {status}")
+        propose = "may propose" if i.get("may_propose", True) else "no propose"
+        typer.echo(f"[{i.get('id')}] {i.get('name')} — {status} ({propose})")
 
 
 @artifact_app.command("revoke-invite")
@@ -577,4 +641,205 @@ def revoke_invite(publication_id: str = typer.Argument(...), invitation_id: str 
     typer.echo(f"invitation {invitation_id} revoked")
 
 
-__all__ = ["artifact_app"]
+# ---------------------------------------------------------------------------
+# live data (wave 2 Task 7, spec §2/§6)
+# ---------------------------------------------------------------------------
+
+
+@artifact_app.command("data")
+def data(
+    publication_id: str = typer.Argument(...),
+    refresh: bool = typer.Option(False, "--refresh", help="Enqueue a refresh first, then show the manifest"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the artifact's live-data manifest and current snapshots
+    (`shared` mode only — `viewer` snapshots belong to one reader, spec
+    §2.3). Pass --refresh to enqueue a refresh (manager-only) first."""
+    if refresh:
+        resp = api_post(f"{_BASE}/{publication_id}/data/refresh")
+        if resp.status_code != 202:
+            _fail(resp, ref=publication_id)
+        typer.echo(f"refresh queued: job_id={resp.json().get('job_id')}", err=True)
+    resp = api_get(f"{_BASE}/{publication_id}/data")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"data_mode={body.get('data_mode')}")
+    for q in body.get("queries") or []:
+        snap = (body.get("snapshots") or {}).get(q.get("name")) or {}
+        refreshed_at = snap.get("refreshed_at") or "never"
+        rows = snap.get("row_count")
+        typer.echo(f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}")
+
+
+@artifact_app.command("data-settings")
+def data_settings(
+    publication_id: str = typer.Argument(...),
+    mode: str | None = typer.Option(None, "--mode", help="none | shared | viewer"),
+    identity: str | None = typer.Option(None, "--identity", help="Service account id backing shared mode"),
+    cadence: int | None = typer.Option(None, "--cadence", help="Minimum seconds between refreshes"),
+    remote: bool | None = typer.Option(
+        None, "--remote/--no-remote", help="Allow queries over query_mode=remote tables"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show (no flags) or update the artifact's live-data settings."""
+    fields: dict[str, Any] = {}
+    if mode is not None:
+        fields["data_mode"] = mode
+    if identity is not None:
+        fields["data_identity_user_id"] = identity
+    if cadence is not None:
+        fields["refresh_min_interval_s"] = cadence
+    if remote is not None:
+        fields["remote_allowed"] = remote
+    if fields:
+        resp = api_put(f"{_BASE}/{publication_id}/data-settings", json=fields)
+    else:
+        resp = api_get(f"{_BASE}/{publication_id}/data-settings")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(
+        f"data_mode={row.get('data_mode')} identity={row.get('data_identity_user_id')} "
+        f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')}"
+    )
+
+
+@artifact_app.command("reads")
+def reads(publication_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")):
+    """Readership summary + recent reads (spec §3). Manage-level only."""
+    resp = api_get(f"{_BASE}/{publication_id}/reads")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    summary = body.get("summary") or {}
+    typer.echo(f"total={summary.get('total', 0)} unique_readers={summary.get('unique_readers', 0)}")
+    for r in body.get("recent") or []:
+        who = r.get("user_id") or (f"guest:{r.get('guest_id')}" if r.get("guest_id") else "anonymous")
+        typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
+
+
+# ---------------------------------------------------------------------------
+# change webhooks (wave 2 Task 7, spec §3)
+# ---------------------------------------------------------------------------
+
+webhook_app = typer.Typer(help="Manage an artifact's change webhooks", no_args_is_help=True)
+artifact_app.add_typer(webhook_app, name="webhook")
+
+
+@webhook_app.command("list")
+def webhook_list(publication_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")):
+    """List an artifact's registered webhooks."""
+    resp = api_get(f"{_BASE}/{publication_id}/webhooks")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No webhooks.")
+        return
+    for w in rows:
+        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}")
+
+
+@webhook_app.command("add")
+def webhook_add(
+    publication_id: str = typer.Argument(...),
+    url: str = typer.Option(..., "--url"),
+    events: str = typer.Option(
+        "read,version,comment,proposal", "--events", help="Comma-separated subset of read,version,comment,proposal"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Register one change webhook. The signing secret is shown ONCE."""
+    event_list = [e.strip() for e in events.split(",") if e.strip()]
+    resp = api_post(f"{_BASE}/{publication_id}/webhooks", json={"url": url, "events": event_list})
+    if resp.status_code != 201:
+        _fail(resp, ref=publication_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"webhook {row.get('id')} — {url}")
+    secret = row.get("secret")
+    if secret:
+        typer.echo(f"secret: {secret}")
+        typer.echo("(shown once — save it now)")
+
+
+@webhook_app.command("remove")
+def webhook_remove(publication_id: str = typer.Argument(...), webhook_id: str = typer.Argument(...)):
+    """Delete a webhook."""
+    resp = api_delete(f"{_BASE}/{publication_id}/webhooks/{webhook_id}")
+    if resp.status_code != 204:
+        _fail(resp, ref=publication_id)
+    typer.echo(f"webhook {webhook_id} removed")
+
+
+# ---------------------------------------------------------------------------
+# `agnes publish …` — DEPRECATED alias of `agnes artifact …`
+# ---------------------------------------------------------------------------
+# Same shape as `cli/commands/admin_semantic_model.py`: a dedicated Typer
+# (never the same instance registered under two names — a shared instance
+# cannot print a notice that names which spelling was actually typed),
+# hidden commands that delegate to the SAME functions above, so this alias
+# can never drift from what it forwards to.
+
+publish_app = typer.Typer(help="(deprecated alias of `agnes artifact`)")
+publish_app.callback()(deprecated_group_notice("publish", "artifact"))
+
+for _name, _fn in (
+    ("create", create),
+    ("update", update),
+    ("propose", propose),
+    ("promote", promote),
+    ("reject", reject),
+    ("head", head),
+    ("list", list_publications),
+    ("show", show),
+    ("versions", versions),
+    ("diff", diff),
+    ("comments", comments),
+    ("comment", comment),
+    ("resolve", resolve),
+    ("share", share),
+    ("visibility", visibility),
+    ("password", password),
+    ("rotate-link", rotate_link),
+    ("trash", trash),
+    ("restore", restore),
+    ("purge", purge),
+    ("invite", invite),
+    ("invitation-update", invitation_update),
+    ("invitations", invitations),
+    ("revoke-invite", revoke_invite),
+    ("data", data),
+    ("data-settings", data_settings),
+    ("reads", reads),
+):
+    publish_app.command(_name, hidden=True)(_fn)
+
+_publish_webhook_app = typer.Typer(hidden=True)
+for _name, _fn in (
+    ("list", webhook_list),
+    ("add", webhook_add),
+    ("remove", webhook_remove),
+):
+    _publish_webhook_app.command(_name)(_fn)
+publish_app.add_typer(_publish_webhook_app, name="webhook", hidden=True)
+
+
+__all__ = ["artifact_app", "publish_app"]

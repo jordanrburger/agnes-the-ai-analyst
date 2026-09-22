@@ -3554,19 +3554,34 @@ truncation and a Refresh control in Agnes's own chrome.
 instance answers `501 requires_postgres_backend` before the request body is
 even parsed.
 
-**CLI** (`cli/commands/artifact.py`, plan Task 9) — one subcommand per route
-above: `agnes artifact create|update|propose|promote|reject|head|list|show|
-versions|diff|comments|comment|resolve|share|visibility|password|
-rotate-link|trash|restore|purge|invite|invitations|revoke-invite`. `create`/
+**CLI** (`cli/commands/artifact.py`, plan Task 9/7) — one subcommand per
+route above: `agnes artifact create|update|propose|promote|reject|head|
+list|show|versions|diff|comments|comment|resolve|share|visibility|
+password|rotate-link|trash|restore|purge|invite|invitation-update|
+invitations|revoke-invite|data|data-settings|reads|webhook`. `create`/
 `update`/`propose` take `--html FILE | --markdown FILE` (+
-`--markdown-source FILE`) and print the reader `url` on success; `purge`
-needs `--yes`; `password` prompts hidden; `share` reads the current
-`/api/sharing/publication/{id}` state and reapplies it with the one group
-added/removed (`--group ID --level read|contribute|manage` or `--remove
-ID`). MCP (`artifact_*` foundation tools) lands in Task 10. `agnes publish`
-and the `publication_*`/`admin_publications_gc` MCP tool names remain
-registered as deprecated aliases (each prints/returns a one-line
-deprecation note pointing at the new name).
+`--markdown-source FILE`, `--queries FILE.json` for the live-data bundle)
+and print the reader `url` on success; `purge` needs `--yes`; `password`
+prompts hidden; `share` reads the current `/api/sharing/publication/{id}`
+state and reapplies it with the one group added/removed (`--group ID
+--level read|contribute|manage` or `--remove ID`); `invite` defaults to
+`--propose` (pass `--no-propose` for a comment-only guest),
+`invitation-update ID INVITATION_ID --may-propose/--no-may-propose` flips
+it later; `data ID [--refresh]` reads the live-data manifest (optionally
+enqueuing a refresh first); `data-settings ID [--mode …] [--identity …]
+[--cadence N] [--remote/--no-remote]` reads with no flags, writes
+otherwise; `reads ID` is the readership summary; `webhook add|list|
+remove` manages change webhooks. `agnes admin artifacts audience
+ACCOUNT --groups a,b|--clear` (`cli/commands/admin_artifacts.py`) sets or
+clears a service account's live-data audience. MCP foundation tools:
+`artifact_create|update|propose|promote|get|list|versions|diff|comments|
+comment|share|data|refresh|data_settings|reads|webhook_add`,
+`design_system_list|get`, `admin_artifacts_gc|audience` — `artifact_
+create`/`update`/`propose` also accept `queries`. `agnes publish` and the
+`publication_*`/`admin_publications_gc` MCP tool names remain registered
+as deprecated aliases (each prints/returns a one-line deprecation note
+pointing at the new name); see the built-in `artifact-live-data` skill for
+how to author `queries.json` and read it back in the document.
 
 **Readership and change webhooks** (wave 2 Task 5, spec §3) — off by
 default. `readership_enabled` is a settings field (`PATCH /api/artifacts/
