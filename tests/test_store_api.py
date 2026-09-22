@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,6 +35,7 @@ def web_client(tmp_path, monkeypatch, shared_app):
 def _create_user(client, email, password="UserPass1!"):
     """Create user via SQL + password hash, return JWT token via /auth/token."""
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 
@@ -145,7 +147,7 @@ def _make_skill_file(
 ) -> bytes:
     """Bytes of a single ``.skill`` file — a lone SKILL.md document. Mirrors
     ``_make_skill_zip`` but without the ZIP wrapper (single-file upload)."""
-    return (f"---\nname: {skill_name}\ndescription: {desc}\n---\n\n{body}\n").encode("utf-8")
+    return (f"---\nname: {skill_name}\ndescription: {desc}\n---\n\n{body}\n").encode()
 
 
 class TestStoreOwners:
@@ -220,8 +222,8 @@ class TestStorePreview:
         assert body["description"] == "Pulled from frontmatter."
 
     def test_preview_does_not_persist(self, web_client):
-        from src.repositories.store_entities import StoreEntitiesRepository
         from src.db import get_system_db
+        from src.repositories.store_entities import StoreEntitiesRepository
 
         _, cookies = _create_user(web_client, "preview2@x.com")
         web_client.post(
@@ -629,6 +631,186 @@ class TestStoreUpload:
         # skill-mismatch guard first; either error code is acceptable proof
         # that the validator caught the mismatch.
         assert r.json()["detail"] in {"zip_looks_like_plugin", "zip_looks_like_skill"}
+
+
+class TestUpdateAccessTier:
+    """`PUT /api/store/entities/{id}` can now change `access` after
+    creation — issue #1133. private→everyone must re-enter review and can
+    never land straight on `approved`; everyone→private is cheap."""
+
+    def _enable_guardrails_held(self, monkeypatch):
+        """Guardrails ON, LLM provider NOT ready — the ordinary fail-closed
+        instance state: submissions are held for review (never silently
+        auto-approved) but no real network call is made, since there's no
+        API key in the test environment.
+
+        Two patch targets: ``app.api.store``'s own module-level bound name
+        (what the update-entity path calls directly) AND
+        ``app.instance_config`` itself (``release_deferred_review`` does a
+        fresh ``from app.instance_config import ...`` inside the function
+        body on every call, so patching only the bound name in
+        ``app.api.store`` would leave that path reading the real,
+        un-patched function)."""
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+    def _upload_private(self, web_client, cookies, name="priv-skill"):
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "access": "private"},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def test_private_to_everyone_reenters_review(self, web_client, monkeypatch):
+        self._enable_guardrails_held(monkeypatch)
+        _, cookies = _create_user(web_client, "acc-p2e@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-p2e-skill")
+
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone"},
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        # Guardrails are held (enabled, provider not ready), so the
+        # transition lands on 'pending' — and must NEVER jump straight to
+        # 'approved' (that would publish an unreviewed bundle).
+        assert r.json()["visibility_status"] == "pending"
+
+        from src.repositories import store_submissions_repo
+
+        sub = store_submissions_repo().latest_for_entity(eid)
+        assert sub is not None
+        assert sub["status"] == "pending_llm"
+
+    def test_private_to_everyone_reuses_the_deferred_submission(self, web_client, monkeypatch):
+        """No second submission row is minted when the create-time deferred
+        one is still there to release."""
+        self._enable_guardrails_held(monkeypatch)
+        _, cookies = _create_user(web_client, "acc-reuse@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-reuse-skill")
+
+        from src.repositories import store_submissions_repo
+
+        before = store_submissions_repo().latest_for_entity(eid)
+        assert before is not None
+        assert before["status"] == "unpublished"
+
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone"},
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        after = store_submissions_repo().latest_for_entity(eid)
+        assert after["id"] == before["id"], "a fresh submission was minted instead of releasing the deferred one"
+        assert after["status"] == "pending_llm"
+
+    def test_everyone_to_private_is_cheap(self, web_client):
+        """No review — a plain visibility flip."""
+        _, cookies = _create_user(web_client, "acc-e2p@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("acc-e2p-skill"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+
+        from src.repositories import store_submissions_repo
+
+        before = store_submissions_repo().latest_for_entity(eid)
+
+        u = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private"},
+            cookies=cookies,
+        )
+        assert u.status_code == 200, u.text
+        assert u.json()["visibility_status"] == "hidden"
+
+        after = store_submissions_repo().latest_for_entity(eid)
+        assert after["id"] == before["id"], "hiding an entity should never touch its submission row"
+        assert after["status"] == before["status"]
+
+    def test_rejects_unknown_access(self, web_client):
+        _, cookies = _create_user(web_client, "acc-bad@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-bad-skill")
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "world"},
+            cookies=cookies,
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"] == "invalid_access"
+
+    def test_non_owner_non_admin_cannot_change_access(self, web_client):
+        _, owner_cookies = _create_user(web_client, "acc-owner@x.com")
+        eid = self._upload_private(web_client, owner_cookies, "acc-owner-skill")
+        _, intruder_cookies = _create_user(web_client, "acc-intruder@x.com")
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone"},
+            cookies=intruder_cookies,
+        )
+        assert r.status_code == 403
+        assert r.json()["detail"] == "not_owner"
+
+    def test_no_op_when_access_already_matches(self, web_client):
+        """Idempotent: re-asserting the current tier costs nothing extra."""
+        _, cookies = _create_user(web_client, "acc-noop@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-noop-skill")
+
+        from src.repositories import store_submissions_repo
+
+        before = store_submissions_repo().latest_for_entity(eid)
+
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "private"},
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["visibility_status"] == "hidden"
+
+        after = store_submissions_repo().latest_for_entity(eid)
+        assert after["id"] == before["id"]
+        assert after["status"] == before["status"]
+
+    def test_private_to_everyone_without_a_deferred_submission_mints_a_fresh_one(self, web_client, monkeypatch):
+        """A legacy entity (or one hidden again after having been public)
+        has no `unpublished` submission left to release — the transition
+        must still work by minting a fresh review, mirroring create."""
+        _, cookies = _create_user(web_client, "acc-legacy@x.com")
+        eid = self._upload_private(web_client, cookies, "acc-legacy-skill")
+
+        from src.repositories import store_entities_repo, store_submissions_repo
+
+        subs = store_submissions_repo()
+        original_sub = subs.latest_for_entity(eid)
+        # Simulate a resolved, no-longer-deferred submission — e.g. an
+        # admin override on a genuinely legacy row.
+        subs.update_status(original_sub["id"], status="approved")
+        store_entities_repo().set_visibility(eid, "hidden")
+
+        self._enable_guardrails_held(monkeypatch)
+        r = web_client.put(
+            f"/api/store/entities/{eid}",
+            data={"access": "everyone"},
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["visibility_status"] == "pending"
+
+        latest_sub = subs.latest_for_entity(eid)
+        assert latest_sub["id"] != original_sub["id"], "no fresh submission was minted"
+        assert latest_sub["status"] == "pending_llm"
 
 
 class TestStoreSkillFileUpload:
@@ -1185,6 +1367,7 @@ class TestStoreSecurityFixes:
     def test_admin_can_update_non_owned_entity(self, web_client):
         """F4 — UPDATE must permit owner OR admin (parity with DELETE)."""
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1245,6 +1428,7 @@ class TestStoreSecurityFixes:
         owner. Original test targeted the now-deleted /store/{id};
         the policy itself is unchanged."""
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1443,6 +1627,7 @@ class TestStoreBundle:
 
     def test_import_bundle_round_trip_preserves_entity(self, web_client, tmp_path):
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1507,6 +1692,7 @@ class TestStoreBundle:
         by the stub.
         """
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1554,6 +1740,7 @@ class TestStoreBundle:
         creates a disabled stub so the entity row has a valid owner_user_id.
         """
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1619,6 +1806,7 @@ class TestStoreBundle:
 
     def test_import_bundle_skip_mode_keeps_existing(self, web_client):
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1738,9 +1926,8 @@ class TestStoreBundle:
         """Owner-of-pending sees their own non-approved entries in
         their bundle export (matches the browse-listing affordance
         via include_owner_id)."""
-        from src.repositories.store_entities import StoreEntitiesRepository
-
         from src.db import get_system_db
+        from src.repositories.store_entities import StoreEntitiesRepository
 
         owner_id, owner_cookies = _create_user(web_client, "bundle-mine@x.com")
         r = self._upload_skill(web_client, owner_cookies, name="mine-pending")
@@ -1757,10 +1944,9 @@ class TestStoreBundle:
 
     def test_bundle_zip_admin_sees_all(self, web_client):
         """Admin sees pending entries from other users too."""
+        from src.db import get_system_db
         from src.repositories.store_entities import StoreEntitiesRepository
         from tests.helpers.auth import grant_admin
-
-        from src.db import get_system_db
 
         owner_id, owner_cookies = _create_user(web_client, "bundle-other-owner@x.com")
         r = self._upload_skill(web_client, owner_cookies, name="other-pending")
@@ -1853,6 +2039,7 @@ class TestInstallCycle:
         on /admin/store/submissions.
         """
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -1889,13 +2076,9 @@ class TestInstallCycle:
         card_id = f"flea-{eid}"
         assert card_id in _admin_shelf_ids(), "precondition: live entity is on the shelf"
 
-        assert web_client.delete(
-            f"/api/store/entities/{eid}", cookies=owner_cookies
-        ).status_code == 204
+        assert web_client.delete(f"/api/store/entities/{eid}", cookies=owner_cookies).status_code == 204
 
-        assert card_id not in _admin_shelf_ids(), (
-            "a soft-deleted entity must not stay on the admin Browse shelf"
-        )
+        assert card_id not in _admin_shelf_ids(), "a soft-deleted entity must not stay on the admin Browse shelf"
 
     def test_admin_hard_delete_cascades_installs(self, web_client):
         """v35 hard delete (admin only): bundle dropped + install rows
@@ -1913,6 +2096,7 @@ class TestInstallCycle:
 
         # Admin hard-deletes via ?hard=true.
         from argon2 import PasswordHasher
+
         from src.db import get_system_db as _gdb
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin
@@ -2166,19 +2350,19 @@ class TestWebPages:
 class TestMyStackOptout:
     def _seed_admin_grant(self, conn, *, user_id, marketplace, plugin, group_name="Test"):
         """Helper: register marketplace + plugin, put user in a group with grant."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         conn.execute(
             "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, ?, ?)",
-            [marketplace, marketplace.upper(), f"https://example/{marketplace}.git", datetime.now(timezone.utc)],
+            [marketplace, marketplace.upper(), f"https://example/{marketplace}.git", datetime.now(UTC)],
         )
         conn.execute(
             "INSERT INTO marketplace_plugins (marketplace_id, name, version, raw, updated_at) VALUES (?, ?, ?, ?, ?)",
-            [marketplace, plugin, "1.0", json.dumps({"name": plugin, "version": "1.0"}), datetime.now(timezone.utc)],
+            [marketplace, plugin, "1.0", json.dumps({"name": plugin, "version": "1.0"}), datetime.now(UTC)],
         )
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         gid = UserGroupsRepository(conn).create(name=group_name)["id"]
         UserGroupMembersRepository(conn).add_member(user_id, gid, source="admin")
@@ -2225,10 +2409,11 @@ class TestMyStackOptout:
     def test_grant_delete_drops_subscriptions(self, web_client):
         """The admin grant-delete hook must clean up everyone's subscriptions
         so a re-grant restarts at the default (unsubscribed)."""
-        from src.db import get_system_db
-        from tests.helpers.auth import grant_admin
-        from src.repositories.users import UserRepository
         from argon2 import PasswordHasher
+
+        from src.db import get_system_db
+        from src.repositories.users import UserRepository
+        from tests.helpers.auth import grant_admin
 
         # Bootstrap an admin user.
         ph = PasswordHasher()
@@ -2383,6 +2568,7 @@ class TestSubmissionStatus:
 
     def test_admin_sees_status(self, web_client):
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
         from tests.helpers.auth import grant_admin

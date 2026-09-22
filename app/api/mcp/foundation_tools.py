@@ -3384,6 +3384,7 @@ def register_foundation_tools(
         description: str = "",
         category: str = "",
         video_url: str = "",
+        access: str = "",
     ) -> dict:
         """Edit the metadata of an owned Flea Market entity (owner or admin).
 
@@ -3399,6 +3400,11 @@ def register_foundation_tools(
             description: New description (empty = unchanged).
             category:    New category, case-insensitive (empty = unchanged).
             video_url:   New demo-video URL (empty = unchanged).
+            access:      ``"private"`` or ``"everyone"`` (empty = unchanged).
+                         private→everyone re-enters guardrail review and lands
+                         on ``pending``, never straight to ``approved``;
+                         everyone→private is a plain, review-free visibility
+                         flip.
 
         Returns the updated entity ``{"id", "version", …}``.
         """
@@ -3409,10 +3415,12 @@ def register_foundation_tools(
             data["category"] = category
         if video_url:
             data["video_url"] = video_url
+        if access:
+            data["access"] = access
         if not data:
             return {
                 "error": "nothing_to_update",
-                "hint": "Pass at least one of description / category / video_url.",
+                "hint": "Pass at least one of description / category / video_url / access.",
             }
         async with httpx.AsyncClient() as c:
             r = await c.put(
