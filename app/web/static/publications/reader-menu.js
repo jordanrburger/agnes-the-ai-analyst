@@ -196,6 +196,7 @@
   }
 
   var base = "/p/" + encodeURIComponent(share);
+  var origin = window.location.origin;
 
   var style = document.createElement("style");
   style.textContent = CSS;
@@ -275,8 +276,10 @@
   share_extra.appendChild(field);
   item(
     el("strong", null, "Share with an AI assistant"),
-    "Paste this link; the page tells the assistant where the document and the " +
-      "API live (/llms.txt).",
+    "Paste this link to your assistant; it reads /context (" + origin +
+      "/context) to learn how to comment or propose a version, or start " +
+      "from /llms.txt (" + origin + "/llms.txt) for a plain-language " +
+      "orientation.",
     share_extra
   );
   item(

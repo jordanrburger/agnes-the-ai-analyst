@@ -304,7 +304,7 @@ def _card(heading: str, text: str) -> str:
 #: The ``rel="help"`` documents, in the order a machine should read them.
 #: Shared with the ``Link`` response header so the two channels cannot drift.
 HELP_DOCUMENTS: tuple[tuple[str, str], ...] = (
-    ("/llms.txt", "What this publications host is and how to read a share link"),
+    ("/llms.txt", "What this artifacts host is and how to read a share link"),
     ("/context", "Machine-readable manifest of routes, auth and limits"),
 )
 

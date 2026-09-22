@@ -349,9 +349,9 @@ the single source of truth for levels, quotas and state transitions.
 ### Agent discovery on the reader host
 
 Every reader response links `</context>; rel="describedby", </llms.txt>;
-rel="help"`. `GET /context` on the publications host returns a structured
-description of the artifact (metadata, version, sharing mode, MCP tool
-names) for an agent that just followed a link with no prior context;
+rel="help"`. `GET /context` on the artifacts (reader) host returns a
+structured description of the artifact (metadata, version, sharing mode, MCP
+tool names) for an agent that just followed a link with no prior context;
 `GET /llms.txt` is the plain-text convention some agent tooling reads
 directly.
 

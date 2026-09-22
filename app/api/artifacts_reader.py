@@ -53,7 +53,6 @@ from fastapi.responses import (
 )
 from fastapi.routing import APIRoute
 
-from app.auth.rate_limit import limiter
 from app.artifacts import pages
 from app.artifacts.headers import (
     apply_chrome_headers,
@@ -77,7 +76,7 @@ from app.artifacts.reader_auth import (
     set_csrf_cookie,
     unlock_cookie_name,
 )
-from src.audit_helpers import log_safe
+from app.auth.rate_limit import limiter
 from src.artifacts.errors import NotFound, PublicationError
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -87,6 +86,7 @@ from src.artifacts.secrets import (
     nonce_hash,
     verify_secret,
 )
+from src.audit_helpers import log_safe
 
 log = logging.getLogger(__name__)
 
@@ -482,7 +482,7 @@ def _author_names(publication_id: str, threads: list[dict]) -> dict[str, str]:
 
 @router.get("/health", dependencies=[Depends(_require_host_scope)])
 def health() -> Response:
-    response = JSONResponse({"status": "ok", "surface": "publications"})
+    response = JSONResponse({"status": "ok", "surface": "artifacts"})
     apply_chrome_headers(response)
     return response
 
@@ -496,17 +496,17 @@ def llms_txt() -> Response:
     to know what it is holding. The machine-readable twin is ``/context``.
     """
     base = _host_origin()
-    body = f"""# Publications on {_host() or "this host"}
+    body = f"""# Artifacts on {_host() or "this host"}
 
-This host serves Agnes publications: self-contained HTML or Markdown
-documents published at a stable link, with versions, inline comments and
-guest invitations.
+This host serves Agnes artifacts: self-contained HTML or Markdown documents
+published at a stable link, with versions, inline comments and guest
+invitations.
 
 A share link looks like {base}/p/<share_id>. The share id in the URL is the
-only credential an anonymous reader needs for a public publication. A
-publication whose visibility is "instance" needs an Agnes identity: open the
-link in a browser (you will be redirected to sign in on the main origin and
-sent back) or send `Authorization: Bearer <personal access token>`.
+only credential an anonymous reader needs for a public artifact. An artifact
+whose visibility is "instance" needs an Agnes identity: open the link in a
+browser (you will be redirected to sign in on the main origin and sent back)
+or send `Authorization: Bearer <personal access token>`.
 
 Routes, all relative to {base}/p/<share_id>:
 
@@ -521,19 +521,24 @@ Routes, all relative to {base}/p/<share_id>:
   /comments              JSON comment threads; POST to open one
   /review                the review page: select text, leave a comment
   /export/markdown       the document as Markdown
-  /unlock                POST a password for a protected publication
+  /unlock                POST a password for a protected artifact
   /guest                 who-am-I for a guest invitation
 
 Host-level routes: {base}/context (machine-readable manifest), {base}/ds
 (design-system gallery), {base}/health.
 
-A password-protected publication takes its password in the
+You can also reach this artifact through the main Agnes origin's API
+(`/api/artifacts/...`, bearer-token authenticated), the `agnes artifact ...`
+CLI, or the `artifact_*` MCP tools (an agent with an MCP session already has
+them) — see {base}/context for the full surface.
+
+A password-protected artifact takes its password in the
 X-Publication-Password header. A guest invitation is sent as
 X-Publication-Guest: <invitation_id>.<secret>; never put either in a URL.
 
 Before contributing a version: read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
-and stop if the publication's status is "final".
+and stop if the artifact's status is "final".
 """
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
@@ -552,13 +557,14 @@ def context() -> Response:
 
     limits = publications_limits()
     config = publications_config()
+    base = _host_origin()
     payload = {
-        "service": "agnes-publications",
+        "service": "agnes-artifacts",
         "host": _host(),
-        "base_url": _host_origin(),
+        "base_url": base,
         "external_access": config.get("external_access"),
         "authentication": {
-            "anonymous": "public publications only",
+            "anonymous": "public artifacts only",
             "viewer_cookie": VIEWER_COOKIE,
             "bearer": "Authorization: Bearer <personal access token>",
             "guest_header": "X-Publication-Guest: <invitation_id>.<secret>",
@@ -580,6 +586,46 @@ def context() -> Response:
         },
         "routes": _route_catalogue(),
         "help": [{"href": route, "title": title} for route, title in pages.HELP_DOCUMENTS],
+        "contribute": {
+            "description": (
+                "The full surface an assistant needs to read or contribute to an "
+                "artifact, beyond the reader routes above."
+            ),
+            "main_origin_api": {
+                "base_url": "/api/artifacts",
+                "authentication": "Authorization: Bearer <personal access token>",
+                "endpoints": [
+                    "GET /api/artifacts",
+                    "GET /api/artifacts/{id}",
+                    "GET /api/artifacts/{id}/versions",
+                    "POST /api/artifacts/{id}/versions (propose a version)",
+                    "GET /api/artifacts/{id}/comments",
+                    "POST /api/artifacts/{id}/comments",
+                    "GET /api/artifacts/design-systems",
+                ],
+            },
+            "mcp_tools": [
+                "artifact_create",
+                "artifact_update",
+                "artifact_propose",
+                "artifact_promote",
+                "artifact_get",
+                "artifact_list",
+                "artifact_versions",
+                "artifact_diff",
+                "artifact_comments",
+                "artifact_comment",
+                "artifact_share",
+            ],
+            "cli": "agnes artifact ...",
+            "skill": "artifact-publisher",
+            "operating_rules": [
+                "read /meta, /versions and /comments (or the equivalent MCP tools) before writing anything",
+                "always send `markdown_source` alongside HTML content",
+                "always send the `base_version` you worked from when proposing a version",
+                "stop proposing once the artifact's status is 'final'",
+            ],
+        },
     }
     response = JSONResponse(payload)
     apply_chrome_headers(response)

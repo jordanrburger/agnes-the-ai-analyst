@@ -325,7 +325,7 @@ def test_llms_txt_and_context_describe_the_real_routes(reader_client):
     text = reader_client.get("/llms.txt").text
     assert "/p/<share_id>" in text
     assert "X-Publication-Guest" in text
-    assert "artifact" not in text.lower()
+    assert "artifact" in text.lower()
 
     manifest = reader_client.get("/context").json()
     assert manifest["host"] == HOST
