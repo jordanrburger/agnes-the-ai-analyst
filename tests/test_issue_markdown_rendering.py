@@ -17,6 +17,7 @@ which is a property of the FILE rather than of any single render.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -1230,10 +1231,38 @@ def _rendered_html(node) -> str:
     return f"<{tag}>{inner}</{tag}>"
 
 
-@pytest.mark.parametrize("source", _EMPHASIS_CASES, ids=lambda s: s[:40])
-def test_emphasis_matches_commonmark(source: str):
+@functools.cache
+def _rendered_corpus() -> tuple:
+    """Every case above, rendered in ONE node process.
+
+    `render()` spawns a node process per call, which is right for a one-off
+    assertion and wrong 171 times: measured, the whole corpus renders in
+    2.2 ms and the subprocess and tempdir overhead around it was 7.05 s of
+    this file's 15.43 s. That cost lands on every `--lane impacted` run, so
+    the cases are rendered together and the parametrised test below only
+    reads the result."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\nvar sources = "
+        + json.dumps(_EMPHASIS_CASES)
+        + ";\nprocess.stdout.write(JSON.stringify(sources.map(function (s) {\n"
+        + "  return tree(globalThis.AgnesIssueMarkdown.render(s));\n"
+        + "})));\n"
+    )
+    return tuple(json.loads(_node_run(script)))
+
+
+# Indexed rather than keyed on the source, so a case repeated in the list
+# above cannot silently collapse onto one entry.
+@pytest.mark.parametrize(
+    "index,source",
+    list(enumerate(_EMPHASIS_CASES)),
+    ids=[case[:40] for case in _EMPHASIS_CASES],
+)
+def test_emphasis_matches_commonmark(index: int, source: str):
     """Every case renders exactly as the reference implementation does."""
-    assert _normalise_html(_rendered_html(render(source))) == _reference_html(source)
+    assert _normalise_html(_rendered_html(_rendered_corpus()[index])) == _reference_html(source)
 
 
 def test_the_two_glob_lines_that_started_this():

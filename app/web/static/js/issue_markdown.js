@@ -106,6 +106,37 @@
  *    one of those was also the writer's preview disagreeing with the
  *    reader's thread: the reply box (js/issue_editor.js) parses with
  *    CodeMirror's own GFM grammar, which had these right all along.
+ *
+ *  • AND THAT GRAMMAR IS THE ORACLE, NOT THE PARSER. The obvious question
+ *    is why this file ports an algorithm CodeMirror already implements
+ *    correctly a few hundred kilobytes away. Three reasons, in order of
+ *    weight:
+ *
+ *    The bundle is 490 KB and LAZY — issue_editor.js injects it when a
+ *    reply box mounts, and its mount "never throws at the caller" because
+ *    the degraded path is the default. This file is `defer`-loaded
+ *    unconditionally on both pages and renders the thread synchronously.
+ *    Reading a thread would start depending on a network fetch that is
+ *    allowed to fail, and a failed fetch would cost the whole thread its
+ *    formatting instead of costing the reply box its toolbar.
+ *
+ *    The dialect here is NARROWER than CommonMark on purpose, and it is
+ *    shared with a converter in another repository: headings collapse to
+ *    one level, blockquotes have no lazy continuation, an image renders
+ *    only for a minted attachment path. A syntax tree still has to be
+ *    walked into those rules, so the swap buys a tokenizer and none of the
+ *    decisions.
+ *
+ *    CodeMirror hands back a Lezer tree of positions, which issue_editor.js
+ *    uses to HIDE marker characters. It never builds semantic DOM and has
+ *    never been asked to.
+ *
+ *    So: two small implementations of one frozen spec, each conformant, is
+ *    the model — not one library. What keeps them honest is a differential
+ *    test against a reference implementation
+ *    (tests/test_issue_markdown_rendering.py). The next report of "the box
+ *    and the thread disagree" about some OTHER construct deserves the same
+ *    treatment rather than a one-off patch.
  */
 (function (global) {
   "use strict";
@@ -207,15 +238,17 @@
    *  `runLength` measures runs in full, and capping one there erased text
    *  (see matchCodeSpan).
    *
-   *  What this leaves is O(1000·n), not O(n): a body of "**a " repeated to
-   *  the 8 000-character cap both write paths enforce measures ~40 ms,
-   *  against ~0.5 ms for the same length of ordinary prose. Accepted rather
-   *  than fixed. The proper fix is CommonMark's own — one delimiter-run pass
-   *  per parseInline, recording each run's start, length and can-close flag,
-   *  with matchEmphasis walking that array — and it is a rewrite of the
-   *  function three separate defects have already been found in during this
-   *  change, for an input nobody writes by accident. Worth doing the day
-   *  emphasis needs another rule anyway. */
+   *  EMPHASIS NO LONGER USES IT. This paragraph used to end "worth doing the
+   *  day emphasis needs another rule anyway", describing CommonMark's own
+   *  fix: one delimiter-run pass per parseInline, with the matching done
+   *  over that array. That day came, because the forward scan was getting
+   *  emphasis WRONG as well as slowly, and the pass is now `processEmphasis`.
+   *  The case this paragraph was written about, "**a " repeated to the 8 000
+   *  character cap, went from 27 ms to 1.8 ms.
+   *
+   *  What still scans forward, and so still needs the bound, is `[`, `(` and
+   *  code spans: 8 000 unclosed brackets measure ~14 ms. Those are worth the
+   *  same treatment the day one of them needs another rule. */
   var MAX_INLINE_SCAN = 1000;
 
   /** Deepest an emphasis run may nest inside another.
@@ -245,18 +278,19 @@
     return v;
   }
 
-  /** How many of `ch` run consecutively from `i`, at most `cap`.
+  /** How many of `ch` run consecutively from `i`. Always the TRUE length.
    *
-   *  `cap` is `Infinity` everywhere the TRUE length is what matters, and a
-   *  small number only where the excess genuinely cannot change the answer
-   *  (emphasis reads at most three). Measuring a run costs one pass over the
-   *  run itself and each character belongs to exactly one run, so an honest
-   *  measurement is linear — the bound buys nothing here and, capped where
-   *  it did not belong, it silently split one run into two equal halves that
-   *  then matched each other (see matchCodeSpan). */
-  function runLength(text, i, ch, cap) {
+   *  It used to take a `cap`, and every caller but one passed `Infinity`.
+   *  The one that did not was the old emphasis matcher, which read at most
+   *  three — and the parameter is gone with it rather than left as an option
+   *  nobody takes, because capping a run where it did not belong is a real
+   *  bug this file has already had: it silently split one run into two equal
+   *  halves that then matched each other (see matchCodeSpan). Measuring
+   *  honestly is linear anyway, since each character belongs to exactly one
+   *  run, so the bound never bought anything. */
+  function runLength(text, i, ch) {
     var end = i;
-    while (end - i < cap && text.charAt(end) === ch) end++;
+    while (text.charAt(end) === ch) end++;
     return end - i;
   }
 
@@ -274,7 +308,7 @@
     // run of 2 000 backticks read as two runs of 1 000 — an opener and a
     // closer of equal length — so the whole run vanished into an empty code
     // span, taking 2 000 characters of the reader's text with it (#2644).
-    var openLength = runLength(text, start, "`", Infinity);
+    var openLength = runLength(text, start, "`");
     var open = start + openLength;
     // Bounded like every other scan here. Nothing needs it under the 8 000
     // character cap both write paths enforce on a body (app/api/issues.py,
@@ -288,7 +322,7 @@
         i++;
         continue;
       }
-      var closeLength = runLength(text, i, "`", Infinity);
+      var closeLength = runLength(text, i, "`");
       // Only a run of exactly the same length closes the span; a longer one
       // is ordinary text, as CommonMark has it.
       if (closeLength === openLength) return { value: text.slice(open, i), length: i + closeLength - start };
@@ -381,7 +415,53 @@
    *  closer of a given shape has failed to find an opener, no later closer
    *  of that shape needs to look further back than this one did. Without it
    *  a body of nothing but asterisks re-scans the whole list per closer. */
-  function processEmphasis(delims, wrapNodes, tooDeep) {
+  /** Take every node strictly between `from` and `to` off the list and put
+   *  the ones with anything in them into `sink`.
+   *
+   *  Shared by `wrapNodes` and `flatten` because it is the same loop: both
+   *  empty a run of the list, both drop the bookkeeping keys on the way out,
+   *  and both skip a delimiter an earlier pair emptied. `***foo* bar**`
+   *  resolves inner-first, so by the time the outer pair wraps the range it
+   *  holds a text node with nothing left in it. */
+  function detachRun(from, to, sink) {
+    var node = from.next;
+    while (node && node !== to) {
+      var next = node.next;
+      delete node.prev;
+      delete node.next;
+      delete node.depth;
+      if (node.type !== "text" || node.value !== "") sink.push(node);
+      node = next;
+    }
+  }
+
+  /** How deep the deepest node strictly between `from` and `to` already
+   *  nests. Only a node still at the top level of the list carries `depth`;
+   *  one moved inside a wrapper loses it, because its parent's own depth
+   *  accounts for it from then on. */
+  function rangeDepth(from, to) {
+    var max = 0;
+    var node = from.next;
+    while (node && node !== to) {
+      if (node.depth > max) max = node.depth;
+      node = node.next;
+    }
+    return max;
+  }
+
+  /** Move everything strictly between `from` and `to` into one `tag` node,
+   *  left where the range was. `depth` is its nesting depth, measured by the
+   *  caller, which had to measure it anyway to decide whether to wrap. */
+  function wrapNodes(from, to, tag, depth) {
+    var wrapper = { type: tag, children: [], depth: depth };
+    detachRun(from, to, wrapper.children);
+    wrapper.prev = from;
+    wrapper.next = to;
+    from.next = wrapper;
+    to.prev = wrapper;
+  }
+
+  function processEmphasis(delims) {
     var openersBottom = {};
     var closerIdx = 0;
     while (closerIdx < delims.length) {
@@ -421,7 +501,8 @@
         closerIdx++;
         continue;
       }
-      if (tooDeep(opener.node, closer.node)) {
+      var depth = rangeDepth(opener.node, closer.node) + 1;
+      if (depth > MAX_INLINE_DEPTH) {
         // Declined, not deferred: recording it as "no opener found" is what
         // stops the next closer walking back over the same range again.
         openersBottom[key] = closerIdx - 1;
@@ -430,7 +511,7 @@
       }
       var useStrong = opener.length >= 2 && closer.length >= 2;
       var used = useStrong ? 2 : 1;
-      wrapNodes(opener.node, closer.node, useStrong ? "strong" : "em");
+      wrapNodes(opener.node, closer.node, useStrong ? "strong" : "em", depth);
       // Everything between the pair is now inside it, so it can no longer
       // pair with anything outside.
       for (var k = openerIdx + 1; k < closerIdx; k++) delims[k].length = 0;
@@ -444,7 +525,7 @@
 
   /** `~~struck~~` at `i`, or null.
    *
-   *  Its own function rather than a case in `matchEmphasis`, because the
+   *  Its own function rather than a case in the emphasis pass, because the
    *  rules genuinely differ: GFM's tilde run is EXACTLY two — one is not a
    *  mark and three is not a longer one — so there is no run length to
    *  carry, no ***x*** analogue, and no word-boundary rule of the sort `_`
@@ -457,7 +538,7 @@
     // Measured in FULL, never capped — the same fault that made a long
     // backtick run read as a matching pair would make "~~~~" read as two
     // marks and swallow what is between them (see matchCodeSpan).
-    if (runLength(text, i, "~", Infinity) !== 2) return null;
+    if (runLength(text, i, "~") !== 2) return null;
     var from = i + 2;
     var opener = text.charAt(from);
     if (!opener || /\s/.test(opener)) return null;
@@ -466,7 +547,7 @@
     while (search < limit) {
       var at = text.indexOf("~", search);
       if (at < 0 || at >= limit) return null;
-      var run = runLength(text, at, "~", Infinity);
+      var run = runLength(text, at, "~");
       if (run === 2 && !/\s/.test(text.charAt(at - 1))) {
         return { text: text.slice(from, at), length: at + 2 - i };
       }
@@ -506,45 +587,6 @@
       }
     }
 
-    /** Move everything strictly between `from` and `to` into one `tag` node,
-     *  left where the range was.
-     *
-     *  The links come off each child on the way in, and a delimiter an
-     *  earlier pair emptied is dropped rather than carried: `***foo* bar**`
-     *  resolves inner-first, so by the time the outer pair wraps the range it
-     *  holds a text node with nothing in it. `flatten` only sees the top
-     *  level, so this is the one place that can drop those. */
-    function wrapNodes(from, to, tag) {
-      var wrapper = { type: tag, children: [], depth: rangeDepth(from, to) + 1 };
-      var node = from.next;
-      while (node && node !== to) {
-        var next = node.next;
-        delete node.prev;
-        delete node.next;
-        delete node.depth;
-        if (node.type !== "text" || node.value !== "") wrapper.children.push(node);
-        node = next;
-      }
-      wrapper.prev = from;
-      wrapper.next = to;
-      from.next = wrapper;
-      to.prev = wrapper;
-    }
-
-    /** How deep the deepest node strictly between `from` and `to` already
-     *  nests. Only a node still at the top level of the list carries `depth`;
-     *  one moved inside a wrapper loses it, because its parent's own depth
-     *  accounts for it from then on. */
-    function rangeDepth(from, to) {
-      var max = 0;
-      var node = from.next;
-      while (node && node !== to) {
-        if (node.depth > max) max = node.depth;
-        node = node.next;
-      }
-      return max;
-    }
-
     while (i < text.length) {
       var ch = text.charAt(i);
 
@@ -560,7 +602,7 @@
         // rather than one character at a time is what keeps a body of
         // nothing but backticks from re-scanning the rest of the text once
         // per backtick.
-        var run = runLength(text, i, "`", Infinity);
+        var run = runLength(text, i, "`");
         buf += text.slice(i, i + run);
         i += run;
         continue;
@@ -608,7 +650,7 @@
         // The run is emitted as the literal text it is and recorded; whether
         // it turns into emphasis is decided after the whole line is scanned,
         // by processEmphasis. Nothing scans forward from here.
-        var runLen = runLength(text, i, ch, Infinity);
+        var runLen = runLength(text, i, ch);
         var flank = flanking(ch, text.charAt(i - 1), text.charAt(i + runLen));
         flush();
         delims.push({
@@ -632,7 +674,7 @@
         // Whatever the run was, it is literal — and taking it WHOLE is what
         // keeps a body of nothing but tildes linear, exactly as the backtick
         // branch above does.
-        var tildes = runLength(text, i, "~", Infinity);
+        var tildes = runLength(text, i, "~");
         buf += text.slice(i, i + tildes);
         i += tildes;
         continue;
@@ -642,9 +684,7 @@
       i++;
     }
     flush();
-    processEmphasis(delims, wrapNodes, function (from, to) {
-      return rangeDepth(from, to) + 1 > MAX_INLINE_DEPTH;
-    });
+    processEmphasis(delims);
     return flatten(head);
   }
 
@@ -652,15 +692,7 @@
    *  dropping the links and any delimiter node emphasis emptied out. */
   function flatten(head) {
     var out = [];
-    var node = head.next;
-    while (node) {
-      var next = node.next;
-      delete node.prev;
-      delete node.next;
-      delete node.depth;
-      if (node.type !== "text" || node.value !== "") out.push(node);
-      node = next;
-    }
+    detachRun(head, null, out);
     return out;
   }
 
