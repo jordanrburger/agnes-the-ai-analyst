@@ -33,7 +33,65 @@ ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
 #: default that used to be ``open`` sends this instead.
 ISSUE_STATUS_ACTIVE: str = "active"
 ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
-COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+#: Three parties, not two. ``reporter`` filed the report. ``admin`` is an
+#: administrator of THIS instance who is not the reporter, which on a
+#: customer-run instance is the customer's own staff rather than whoever runs
+#: the support tracker. ``support`` is the tracker side, and only the inbound
+#: push writes it.
+#:
+#: Splitting the last two on 2026-09-22 is the point of the set: one word for
+#: both badged a tracker agent's reply **Admin** to a reporter who has no
+#: account on anything that person administers. Each side names the party by
+#: the role it can verify and no other: this instance knows "administers this
+#: instance", the tracker knows "is not a portal customer on this ticket", and
+#: neither can tell who employs the other's people.
+#:
+#: **This is the authority.** Nothing constrains the column itself -- there is
+#: no CHECK -- so the two sets below are derived from this one and
+#: ``tests/test_issue_comment_author_kinds.py`` holds them to it. A value that
+#: is not here is a value nothing can store.
+COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support")
+
+#: What the inbound push may say, and what each one is stored as.
+#:
+#: **The sender's ``admin`` is stored as ``support``.** Its ``admin`` is a
+#: tracker-side agent; ours is an administrator of this instance, and one word
+#: could not hold both. The kind still comes from the sender: only its name is
+#: mapped into the vocabulary above, which is a translation and not the local
+#: re-derivation ``app/api/support.py`` refuses to do.
+#:
+#: ``support`` maps to itself so the wire word means ONE thing in both
+#: directions. No sender emits it today -- the tracker-side app sends ``admin``
+#: for an agent, which is what keeps this change to two deploys and no
+#: per-instance gate -- and accepting it is what gives that translation an
+#: exit: the day a sender says ``support``, this side already understands it
+#: and the alias can go.
+WIRE_AUTHOR_KINDS: dict[str, str] = {
+    "reporter": "reporter",
+    "admin": "support",
+    "support": "support",
+}
+
+#: The kinds the outbound queue may send: everything written HERE. ``support``
+#: is excluded because it ARRIVED from the tracker, and sending it back would
+#: put the tracker's own words on its own ticket twice.
+OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+
+#: The same set as one SQL fragment, so the queue query, the overtake guard
+#: and the partial index predicate cannot drift apart. Composed from the tuple
+#: above and nothing else: every value is a literal defined in this file, and
+#: no caller input reaches it.
+#:
+#: Written out rather than bound as a parameter because a partial index serves
+#: a query only when the planner can prove the query's predicate implies the
+#: index's, and it cannot prove that about a value it will not see until
+#: execution. An f-string of literals is indistinguishable from a hand-typed
+#: one by the time Postgres reads it, which is the point: one source, four
+#: identical texts (this file's index, two queries, and migration 0135's own
+#: frozen copy).
+OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(
+    ", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS)
+)
 
 #: What an external tracker's attachment id may look like.
 #:
@@ -255,10 +313,16 @@ class IssueComment(Base):
             unique=True,
             postgresql_where=text("external_comment_id IS NOT NULL"),
         ),
-        # The outbound send queue's comment half (migration 0125). Note this
-        # is NOT served by the dedup index below: that one is partial on
-        # `external_comment_id IS NOT NULL`, i.e. exactly the rows this
-        # query excludes.
+        # The outbound send queue's comment half (migration 0125, widened
+        # by 0135). Note this is NOT served by the dedup index below: that
+        # one is partial on `external_comment_id IS NOT NULL`, i.e. exactly
+        # the rows this query excludes.
+        #
+        # The kind half is `OUTBOUND_AUTHOR_KINDS_SQL`, the same fragment
+        # both queries use, so the predicate and the queries cannot drift
+        # apart. It is what keeps a `support` comment out of the queue for
+        # free, which is the property the single-kind predicate used to
+        # provide for `admin`.
         Index(
             "idx_issue_comments_send_pending",
             "issue_id",
@@ -266,7 +330,7 @@ class IssueComment(Base):
             "id",
             "next_attempt_at",
             postgresql_where=text(
-                "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
+                f"{OUTBOUND_AUTHOR_KINDS_SQL} AND external_comment_id IS NULL AND external_error IS NULL"
             ),
         ),
     )

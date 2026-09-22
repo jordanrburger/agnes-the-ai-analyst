@@ -45,8 +45,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0135_session_facets_llm_failure"
-down_revision: str | None = "0134_issue_comment_attachments"
+revision: str = "0136_session_facets_llm_failure"
+down_revision: str | None = "0135_issue_comment_support_kind"
 branch_labels = None
 depends_on = None
 

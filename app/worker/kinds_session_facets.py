@@ -670,7 +670,7 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     Rule 1 consumes the model's ``failure_type``/``failure_detail``, and the
     sweep has no LLM call to ask again — so it reads them off the row.
 
-    Since migration 0135 the row keeps them verbatim in their own columns,
+    Since migration 0136 the row keeps them verbatim in their own columns,
     untouched by reconciliation. That is the whole answer for any row
     extracted after it, and it is what makes a swept verdict identical to a
     freshly extracted one no matter how often the thumb flips: a POSITIVE
@@ -678,7 +678,7 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     still labelled ``capability_gap`` contradicts itself), so an up-then-down
     flip would otherwise have nothing left to carry forward.
 
-    ``None`` means the row predates 0135 — genuinely no record — so fall back
+    ``None`` means the row predates 0136 — genuinely no record — so fall back
     to the reconciled fields, judged by provenance:
 
     * ``llm_verdict`` stored the model's own type (Rule 5).

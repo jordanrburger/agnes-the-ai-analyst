@@ -359,13 +359,13 @@ Four details worth knowing:
 - Rule 1's negative branch needs the model's own `failure_type`/
   `failure_detail`, and reconciliation overwrites those columns with
   whichever rule won — so the row keeps the model's raw output separately in
-  `llm_failure_type` / `llm_failure_detail` (migration 0135), written once at
+  `llm_failure_type` / `llm_failure_detail` (migration 0136), written once at
   extraction and never touched again. That is what makes a swept verdict
   identical to a freshly extracted one however often the thumb flips: a
   *positive* rating deliberately clears the reconciled failure fields (a
   successful row still labelled `capability_gap` contradicts itself), so an
   up-then-down flip would otherwise have nothing left to carry forward.
-  Rows predating 0135 carry NULL and fall back to the reconciled fields,
+  Rows predating 0136 carry NULL and fall back to the reconciled fields,
   trusted only when `success_signal_source` is `llm_verdict` or
   `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
   type (`rate_limit_error`, `abrupt_termination`), and feeding that back

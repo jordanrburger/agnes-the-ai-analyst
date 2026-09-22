@@ -17,7 +17,7 @@
 ### Internal
 
 - `session_facets` gains `llm_failure_type` / `llm_failure_detail`
-  (migration 0135), the model's own failure verdict kept beside the
+  (migration 0136), the model's own failure verdict kept beside the
   reconciled one so re-reconciling a stored row matches a fresh extraction.
 - `session_facets.feedback_seen_at` (same migration) records which feedback
   version a stored verdict was computed from, so two writers that both

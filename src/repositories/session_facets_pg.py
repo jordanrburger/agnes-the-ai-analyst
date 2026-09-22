@@ -688,6 +688,10 @@ class SessionFacetsPgRepository:
         "task_success_confidence",
         "success_signal_source",
         "task_label",
+        # Carried so the sessions search can match the analysis pipeline's own
+        # one-line description of a conversation — PII-free by construction,
+        # already stored, and free to match compared with reading the file.
+        "task_summary",
     )
 
     def outcomes_for(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -716,6 +720,7 @@ class SessionFacetsPgRepository:
                 "confidence": r["task_success_confidence"],
                 "decided_by": r["success_signal_source"],
                 "label": r["task_label"],
+                "summary": r["task_summary"],
                 "source": r["source"],
             }
             for r in rows
