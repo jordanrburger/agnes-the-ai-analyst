@@ -421,6 +421,13 @@ remain in the table above either way.">Failing tools in this window</h3>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script>
 (function() {
+  const MAX_TAG_LENGTH = 40;
+  // Mirrors `canonical_tags` + the API's bound, in that order. A value that
+  // is still too long after normalizing is dropped, not cut down.
+  function normalizeTag(raw) {
+    const tag = String(raw).replace(/\s+/g, ' ').trim().toLowerCase();
+    return tag.length > MAX_TAG_LENGTH ? '' : tag;
+  }
   const state = readUrl();
   function readUrl() {
     const p = new URLSearchParams(location.search);
@@ -437,10 +444,22 @@ remain in the table above either way.">Failing tools in this window</h3>
       // Whitelisted for the same reason as `source` above: a link carrying
       // an unknown value must not turn the page into a 422 it swallows.
       review:      ['needs_review', 'reviewed', 'unreviewed'].includes(p.get('review')) ? p.get('review') : '',
-      // A tag is free text, so there is no list to check it against — the
-      // API bounds its length and the recovery below clears it if the
-      // instance cannot serve annotation filters at all.
-      tag:         (p.get('tag') || '').slice(0, 40),
+      // A tag is free text, so there is no list to check it against. It IS
+      // normalized the way the server normalizes it — trimmed, whitespace
+      // collapsed, lowercased — because the server refuses a tag that
+      // normalizes to nothing or overruns the cap, and a 422 from a
+      // hand-edited link is swallowed by every loader below and leaves the
+      // page on "Loading…" for good.
+      //
+      // Normalize, then DROP what is too long — never truncate it.
+      // Lowercasing is not length-preserving in Unicode (`İ` lowercases to
+      // two code points), so slicing the result to the cap queries a PREFIX
+      // of what the link asked for, which can match a real but different
+      // tag: worse than showing nothing, because it looks like an answer.
+      // Same reasoning `canonical_tags` gives for keeping normalization and
+      // bounds apart on the server. The recovery further down clears the
+      // filter if the instance cannot serve annotation filters at all.
+      tag:         normalizeTag(p.get('tag') || ''),
       // Whitelisted like `review`: the two values the annotation editor can
       // record, and nothing else reaches the API.
       rating:      ['good', 'bad'].includes(p.get('rating')) ? p.get('rating') : '',

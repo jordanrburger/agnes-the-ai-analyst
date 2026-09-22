@@ -284,6 +284,12 @@ def annotate(
         resp = api_delete(path)
         _handle_error(resp, "session annotation")
         # 204, no body: "already gone" and "just removed" are the same success.
+        # `--json` still has to emit JSON — a caller that asked for a parseable
+        # answer gets one on every path, or the flag is a promise the command
+        # keeps only sometimes.
+        if as_json:
+            typer.echo(json_lib.dumps({"removed": True, "session_file": session_file}, indent=2))
+            return
         typer.echo("Annotation removed.")
         return
 

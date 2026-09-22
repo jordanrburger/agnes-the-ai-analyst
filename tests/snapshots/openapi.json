@@ -35448,21 +35448,20 @@
             }
           },
           {
-            "description": "Reviewer tag. Postgres-only.",
+            "description": "Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
             "in": "query",
             "name": "tag",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 40,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Reviewer tag. Postgres-only.",
+              "description": "Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
               "title": "Tag"
             }
           },
@@ -35695,21 +35694,20 @@
             }
           },
           {
-            "description": "Only sessions a reviewer tagged with this tag (normalized lowercase). Postgres-only.",
+            "description": "Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only.",
             "in": "query",
             "name": "tag",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 40,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only sessions a reviewer tagged with this tag (normalized lowercase). Postgres-only.",
+              "description": "Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only.",
               "title": "Tag"
             }
           },
@@ -35972,21 +35970,20 @@
             }
           },
           {
-            "description": "Only sessions a reviewer tagged with this tag. Postgres-only.",
+            "description": "Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
             "in": "query",
             "name": "tag",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 40,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only sessions a reviewer tagged with this tag. Postgres-only.",
+              "description": "Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
               "title": "Tag"
             }
           },

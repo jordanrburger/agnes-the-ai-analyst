@@ -345,12 +345,27 @@ sessions annotate`, and the Review cell on the page) writes only the fields
 it is given — `null` clears one, absent leaves it alone — so rating a
 session cannot drop somebody else's tags.
 
+Tags are canonicalized before they are bounded — trimmed, whitespace
+collapsed, lowercased, then capped at 40 characters — and the `tag` **filter**
+on `/list`, `/search` and `/kpis` applies the identical rule to what the
+caller sends, through the same helper. Bounding the raw query string instead
+would make a stored 40-character tag unfilterable the moment somebody pasted
+it with a space around it: the read refusing what the write accepted. A tag
+that normalizes to nothing, or that overruns the cap once normalized,
+answers `422` rather than an empty list that looks like an answer.
+
 Two reviewers at once: the write is partial, so editing *different* fields
 never collides. For the same field, a caller that read the row first may
 assert which version it edited — `expected_updated_at`, or `expect_absent`
 when there was no annotation yet — and a write onto a newer one answers
 `409 annotation_changed` with the stored values. `DELETE` takes the same
-assertion as a query parameter. Both conditions ride INSIDE the statement
+assertion as a query parameter. **Sending the field is the assertion** —
+an unparseable value, including `""` and `null`, is a malformed one and
+answers `422` rather than quietly becoming "no assertion", which would turn
+a client that serialized its version wrong into an unconditional overwrite
+reported as success. Sending `expect_absent` *and* a version is refused for
+the same reason: they claim different things, and honouring one discards the
+other. Both conditions ride INSIDE the statement
 (a predicated `UPDATE`/`DELETE`, or `INSERT … ON CONFLICT DO NOTHING`):
 checking the version with a read and then writing would leave a window in
 which two callers both see the same version, both decide they are safe,

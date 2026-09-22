@@ -25,6 +25,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.models.session_annotations import MAX_TAG_LENGTH
+
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -683,3 +685,199 @@ class TestTagLengthIsJudgedOnWhatGetsStored:
         assert len(canonical_tags(["İ" * 40])[0]) == 80
         # The repository's own bound stays as a backstop for direct callers.
         assert len(normalize_tags(["İ" * 40])[0]) == 40
+
+
+class TestAMalformedAssertionIsRefusedRatherThanIgnored:
+    """Review of #2688 (🟡). The endpoint read `expected_updated_at` for its
+    TRUTHINESS, so `""` and `null` — a version a client serialized wrong —
+    were indistinguishable from not asserting anything at all. The write
+    then went through unconditionally and answered `200`: the overwrite the
+    assertion exists to prevent, reported as success.
+
+    Presence is the question, not truth. Sending the field is the assertion;
+    an unparseable value is a malformed one, and a malformed assertion is
+    refused rather than silently downgraded to "no assertion"."""
+
+    def test_an_empty_version_is_refused_not_treated_as_absent(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/one.jsonl", "stale-1")
+        assert _put(c, token, "stale", "one.jsonl", note="mine").status_code == 200
+
+        refused = _put(c, token, "stale", "one.jsonl", note="theirs", expected_updated_at="")
+        assert refused.status_code == 422, refused.text
+        # And it really did not write.
+        rows = _rows(c, token)
+        row = next(r for r in rows if r["session_file"] == "stale/one.jsonl")
+        assert row["annotation"]["note"] == "mine"
+
+    def test_a_null_version_is_refused_too(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/two.jsonl", "stale-2")
+        _put(c, token, "stale", "two.jsonl", note="mine")
+        assert _put(c, token, "stale", "two.jsonl", note="theirs",
+                    expected_updated_at=None).status_code == 422
+
+    def test_omitting_the_field_still_means_last_write_wins(self, seeded_app_both):
+        """The CLI asserts nothing on purpose — a one-shot `annotate` is a
+        deliberate act, not a stale form — and must keep working."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/three.jsonl", "stale-3")
+        _put(c, token, "stale", "three.jsonl", note="mine")
+        assert _put(c, token, "stale", "three.jsonl", note="theirs").status_code == 200
+
+    def test_two_contradictory_assertions_are_refused(self, seeded_app_both):
+        """`expect_absent` and a version claim different things about the
+        same row; honouring one silently discards the other."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/four.jsonl", "stale-4")
+        first = _put(c, token, "stale", "four.jsonl", note="mine").json()
+        resp = _put(c, token, "stale", "four.jsonl", note="theirs",
+                    expect_absent=True, expected_updated_at=first["updated_at"])
+        assert resp.status_code == 422, resp.text
+
+    def test_the_delete_half_has_the_same_rule(self, seeded_app_both):
+        """The sibling the review did not name: `?expected_updated_at=` read
+        as falsy turned a malformed assertion into an unconditional delete."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("stale/five.jsonl", "stale-5")
+        _put(c, token, "stale", "five.jsonl", note="mine")
+
+        refused = c.delete(
+            "/api/admin/sessions/stale/five.jsonl/annotation",
+            headers=_h(token),
+            params={"expected_updated_at": ""},
+        )
+        assert refused.status_code == 422, refused.text
+        row = next(r for r in _rows(c, token) if r["session_file"] == "stale/five.jsonl")
+        assert row["annotation"]["note"] == "mine", "the malformed assertion must not delete"
+
+        # Asserting nothing at all still deletes unconditionally.
+        assert c.delete(
+            "/api/admin/sessions/stale/five.jsonl/annotation", headers=_h(token)
+        ).status_code == 204
+
+
+class TestTheTagFilterBoundsWhatAWriteBounds:
+    """Review of #2688 (🟡). A write canonicalizes a tag and THEN bounds it,
+    so the stored value can be a full `MAX_TAG_LENGTH` characters. The
+    filters bounded the raw query string instead, via FastAPI's own
+    `max_length`, which runs before anything is trimmed — so a stored
+    40-character tag became unfilterable the moment a caller put a space
+    around it. The read was refusing what the write had accepted."""
+
+    def test_a_maximum_length_tag_is_filterable_with_whitespace_around_it(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        longest = "b" * MAX_TAG_LENGTH
+        _seed_session("tagcap/one.jsonl", "tagcap-1")
+        assert _put(c, token, "tagcap", "one.jsonl", tags=[longest]).status_code == 200
+
+        # Exactly what a copy-paste out of a terminal looks like.
+        rows = _rows(c, token, tag=f"  {longest}  ")
+        assert [r["session_file"] for r in rows] == ["tagcap/one.jsonl"]
+
+    def test_internal_whitespace_is_collapsed_before_the_cap(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("tagcap/two.jsonl", "tagcap-2")
+        assert _put(c, token, "tagcap", "two.jsonl", tags=["needs a look"]).status_code == 200
+        rows = _rows(c, token, tag="Needs    a   look")
+        assert [r["session_file"] for r in rows] == ["tagcap/two.jsonl"]
+
+    def test_a_tag_too_long_once_normalized_is_still_refused(self, seeded_app_both):
+        """The cap moved, it did not disappear — and the message says the
+        bound is on the normalized value, since that is the surprising part."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 1440, "tag": "c" * (MAX_TAG_LENGTH + 1)},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "normalized" in str(resp.json()["detail"])
+
+    def test_a_whitespace_only_tag_is_refused_rather_than_matching_nothing(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 1440, "tag": "   "},
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_search_and_kpis_carry_the_same_rule(self, seeded_app_both):
+        """All three read the tag through `_annotation_filter_terms`, so the
+        rule cannot drift between them."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        longest = "d" * MAX_TAG_LENGTH
+        for path, params in (
+            ("/api/admin/sessions/search", {"q": "anything", "tag": f" {longest} "}),
+            ("/api/admin/sessions/kpis", {"tag": f" {longest} "}),
+        ):
+            ok = c.get(path, headers=_h(token), params={"since_minutes": 1440, **params})
+            assert ok.status_code == 200, f"{path}: {ok.text}"
+            over = c.get(
+                path,
+                headers=_h(token),
+                params={"since_minutes": 1440, **params, "tag": "e" * (MAX_TAG_LENGTH + 1)},
+            )
+            assert over.status_code == 422, f"{path}: {over.text}"
+
+
+class TestAMalformedFilterIsMalformedOnBothBackends:
+    """Review of #2688 (🟡), a regression the previous fix introduced.
+    Moving the tag bound out of FastAPI put it behind the store-availability
+    check, so the same nonsense request answered `422` on Postgres and a
+    typed `501 requires_postgres_backend` on DuckDB — telling the caller
+    their instance lacks a feature when what they sent was simply invalid.
+    Input validation comes first; capability second."""
+
+    def test_an_overlong_tag_is_422_on_whichever_backend_is_running(self, seeded_app_both):
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        for path, extra in (
+            ("/api/admin/sessions/list", {}),
+            ("/api/admin/sessions/search", {"q": "anything"}),
+            ("/api/admin/sessions/kpis", {}),
+        ):
+            resp = c.get(
+                path,
+                headers=_h(token),
+                params={"since_minutes": 1440, "tag": "f" * (MAX_TAG_LENGTH + 1), **extra},
+            )
+            assert resp.status_code == 422, f"{path} on {seeded_app_both['backend']}: {resp.text}"
+
+    def test_a_whitespace_only_tag_is_422_on_both_too(self, seeded_app_both):
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "   "}
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_a_VALID_filter_still_reports_the_backend_cannot_serve_it(self, seeded_app_both):
+        """The 501 has not gone away — it now means what it says."""
+        if seeded_app_both["backend"] == "pg":
+            pytest.skip("the refusal under test is the DuckDB one")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"

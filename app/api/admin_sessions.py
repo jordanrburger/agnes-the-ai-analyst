@@ -379,10 +379,12 @@ def _annotation_filter_terms(
     lesson the verdict filter learned the hard way (see `_sessions_where` in
     `src/repositories/usage_pg.py`).
     """
-    if not tag and not review and not rating:
-        return {}
-    if store is None:
-        raise RequiresPostgresBackend("session annotation filters")
+    # Validate the input BEFORE asking whether this backend can serve it.
+    # A malformed filter is malformed on every backend; checking the store
+    # first made the same bad request answer 422 on Postgres and a typed 501
+    # on DuckDB, which tells the caller their instance lacks a feature when
+    # what they actually sent was nonsense.
+    #
     # Normalized through the SAME helper the writes use: tags are stored
     # lowercased and trimmed, so `--tag Billing` matched nothing at all —
     # an exact filter against a normalized column has to normalize too.
@@ -390,7 +392,26 @@ def _annotation_filter_terms(
     # other caller inherit it from one definition.
     if tag:
         normalized = canonical_tags([tag])
-        tag = normalized[0] if normalized else tag
+        if not normalized:
+            # A caller asked to filter by something that means nothing. Left
+            # alone this filters on whitespace and returns an empty list that
+            # looks like an answer.
+            raise HTTPException(
+                status_code=422, detail="tag must contain at least one non-whitespace character"
+            )
+        tag = normalized[0]
+        # Bounded HERE, on the normalized value, because that is what a write
+        # bounds. Enforcing the cap on the raw query string instead made a
+        # stored 40-character tag unfilterable the moment somebody put a
+        # space around it — the read refusing what the write had accepted.
+        if len(tag) > MAX_TAG_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters once normalized"
+            )
+    if not tag and not review and not rating:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session annotation filters")
     return {"tag": tag, "review": review, "rating": rating}
 
 
@@ -509,8 +530,9 @@ def list_sessions(
     ),
     tag: str | None = Query(
         default=None,
-        max_length=40,
-        description="Only sessions a reviewer tagged with this tag (normalized lowercase). Postgres-only.",
+        description="Only sessions a reviewer tagged with this tag. Normalized the way a write "
+        f"normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at "
+        f"{MAX_TAG_LENGTH} characters. Postgres-only.",
     ),
     review: str | None = Query(
         default=None,
@@ -650,8 +672,8 @@ def search_sessions(
     ),
     tag: str | None = Query(
         default=None,
-        max_length=40,
-        description="Only sessions a reviewer tagged with this tag. Postgres-only.",
+        description="Only sessions a reviewer tagged with this tag. Normalized then bounded, "
+        "exactly as a write normalizes it. Postgres-only.",
     ),
     review: str | None = Query(
         default=None,
@@ -841,7 +863,10 @@ def kpis(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
-    tag: str | None = Query(default=None, max_length=40, description="Reviewer tag. Postgres-only."),
+    tag: str | None = Query(
+        default=None,
+        description="Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+    ),
     review: str | None = Query(
         default=None,
         pattern="^(needs_review|reviewed|unreviewed)$",
@@ -1121,11 +1146,24 @@ def put_annotation(
     # nothing". Without the second, the FIRST write races unchecked, which
     # is the common case rather than the exotic one: most sessions have no
     # annotation yet.
+    # PRESENCE, not truthiness. A caller that sent the field made an
+    # assertion, and `""` or `null` is a MALFORMED assertion rather than an
+    # absent one. Reading it as `if expected_raw` collapsed the two, so a
+    # client that serialized its version wrong got an unconditional write
+    # answered `200` — precisely the overwrite the assertion exists to
+    # prevent, and silent.
     expect_absent = bool(body.get("expect_absent"))
-    expected_raw = body.get("expected_updated_at")
+    asserted_version = "expected_updated_at" in body
     expected_at: datetime | None = None
-    if expected_raw and not expect_absent:
-        expected_at = _parse_version(expected_raw)
+    if asserted_version and expect_absent:
+        # Two different claims about the same row. Preferring one silently
+        # discards the other, which is the same failure in a new costume.
+        raise HTTPException(
+            status_code=422,
+            detail="send expect_absent or expected_updated_at, not both — they assert different things",
+        )
+    if asserted_version:
+        expected_at = _parse_version(body["expected_updated_at"])
         if expected_at is None:
             raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
 
@@ -1226,9 +1264,14 @@ def delete_annotation(
     """
     store = session_annotations_repo()
     key = _annotation_key(username, session_file, store=store)
-    expected_at = _parse_version(expected_updated_at) if expected_updated_at else None
-    if expected_updated_at and expected_at is None:
-        raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+    # Same presence-not-truthiness rule as the write above: `?expected_updated_at=`
+    # is a malformed assertion, and reading it as falsy turned it into an
+    # unconditional delete.
+    expected_at: datetime | None = None
+    if expected_updated_at is not None:
+        expected_at = _parse_version(expected_updated_at)
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
     try:
         # Same contract as the write, and for the same reason: the predicate
         # rides inside the DELETE rather than in a read before it.
