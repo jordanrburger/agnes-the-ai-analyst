@@ -1177,6 +1177,13 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.sessions_search": AuditEvent(
+        "admin.sessions_search",
+        "read",
+        "An admin searched session transcripts from the session browser. Distinct "
+        "from `admin.sessions_browse` because this one READS conversation text off "
+        "disk and returns snippets of it, rather than only the summary counters.",
+    ),
     "admin.agents_browse": AuditEvent(
         "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
     ),

@@ -985,6 +985,26 @@ _EXEMPT: dict[str, str] = {
     # able to read across every user's conversations, so no MCP tool. The
     # underlying facts an agent legitimately needs are already reachable per
     # conversation through the chat surfaces it owns.
+    # The sessions browser's transcript search. CLI-reachable
+    # (`agnes admin sessions search`, like every other verb in that family),
+    # deliberately never MCP-exposed — the same reasoning as the
+    # /api/admin/session-analysis reads below, only sharper: this one returns
+    # SNIPPETS OF CONVERSATION TEXT, keyed on a caller-supplied needle, across
+    # every user on the instance. An agent-invokable form of it is a one-call
+    # cross-user transcript grep, which is exactly the lever a prompt-injected
+    # session would reach for, and the exfiltration is the response body
+    # itself. The rest of the family (`list`, `kpis`, `facets`, the transcript
+    # viewer and the download) is grandfathered CLI-only for the same reason;
+    # exposing the text search alone would be the one MCP door into a surface
+    # whose own listing has none.
+    "/api/admin/sessions/search": (
+        "admin-console cross-user transcript search behind /admin/sessions: "
+        "returns snippets of other users' conversation text for a "
+        "caller-supplied term. Reachable from the CLI like the rest of the "
+        "`agnes admin sessions` family, but an agent must not hold a one-call "
+        "grep over every user's conversations, so no MCP tool — the sibling "
+        "/api/admin/session-analysis reads are exempt on the same grounds"
+    ),
     "/api/admin/session-analysis/summary": (
         "admin-console read behind /admin/session-analysis: cross-user "
         "conversation-facet aggregates that back one page's charts. Not a "

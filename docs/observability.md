@@ -292,6 +292,47 @@ is that it cannot be sorted on — sorting runs in SQL, and putting the price
 table there would be a second definition of what a token costs. Sort by
 `total_tokens` instead; within one model the two orders are the same.
 
+### Finding a session by what it was about
+
+`GET /api/admin/sessions/search?q=…` (`agnes admin sessions search <term>`,
+and the page's own search box) answers the question the filters cannot: not
+*who ran it* or *how it went*, but *what it was about*. It matches three
+things, cheapest first — the session id and filename, the analysis
+pipeline's own `task_label`/`task_summary` (already stored, PII-free), and
+then the transcript itself. Every row reports which of the three it matched
+and the line it matched on, because a hit in a filename and a hit in what
+someone actually asked are not the same evidence.
+
+The transcripts are read **on demand and never indexed**. An index would
+copy conversation text into app-state — a privacy decision this feature
+should not make on its own — and would be a second copy to keep current;
+nothing is read unless somebody searches, and only within the filters
+already on screen. Reads are admin-gated, contained to the session root and
+audited as `admin.sessions_search`, kept distinct from `admin.sessions_browse`
+precisely because this one returns snippets of conversation text.
+
+The read budget is finite (a file count, a byte budget and a deadline; see
+`src/session_search.py`), so the answer carries what it did **not** read:
+
+| field | meaning |
+|---|---|
+| `candidates` | sessions the filters selected |
+| `considered` | sessions this request looked at (the candidate cap) |
+| `scanned` | transcripts actually read |
+| `unsearched` | candidates whose text was never examined |
+| `unreadable` | transcripts that would not open |
+| `complete` | true only when nothing was left unsearched or unread |
+| `stopped` | every cap that bit, as a list: `candidate_cap`, `file_cap`, `byte_cap`, `deadline` (empty when none did) |
+
+`complete` is the load-bearing one. A bounded search that printed only its
+hits would make "97 of 100 sessions were never opened" look exactly like
+"not there", and an unreadable file look like a file with no match — so an
+unreadable transcript alone is enough to make the answer incomplete, even
+when no cap was hit. The KPI tiles beside the results deliberately keep
+describing the whole window: their counters are SQL aggregates that cannot
+see inside a transcript, and narrowing them by a text match would put two
+different populations on one screen.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —
