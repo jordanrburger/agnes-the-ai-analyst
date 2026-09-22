@@ -41,7 +41,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
-- [`publications.md`](publications.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
+- [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front

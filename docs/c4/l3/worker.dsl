@@ -12,7 +12,7 @@
     wkRuntime -> wkCrawler "corpus-extraction"
     wkRuntime -> wkMirror "distribution-mirror, chained off every successful data-refresh"
     wkRuntime -> wkMaintenance "ducklake-maintenance, daily"
-    wkRuntime -> wkPublicationsGc "publications-blob-delete, publications-reserved-expire, publications-reconcile"
+    wkRuntime -> wkArtifactsGc "publications-blob-delete, publications-reserved-expire, publications-reconcile"
 
     # --- the data path ---
     wkConnectors -> keboola "Batch pull to parquet" "DuckDB Keboola extension"
@@ -27,9 +27,9 @@
     wkMirror -> objectStore "Uploads only what changed, md5-compared" "S3"
     wkMaintenance -> analytics "Compacts files, expires snapshots, vacuums the catalog" "SQL"
 
-    # --- publications GC ---
-    wkPublicationsGc -> objectStore "Drains the blob-deletion outbox; reconciles the bucket" "S3"
-    wkPublicationsGc -> appState "publications tables and the deletion outbox" "SQL"
+    # --- artifacts GC ---
+    wkArtifactsGc -> objectStore "Drains the blob-deletion outbox; reconciles the bucket" "S3"
+    wkArtifactsGc -> appState "artifacts tables and the deletion outbox" "SQL"
 
     # --- the document path ---
     wkCrawler -> sharepoint "Per-drive delta; resumes from persisted links" "Microsoft Graph"

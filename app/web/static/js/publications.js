@@ -1,5 +1,5 @@
 /* =====================================================================
- * publications.js — the Publications web section (plan Task 11).
+ * publications.js — the Artifacts web section (plan Task 11).
  *
  * Three pages share this one file (guarded by element presence, the same
  * convention chat.js/library.js use for their multi-purpose scripts):
@@ -27,7 +27,7 @@
 
   function $(id) { return document.getElementById(id); }
 
-  /** The message worth showing a human from a Publications API error body
+  /** The message worth showing a human from an Artifacts API error body
    *  (`{"detail": {"error": "...", "message": "...", "hint": "..."}}` —
    *  see `src.publications.errors.PublicationError.as_dict`). */
   async function errorMessage(res, fallback) {
@@ -207,11 +207,11 @@
       setBusy(submitBtn, true, "Publishing…");
       try {
         const res = await postJSON("/api/publications", payload);
-        if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the Publication")); return; }
+        if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the Artifact")); return; }
         const pub = await res.json();
         window.location.assign("/publications/" + encodeURIComponent(pub.id));
       } catch (e) {
-        showErr(errEl, "Could not create the Publication: " + (e && e.message ? e.message : e));
+        showErr(errEl, "Could not create the Artifact: " + (e && e.message ? e.message : e));
       } finally {
         setBusy(submitBtn, false, "Publish");
       }
@@ -465,7 +465,7 @@
     const restoreBtn = $("pd-restore");
     if (restoreBtn) restoreBtn.addEventListener("click", function () {
       withConfirmedAction(
-        { title: "Restore this Publication?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
+        { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
         function () { return postJSON(base + "/restore", {}); }
       );
     });

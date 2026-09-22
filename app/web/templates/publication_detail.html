@@ -1,5 +1,5 @@
 {% extends "base_ds.html" %}
-{# One Publication's own page (plan Task 11, spec §7, §19).
+{# One Artifact's own page (plan Task 11, spec §7, §19).
 
    Rendered on the SHARED entity-detail scaffold (`macros/_detail.html`),
    like every other resource detail page — data package, plugin, table,
@@ -7,7 +7,7 @@
    with the facts in the canonical order. The page used to hand-build its
    own header + a stack of `<h2>` sections, which is exactly the "family of
    lookalikes" the scaffold exists to prevent (design-system reference,
-   rule 6b), and the reason /library and /publications did not look like the
+   rule 6b), and the reason /library and /artifacts did not look like the
    same product.
 
    Data comes from `PublicationsService`/the PG-only repos directly
@@ -22,7 +22,7 @@
 
    `level` gates which sections/buttons render, mirroring spec §7's table
    (`can_manage` = manage/owner/admin, `can_owner` = owner/admin). #}
-{% block title %}{{ pub.title }} — Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ pub.title }} — Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block body_attrs %}class="detail-page"{% endblock %}
 
@@ -32,11 +32,11 @@
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
-{# The Sharing badge in the rail IS this publication's share control, so the
+{# The Sharing badge in the rail IS this artifact's share control, so the
    page ships the dialog behind it — only for a caller who may re-share. #}
 {% if can_owner %}{{ detail.share_assets() }}{% endif %}
 {# `.fbar-select` — the design system's one styled select, which
-   `ds.drawer_select` wraps its control in. See publications.html. #}
+   `ds.drawer_select` wraps its control in. See publications.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
   /* Link block — the three reader URLs, each copyable. Page-local because
@@ -82,12 +82,12 @@
 {% set _status_label = {'final': 'Final', 'trashed': 'In trash'}.get(pub.status, 'Draft') %}
 {% set _reach_label = 'Public link' if pub.visibility == 'public' else 'Signed-in only' %}
 
-{# What the Share dialog changes: this publication's group grants AND the
+{# What the Share dialog changes: this artifact's group grants AND the
    contribute/manage level on top of them (the dialog grows a level select
    for `resourceType === "publication"`). Only for a caller who may re-share
    — a badge whose save would 403 is worse than a read-out. #}
 {% set _share = {'type': 'publication', 'id': pub.id, 'title': pub.title,
-                 'note': 'Groups here can read this Publication. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.'} if can_owner else None %}
+                 'note': 'Groups here can read this Artifact. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.'} if can_owner else None %}
 
 {% set _meta = [{'icon': 'key', 'text': _reach_label}] %}
 {% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Head v' ~ pub.head_version}) %}{% endif %}
@@ -121,10 +121,10 @@
 
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
-     type_label='Publication', menu=_menu|trim,
+     type_label='Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions, proposals and inline comments.',
      meta=_meta, owner_name=owner_label,
-     crumbs=[{'href': '/publications', 'label': 'Publications', 'back': True}]) %}
+     crumbs=[{'href': '/publications', 'label': 'Artifacts', 'back': True}]) %}
   {% if pub.url %}{{ ds.button('Open ↗', variant='primary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
   {% if can_owner %}
   {# A plain element (not `ds.button`'s `attrs=` string) so `pub.title` goes
@@ -134,7 +134,7 @@
   <button type="button" class="btn btn-secondary" data-share-open
           data-share-type="publication" data-share-id="{{ pub.id }}"
           data-share-title="{{ pub.title }}"
-          data-share-note="Groups here can read this Publication. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.">Share</button>
+          data-share-note="Groups here can read this Artifact. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.">Share</button>
   {% endif %}
 {% endcall %}
 

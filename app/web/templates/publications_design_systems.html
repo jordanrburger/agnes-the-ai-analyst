@@ -1,5 +1,5 @@
 {% extends "base_page.html" %}
-{# Publications → Design systems (plan Task 11, spec §12, §19).
+{# Artifacts → Design systems (plan Task 11, spec §12, §19).
 
    The token/component catalogue: readable by every signed-in user
    (`app.web.router.publications_design_systems_page`), owned/versioned by
@@ -13,12 +13,12 @@
    its name, what it is for, and the link to its rendered style guide on the
    reader host — the things a reader picking one actually compares. The
    table this replaced spent four of its five columns on ids and dates. #}
-{% block title %}Design systems — Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}Design systems — Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
 
-{% set page_hero_eyebrow = "Publications" %}
+{% set page_hero_eyebrow = "Artifacts" %}
 {% set page_hero_title = "Design systems" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "Versioned token and component bundles a Publication can render against." %}
+{% set page_hero_subtitle = "Versioned token and component bundles an Artifact can render against." %}
 
 {% block head_extra %}
 <style>
@@ -72,9 +72,9 @@
 <div class="pub-toolbar">
   <div class="pub-toolbar__tabs">
     {{ ds.tabs(items=[
-         {'label': 'Publications', 'href': '/publications', 'active': False},
+         {'label': 'Artifacts', 'href': '/publications', 'active': False},
          {'label': 'Design systems (' ~ (design_systems | length) ~ ')', 'href': '/publications/design-systems', 'active': True},
-       ], aria_label='Publications sections') }}
+       ], aria_label='Artifacts sections') }}
   </div>
   <div class="pub-toolbar__actions">
     {{ ds.button('New design system', variant='primary', id='ds-new-btn') }}

@@ -1730,17 +1730,17 @@ Keyless (workload-identity) auth for the LLM is out of scope here (tracked
 separately); in that mode use **Test connection**, which probes the federated
 token path instead of a static key.
 
-## Publications
+## Artifacts
 
 Publishing self-contained HTML/Markdown documents to a stable link (`agnes
-publish`, the `/publications` web section, an agent's `publication_*` MCP
+artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
 tools) is an optional, PG-only feature — off by default. It needs its own
 GCS bucket and its own dedicated hostname; the Terraform module provisions
 the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
 the VM through the existing `runtime_secret_env` mechanism
 (`publications_enabled = true`, `publications_host = "hub.<your-domain>"` on
 `module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
-url`, the startup guard's failure modes — is [`publications.md`](publications.md).
+url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
 
 ## Related documentation
 
@@ -1749,5 +1749,5 @@ url`, the startup guard's failure modes — is [`publications.md`](publications.
 - [`architecture.md`](architecture.md) — internal architecture (orchestrator, extractors, DB layout)
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
-- [`publications.md`](publications.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
 - [`superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

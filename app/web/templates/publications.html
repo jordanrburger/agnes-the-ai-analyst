@@ -1,15 +1,15 @@
 {% extends "base_page.html" %}
-{# Publications — the section index (plan Task 11, spec §19).
+{# Artifacts — the section index (plan Task 11, spec §19).
 
    Server-rendered from `PublicationsService` directly (never an internal
-   HTTP hop to `/api/publications`) — every publication the caller owns or a
+   HTTP hop to `/api/artifacts`) — every artifact the caller owns or a
    group of theirs can read, per `app.web.router.publications_list_page`.
    Row actions (creating a new one) are `fetch` calls against the REST API
    in `js/publications.js`; the table itself is a plain server render, so a
-   page reload after "New publication" always shows the truth.
+   page reload after "New artifact" always shows the truth.
 
    Tab strip: real navigation between this page and
-   `/publications/design-systems` (`ds.tabs`, `kind='link'`), not a
+   `/artifacts/design-systems` (`ds.tabs`, `kind='link'`), not a
    client-side toggle — each is its own route with its own context.
 
    The table is the LIBRARY's table, component for component: `.data-table`
@@ -17,12 +17,12 @@
    (`detail.visibility_chip`) as the row's share control rather than a
    separate button — the same affordance, drawn by the same macro, so the
    two sections cannot drift apart again. #}
-{% block title %}Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
 
-{% set page_hero_eyebrow = "Publications" %}
-{% set page_hero_title = "Publications" %}
+{% set page_hero_eyebrow = "Artifacts" %}
+{% set page_hero_title = "Artifacts" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "Self-contained HTML or Markdown documents published at a stable link" ~ (" on " ~ host if host else "") ~ ". Versions, proposals, comments, guests and design systems live on each Publication's own page." %}
+{% set page_hero_subtitle = "Self-contained HTML or Markdown documents published at a stable link" ~ (" on " ~ host if host else "") ~ ". Versions, proposals, comments, guests and design systems live on each Artifact's own page." %}
 
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
@@ -66,7 +66,7 @@
 
   /* Mode switch — the design system's own tab strip (`ds.tabs`,
      `kind='button'`), the SAME control the page header uses for
-     Publications / Design systems, rather than two loose buttons wearing a
+     Artifacts / Design systems, rather than two loose buttons wearing a
      hand-rolled pressed state. (`ds.segmented_strip`'s two variants are
      dark-surface only and have no light-surface CSS.) */
   .pub-dialog .tab-strip { margin-bottom: 14px; }
@@ -102,11 +102,11 @@
 <div class="pub-toolbar">
   <div class="pub-toolbar__tabs">
     {{ ds.tabs(items=[
-         {'label': 'Publications', 'href': '/publications', 'active': True},
+         {'label': 'Artifacts', 'href': '/publications', 'active': True},
          {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/publications/design-systems', 'active': False},
-       ], aria_label='Publications sections') }}
+       ], aria_label='Artifacts sections') }}
   </div>
-  {{ ds.button('New publication', variant='primary', id='pub-new-btn') }}
+  {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
 </div>
 {% endblock %}
 
@@ -115,8 +115,8 @@
 <div class="publications-page">
   {% if not publications %}
   <div class="empty-state">
-    <p>No Publications yet.</p>
-    <p>Publish an HTML or Markdown document from here, from a chat's Files panel, from a Library file, or with an agent (MCP <code>publication_*</code> tools).</p>
+    <p>No Artifacts yet.</p>
+    <p>Publish an HTML or Markdown document from here, from a chat's Files panel, from a Library file, or with an agent (MCP <code>artifact_*</code> tools).</p>
   </div>
   {% else %}
   <div class="data-table-wrap">
@@ -142,7 +142,7 @@
               {% if p.url %}<small>{{ p.url }}</small>{% endif %}
             </div>
           </td>
-          {# "Reach" is the publication's own axis — who can open the LINK —
+          {# "Reach" is the artifact's own axis — who can open the LINK —
              and is deliberately a different column from "Sharing", which is
              which groups hold a grant. Two different questions; one column
              called "Visibility" answered neither. #}
@@ -162,7 +162,7 @@
                Library table's `.lib-vis`. #}
             {{ detail.visibility_chip(p.share_visibility,
                  share={'type': 'publication', 'id': p.id, 'title': p.title,
-                        'note': 'Groups here can read this Publication; give one Contribute or Manage for more.'}
+                        'note': 'Groups here can read this Artifact; give one Contribute or Manage for more.'}
                         if p.can_share else None) }}
           </td>
           <td class="num">{{ 'v' ~ p.head_version if p.head_version else '—' }}</td>
@@ -177,10 +177,10 @@
   {% endif %}
 </div>
 
-{# ── New publication ───────────────────────────────────────────────────── #}
+{# ── New artifact ───────────────────────────────────────────────────── #}
 <div id="pub-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
   <div class="modal-card" data-preserve-newlines="1">
-    <h3 id="pub-new-title">New publication</h3>
+    <h3 id="pub-new-title">New artifact</h3>
     <p class="sub">Upload an HTML or Markdown file, or paste Markdown directly.</p>
     <p class="pub-dialog__err" id="pub-new-err" hidden></p>
 
@@ -208,7 +208,7 @@
          {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
          {'value': 'public', 'label': 'Public — anyone with the link'},
        ]) }}
-    {# Design system: the id@head reference the API stores, so a publication
+    {# Design system: the id@head reference the API stores, so an artifact
        pins the version it was created against rather than drifting when the
        system gets a new one. A system with no version yet has nothing to
        render, so it is offered as unavailable rather than silently broken. #}

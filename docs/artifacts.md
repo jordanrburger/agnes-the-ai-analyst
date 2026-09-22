@@ -1,37 +1,38 @@
-# Publications
+# Artifacts
 
 Self-contained HTML or Markdown documents published at a stable link on a
 dedicated host (`publications.host`), with numbered versions, proposals and
 review, inline comments, guest invitations, passwords, link rotation,
 draft/final, trash/restore/purge, Markdown export and versioned design
 systems. A port of the KBC Artifact Hub into Agnes identity and storage.
-Off by default (`publications.enabled`).
+Off by default (`artifacts.enabled`, alias `publications.enabled`).
 
 Design rationale, authorization matrix, wire contracts, and every invariant:
 [`superpowers/specs/2026-09-15-publications-design.md`](superpowers/specs/2026-09-15-publications-design.md).
 
 ## Overview
 
-A **publication** is the logical document — identity, owner, settings and
+An **artifact** is the logical document — identity, owner, settings and
 version history. Each **version** is one immutable built document
 (`index.html`, plus an optional retained Markdown/HTML source), numbered per
-publication and either `live` or `proposed`. The **head** is whatever
+artifact and either `live` or `proposed`. The **head** is whatever
 `/p/{share_id}` serves: the newest live version, or a version the owner has
 pinned. A **share id** is the unguessable public identifier in every reader
-URL — rotatable independently of the publication's internal id. A **guest**
+URL — rotatable independently of the artifact's internal id. A **guest**
 is a person without an Agnes account who reads and comments on one
-publication through an invitation. A **design system** is a versioned bundle
+artifact through an invitation. A **design system** is a versioned bundle
 of tokens, role aliases, guidance and components that agents apply when
-authoring a publication.
+authoring an artifact.
 
 Metadata (`publications`, `publication_versions`, comments, grants,
 invitations, counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The
-api role holds no publication state on disk, so it scales horizontally.
+on a DuckDB app-state backend. Table names predate the rename and are
+frozen. Blobs live in an S3-compatible bucket. The api role holds no
+artifact state on disk, so it scales horizontally.
 
 Two hosts, one process: the main origin serves the REST API, the
-`/publications*` web pages, and the "Publish" actions on chat/Library files;
+`/artifacts*` web pages, and the "Publish" actions on chat/Library files;
 a second, host-routed router answers `/p/{share_id}` and friends on
 `publications.host` under its own, stricter security posture (see
 [Security model](#security-model)).
@@ -84,7 +85,7 @@ terminating proxy, same as the primary domain.
 GCS works through its S3-interop endpoint:
 
 ```yaml
-publications:
+artifacts:
   object_store:
     bucket: my-agnes-publications        # from the `publications_bucket_name` Terraform output
     prefix: agnes/publications
@@ -93,6 +94,8 @@ publications:
     access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
     secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
 ```
+
+(the `publications:` block above is a fully supported alias.)
 
 AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
 never holds a credential — only the NAME of the environment variable the
@@ -104,9 +107,9 @@ licence reasons.
 ### 4. Enable the switch
 
 ```yaml
-publications:
-  enabled: true                     # env AGNES_PUBLICATIONS_ENABLED, effect: restart
-  host: hub.agnes.example.com       # env AGNES_PUBLICATIONS_HOST
+artifacts:
+  enabled: true                     # env AGNES_ARTIFACTS_ENABLED (alias AGNES_PUBLICATIONS_ENABLED), effect: restart
+  host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST (alias AGNES_PUBLICATIONS_HOST)
   external_access: allow            # allow | deny — public links AND guest invitations together
   default_visibility: instance      # instance | public
 ```
@@ -120,17 +123,17 @@ same-origin or local-disk fallback by design. See `app/startup_guards.py::
 validate_publications`.
 
 Full `instance.yaml` reference (every field, every default):
-`config/instance.yaml.example` → the `publications:` block.
+`config/instance.yaml.example` → the `artifacts:` block (alias `publications:`).
 
 ## Visibility and sharing
 
 Three sharing levels, on top of ownership: **read**, **contribute**,
-**manage**. A `public` publication is reachable by anyone with the link (and
-its password, if set); an `instance` publication requires a signed-in Agnes
+**manage**. A `public` artifact is reachable by anyone with the link (and
+its password, if set); an `instance` artifact requires a signed-in Agnes
 account with a grant, resolved through the one-time handoff (below) since
 the reader host cannot see the main-origin session cookie. `external_access:
 deny` turns off both public links and guest invitations instance-wide,
-regardless of what an individual publication's owner sets.
+regardless of what an individual artifact's owner sets.
 
 | Action | anon | guest | viewer | contributor | manager | owner | Admin |
 |---|---|---|---|---|---|---|---|
@@ -150,19 +153,19 @@ draft/final) and trash/restore; only the owner (or Admin) can set a
 password, flip visibility to `public`, rotate the link, or purge.
 
 **Setting the levels.** The owner (or an Admin) opens **Share** on the
-publication's own page — the same dialog the Library uses for every other
-resource, with one addition for publications: each checked group carries a
+artifact's own page — the same dialog the Library uses for every other
+resource, with one addition for artifacts: each checked group carries a
 level select (Read / Contribute / Manage). Saving is one idempotent `PUT
 /api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map, and
 the server reconciles `publication_grants` to exactly that end state, so
 unchecking a group also clears any contribute/manage grant it held. The
 page's **Shared with** block lists the current groups and their levels
 underneath, and the same dialog is reachable from the sharing badge on the
-`/publications` list. Grants to groups the caller cannot share into are
+`/artifacts` list. Grants to groups the caller cannot share into are
 preserved untouched — an owner can never revoke an Admin's grant from here.
 
 **Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
-stored hashed) scoped to one publication; they read it, read its comments,
+stored hashed) scoped to one artifact; they read it, read its comments,
 and write/resolve/delete only their own threads. Invitations expire
 (`publications.invitation_ttl_days`, default 90 days), are revocable by a
 manager+, and are invalidated by rotating the link. Guests cannot propose
@@ -170,7 +173,8 @@ versions in v1 — read and comment only.
 
 ## Versions, proposals, review
 
-- `POST /api/publications` creates the publication and version 1 (`live`).
+- `POST /api/artifacts` (alias `/api/publications`) creates the artifact and
+  version 1 (`live`).
 - Submitting a new version always names a `base_version`. It lands `live`
   immediately for a manager/owner (moving the head, when `head_mode=
   latest`), or `proposed` otherwise, per the table above. A proposal whose
@@ -180,7 +184,7 @@ versions in v1 — read and comment only.
   it (`DELETE …/versions/{n}`); the author can withdraw their own the same
   way. A live version can be deleted by a manager+ unless it is the head, a
   pinned version, the only live version, referenced by an open comment
-  thread, or the publication is `final`.
+  thread, or the artifact is `final`.
 - `PUT …/head` pins a specific live version, or returns to `latest`.
 - Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
   retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
@@ -195,15 +199,15 @@ versions in v1 — read and comment only.
   anchor_not_found` for a quote that isn't really there, including one a
   malicious author script tried to forge). See [Security model](#security-model).
 
-**Draft vs. final.** `final` freezes a publication: no new versions, no new
+**Draft vs. final.** `final` freezes an artifact: no new versions, no new
 comments, no content updates, for everyone including the owner (the owner
 can reopen it to `draft`). Settings that don't touch content — sharing,
-password, rotation, trash — stay allowed on a `final` publication.
+password, rotation, trash — stay allowed on a `final` artifact.
 
 **Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
 manager+ can restore it. Purge (owner/Admin only) destroys the rows and
 enqueues every blob key for deletion in the SAME transaction — a purge can
-only be called on an already-trashed publication (`trash it first, then
+only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
 
@@ -212,7 +216,7 @@ purge`). The blob-delete outbox is what the GC worker drains (see
 A versioned bundle of design tokens, role aliases, guidance text and
 reusable components (`agnes design-system …`, `GET/POST /api/design-
 systems`). Immutable per version; forking records `forked_from` so
-provenance survives even after the original is deleted (a publication's
+provenance survives even after the original is deleted (an artifact's
 `design_system: "<ds_id>@<n>"` reference simply stops resolving). Every
 component's HTML/CSS is validated to carry **no executable content** —
 `<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
@@ -225,11 +229,11 @@ Fonts are restricted to the configured allowlist
 per owner, versions per day, etc.) — every key editable in
 `/admin/server-config`.
 
-The `/publications/design-systems` page lists them as a card gallery, each
+The `/artifacts/design-systems` page lists them as a card gallery, each
 card linking to its style guide on the reader host (`https://<publications
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
-endpoints an agent or a publication's own page template consumes.
+endpoints an agent or an artifact's own page template consumes.
 
 ### Starter systems
 
@@ -242,7 +246,7 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: `/publications/design-systems`
+An Admin installs the whole set in one click: `/artifacts/design-systems`
 shows an **Import the starter design systems** button whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug — it reports `{imported: [...], skipped:
@@ -250,7 +254,7 @@ The import is idempotent by slug — it reports `{imported: [...], skipped:
 already edited `tech-docs` keeps their version, and re-running it after a
 new starter file lands imports only that one. Each created system gets its
 bundle as version 1, which is what makes it immediately selectable in the
-**New publication** dialog. Every one is an ordinary design system
+**New artifact** dialog. Every one is an ordinary design system
 afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Agents
@@ -260,13 +264,16 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 Fourteen foundation tools, defined once in `app/api/mcp/foundation_tools.py`
 and available over both transports (streamable HTTP and stdio):
 
-`publication_create`, `publication_update`, `publication_propose`,
-`publication_promote`, `publication_get`, `publication_list`,
-`publication_versions`, `publication_diff`, `publication_comments`,
-`publication_comment`, `publication_share`, `design_system_list`,
-`design_system_get`, `admin_publications_gc`.
+`artifact_create`, `artifact_update`, `artifact_propose`,
+`artifact_promote`, `artifact_get`, `artifact_list`,
+`artifact_versions`, `artifact_diff`, `artifact_comments`,
+`artifact_comment`, `artifact_share`, `design_system_list`,
+`design_system_get`, `admin_artifacts_gc`.
 
-`publication_update` and `publication_propose` are two names over the
+The former `publication_*` tool names and `admin_publications_gc` remain
+registered as deprecated aliases.
+
+`artifact_update` and `artifact_propose` are two names over the
 identical `POST …/versions` call — same endpoint, owner-vs-contributor
 framing in the tool description, so an agent reads its own role off the
 tool it's offered rather than guessing from an error. Every tool returns the
@@ -275,48 +282,49 @@ JSON of the matching REST route, including the reader URLs
 has to compose a `publications.host` URL by hand.
 
 The tool docstrings carry the same operating rules as the
-`publication-publisher` skill below: read `publication_get` (or
-`publication_versions`) before contributing, always send `markdown_source`
+`artifact-publisher` skill below: read `artifact_get` (or
+`artifact_versions`) before contributing, always send `markdown_source`
 alongside HTML content, always send `base_version` when submitting a
-version, and stop proposing once a publication is `final`.
+version, and stop proposing once an artifact is `final`.
 
-### `publication-publisher` skill
+### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace
-(`src/_builtin_marketplace/plugins/publication-publisher/`) and granted to
+(`src/_builtin_marketplace/plugins/artifact-publisher/`) and granted to
 `Everyone` by default — the same RBAC seed mechanism `agnes-analyst`
 already uses (`src/marketplace.py::_BUILTIN_RBAC_SEEDS`, re-applied
 idempotently on every boot). Use it when the user wants to share a report,
 diagram or dashboard as a stable link, version it, invite comments, or apply
-a design system to it.
+a design system to it. The former `publication-publisher` slug remains
+registered as a deprecated alias.
 
 ### CLI cheat sheet
 
 ```bash
-agnes publish create --html report.html --title "Q3 review"
-agnes publish create --markdown notes.md
-agnes publish update <id> --html report.html --base-version 3
-agnes publish propose <id> --markdown draft.md --base-version 5
-agnes publish promote <id> 6
-agnes publish reject <id> 6
-agnes publish head <id> latest   # or a version number to pin
-agnes publish list --status draft
-agnes publish show <id>
-agnes publish versions <id>
-agnes publish diff <id> 3 6 --format unified
-agnes publish comments <id>
-agnes publish comment <id> --version 6 --text "typo in the second paragraph"
-agnes publish resolve <id> <thread_id>
-agnes publish share <id> --level contribute --group Analysts
-agnes publish visibility <id> --public
-agnes publish password <id> --set "…" | --clear
-agnes publish rotate-link <id>
-agnes publish trash <id>
-agnes publish restore <id>
-agnes publish purge <id>
-agnes publish invite <id>
-agnes publish invitations <id>
-agnes publish revoke-invite <id> <invitation_id>
+agnes artifact create --html report.html --title "Q3 review"
+agnes artifact create --markdown notes.md
+agnes artifact update <id> --html report.html --base-version 3
+agnes artifact propose <id> --markdown draft.md --base-version 5
+agnes artifact promote <id> 6
+agnes artifact reject <id> 6
+agnes artifact head <id> latest   # or a version number to pin
+agnes artifact list --status draft
+agnes artifact show <id>
+agnes artifact versions <id>
+agnes artifact diff <id> 3 6 --format unified
+agnes artifact comments <id>
+agnes artifact comment <id> --version 6 --text "typo in the second paragraph"
+agnes artifact resolve <id> <thread_id>
+agnes artifact share <id> --level contribute --group Analysts
+agnes artifact visibility <id> --public
+agnes artifact password <id> --set "…" | --clear
+agnes artifact rotate-link <id>
+agnes artifact trash <id>
+agnes artifact restore <id>
+agnes artifact purge <id>
+agnes artifact invite <id>
+agnes artifact invitations <id>
+agnes artifact revoke-invite <id> <invitation_id>
 
 agnes design-system list
 agnes design-system show <ref>
@@ -325,21 +333,24 @@ agnes design-system version <ref> bundle.json
 agnes design-system fork <ref> --name "My variant"
 agnes design-system delete <ref>
 
-agnes admin publications usage [--json]
-agnes admin publications transfer <id> --to <user-id>
-agnes admin publications gc
+agnes admin artifacts usage [--json]
+agnes admin artifacts transfer <id> --to <user-id>
+agnes admin artifacts gc
 ```
 
+(`agnes publish …` and `agnes admin publications …` remain as deprecated
+aliases over the same subcommands.)
+
 Every subcommand is a thin 1:1 wrapper over the REST API (`cli/commands/
-publish.py`, `cli/commands/design_system.py`, `cli/commands/
-admin_publications.py`) — no business logic lives in the CLI; the server is
+artifact.py`, `cli/commands/design_system.py`, `cli/commands/
+admin_artifacts.py`) — no business logic lives in the CLI; the server is
 the single source of truth for levels, quotas and state transitions.
 
 ### Agent discovery on the reader host
 
 Every reader response links `</context>; rel="describedby", </llms.txt>;
 rel="help"`. `GET /context` on the publications host returns a structured
-description of the publication (metadata, version, sharing mode, MCP tool
+description of the artifact (metadata, version, sharing mode, MCP tool
 names) for an agent that just followed a link with no prior context;
 `GET /llms.txt` is the plain-text convention some agent tooling reads
 directly.
@@ -348,7 +359,7 @@ directly.
 
 The publications host serves **author-controlled HTML** at a stable link —
 one host, many authors, sharing nothing but this response policy. Every
-reader response that carries author content (verbatim, `app/publications/
+reader response that carries author content (verbatim, `app/artifacts/
 headers.py::CONTENT_CSP`):
 
 ```
@@ -372,7 +383,7 @@ security-header set plus `noindex` instead of the sandbox.
 Why each piece earns its place:
 
 - **`sandbox` without `allow-same-origin`** is load-bearing: it gives every
-  document an opaque origin, so publication A's script cannot read B's DOM,
+  document an opaque origin, so artifact A's script cannot read B's DOM,
   cookies or storage even though A and B share a hostname and a cookie jar.
 - **`connect-src 'none'`** removes the exfiltration channel (`fetch`, XHR,
   WebSocket, `sendBeacon`).
@@ -380,7 +391,7 @@ Why each piece earns its place:
   persistent interceptor for the whole host.
 - **`script-src 'self' 'unsafe-inline'`** exists for the two vendored
   libraries under `/_static/` and the author's own inline scripts — no
-  `https:`, so a publication cannot pull a script off the network.
+  `https:`, so an artifact cannot pull a script off the network.
 - **`Cache-Control: private, no-store`** rather than a revalidation policy:
   a reader's access is re-checked per request (grants can be revoked, a
   password epoch can move), so a shared cache holding one byte of a
@@ -388,8 +399,8 @@ Why each piece earns its place:
 
 **Session handoff (never the main session cookie).** The reader host cannot
 see the main origin's cookies — different host, host-only cookies, by
-construction. An `instance`-visibility publication authenticates a reader
-through a one-time handoff instead: the host redirects to `/publications/
+construction. An `instance`-visibility artifact authenticates a reader
+through a one-time handoff instead: the host redirects to `/artifacts/
 handoff` on the main origin (an ordinary session there), which mints a
 single-use code (60 seconds, coordination-backend TTL, bound to
 `{user_id, share_id, nonce_hash, host}`, never logged) and redirects back to
@@ -428,18 +439,18 @@ All limits live under `publications.limits.*` (and
 | Limit | Default |
 |---|---|
 | built HTML per version | 30 MiB (`max_html_bytes`) |
-| versions per publication per actor per day | 200 |
-| comments + replies per publication per actor per hour | 100 |
-| live versions per publication | 50 |
-| proposed versions per publication | 50 |
+| versions per artifact per actor per day | 200 |
+| comments + replies per artifact per actor per hour | 100 |
+| live versions per artifact | 50 |
+| proposed versions per artifact | 50 |
 | concurrent blob streams per process | 32 |
-| exports per publication per client per hour | 20 |
-| invitations per publication | 20 |
+| exports per artifact per client per hour | 20 |
+| invitations per artifact | 20 |
 | diff size per side | 2 MiB |
 
 There are **no byte quotas** — deliberately: storage growth is made visible
-instead of capped. `GET /api/admin/publications/usage` (and `agnes admin
-publications usage`) reports stored bytes and version counts per owner and
+instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin
+artifacts usage`) reports stored bytes and version counts per owner and
 for the instance, computed from the version rows; the daily reconcile job
 adds the bucket's own count for the same number, so drift between "what
 metadata thinks exists" and "what's actually in the bucket" surfaces as a
@@ -449,7 +460,8 @@ purge, transfer ownership.
 ## Operations
 
 Three worker job kinds (`app/worker/kinds.py`), all idempotent, each
-recording counts in its job row:
+recording counts in its job row (job kind names predate the rename and are
+frozen):
 
 - **`publications-blob-delete`** — drains `publication_blob_deletions`, the
   two-phase-delete outbox every purge/promote/reject writes to in the SAME
@@ -467,6 +479,6 @@ recording counts in its job row:
 
 The scheduler triggers all three together, daily at 05:45
 (`services/scheduler/__main__.py`, `publications-gc` → `POST /api/admin/
-publications/gc`). Trigger the same sweep on demand with `agnes admin
-publications gc` or the `admin_publications_gc` MCP tool — both enqueue the
+artifacts/gc`). Trigger the same sweep on demand with `agnes admin
+artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.
