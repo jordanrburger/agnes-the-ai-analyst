@@ -537,6 +537,16 @@ def test_a_fence_sharing_its_line_loses_only_its_backticks():
     assert "code" in shown[1]
 
 
+def test_a_bare_url_stays_on_screen():
+    """`URL` is a hidden mark because inside `[text](url)` it is the
+    destination. GFM also parses a bare `https://...` or `www.` address as a
+    `URL` node, straight under the paragraph, and with the paragraph as its
+    "construct" the whole address vanished the moment the caret left the
+    paragraph. The thread renders it as the text it is."""
+    docs = ["see https://example.com here\n\nnext", "see www.example.com\n\nnext"]
+    assert _shown_many([(d, len(d)) for d in docs]) == docs
+
+
 def test_hiding_a_fence_never_touches_the_document():
     """The fences are hidden by DECORATION. The document, which is what
     `getValue` returns, what the counter counts and what gets posted, still

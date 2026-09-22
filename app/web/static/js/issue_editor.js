@@ -439,6 +439,10 @@
         var owner = ownerOf(node.node);
         if (owner && owner.name === "FencedCode") return; // hideFence's
         if (owner && rendererLeavesLiteral(owner.name)) return;
+        // A `URL` is a marker only as a link's destination. GFM also parses
+        // a bare address as one, straight under its paragraph, and hiding it
+        // there made the address itself disappear.
+        if (node.name === "URL" && (!owner || owner.name !== "Link")) return;
         var from = owner ? owner.from : node.from;
         var to = owner ? owner.to : node.to;
         if (selectionTouches(state, from, to)) return;
