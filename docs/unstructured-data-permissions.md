@@ -176,7 +176,7 @@ an unresolvable identity — degrades to least-privileged. It never degrades to
 
 What tiering actually changes:
 
-1. **Fact-graph reads.** Claims are tagged with an audience at index time. The
+1. **Node-graph reads.** Claims are tagged with an audience at index time. The
    filter is one SQL predicate applied before `LIMIT`, and where several
    variants of the same claim exist, the caller gets the most privileged one
    they hold.

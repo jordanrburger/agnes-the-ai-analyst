@@ -305,6 +305,47 @@ Two facts make now materially cheaper than later:
 Reviewers should weigh (2) explicitly: it is the only input here with a
 deadline, and it is not a deadline this repo controls.
 
+## 6a. What stage 2 actually shipped, and what it did not
+
+Three things in the mapping above were deliberately not taken. Each was found
+during implementation, and the reasons constrain any later attempt.
+
+**1. `subject` → `element` (rows 16-17, 24, 28-30) — deferred, for safety.**
+`corrections.subject_kind` stores the literal `'fact'`, and the visibility
+predicate matches that literal directly
+([graph_pg.py](../../../src/repositories/graph_pg.py), `verdict IN ('wrong',
+'restricted')` → withheld). Renaming the stored VALUE to `'node'` while a
+rolling recreate still has replicas querying `= 'fact'` would stop those
+corrections matching for the length of the rollout — and a `restricted`
+verdict that silently stops applying is restricted content becoming visible.
+A vocabulary change must never be able to widen access, even for two minutes.
+Renaming the column but not the value would advertise `element_kind=fact`,
+which is worse than `subject_kind=fact`. It needs its own change, which can
+accept both values for one release before flipping. `FactNotFound` did become
+`SubjectNotFound` — the rename exposed that it was wrong in a second way, as
+it is raised for edges too.
+
+**2. The three `fact_id` columns (row 13) — deferred, for coherence.**
+`claims.fact_id` cannot move behind a compatibility view, because a view can
+only shadow a table whose NAME changes and `claims` keeps its name. Making
+`claims` a view instead is not available: `test_alembic_head_materializes_
+every_model` introspects `get_table_names()`, which excludes views, and that
+guard exists because a schema gap wedges instance boot. With `claims.fact_id`
+pinned, renaming `node_aliases.fact_id` and
+`node_collection_membership.fact_id` would leave the schema disagreeing with
+itself about what the column holding a node id is called. All three move
+together, with the `subject` half.
+
+**3. The web fragment route `GET /library/{slug}/facts`, its DOM ids and the
+`facts_page` query parameter — out of scope.** These were never in the table
+above. They are one coupled unit (the route, the `data-facts-url` attribute
+the JS reads it from, `#facts-lazy`/`#facts-section`, and the pager's
+`facts_page`), and `facts_page` appears in bookmarkable pager links. Renaming
+them buys nothing for the API, MCP and CLI surfaces the lessons teach.
+
+Everything else in §2.3 shipped, with the one-release aliases of §5.3 on every
+wire-visible row.
+
 ## 7. Open questions for the reviewer
 
 1. **Does the external producer repo's deploy cadence tolerate a

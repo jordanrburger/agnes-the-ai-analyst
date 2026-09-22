@@ -1801,12 +1801,12 @@ to ONE shared target instead of minting one per path — mutually exclusive
 "Facts → graph" pipeline-strip cell, fetched by the card ONCE it has painted
 rather than computed for every SharePoint connection during
 `/admin/data-sources`'s own render. Production incident, same day: the
-first cut of this endpoint called `facts_repo().count_visible_facts_for_
+first cut of this endpoint called `graph_repo().count_visible_facts_for_
 collections`/`count_visible_edges_for_collections` — correct, per-caller
 visibility CTEs that are deliberately one query PER confirmed scope — which
 on a live ~390-collection instance cost 250-316s for a single connection's
 worth of scopes and starved the shared Postgres connection pool for
-minutes. The endpoint now calls `facts_repo().approximate_counts_for_
+minutes. The endpoint now calls `graph_repo().approximate_counts_for_
 collections` instead — one flat, indexed `GROUP BY corpus_id` statement
 over `claims` for the whole connection at once, capped at a 5s
 `statement_timeout`. Returns `{"facts": int, "edges": int, "graph_counts_
@@ -1862,7 +1862,7 @@ defaults to `true` — a pure preview (`{"dry_run", "target", "sources":
 is `null` there) that touches nothing. Set `dry_run: false` to perform the
 real merge: every row carrying a `corpus_id` for a source collection
 (`corpus_files`, `corpus_chunks`, `corpus_file_sources`,
-`corpus_file_events`, `claims`, `fact_alias_sources`) is re-pointed to the
+`corpus_file_events`, `claims`, `node_alias_sources`) is re-pointed to the
 target in ONE transaction, every scope (across the whole fold) that routed
 to a source now routes to the target, the sources' `resource_grants` are
 unioned onto the target (ties go to the target's own pre-existing grant),
@@ -2087,14 +2087,14 @@ run's OWN wall-clock budget (`extraction.facts.run_timeout_s`, default 3600s,
 `{"connection_id": connection_id, ["doc_ids"], ["timeout_s"]}` and returns
 `202 {"job_id", "status"}`; `409 feature_disabled` when the `sharepoint`
 switch is off (router-level gate); `409 facts_extraction_disabled` when
-either of the stage's own two switches (`extraction.facts.enabled`,
-`facts.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
+either of the stage's own two switches (`extraction.graph.enabled`,
+`graph.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
 never gets a job that fails 30+ minutes later in a worker; `409
 facts_extraction_already_running` when one is already queued/running for
 this connection (its own idempotency key, distinct from every other kind's
 — a facts-extraction trigger never dedups against a crawl, an ACL sync or a
 subtree sweep). The `facts_extraction_disabled` body also names the config
-key that is off in `switch` (`extraction.facts.enabled` or `facts.enabled`).
+key that is off in `switch` (`extraction.graph.enabled` or `graph.enabled`).
 CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off.
@@ -2236,7 +2236,7 @@ an error. PG-only (`corpus_file_events` has no DuckDB counterpart, A3
 ratchet) — a DuckDB-backed instance answers a typed `501`.
 
 Admin-only wizard bookkeeping with no analyst CLI/MCP analogue; the eventual
-document surface is `agnes facts …`.
+document surface is `agnes graph …`.
 
 **Graph change-notification receiver.** `POST …/webhook` (re)generates this
 connection's Microsoft Graph change-notification shared secret and returns
@@ -2302,7 +2302,7 @@ Public, unauthenticated (Microsoft Graph is the caller) `POST` route that
 lets a SharePoint drive push near-real-time change notifications instead of
 Agnes waiting for `extraction.schedule`'s clock. Feature-gated by the
 single `sharepoint` switch (default off) — the whole route 404s when off,
-same posture as `/api/facts*`.
+same posture as `/api/graph*`.
 
 Two request shapes on the same route, matching Graph's own contract:
 
@@ -2496,7 +2496,7 @@ carry, pure computation, no extra query per row.
 
 Each row's `estimated_cost_usd`/`cost_status`/`cost_models`/`token_totals`
 (cost-truth fix) sum TWO cost sources: the crawl run's own inline `usage`
-block, and this connection's own attributable slice of `facts_ingest_runs`
+block, and this connection's own attributable slice of `graph_ingest_runs`
 — the SEPARATE ledger a standalone `sharepoint-facts-extraction` job writes
 to instead of the crawl's row, resolved for the WHOLE page in one batched
 query keyed by each connection's scope collections. `cost_status` is
@@ -2509,14 +2509,14 @@ split creates, can legitimately route more than one connection's scope at
 the SAME collection — a row's own figure stays a FULL, un-split
 attribution in that case (never a fabricated fractional split), marked by
 `cost_shared`/`cost_shared_with` (the other connection name(s) sharing at
-least one contributing `facts_ingest_runs` run) so that is never left
+least one contributing `graph_ingest_runs` run) so that is never left
 implicit. `totals.estimated_cost_usd` is NOT the sum of the rows' own
 `estimated_cost_usd` — that would double-count a shared run — it sums each
 rendered row's own crawl-run cost (never shared between connections) plus
 the ledger cost de-duplicated by run id exactly once across every rendered
 row, with `totals.cost_note` stating this in the response itself. The
 top-level `llm_usage_totals` is the SAME instance-wide cumulative rollup
-`GET /api/facts/ingest-runs` already returns — every `facts_ingest_runs`
+`GET /api/graph/ingest-runs` already returns — every `graph_ingest_runs`
 row this instance has EVER persisted, not scoped to the page's own rows or
 `active`/`all` filter, rendered as its own distinctly-labelled summary tile.
 
@@ -4004,7 +4004,7 @@ window, and when the file continues past it the last page still says
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
 
-### `/api/facts` — Fact graph over Collections
+### `/api/graph` — Node graph over Collections
 
 Typed subjects (facts/edges) extracted from Collections documents, each
 claim carrying its evidencing document, a verbatim quote and a date. Behind
@@ -4019,7 +4019,7 @@ readable collection grants (§4/§5). `search` and `neighbors` project
 attributes and traverse edges from readable claims only; `claims` returns
 the caller's readable evidence for one subject, `404` (never `403`) when it
 does not exist or has no readable claim. `search` also accepts an OPTIONAL
-`q` — a free-text name lookup matched against `fact_aliases.natural_key`
+`q` — a free-text name lookup matched against `node_aliases.natural_key`
 ONLY (never a claim's quote or attrs, so it cannot reopen the §5 attribute
 oracle): the query is normalized (casefolded, spaces -> hyphens) and matched
 as a substring — except that a normalized `q` under four characters must
@@ -4041,14 +4041,14 @@ timeout answers `504 {"reason": "facts_search_timeout", "hint": ...}` with
 the next step (narrow `q`, add `type`, lower `limit`), never the raw
 database error. All three request models are `extra="forbid"`
 — an unrecognized field `422`s rather than being silently ignored. Triple-
-surface: `agnes facts search|neighbors|claims` (CLI; `search` takes an
-optional second positional `[query]` for `q`) and `fact_search`/
-`fact_neighbors`/`fact_claims` (MCP foundation tools) call the same
+surface: `agnes graph search|neighbors|claims` (CLI; `search` takes an
+optional second positional `[query]` for `q`) and `graph_search`/
+`graph_neighbors`/`graph_claims` (MCP foundation tools) call the same
 repository directly — facts have no local scope, so every result is labeled
 `[server]` on the CLI's stderr, a deliberate deviation from the `--scope
 auto|local|server` convention (spec §12).
 
-**Relationship-shaped read** (TCRD-295) — `POST /api/facts/edges`
+**Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
 extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists every
 visible edge of ONE type with both endpoints as full subjects, optionally
@@ -4064,14 +4064,14 @@ extension, claims}}`. `include_claims=k` (also on `search` and `neighbors`)
 attaches the k newest readable claims inline per subject/edge — computed
 after audience-variant dedup with `claims`'s revealed/opaque-document rules,
 quotes capped at 400 characters (`quote_truncated`), under a per-response
-budget (`truncated.claims` / `claims_truncated`). `GET /api/facts/{id}/claims`
+budget (`truncated.claims` / `claims_truncated`). `GET /api/graph/{id}/claims`
 now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `limit_applied` flag computed from the caller's own readable set. CLI:
-`agnes facts edges <edge_type> [--src-type] [--dst-type] [--src] [--dst]
+`agnes graph edges <edge_type> [--src-type] [--dst-type] [--src] [--dst]
 [--extend <type>] [--extend-from src|dst] [--claims K] [--limit N]`,
-`agnes facts neighbors --claims K`, `agnes facts claims --limit N`. MCP:
-`fact_edges`, plus `include_claims` on `fact_search`/`fact_neighbors` and
-`limit` on `fact_claims`.
+`agnes graph neighbors --claims K`, `agnes graph claims --limit N`. MCP:
+`graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
+`limit` on `graph_claims`.
 
 **Write surface** (build order step 4) — scheduler token or admin PAT, no
 CLI/MCP by design (a pipeline contract, not an analyst command). `ingest`
@@ -4097,7 +4097,7 @@ each) — `possible_duplicate_of` entity-resolution candidates, and (§7.3)
 `for_client`) whose src carries >1 distinct dst with a live claim — pre-
 existing edges included, nothing persisted, so it clears the moment a
 dst's claims are gone. Same detection re-runs at read time in
-`collection_facts_summary` (surfaced on the collection detail page),
+`collection_graph_summary` (surfaced on the collection detail page),
 caller-scoped: a dst the caller cannot independently read (its own claim
 AND the edge's own claim both readable, the same discipline
 `possible_duplicate_of` review items get) never appears. Response is the
@@ -4124,12 +4124,12 @@ the batch is resolved — the identical guard the collections upload endpoint
 enforces on `source_stable_ids` (see the Collections section below); only
 `ingest_bundle` may mint an anchor on that shape.
 Corrections management
-(`PUT`/`DELETE /api/facts/corrections/{subject_kind}/{subject_id}`,
+(`PUT`/`DELETE /api/graph/corrections/{subject_kind}/{subject_id}`,
 `wrong`/`restricted`/`revealed`, each reasoned and audit-logged) and the
-producer export (`GET /api/facts/corrections` — every `wrong` subject's
+producer export (`GET /api/graph/corrections` — every `wrong` subject's
 natural keys, spec §7.4) round out the write surface.
 
-`GET /api/facts/facets` answers "what can I filter documents by" —
+`GET /api/graph/facets` answers "what can I filter documents by" —
 `{"facets": {type: [{"subject_id", "label", "document_count"}]}}`, defaulting
 to `client`, `industry`, `service_offering` and `doc_type`. The vocabulary
 comes from the extraction pass rather than hand-entered tags, so it is
@@ -4138,14 +4138,14 @@ only documents in collections the caller can READ, and deliberately does not
 tally a `revealed` subject's unreadable evidence — a revealed correction
 reveals the subject, not the geography of its evidence (§4), and counting
 those files would report how many sit in a collection the caller cannot
-open. Triple-surface with `agnes facts facets` and the `fact_facets` MCP
+open. Triple-surface with `agnes graph facets` and the `graph_facets` MCP
 tool.
 
-`GET /api/facts/type-map` answers "what is in the graph at all" —
+`GET /api/graph/type-map` answers "what is in the graph at all" —
 `{"types": [{"type", "count"}], "total", "edge_types": [{"type",
 "count"}]}`, both lists ordered by type. Counts run through the SAME
 visibility gate as `search()`/`neighbors()` with no `type` filter (shared
-via `_visible_facts_for_corpus_cte(all_collections=True)` and
+via `_visible_nodes_for_corpus_cte(all_collections=True)` and
 `_visible_edges_for_corpus_cte(all_collections=True)`, never a second copy
 of the rule), so a node type's number is exactly what that caller could
 reach through `search(type=...)`, and an edge type's number is exactly what
@@ -4158,51 +4158,51 @@ is the primer a caller should read BEFORE traversing a well-connected node
 with `neighbors(edge_types=[...])` — a live-run finding showed that without
 a cheap way to learn a valid edge type name (e.g. `in_industry`), an agent
 fell back to an unfiltered traversal that returned every relationship type
-the node had. Triple-surface with `agnes facts type-map` and the
-`fact_type_map` MCP tool.
+the node had. Triple-surface with `agnes graph type-map` and the
+`graph_type_map` MCP tool.
 
 Every successful ingest batch also persists a copy of its run report to
-`facts_ingest_runs` — written AFTER the ingest transaction commits, so a
+`graph_ingest_runs` — written AFTER the ingest transaction commits, so a
 report-write failure never rolls back or fails the ingest itself (see
-`app/api/facts.py::facts_ingest`). `GET /api/facts/ingest-runs?limit=`
+`app/api/graph.py::facts_ingest`). `GET /api/graph/ingest-runs?limit=`
 (admin, default `20`, max `200`) lists them newest-first: this is what the
 `/admin/data-sources` source card (spec §13.2) reads for its pipeline-strip
 counts and per-category error badges — an admin-only, UI-internal surface,
 not an analyst query (no CLI/MCP analogue).
 
-- /api/facts/search
-- /api/facts/type-map
-- /api/facts/facets
-- /api/facts/neighbors
-- /api/facts/{subject_id}/claims
-- /api/facts/ingest
-- /api/facts/ingest-runs
-- /api/facts/corrections
-- /api/facts/corrections/{subject_kind}/{subject_id}
+- /api/graph/search
+- /api/graph/type-map
+- /api/graph/facets
+- /api/graph/neighbors
+- /api/graph/{subject_id}/claims
+- /api/graph/ingest
+- /api/graph/ingest-runs
+- /api/graph/corrections
+- /api/graph/corrections/{subject_kind}/{subject_id}
 
 **Collection-stats summary rebuild (TCRD-296 synthesis E.21).** `search`/
 `type-map`/`facets`, the Library index's per-collection counts, and the
 admin graph-counts card all read candidacy from a maintained summary
-(`fact_collection_stats`/`fact_collection_membership`/
+(`graph_collection_stats`/`node_collection_membership`/
 `edge_collection_membership`) instead of scanning `claims` per request —
 kept current incrementally on ingest, and by a scoped recompute on the
 delete/reassign/merge/split/consolidation paths (see
-`src/repositories/facts_pg.py`'s "Collection stats summary" section). The
+`src/repositories/graph_pg.py`'s "Collection stats summary" section). The
 Library collection detail page's per-type fact-count breakdown reads a
-companion table the same way: `fact_collection_type_counts` (TCRD-296 gap
+companion table the same way: `node_collection_type_counts` (TCRD-296 gap
 #81), one row per `(corpus_id, type)`, maintained by the SAME writers —
 used for an unrestricted (admin) caller only, since a per-caller-narrowed
 caller's breakdown cannot be expressed by a per-collection total.
-`POST /api/admin/facts/stats/rebuild` (admin) recomputes it from `claims` —
+`POST /api/admin/graph/stats/rebuild` (admin) recomputes it from `claims` —
 `{"corpus_ids": [...]}` scopes the rebuild to those collections, an absent/
 `null` body rebuilds every collection that currently carries a claim (the
 one-time backfill an operator runs once after this feature's migration,
 which creates the tables but does not backfill them). Response:
-`{"collections_rebuilt": n}`. CLI: `agnes admin facts stats rebuild
+`{"collections_rebuilt": n}`. CLI: `agnes admin graph stats rebuild
 [--corpus-id ...]`; deliberately not MCP-exposed — an unscoped call
 recomputes the whole graph, an operator decision no analyst query needs.
 
-- /api/admin/facts/stats/rebuild
+- /api/admin/graph/stats/rebuild
 
 ### `/api/connectors` — Connector manifest
 

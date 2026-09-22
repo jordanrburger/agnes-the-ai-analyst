@@ -147,8 +147,8 @@ def test_chat_html_references_resolve(api_client: TestClient, logged_in_user):
         assert on_disk.exists(), f"{href} referenced but not on disk at {on_disk}"
 
 
-def test_library_facts_section_js_present():
-    """The collection page's Facts section is fetched by this script after
+def test_library_graph_section_js_present():
+    """The collection page's graph section is fetched by this script after
     paint (`GET /library/{slug}/facts`). If the file goes missing — a
     "clean the static dir" sweep, a renamed path in the template — nothing
     throws: the placeholder simply sits there saying "Loading facts…"
