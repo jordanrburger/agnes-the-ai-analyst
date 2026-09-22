@@ -2673,11 +2673,16 @@
             </button>
             {# The agent a user configures for themselves — same blast-radius tier
                as an uploaded file: personal until shared. `?new=1` lands the
-               /agents page straight in the builder on a fresh agent (TCRD-281). #}
+               /agents page straight in the builder on a fresh agent (TCRD-281).
+               Same `can_agent_profiles` gate as the topnav dropdown, rail row
+               and how_it_works.html: with it off, /agents redirects home, so
+               the door must not be advertised. #}
+            {% if can_agent_profiles %}
             <a class="lib-new__item" href="/agents?new=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
               <span>Build an agent<small>An assistant configured for your own use</small></span>
             </a>
+            {% endif %}
         </div>
   
         </div>
