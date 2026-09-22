@@ -223,7 +223,15 @@ on every row, so a surprising verdict is always traceable. Storage
 (`session_facets`, Postgres-only under the A3 ratchet) is cached on
 `(source, thread_id, conversation_end)` so a conversation is billed one LLM
 call only when it actually changes; off by default via
-`session_analysis.enabled`. Full reference: [`docs/session-analysis.md`](docs/session-analysis.md).
+`session_analysis.enabled`. A second increment layers leaf-topic clustering
+on top, in four more Postgres-only tables (migration `0123`): an hourly
+`session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
+transcripts) and assigns it to the active KMeans run. It job-chains a
+`session-topics-fit` refit under a fixed idempotency key, rather than cron,
+when the run goes stale or drifts, and both are gated separately
+(`session_analysis.clustering.enabled`) behind the `agnes[embeddings]` extra
+(the `-rich` image) for the embedding model and scikit-learn. Full reference:
+[`docs/session-analysis.md`](docs/session-analysis.md).
 
 ## Configuration
 

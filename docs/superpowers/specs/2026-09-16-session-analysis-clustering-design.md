@@ -527,7 +527,16 @@ Never one generic "unavailable":
 2. `clustering.enabled` false → clustering is off
 3. the embeddings extra is absent → requires `agnes[embeddings]` (the `-rich`
    image)
-4. DuckDB app-state backend → typed `501` `requires_postgres_backend`
+4. DuckDB app-state backend → `available: false`, reason "requires the
+   Postgres app-state backend", as a clean `200`, not a `501` (implementation
+   note: the design's original intent here was a typed `501`
+   `requires_postgres_backend`, matching `session_facets`' raw repo-resolution
+   behavior; the shipped endpoints and both job handlers instead catch
+   `RequiresPostgresBackend` explicitly and degrade to this reason, the same
+   way `/api/admin/session-analysis/summary` already does for facets — which
+   is what lets these routes stay out of `_PG_ONLY_ROUTE_EXEMPTIONS`: the
+   parity sweep only exempts a route that actually diverges by status code
+   between backends, and catch-and-degrade means these never do)
 5. the extra is installed but this worker's embedder degraded at runtime →
    restart the worker (see *Degradation* below) — **never** conflated with 3
 
