@@ -3830,3 +3830,49 @@ class TestLateVerdictAfterDelete:
         assert r.status_code == 200
         assert sid in {row["id"] for row in r.json()["items"]}
 
+
+
+class TestStatusColumnUsesAHumanLabel:
+    """TCRD-347 item 14: the queue's Status column used to print the raw
+    review-status enum (`pending_llm`, `blocked_inline`, `review_error`)
+    instead of a human label like the rest of the page. The raw value must
+    still be reachable (for debugging), just not as the primary text."""
+
+    def test_pending_statuses_read_in_review(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions([
+            ("author", "author@x.com", "skill", "thing-a", "1.0", "pending_llm"),
+            ("author", "author@x.com", "skill", "thing-b", "1.0", "pending_inline"),
+        ])
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">In review<" in html
+        assert ">pending_llm<" not in html
+        assert ">pending_inline<" not in html
+        assert 'title="pending_llm"' in html
+        assert 'title="pending_inline"' in html
+
+    def test_blocked_statuses_read_blocked(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions([
+            ("author", "author@x.com", "skill", "thing-c", "1.0", "blocked_inline"),
+            ("author", "author@x.com", "skill", "thing-d", "1.0", "blocked_llm"),
+        ])
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Blocked<" in html
+        assert ">blocked_inline<" not in html
+        assert ">blocked_llm<" not in html
+
+    def test_review_error_reads_review_error(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions([
+            ("author", "author@x.com", "skill", "thing-e", "1.0", "review_error"),
+        ])
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Review error<" in html
+        assert ">review_error<" not in html
