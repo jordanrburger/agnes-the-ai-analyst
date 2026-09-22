@@ -628,11 +628,12 @@
 
     var commentBox = document.getElementById("iss-comment-body");
     setCommentValue("");
-    // The chips belong to the report whose drawer is open. `renderDetail`
-    // repaints for a DIFFERENT report too, and a file picked for A that
-    // survived into B's reply box would be uploaded onto B's thread by a
-    // reporter who never chose it there.
-    clearPendingUploads();
+    // Only when the drawer has actually moved to another report — see
+    // `uploadsReportId`.
+    if (uploadsReportId !== row.id) {
+      uploadsReportId = row.id;
+      clearPendingUploads();
+    }
     // The drawer being open is the first moment 490 KB of editor is worth
     // fetching. `mount` is idempotent, never throws at us, and does nothing
     // at all if its bundle cannot be had.
@@ -895,16 +896,41 @@
     if (!uploads || !uploads.length) return null;
     var strip = el("div", { className: "iss-uploads" });
     uploads.forEach(function (u) {
-      var href = uploadUrl(c.issue_id, u.id);
-      var name = u.filename || "attachment";
-      if (INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1) {
-        strip.appendChild(el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } }));
-        return;
-      }
-      var link = el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
-      strip.appendChild(link);
+      strip.appendChild(uploadNode(c.issue_id, u));
     });
     return strip;
+  }
+
+  // ONE file's node, which is what makes a landed upload an append rather
+  // than a repaint. Re-rendering the whole card per file re-ran the markdown
+  // tokenizer over the body every time and destroyed every `<img>` already in
+  // the strip — at the five-file cap, five parses and ten image
+  // re-resolutions (each a conditional GET the serve route authorizes again)
+  // to show what one appended node shows.
+  function uploadNode(issueId, u) {
+    var href = uploadUrl(issueId, u.id);
+    var name = u.filename || "attachment";
+    if (INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1) {
+      return el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } });
+    }
+    return el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
+  }
+
+  // Put one freshly-uploaded file into a card already on screen, creating the
+  // strip if this is the card's first file.
+  //
+  // Guarded on the card still being in the document: the uploads land after
+  // the 201, and by then the reporter may have closed the drawer or opened
+  // another report — in which case there is nothing on screen to update, and
+  // the next open reads the thread from the server anyway.
+  function appendUpload(card, issueId, upload) {
+    if (!card || !card.parentNode) return;
+    var strip = card.querySelector(".iss-uploads");
+    if (!strip) {
+      strip = el("div", { className: "iss-uploads" });
+      card.appendChild(strip);
+    }
+    strip.appendChild(uploadNode(issueId, upload));
   }
 
   function uploadUrl(issueId, uploadId) {
@@ -951,15 +977,43 @@
   // this needs none of the three, and it is the flow the report path already
   // runs (`POST /api/issues` then `PUT .../screenshot`).
   //
-  // The honest cost is stated where the reporter meets it: a failed upload
-  // leaves its chip in an error state with a Retry, and the comment is
-  // already posted, so nothing they typed is at risk. That is smaller than
-  // the alternative, a Post button that takes several seconds and loses the
-  // text if the tab closes.
+  // **An entry belongs to a comment the moment that comment exists, and that
+  // ownership is the whole state machine.** `commentId` is null while the
+  // file is still a draft and set once the 201 that will carry it has come
+  // back — after which nothing else may count it, re-send it, or take it.
+  // Without that, posting a second comment while the first one's files were
+  // still going up uploaded them TWICE, once to each comment, and a file
+  // picked during that window was announced to neither (Devin review, #2730).
+  // `attachment_count` counts drafts alone, so a late pick is simply the
+  // next comment's file rather than a miscount of this one's.
   //
-  // Each entry is `{file, state, error}`. `state` is "queued", "uploading"
-  // or "error".
+  // The honest cost is stated where the reporter meets it: a failed upload
+  // keeps its chip, in an error state, with a Retry that goes back to ITS OWN
+  // comment — and the comment is already posted, so nothing they typed is at
+  // risk. That is smaller than the alternative, a Post button that takes
+  // several seconds and loses the text if the tab closes.
+  //
+  // Each entry is `{file, state, error, commentId, issueId, comment, card,
+  // controller, cancelled}`. `state` is "queued", "uploading" or "error";
+  // `card` is the comment card the file paints itself into, and `controller`
+  // is what lets the × stop a request already in the air.
   var pendingUploads = [];
+
+  //: Which report the picked files belong to.
+  //:
+  //: `renderDetail` repaints for a DIFFERENT report — where the picks must
+  //: go, or a file chosen for A is uploaded onto B by someone who never chose
+  //: it there — but it is ALSO reached from `applyMutationRow` on the SAME
+  //: report, when an admin resolves or unlinks one. Clearing there threw away
+  //: files that had just been picked, and took the chips of uploads still in
+  //: flight off the screen while the requests carried on.
+  var uploadsReportId = null;
+
+  function draftUploads() {
+    return pendingUploads.filter(function (entry) {
+      return !entry.commentId;
+    });
+  }
 
   function clearPendingUploads() {
     pendingUploads = [];
@@ -976,7 +1030,10 @@
     var refused = [];
     for (var i = 0; i < files.length; i++) {
       var file = files[i];
-      if (pendingUploads.length >= MAX_UPLOADS) {
+      // Against the DRAFTS, not the whole list: a chip still going up (or
+      // stuck in an error state) belongs to a comment that is already posted
+      // and has nothing to do with how many files the next one may carry.
+      if (draftUploads().length >= MAX_UPLOADS) {
         refused.push("only " + MAX_UPLOADS + " files fit on one comment");
         break;
       }
@@ -986,26 +1043,63 @@
         refused.push('"' + file.name + '" is too large — email it to support instead');
         continue;
       }
-      pendingUploads.push({ file: file, state: "queued", error: "" });
+      pendingUploads.push({ file: file, state: "queued", error: "", commentId: null });
     }
     renderChips();
     if (refused.length) toast("warn", refused[0]);
   }
 
-  // One chip per picked file: its name, its state, and a button that either
-  // removes it or retries it. Built with `createElement` like everything
-  // else here — the name came off a person's own filesystem.
+  /** Take an entry out of the list. The quiet half of removing one. */
+  function dropPendingUpload(entry) {
+    var at = pendingUploads.indexOf(entry);
+    if (at >= 0) pendingUploads.splice(at, 1);
+  }
+
+  // What the × does: drop the entry AND stop it if it is already in the air.
+  //
+  // The abort is the load-bearing half. Splicing alone removed the chip and
+  // left the request running, so a file the reporter had just declined landed
+  // on the comment and appeared in the strip a moment later.
+  function cancelPendingUpload(entry) {
+    entry.cancelled = true;
+    if (entry.controller) {
+      try {
+        entry.controller.abort();
+      } catch (e) {
+        // An abort that throws is not a reason to leave the chip on screen.
+      }
+    }
+    dropPendingUpload(entry);
+  }
+
+  // One chip per picked file: its name, its state, and the controls that
+  // state earns. Built with `createElement` like everything else here — the
+  // name came off a person's own filesystem.
   function renderChips() {
     var box = document.getElementById("iss-attach-chips");
     if (!box) return;
     box.textContent = "";
-    pendingUploads.forEach(function (entry, index) {
+    pendingUploads.forEach(function (entry) {
       var chip = el("div", { className: "iss-chip" + (entry.state === "error" ? " iss-chip--error" : "") });
       chip.appendChild(el("span", { className: "iss-chip-name", text: entry.file.name }));
       if (entry.state === "uploading") {
         chip.appendChild(el("span", { text: "uploading…" }));
       } else if (entry.state === "error") {
         chip.appendChild(el("span", { text: entry.error || "upload failed" }));
+        // Only an entry that already OWNS a comment can be retried, and the
+        // retry goes back to that comment. Posting again would file the file
+        // under a different comment than the words it was picked for.
+        if (entry.commentId) {
+          var retry = el("button", {
+            className: "iss-chip-retry",
+            text: "Retry",
+            attrs: { type: "button", "aria-label": "Retry " + entry.file.name },
+          });
+          retry.addEventListener("click", function () {
+            uploadBatch([entry]);
+          });
+          chip.appendChild(retry);
+        }
       }
       var drop = el("button", {
         className: "iss-chip-drop",
@@ -1013,7 +1107,7 @@
         attrs: { type: "button", "aria-label": "Remove " + entry.file.name },
       });
       drop.addEventListener("click", function () {
-        pendingUploads.splice(index, 1);
+        cancelPendingUpload(entry);
         renderChips();
       });
       chip.appendChild(drop);
@@ -1025,12 +1119,12 @@
   // query string, which is the shape the route requires — see its docstring
   // for why that, and not a multipart form, is what makes a CSRF token
   // unnecessary.
-  function uploadOne(issueId, commentId, entry) {
+  function uploadOne(entry) {
     var url =
       "/api/issues/" +
-      encodeURIComponent(issueId) +
+      encodeURIComponent(entry.issueId) +
       "/comments/" +
-      encodeURIComponent(commentId) +
+      encodeURIComponent(entry.commentId) +
       "/uploads?filename=" +
       encodeURIComponent(entry.file.name) +
       "&media_type=" +
@@ -1040,6 +1134,7 @@
       credentials: "include",
       headers: { "Content-Type": UPLOAD_CONTENT_TYPE },
       body: entry.file,
+      signal: entry.controller ? entry.controller.signal : undefined,
     }).then(function (r) {
       return r.json().then(
         function (body) {
@@ -1052,41 +1147,56 @@
     });
   }
 
-  // Upload every picked file, one at a time, and paint each one into the
-  // comment card as it lands.
+  // Bind a batch of drafts to the comment that will carry them, which is what
+  // stops a second Post from counting or re-sending them: from here on
+  // `draftUploads()` does not see these entries.
+  function claimUploads(entries, issueId, comment, card) {
+    entries.forEach(function (entry) {
+      entry.issueId = issueId;
+      entry.commentId = comment.id;
+      entry.comment = comment;
+      entry.card = card;
+    });
+    comment.uploads = comment.uploads || [];
+    return entries;
+  }
+
+  // Upload a batch, one at a time, putting each file into its comment as it
+  // lands.
   //
   // **Sequential, not parallel**, and that is the request cap rather than
   // politeness: five files at three megabytes each opened at once is fifteen
   // megabytes in flight from a laptop that may be on hotel wifi, and the
   // first failure would be indistinguishable from the fourth.
   //
-  // The card is repainted rather than appended to, because the strip is
-  // built from `comment.uploads` and that list is what grew.
-  function uploadPending(issueId, comment, card) {
-    var entries = pendingUploads.slice();
-    comment.uploads = comment.uploads || [];
-    // The card is REPLACED on every repaint, so the reference has to travel
-    // with the loop. Holding the original would paint the second file into a
-    // node that is no longer in the document, and only the first picture
-    // would ever appear.
-    var live = card;
-
+  // The card is APPENDED to, never re-rendered: the strip is the only part of
+  // it that grew, and re-rendering re-ran the markdown tokenizer over the body
+  // and recreated every image already on screen, once per landed file.
+  function uploadBatch(entries) {
     function step(i) {
       if (i >= entries.length) {
         renderChips();
         return;
       }
       var entry = entries[i];
+      // Dropped while it was waiting its turn — the reporter changed their
+      // mind, and a queued entry is the easy case: nothing has been sent.
+      if (entry.cancelled) return step(i + 1);
       entry.state = "uploading";
       entry.error = "";
+      // A real abort, not a flag the response handler checks afterwards: the
+      // × on an uploading chip has to stop the file reaching the comment, and
+      // without this it only stopped the chip being drawn while the request
+      // finished and the file landed anyway.
+      entry.controller = typeof AbortController === "function" ? new AbortController() : null;
       renderChips();
-      return uploadOne(issueId, comment.id, entry)
+      return uploadOne(entry)
         .then(function (res) {
+          if (entry.cancelled) return step(i + 1);
           if (res.status === 201 && res.body) {
-            comment.uploads.push(res.body);
-            live = repaintComment(live, comment) || live;
-            var at = pendingUploads.indexOf(entry);
-            if (at >= 0) pendingUploads.splice(at, 1);
+            entry.comment.uploads.push(res.body);
+            appendUpload(entry.card, entry.issueId, res.body);
+            dropPendingUpload(entry);
           } else {
             entry.state = "error";
             entry.error = detailMessage(res.body, "upload failed");
@@ -1094,6 +1204,7 @@
           return step(i + 1);
         })
         .catch(function () {
+          if (entry.cancelled) return step(i + 1);
           entry.state = "error";
           entry.error = "upload failed";
           return step(i + 1);
@@ -1101,19 +1212,6 @@
     }
 
     return step(0);
-  }
-
-  // Swap one comment card for a freshly rendered one, in place.
-  //
-  // Guarded on the card still being in the document: the uploads land after
-  // the 201, and by then the reporter may have closed the drawer or opened
-  // another report — in which case there is nothing on screen to update and
-  // the next open reads the thread from the server anyway.
-  function repaintComment(card, comment) {
-    if (!card || !card.parentNode) return;
-    var fresh = renderComment(comment);
-    card.parentNode.replaceChild(fresh, card);
-    return fresh;
   }
 
   function submitComment() {
@@ -1132,13 +1230,22 @@
     }
     var btn = document.getElementById("iss-comment-submit");
     btn.disabled = true;
+    // The files THIS comment will carry, pinned before the request goes out.
+    //
+    // Drafts only, never `pendingUploads.length`: a chip left over from an
+    // earlier comment's failed upload is not this comment's file, and
+    // counting it both over-promises the send (which then waits for a file
+    // that will never arrive under this id) and can push the number past the
+    // server's `le=5`, which refuses the whole comment with a 422 —
+    // a reporter unable to post at all until they clear stale chips by hand.
+    var drafts = draftUploads();
     // `attachment_count` is what stops the sender mirroring this comment
     // before its files exist. The server holds the send for it (bounded), so
     // a number that over-promises costs support a short delay and a number
     // that under-promises costs the ticket a picture.
     postJson("/api/issues/" + encodeURIComponent(issueId) + "/comments", {
       body: body,
-      attachment_count: pendingUploads.length,
+      attachment_count: drafts.length,
     })
       .then(function (res) {
         // Re-enable FIRST, then decide whether this response still owns the
@@ -1160,10 +1267,14 @@
         if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([res.body]);
         bumpReplyCount(issueId);
         // The files go up AFTER the comment exists, one at a time, each
-        // painting itself into the card as it lands. Not awaited: the
-        // comment is stored and on screen, and holding the box disabled
-        // through five uploads would make posting feel like it failed.
-        if (pendingUploads.length) uploadPending(issueId, res.body, card);
+        // putting itself into the card as it lands. Not awaited: the comment
+        // is stored and on screen, and holding the box disabled through five
+        // uploads would make posting feel like it failed.
+        //
+        // `claimUploads` first, which is what binds these entries to THIS
+        // comment — from that moment a second Post neither counts them nor
+        // sends them again.
+        if (drafts.length) uploadBatch(claimUploads(drafts, issueId, res.body, card));
       })
       .catch(function () {
         btn.disabled = false;

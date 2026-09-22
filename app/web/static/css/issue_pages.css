@@ -602,6 +602,22 @@
   white-space: nowrap;
   max-width: 18rem;
 }
+/* Offered only on a chip whose upload failed, where it is the one useful
+   control — so it has to read as a control rather than inherit whatever the
+   browser draws by default inside a themed chip. */
+.iss-chip-retry {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  cursor: pointer;
+}
+.iss-chip-retry:hover {
+  background: var(--ds-surface);
+}
 .iss-chip-drop {
   padding: 0 var(--space-1);
   border: 0;

@@ -55,7 +55,7 @@ def _render_uploads(comment: dict) -> dict | None:
     script = (
         DOM_SHIM
         + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
-        + "".join(_function_source(name) for name in ("el", "uploadUrl", "renderUploads"))
+        + "".join(_function_source(name) for name in ("el", "uploadUrl", "uploadNode", "renderUploads"))
         + "\nvar out = renderUploads("
         + json.dumps(comment)
         + ");\nprocess.stdout.write(JSON.stringify(out === null ? null : tree(out)));\n"
@@ -263,3 +263,79 @@ def test_the_picker_is_in_the_TEMPLATE_not_built_by_javascript():
     # listeners are bound to.
     reply = html[html.index('<div class="iss-reply">') :]
     assert reply.index('id="iss-attach-input"') < reply.index("</div>\n      </div>")
+
+
+# ── Ownership: a file belongs to one comment, and only that one ───────────
+#
+# All source-shape, for the reason the paste rule is: the state machine only
+# exists inside a live drawer with a network behind it, and this repo carries
+# no jsdom. Each assertion below pins the exact expression whose absence
+# caused a real defect (Devin review, #2730), so a regression reads as the bug
+# rather than as a style change.
+
+
+def _source() -> str:
+    return _code_only(PAGES_JS.read_text(encoding="utf-8"))
+
+
+def test_attachment_count_counts_drafts_and_not_every_chip():
+    """`pendingUploads.length` included chips already bound to an EARLIER
+    comment and left in an error state. That over-promised the send (the
+    server then waits for a file that will never arrive under this id) and,
+    past five, pushed the number over `CommentCreate`'s `le=5` — a 422 that
+    refuses the whole comment until the reporter clears stale chips by hand."""
+    src = _source()
+    assert "attachment_count: drafts.length," in src
+    assert "attachment_count: pendingUploads.length" not in src
+
+
+def test_the_per_comment_cap_is_measured_against_drafts():
+    """Same reason from the other side: a chip still going up, or stuck, is
+    already somebody else's file and must not spend the next comment's
+    allowance."""
+    assert "if (draftUploads().length >= MAX_UPLOADS)" in _source()
+
+
+def test_the_files_are_claimed_before_they_are_uploaded():
+    """`claimUploads` is what makes an entry stop being a draft. Without it a
+    second Post counted the same files again and uploaded them to BOTH
+    comments."""
+    assert "uploadBatch(claimUploads(drafts, issueId, res.body, card))" in _source()
+
+
+def test_a_failed_upload_can_be_retried_against_its_own_comment():
+    """The design promises a retry on the failed chip alone. It has to go back
+    to the comment the file was picked for — posting again would file it under
+    different words."""
+    src = _source()
+    assert 'className: "iss-chip-retry"' in src
+    assert "if (entry.commentId) {" in src, "only an entry that owns a comment may be retried"
+    assert "uploadBatch([entry]);" in src
+
+
+def test_the_retry_control_is_styled():
+    """It appears in the error state, where it is the one useful control, so
+    it must not inherit whatever the browser draws by default inside a themed
+    chip."""
+    css = (ROOT / "app" / "web" / "static" / "css" / "issue_pages.css").read_text(encoding="utf-8")
+    assert ".iss-chip-retry {" in css
+
+
+def test_removing_a_chip_aborts_a_request_already_in_flight():
+    """Splicing alone took the chip off the screen and left the request
+    running, so a file the reporter had just declined landed on the comment
+    and appeared in the strip a moment later."""
+    src = _source()
+    assert "entry.controller.abort();" in src
+    assert "signal: entry.controller ? entry.controller.signal : undefined," in src
+
+
+def test_a_landed_file_is_appended_rather_than_re_rendering_the_card():
+    """Re-rendering ran the markdown tokenizer over the whole body once per
+    file and destroyed every image already in the strip — at the five-file cap
+    five parses and ten image re-resolutions to show what one appended node
+    shows."""
+    src = _source()
+    body = src[src.index("function uploadBatch(") : src.index("function submitComment(")]
+    assert "appendUpload(entry.card, entry.issueId, res.body);" in body
+    assert "renderComment(" not in body, "a landed file appends to the strip; it does not repaint the card"

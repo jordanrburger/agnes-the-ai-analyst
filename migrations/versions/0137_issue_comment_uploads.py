@@ -5,9 +5,16 @@ the tracker names a file first and the bytes are fetched afterwards, so
 ``external_attachment_id`` is ``NOT NULL`` and ``stored_path IS NULL`` is the
 fetch queue. Outbound the lifecycle is inverted: the bytes originate here and
 land before the row exists, so ``stored_path`` is ``NOT NULL`` and the
-absence of ``external_attachment_id`` is the **send** queue. One table
-holding both would give its unique index and its partial index two meanings
-each, which is how a guard gets applied to the wrong direction.
+absence of ``external_attachment_id`` is the **send** queue.
+
+**The reason to split is the columns, not the indexes.** A ``direction``
+column would give each partial index a single meaning again, so that is not
+the argument; what does not survive is the pair of ``NOT NULL`` constraints,
+which are ``NOT NULL`` in one direction and meaningless in the other. Merging
+turns both into per-direction ``CHECK``s the database can no longer enforce
+as simply, and puts ``AND direction = 'inbound'`` on every already-shipped
+query in ``app/api/support.py`` and ``app/services/support_sender.py`` — a
+clause that is invisible when it is missing.
 
 The columns the SENDER reads (``external_attachment_id``, ``external_error``,
 ``next_attempt_at``, ``attempts``) are created here although nothing writes
@@ -99,15 +106,17 @@ def upgrade() -> None:
             server_default=sa.text("CURRENT_TIMESTAMP"),
         ),
     )
-    # The send queue, partial for the reason every other queue index here is:
-    # a row leaves the pending set permanently once it is delivered or
-    # stamped, so the indexed subset stays small while the table grows.
-    op.create_index(
-        "idx_issue_comment_uploads_pending",
-        "issue_comment_uploads",
-        ["next_attempt_at", "created_at"],
-        postgresql_where=sa.text("external_attachment_id IS NULL AND external_error IS NULL"),
-    )
+    # **No send-queue index yet, deliberately.** The obvious one — partial on
+    # ``external_attachment_id IS NULL AND external_error IS NULL``, ordered
+    # by ``next_attempt_at`` — has no reader until step 3, and until something
+    # sets ``external_attachment_id`` its predicate matches every row in the
+    # table, so the "the indexed subset stays small" argument runs backwards:
+    # it would be a second full index maintained on every upload and read by
+    # nothing. The columns are here now because ALTERing a table that already
+    # holds customer files is the expensive part; an index is not, because
+    # ``CREATE INDEX CONCURRENTLY`` on a populated table is no rewrite. Step 3
+    # creates it beside its first query.
+    #
     # How the serve route finds one file: the report it just authorized, plus
     # the id in the URL.
     op.create_index("idx_issue_comment_uploads_lookup", "issue_comment_uploads", ["issue_id", "id"])
@@ -121,6 +130,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("idx_issue_comment_uploads_comment", table_name="issue_comment_uploads")
     op.drop_index("idx_issue_comment_uploads_lookup", table_name="issue_comment_uploads")
-    op.drop_index("idx_issue_comment_uploads_pending", table_name="issue_comment_uploads")
     op.drop_table("issue_comment_uploads")
     op.drop_column("issue_comments", "attachments_expected")

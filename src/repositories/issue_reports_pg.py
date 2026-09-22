@@ -894,51 +894,68 @@ class IssueReportsPgRepository:
         media_type: str,
         size_bytes: int,
         stored_path: str,
-    ) -> dict[str, Any]:
-        """Record one uploaded file. The bytes are already on disk.
+        max_uploads: int,
+    ) -> dict[str, Any] | None:
+        """Record one uploaded file, or ``None`` when the comment is full.
 
-        **The row is written last, on purpose.** The id names the file, so
-        one of the two has to exist first, and a crash between them should
-        leave a file nothing points at rather than a row whose picture is
-        missing — the first costs disk, the second is a broken image on the
-        reporter's thread with no way to repair it.
+        **The cap is decided HERE, under the comment's own row lock, and that
+        is the only place it can be decided correctly.** A count taken in the
+        route and an insert issued afterwards are two transactions with a gap
+        between them: two uploads landing together both read four files and
+        both wrote a fifth. The ``FOR UPDATE`` serializes them on the comment
+        they share, so the second one reads five and is refused.
 
-        ``upload_id`` is minted by the ROUTE (never by the HTTP caller) for
-        the same reason: the bytes are written under it before this is
-        reached.
+        ``None`` rather than an exception because "this comment is full" is an
+        ordinary answer the route turns into a typed 400 — the same shape
+        ``resolve()``'s guarded UPDATE uses to report a decision it made
+        rather than an error it hit.
+
+        ``upload_id`` is minted by the ROUTE (never by the HTTP caller) and
+        the bytes are already on disk under it. The row is written last on
+        purpose: a crash between them leaves a file nothing points at rather
+        than a row whose picture is missing — the first costs disk, the second
+        is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO issue_comment_uploads
-                      (id, comment_id, issue_id, filename, media_type, size_bytes, stored_path, created_at)
-                    VALUES (:id, :comment_id, :issue_id, :filename, :media_type, :size_bytes, :stored_path,
-                            current_timestamp)
-                    """
-                ),
-                {
-                    "id": upload_id,
-                    "comment_id": comment_id,
-                    "issue_id": issue_id,
-                    "filename": filename,
-                    "media_type": media_type,
-                    "size_bytes": int(size_bytes),
-                    "stored_path": stored_path,
-                },
+            locked = conn.execute(
+                sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
+            ).scalar()
+            if locked is None:
+                raise KeyError(comment_id)
+            held = int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM issue_comment_uploads WHERE comment_id = :id"),
+                    {"id": comment_id},
+                ).scalar()
+                or 0
             )
+            if held >= int(max_uploads):
+                return None
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, comment_id, issue_id, filename, media_type, size_bytes, created_at "
-                        "FROM issue_comment_uploads WHERE id = :id"
+                        """
+                        INSERT INTO issue_comment_uploads
+                          (id, comment_id, issue_id, filename, media_type, size_bytes, stored_path, created_at)
+                        VALUES (:id, :comment_id, :issue_id, :filename, :media_type, :size_bytes, :stored_path,
+                                current_timestamp)
+                        RETURNING id, comment_id, issue_id, filename, media_type, size_bytes, created_at
+                        """
                     ),
-                    {"id": upload_id},
+                    {
+                        "id": upload_id,
+                        "comment_id": comment_id,
+                        "issue_id": issue_id,
+                        "filename": filename,
+                        "media_type": media_type,
+                        "size_bytes": int(size_bytes),
+                        "stored_path": stored_path,
+                    },
                 )
                 .mappings()
                 .first()
             )
-        return dict(row) if row else {}
+        return dict(row) if row else None
 
     def get_upload(self, issue_id: str, upload_id: str) -> dict[str, Any] | None:
         """One uploaded file on one report, for the serve route.

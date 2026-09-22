@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 
 import pytest
+import sqlalchemy as sa
 
 #: A one-pixel PNG, so the bytes that come back are comparable.
 PNG = base64.b64decode(
@@ -368,6 +369,7 @@ class TestServing:
             media_type="image/png",
             size_bytes=len(PNG),
             stored_path=upload_rel_path(theirs["id"], "abc123"),
+            max_uploads=5,
         )
 
         url = f"/api/issues/{theirs['id']}/uploads/abc123"
@@ -447,3 +449,151 @@ class TestStorageLayout:
         from app.api.issues import upload_dir
 
         assert [p.name for p in upload_dir(row["id"]).iterdir() if p.name.endswith(".part")] == []
+
+
+class TestTheCapIsDecidedInTheDatabase:
+    """The count and the insert are one transaction, under the comment's own
+    row lock.
+
+    They used to be two: the route counted, then `create_upload` inserted, and
+    two uploads landing together both read four files and both wrote one more.
+    A scripted caller is all it takes — the browser is sequential — and the
+    result is a comment carrying more files than any surface will send.
+
+    The race itself cannot be staged deterministically here, so what is
+    asserted is the contract that makes the race impossible: the repository,
+    not the route, is what refuses, and it refuses by returning ``None``.
+    """
+
+    def test_the_repository_refuses_past_the_cap(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+
+        from app.api.issues import upload_rel_path
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+
+        def write(n: str, cap: int):
+            return repo.create_upload(
+                upload_id=n,
+                comment_id=comment["id"],
+                issue_id=row["id"],
+                filename=f"{n}.png",
+                media_type="image/png",
+                size_bytes=len(PNG),
+                stored_path=upload_rel_path(row["id"], n),
+                max_uploads=cap,
+            )
+
+        assert write("aaa", 2) is not None
+        assert write("bbb", 2) is not None
+        # The third is refused by the repository, not by a check upstream of
+        # it — which is the whole point: an upstream check can be outrun.
+        assert write("ccc", 2) is None
+
+    def test_a_refused_upload_leaves_no_file_behind(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        """The bytes are on disk before the row exists, so the route has to
+        take them back off when the row is refused. Otherwise a comment at its
+        cap accumulates orphan files nothing points at."""
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        from app.api.issues import _MAX_UPLOADS_PER_COMMENT, upload_dir
+
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], expect=_MAX_UPLOADS_PER_COMMENT)
+        for i in range(_MAX_UPLOADS_PER_COMMENT):
+            assert _upload(c, tok, row["id"], comment["id"], name=f"f{i}.png").status_code == 201
+        assert _upload(c, tok, row["id"], comment["id"], name="over.png").status_code == 400
+        assert len(list(upload_dir(row["id"]).iterdir())) == _MAX_UPLOADS_PER_COMMENT
+
+    def test_an_oversized_upload_leaves_no_file_behind(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        """The body is streamed straight into the `.part` file, so the refusal
+        happens with a partial file already written — inside the publish
+        context manager, which is what unlinks it."""
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"])
+        assert _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1)).status_code == 413
+        target = upload_dir(row["id"])
+        assert not target.exists() or list(target.iterdir()) == []
+
+
+class TestBothServeRoutesAnswerAlike:
+    def test_the_two_routes_emit_the_same_security_headers(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        """The inbound and outbound serve routes share one function, and this
+        is what says so from the outside. The allowlist, `nosniff`, the CSP
+        and the framing rule are one contract about files chosen by people
+        outside this instance; two hand-kept copies is how the next hardening
+        reaches one of them.
+        """
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"])
+        mine = _upload(c, tok, row["id"], comment["id"]).json()
+
+        from app.api.issues import attachment_dir
+        from src.repositories import issue_reports_repo
+
+        # An inbound attachment on the same report. Written straight into the
+        # table rather than through a staged tracker push: the only writer is
+        # `apply_external_change`, and standing that whole path up here would
+        # make a test about two response header sets depend on the inbound
+        # contract. The sibling suite
+        # (tests/db_pg/test_issue_comment_attachments_pg.py) covers the real
+        # path.
+        repo = issue_reports_repo()
+        theirs = repo.add_comment(
+            row["id"],
+            author_id=None,
+            author_email=None,
+            author_kind="support",
+            body="here is what I see",
+        )
+        target = attachment_dir(row["id"])
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "26793").write_bytes(PNG)
+        with repo._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO issue_comment_attachments
+                      (id, comment_id, issue_id, external_attachment_id, filename, media_type, size_bytes,
+                       stored_path, created_at)
+                    VALUES (:id, :comment_id, :issue_id, '26793', 'console.png', 'image/png', :size,
+                            :stored_path, current_timestamp)
+                    """
+                ),
+                {
+                    "id": "ica_headers",
+                    "comment_id": theirs["id"],
+                    "issue_id": row["id"],
+                    "size": len(PNG),
+                    "stored_path": f"issues/{row['id']}/attachments/26793",
+                },
+            )
+
+        inbound = c.get(f"/api/issues/{row['id']}/attachments/26793", headers=_auth(tok))
+        outbound = c.get(f"/api/issues/{row['id']}/uploads/{mine['id']}", headers=_auth(tok))
+        assert inbound.status_code == 200 and outbound.status_code == 200
+
+        keys = (
+            "x-content-type-options",
+            "x-frame-options",
+            "cache-control",
+            "content-security-policy",
+            "content-type",
+        )
+        assert {k: inbound.headers[k] for k in keys} == {k: outbound.headers[k] for k in keys}

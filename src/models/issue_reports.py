@@ -463,12 +463,9 @@ class IssueCommentUpload(Base):
     )
 
     __table_args__ = (
-        Index(
-            "idx_issue_comment_uploads_pending",
-            "next_attempt_at",
-            "created_at",
-            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
-        ),
+        # No send-queue index until step 3 has a query for it — see migration
+        # 0137 for why an index whose partial predicate currently matches
+        # every row is a cost with no reader.
         Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
         Index("idx_issue_comment_uploads_comment", "comment_id"),
         # No uniqueness beyond the primary key: two files with one name on one

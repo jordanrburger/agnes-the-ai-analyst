@@ -48,13 +48,11 @@ from __future__ import annotations
 import atexit
 import base64
 import logging
-import os
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Any
-from uuid import uuid4
 
 import httpx
 
@@ -690,6 +688,25 @@ def _deliver_report(issue_id: str) -> bool:
     return False
 
 
+def _within_send_grace(created: Any) -> bool:
+    """Is this row still inside the window where an upload may yet arrive?
+
+    The shared half of the two deferrals below. Both ask the same three
+    questions — was something announced, has it landed, is the deadline
+    past — and only the middle one differs between them; this is the third,
+    written once so a clock-skew or naive-datetime fix cannot reach one and
+    miss the other.
+
+    An unreadable timestamp answers ``False``: do not hold a row hostage to
+    a column nobody can parse.
+    """
+    if not isinstance(created, datetime):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - created).total_seconds() < _SCREENSHOT_GIVE_UP_SECONDS
+
+
 def _screenshot_still_coming(row: dict[str, Any]) -> bool:
     """Whether this report is waiting for an attachment that may yet arrive.
 
@@ -706,22 +723,15 @@ def _screenshot_still_coming(row: dict[str, Any]) -> bool:
     """
     if not row.get("screenshot_expected") or row.get("screenshot_path"):
         return False
-    created = row.get("created_at")
-    if not isinstance(created, datetime):
-        # Unreadable timestamp: do not hold the report hostage to it.
-        return False
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - created).total_seconds() < _SCREENSHOT_GIVE_UP_SECONDS
+    return _within_send_grace(row.get("created_at"))
 
 
 def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     """Whether this comment is waiting for files that may yet arrive.
 
     :func:`_screenshot_still_coming` solved this once for the filing
-    screenshot; this is the same three conditions asked of a comment, and it
-    is deliberately the SAME deadline constant rather than a second number
-    that would drift from it:
+    screenshot; this is the same three conditions asked of a comment, sharing
+    the deadline half through :func:`_within_send_grace`:
 
     * the client SAID files are coming (``attachments_expected``),
     * fewer than that many have landed,
@@ -734,22 +744,14 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 
     The count is a query rather than a column on the comment, so nothing has
     to keep a counter honest across a failed upload, a retry, and a row the
-    client never got an answer about.
-
-    Nothing writes ``attachments_expected`` above ``0`` except the web reply
-    box, so on every other caller this is one dictionary lookup and a return.
+    client never got an answer about. It runs only when a count was announced,
+    which is the web reply box and nothing else — every other caller pays one
+    dictionary lookup and returns.
     """
     expected = int(comment.get("attachments_expected") or 0)
     if expected <= 0:
         return False
-    created = comment.get("created_at")
-    if not isinstance(created, datetime):
-        # Unreadable timestamp: do not hold the comment hostage to it. Same
-        # answer `_screenshot_still_coming` gives, for the same reason.
-        return False
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    if (datetime.now(UTC) - created).total_seconds() >= _SCREENSHOT_GIVE_UP_SECONDS:
+    if not _within_send_grace(comment.get("created_at")):
         return False
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
@@ -895,28 +897,19 @@ _ATTACHMENT_DRAIN_LOCK = Lock()
 def _store_attachment_bytes(issue_id: str, external_attachment_id: str, data: bytes) -> str:
     """Write one file and return the path to record. Publishes atomically.
 
-    The atomic rename is the same discipline ``put_screenshot`` applies and
-    for the same reason: the serve route may be streaming this path while a
-    retry writes it, and a direct overwrite exposes half a file to whoever is
-    reading. ``os.replace`` makes a reader see the whole old file or the whole
-    new one.
+    The atomic rename is ``app.api.issues.publishing``'s, which is the one
+    owner of that contract: the serve route may be streaming this path while
+    a retry writes it, and a direct overwrite exposes half a file to whoever
+    is reading. It used to be spelled out here as well, which meant a
+    hardening applied there never reached this copy.
 
     The file is named by the tracker's id rather than by the reporter-visible
     filename. Two files on one report can share a name, and the name is the
     one part of this that an outsider chooses.
     """
-    from app.api.issues import attachment_dir, attachment_rel_path
+    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
 
-    target = attachment_dir(issue_id)
-    target.mkdir(parents=True, exist_ok=True)
-    final = target / external_attachment_id
-    tmp = target / f".{external_attachment_id}.{uuid4().hex}.part"
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, final)
-    except BaseException:
-        tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
-        raise
+    publish_bytes(attachment_dir(issue_id), external_attachment_id, data)
     return attachment_rel_path(issue_id, external_attachment_id)
 
 

@@ -930,6 +930,7 @@ def _render_comment(comment: dict) -> dict:
                 "badge",
                 "commentFacet",
                 "uploadUrl",
+                "uploadNode",
                 "renderUploads",
                 "renderComment",
             )
