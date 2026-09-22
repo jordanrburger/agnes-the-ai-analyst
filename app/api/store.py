@@ -622,9 +622,7 @@ def release_deferred_review(entity_id: str, background_tasks) -> bool:
     # not ready the row sits at `pending_llm` for an admin to retry — the same
     # place the create path leaves an enabled-but-unready instance, and never
     # a silent auto-approval.
-    if not subs.update_status(
-        sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS
-    ):
+    if not subs.update_status(sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS):
         logger.info(
             "store: another request already released the deferred review for %s (%s)",
             entity_id,
@@ -651,6 +649,130 @@ def release_deferred_review(entity_id: str, background_tasks) -> bool:
 
 def _plugin_dir(entity_id: str) -> Path:
     return _entity_dir(entity_id) / "plugin"
+
+
+def _current_access(entity: dict) -> str:
+    """The access tier implied by an entity's ``visibility_status``.
+
+    There is no persisted ``access`` column (see the module-level Store
+    architecture note) — ``access`` is entirely encoded via
+    ``visibility_status``: ``'hidden'`` is Private, ``'pending'`` /
+    ``'approved'`` are the Everyone track. ``'archived'`` is deliberately
+    folded into "everyone" here too — an archived row was never Private in
+    the sense this function distinguishes, and nothing calls this on one.
+    """
+    return "private" if (entity.get("visibility_status") or "") == "hidden" else "everyone"
+
+
+def _apply_access_tier_change(
+    *,
+    entity: dict,
+    access: str,
+    latest_sub: dict | None,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """The mutation body of an owner changing ``access`` on ``PUT
+    /api/store/entities/{id}`` (issue #1133) — the one path that can move a
+    Store entity's access tier after creation, not just at upload time.
+
+    ``everyone -> private`` is cheap: a plain visibility flip, no review —
+    the bundle simply stops being reachable by anyone but the owner (plus an
+    admin, plus whoever it's already been explicitly shared with).
+
+    ``private -> everyone`` must re-enter the same guardrail/LLM review
+    pipeline a fresh ``access=everyone`` upload does and lands on
+    ``'pending'`` — it must NEVER jump straight to ``'approved'``, which
+    would publish a bundle nobody has reviewed. Two sub-cases:
+
+    - The entity still carries the ``unpublished`` submission its Private
+      upload deferred (see :func:`release_deferred_review`'s docstring):
+      release it. This is the same release a group-share already triggers,
+      plus the visibility flip that release deliberately does NOT do —
+      "shared with these groups" stays hidden-but-grantable, not fully
+      public, so that caller can't just flip visibility itself.
+    - No such submission — a legacy entity, or one hidden again after
+      having been public before: mint a fresh submission the same way
+      ``create_entity`` does, WITHOUT re-running content checks. The bundle
+      on disk is unchanged; only its access tier is, so there is nothing
+      new for ``run_inline_checks`` to find.
+
+    The caller (``_update_entity_locked``) has already checked the latest
+    submission is not ``pending_inline``/``pending_llm`` (the block-while-
+    pending gate), so there is never a concurrent review in flight here.
+
+    The private -> everyone inline re-check (bundle-on-disk vs. CURRENT
+    rules, and the PROPOSED — not stale — description from this same PUT)
+    already ran in the caller, before any mutation of this request was
+    applied (``repo.update()`` included) — see ``_update_entity_locked``'s
+    early-guard section. It must run there, not here: by the time this
+    function runs the caller's metadata has already been persisted, so a
+    422 raised from inside this function would leave a partially-applied
+    request. This function only performs the mutation the earlier check
+    already cleared.
+    """
+    if access == _current_access(entity):
+        return  # idempotent — re-asserting the current tier costs nothing.
+
+    entity_id = entity["id"]
+    repo = store_entities_repo()
+    if access == "private":
+        repo.set_visibility(entity_id, "hidden")
+        return
+
+    # private -> everyone.
+    from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+    plugin_dir = _plugin_dir(entity_id)
+    guardrails_enabled = get_guardrails_enabled()
+    provider_ready = get_guardrails_llm_provider_ready()
+    hold_for_review = guardrails_enabled
+    schedule_async_llm = guardrails_enabled and provider_ready
+    initial_visibility = "pending" if hold_for_review else "approved"
+
+    subs_repo = store_submissions_repo()
+    if latest_sub and latest_sub.get("status") == UNPUBLISHED_SUBMISSION_STATUS:
+        if hold_for_review:
+            release_deferred_review(entity_id, background_tasks)
+        else:
+            # Guardrails are fully disabled instance-wide.
+            # release_deferred_review itself no-ops in that case (it exists
+            # for the group-sharing path, where visibility deliberately
+            # stays hidden regardless) — the auto-approval here is this
+            # function's own, mirroring create's intent-False branch.
+            subs_repo.update_status(
+                latest_sub["id"],
+                status="approved",
+                expected_status=UNPUBLISHED_SUBMISSION_STATUS,
+            )
+    else:
+        from src.store_guardrails.bundle_meta import compute_bundle_meta
+
+        bundle_meta = compute_bundle_meta(plugin_dir)
+        sub_id = subs_repo.create(
+            submitter_id=user["id"],
+            submitter_email=user.get("email"),
+            type=entity["type"],
+            name=entity["name"],
+            version=entity.get("version"),
+            status="approved" if not hold_for_review else "pending_llm",
+            entity_id=entity_id,
+            inline_checks=None,
+            file_size=bundle_meta.file_size,
+            bundle_sha256=bundle_meta.sha256,
+        )
+        _audit(
+            conn,
+            user["id"],
+            "store.submission.accepted" if hold_for_review else "store.submission.approved",
+            sub_id,
+            {"entity_id": entity_id, "on": "access_change", "guardrails_enabled": hold_for_review},
+        )
+        if schedule_async_llm:
+            _schedule_llm_review(background_tasks, sub_id, plugin_dir)
+
+    repo.set_visibility(entity_id, initial_visibility)
 
 
 def _submission_plugin_dir(
@@ -2689,6 +2811,12 @@ async def update_entity_from_markdown(
         title=None,
         tagline=None,
         photo=None,
+        # access is create-only for the markdown surface (see
+        # UpdateFromMarkdownBody's docstring) — explicit None, not the
+        # Form(None) sentinel `update_entity`'s own signature defaults to,
+        # which this direct (non-FastAPI-resolved) call would otherwise pass
+        # through unresolved and trip the `access not in (...)` 400 below.
+        access=None,
         user=user,
         conn=conn,
     )
@@ -3349,6 +3477,10 @@ async def update_entity(
     title: str | None = Form(None),
     tagline: str | None = Form(None),
     photo: UploadFile | None = File(None),
+    # Access-tier change (issue #1133). ``None`` (the default, via Form(None))
+    # means "leave the tier as it is" — every existing caller that doesn't
+    # know about this field keeps its current behaviour unchanged.
+    access: str | None = Form(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3370,6 +3502,12 @@ async def update_entity(
       to the live ``plugin/`` dir + bump ``version_no`` + append
       ``version_history``. The prior version dir stays so rollback
       can copy it forward.
+    * **Access-tier change** (``private`` <-> ``everyone``, issue #1133):
+      private→everyone re-enters the same guardrail/LLM review pipeline a
+      fresh ``access=everyone`` upload does and lands on ``pending`` — it
+      NEVER jumps straight to ``approved``, which would publish an
+      unreviewed bundle. everyone→private is cheap: a plain visibility
+      flip, no review. See :func:`_apply_access_tier_change`.
     * **Block-while-pending**: gates on the latest submission's status
       directly (``status IN ('pending_inline','pending_llm')``),
       independent of ``visibility_status``. Under deferred promotion
@@ -3393,6 +3531,7 @@ async def update_entity(
             photo=photo,
             title=title,
             tagline=tagline,
+            access=access,
             user=user,
             conn=conn,
         )
@@ -3411,6 +3550,7 @@ async def _update_entity_locked(
     photo: UploadFile | None,
     title: str | None,
     tagline: str | None,
+    access: str | None = None,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ):
@@ -3420,6 +3560,75 @@ async def _update_entity_locked(
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="not_owner")
+
+    if access is not None and access not in ("private", "everyone"):
+        raise HTTPException(status_code=400, detail="invalid_access")
+
+    # `access` must be a standalone change — it cannot be combined with ANY
+    # other mutable field on this endpoint, not just `file`. The reason is
+    # the same for every one of them: the private->everyone transition's
+    # inline re-check (below) and the LLM review that may follow it inspect
+    # the LIVE, on-disk bundle (the baked `plugin.json` manifest + files) —
+    # but the OTHER fields this PUT accepts are not written into that
+    # on-disk bundle until LATER in this same function (`_rename_baked_tree`
+    # only on a `name` change; a bare `description`/`category`/etc. edit
+    # never rewrites the baked manifest at all). So a proposed field checked
+    # against the request and a stale-or-not-yet-written bundle checked by
+    # review can silently diverge — the manifest name gets a
+    # `-by-<owner_username>` suffix the request-side length cap does not
+    # account for, and a description-only edit is validated against the
+    # PROPOSED text while the reviewer/LLM later read the OLD text still
+    # baked on disk (Devin review follow-up round 5 on #2715, closing the
+    # gap round 4's fix narrowed but did not eliminate). `file` specifically
+    # additionally enters its own independent bundle-replacement workflow
+    # (see below) that races the access-transition review outright.
+    # Rejecting the whole class outright — rather than staging every
+    # proposed change and validating the staged tree before committing any
+    # of it — is a deliberate scope boundary, not a TODO.
+    _other_update_fields_with_access = {
+        "file": file,
+        "name": name,
+        "description": description,
+        "category": category,
+        "video_url": video_url,
+        "photo": photo,
+        "title": title,
+        "tagline": tagline,
+    }
+    if access is not None and any(v is not None for v in _other_update_fields_with_access.values()):
+        raise HTTPException(status_code=400, detail="access_change_must_be_standalone")
+
+    # An access-tier change on an archived entity would resurrect it:
+    # `_current_access` reads an archived row as "everyone", so
+    # `access=private` would call `set_visibility(id, "hidden")` — which
+    # explicitly clears archived_at/archived_by and reverses the archive
+    # rename as a side effect, un-deleting a soft-deleted entity. Reject the
+    # change outright rather than let a visibility-tier request silently
+    # un-archive.
+    if access is not None and entity.get("visibility_status") == "archived":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "entity_archived",
+                "message": "This entity is archived — its access tier can no longer be changed.",
+            },
+        )
+
+    # everyone -> private on an organization-published entity would leave a
+    # hidden-but-organization-published row — the same combination creation
+    # time coercion and set_entity_publisher both treat as invalid. Reuse
+    # set_entity_publisher's own conflict rather than silently changing
+    # publisher_kind out from under the caller. Applies to both owner and
+    # admin callers.
+    if (
+        access == "private"
+        and _current_access(entity) == "everyone"
+        and (entity.get("publisher_kind") or "user") == "organization"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="private_entity_cannot_be_org_published",
+        )
 
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
@@ -3458,6 +3667,46 @@ async def _update_entity_locked(
                 "submitting another change.",
                 "submission_id": latest_sub.get("id"),
             },
+        )
+
+    # The access-tier mutation itself runs LAST, after every other field
+    # below has validated successfully — see the call site right before the
+    # final audit/etag-invalidate/response. A request combining a valid
+    # `access` with e.g. an invalid `category` must not partially apply:
+    # running this mutation up front (the pre-#2715-followups behaviour)
+    # let a since-rejected request still flip visibility_status, create or
+    # release a submission, and schedule an LLM review before the 400 was
+    # ever raised (Devin review follow-up on #2715).
+    #
+    # The private -> everyone transition's own inline re-check (see
+    # `_apply_access_tier_change`'s docstring for why it re-runs at all)
+    # must ALSO run here, up front, rather than inside that later mutation
+    # function — otherwise its 422 would land AFTER `repo.update()` below
+    # has already persisted this request's metadata (Devin review
+    # follow-up round 4 on #2715). It validates against the entity's
+    # on-record description — the guard above now makes `access` a
+    # standalone change, so `description` is always `None` by the time
+    # execution reaches here (round 5 closed the "proposed vs. stale
+    # description" gap by making the combination unreachable rather than by
+    # comparing the two). Mirrors `_apply_access_tier_change`'s own
+    # idempotency check: skip entirely when this call would be a no-op, or
+    # is bound for `private` (which needs no review).
+    if access == "everyone" and _current_access(entity) == "private":
+        access_plugin_dir = _plugin_dir(entity_id)
+        access_inline = run_inline_checks(
+            access_plugin_dir,
+            type_=entity["type"],
+            description=entity.get("description"),
+        )
+        _reject_inline_or_continue(
+            conn=conn,
+            user=user,
+            inline=access_inline,
+            plugin_dir=access_plugin_dir,
+            cleanup_paths=[],  # the live bundle stays — nothing staged to clean up
+            type_=entity["type"],
+            name=entity["name"],
+            context="access_change",
         )
 
     if category:
@@ -3819,12 +4068,35 @@ async def _update_entity_locked(
                 audit_version_no = new_version_no
         else:
             audit_version_no = new_version_no
+
+    # Access-tier mutation runs LAST — every other field above has already
+    # validated successfully (and, per the guard near the top of this
+    # function, `access` is never combined with a bundle replacement), so
+    # nothing below this point can still raise a 400/409 that would leave a
+    # partially-applied request. See the comment at the old, removed call
+    # site for why this ordering matters (Devin review follow-up on #2715).
+    if access is not None:
+        _apply_access_tier_change(
+            entity=entity,
+            access=access,
+            latest_sub=latest_sub,
+            user=user,
+            conn=conn,
+            background_tasks=background_tasks,
+        )
+
     _audit(
         conn,
         user["id"],
         "store.entity.update",
         entity_id,
-        {"version": new_version, "version_no": audit_version_no, "rebuilt": file is not None, "renamed_to": rename_to},
+        {
+            "version": new_version,
+            "version_no": audit_version_no,
+            "rebuilt": file is not None,
+            "renamed_to": rename_to,
+            "access_changed_to": access,
+        },
     )
     _invalidate_etag()
     return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
