@@ -941,6 +941,22 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
         _backoff()
         return False
 
+    # **Empty is only believable when the file was declared empty.** Accepting
+    # every empty payload is what the fix above would otherwise have bought:
+    # a real screenshot answered with `""` would be stored as a zero-byte file
+    # and marked delivered, erasing it with nothing left to retry. The
+    # declared size is the only thing that can tell the two apart, so a
+    # nonempty file that came back empty is a bad answer like any other and
+    # backs off rather than being believed.
+    if declared > 0 and not data:
+        logger.warning(
+            "support attachment %s declares %d bytes but came back empty; will retry",
+            attachment_id,
+            declared,
+        )
+        _backoff()
+        return False
+
     # The last of the three checks, against what will actually be written.
     # Reachable only if the encoded length passed and the decode still came
     # out larger than expected, which no honest encoder produces.

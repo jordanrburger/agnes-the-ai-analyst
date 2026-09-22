@@ -455,6 +455,30 @@ class TestFetchGuards:
         got = c.get(f"/api/issues/{row['id']}/attachments/26799", headers=_auth(tok))
         assert got.status_code == 200 and got.content == b""
 
+    def test_a_nonempty_file_that_comes_back_empty_is_not_believed(
+        self, state_backend, seeded_app_both, monkeypatch
+    ):
+        """The counterpart to the test above, and the reason it needs one:
+        accepting every empty payload would store a real screenshot as a
+        zero-byte file and mark it delivered, erasing it with nothing left to
+        retry. The declared size is the only thing that separates the two."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        assert _push(c, [_change(row["id"], [_attachment()])]).status_code == 200
+
+        import app.services.support_sender as sender
+        from src.repositories import issue_reports_repo
+
+        monkeypatch.setattr(sender, "_post", lambda *a, **k: {"data_base64": ""})
+        repo = issue_reports_repo()
+        ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
+        assert sender.fetch_attachment(ref) is False
+
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["stored_path"] is None, "nothing may be recorded as delivered"
+        assert stored["fetch_error"] is None, "and it stays retryable"
+
     def test_a_send_that_never_left_does_not_burn_the_backoff(
         self, state_backend, seeded_app_both, monkeypatch
     ):
