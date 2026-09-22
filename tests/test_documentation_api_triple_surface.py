@@ -363,11 +363,21 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `_COHORT` entry plays), not a Task 4 defect.
     "/api/artifacts/{publication_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
     "/api/artifacts/{publication_id}/data": ("artifact data", "artifact_data"),
-    "/api/artifacts/{publication_id}/data/refresh": ("artifact data --refresh", "artifact_refresh"),
+    # `agnes artifact data --refresh` is a flag on the `data` command, not a
+    # separate subcommand — the resolver below only walks group/command
+    # names, so the row points at `artifact data` itself (real coverage is
+    # this command's `--refresh` option plus the `artifact_refresh` MCP tool).
+    "/api/artifacts/{publication_id}/data/refresh": ("artifact data", "artifact_refresh"),
     "/api/admin/service-accounts/{service_account_id}/artifact-audience": (
         "admin artifacts audience",
         "admin_artifacts_audience",
     ),
+    # Readership + change webhooks (wave 2 Task 5/7, spec §3). List (this
+    # same path, GET) has a CLI command (`agnes artifact webhook list`) but
+    # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
+    # below (single-webhook path).
+    "/api/artifacts/{publication_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{publication_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
@@ -2539,7 +2549,12 @@ _EXEMPT: dict[str, str] = {
         "agnes artifact invite (Task 9 CLI); guest invitations are a human workflow, deliberately no MCP tool"
     ),
     "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
-        "agnes artifact invite --revoke (Task 9 CLI); same reasoning as the invitations list above"
+        "agnes artifact invite --revoke / invitation-update --may-propose (Task 9/7 CLI); "
+        "same reasoning as the invitations list above — no MCP tool"
+    ),
+    "/api/artifacts/{publication_id}/webhooks/{webhook_id}": (
+        "agnes artifact webhook remove (Task 7 CLI); no MCP tool for removing a webhook — "
+        "artifact_webhook_add (the collection path, already in _COHORT) is the MCP-visible write"
     ),
     "/api/admin/artifacts/usage": (
         "agnes admin artifacts usage (Task 9 CLI, admin-only); no MCP tool — storage "

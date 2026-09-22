@@ -57,9 +57,15 @@ def test_artifact_tools_registered():
         "artifact_comments",
         "artifact_comment",
         "artifact_share",
+        "artifact_data",
+        "artifact_refresh",
+        "artifact_data_settings",
+        "artifact_reads",
+        "artifact_webhook_add",
         "design_system_list",
         "design_system_get",
         "admin_artifacts_gc",
+        "admin_artifacts_audience",
         "publication_create",
         "publication_update",
         "publication_propose",
@@ -469,3 +475,198 @@ class TestAdminArtifactsGcTool:
             result = _run(mod.admin_artifacts_gc())
 
         assert result == data
+
+
+# ── artifact_create/update/propose queries ───────────────────────────────────
+
+
+class TestArtifactQueriesBundle:
+    def test_create_sends_queries(self):
+        mod = _import_mod()
+        data = {"id": "p1"}
+        queries = [{"name": "rev", "sql": "SELECT 1"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_create(markdown="# X", queries=queries))
+
+        posted = mock_post.call_args[1]["json"]
+        assert posted["queries"] == queries
+
+    def test_update_sends_queries(self):
+        mod = _import_mod()
+        data = {"number": 2, "state": "live"}
+        queries = [{"name": "rev", "sql": "SELECT 1"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", queries=queries))
+
+        posted = mock_post.call_args[1]["json"]
+        assert posted["queries"] == queries
+
+    def test_propose_sends_queries(self):
+        mod = _import_mod()
+        data = {"number": 3, "state": "proposed"}
+        queries = [{"name": "rev", "sql": "SELECT 1"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_propose("pub1", 2, markdown="# v3", queries=queries))
+
+        posted = mock_post.call_args[1]["json"]
+        assert posted["queries"] == queries
+
+
+# ── artifact_data / artifact_refresh ─────────────────────────────────────────
+
+
+class TestArtifactDataTools:
+    def test_data_calls_the_data_route(self):
+        mod = _import_mod()
+        data = {"data_mode": "shared", "queries": [], "snapshots": {}}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_data("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/data")
+
+    def test_refresh_posts_the_refresh_route(self):
+        mod = _import_mod()
+        data = {"job_id": "job_1"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=202))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_refresh("pub1"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/data/refresh")
+
+
+# ── artifact_data_settings ────────────────────────────────────────────────────
+
+
+class TestArtifactDataSettingsTool:
+    def test_no_arguments_reads_settings(self):
+        mod = _import_mod()
+        data = {"data_mode": "none"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_data_settings("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/data-settings")
+
+    def test_arguments_write_settings(self):
+        mod = _import_mod()
+        data = {"data_mode": "shared", "data_identity_user_id": "svc1"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            result = _run(mod.artifact_data_settings("pub1", data_mode="shared", data_identity_user_id="svc1"))
+
+        assert result == data
+        assert mock_put.call_args[0][0].endswith("/api/artifacts/pub1/data-settings")
+        assert mock_put.call_args[1]["json"] == {"data_mode": "shared", "data_identity_user_id": "svc1"}
+
+
+# ── artifact_reads ─────────────────────────────────────────────────────────────
+
+
+class TestArtifactReadsTool:
+    def test_calls_the_reads_route(self):
+        mod = _import_mod()
+        data = {"summary": {"total": 1}, "recent": []}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_reads("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/reads")
+
+
+# ── artifact_webhook_add ──────────────────────────────────────────────────────
+
+
+class TestArtifactWebhookAddTool:
+    def test_defaults_to_all_events(self):
+        mod = _import_mod()
+        data = {"id": "wh1", "secret": "s3cr3t"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_webhook_add("pub1", "https://receiver.example.com/hook"))
+
+        assert result == data
+        posted = mock_post.call_args[1]["json"]
+        assert posted == {
+            "url": "https://receiver.example.com/hook",
+            "events": ["read", "version", "comment", "proposal"],
+        }
+
+    def test_explicit_events(self):
+        mod = _import_mod()
+        data = {"id": "wh1"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_webhook_add("pub1", "https://x", events=["read"]))
+
+        posted = mock_post.call_args[1]["json"]
+        assert posted["events"] == ["read"]
+
+
+# ── admin_artifacts_audience ──────────────────────────────────────────────────
+
+
+class TestAdminArtifactsAudienceTool:
+    def test_sets_group_ids(self):
+        mod = _import_mod()
+        data = {"service_account_id": "svc1", "group_ids": ["g1"]}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            result = _run(mod.admin_artifacts_audience("svc1", group_ids=["g1"]))
+
+        assert result == data
+        assert mock_put.call_args[0][0].endswith("/api/admin/service-accounts/svc1/artifact-audience")
+        assert mock_put.call_args[1]["json"] == {"group_ids": ["g1"]}
+
+    def test_clear_sends_null(self):
+        mod = _import_mod()
+        data = {"service_account_id": "svc1", "group_ids": None}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            result = _run(mod.admin_artifacts_audience("svc1", clear=True))
+
+        assert result == data
+        assert mock_put.call_args[1]["json"] == {"group_ids": None}

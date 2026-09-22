@@ -28,6 +28,13 @@ off by default). If every call below answers `501 requires_postgres_backend`
 or a tool reports the feature is unavailable, tell the user Artifacts is
 not turned on here rather than retrying.
 
+An artifact can also carry **live data** (named catalog queries a document
+reads and refreshes), **readership** (who opened it and when, plus change
+webhooks), and **guest proposals** (a guest invitation can submit a version,
+not just comment). Live data has its own companion skill —
+**artifact-live-data** — read it before wiring up a dashboard-style
+artifact; readership and webhooks are covered inline below.
+
 ## Prefer the MCP tools; REST is the fallback
 
 If the MCP tools below are available in this session, use them — they
@@ -49,13 +56,26 @@ only when the tools are not loaded.
 | `artifact_comments` | `GET /api/artifacts/{id}/comments` | List comment threads |
 | `artifact_comment` | `POST /api/artifacts/{id}/comments` | Open a comment thread |
 | `artifact_share` | `PUT /api/sharing/publication/{id}` | Grant a group read/contribute/manage |
+| `artifact_data` | `GET /api/artifacts/{id}/data` | Read the live-data manifest + snapshots |
+| `artifact_refresh` | `POST /api/artifacts/{id}/data/refresh` | Enqueue a `shared`-mode refresh |
+| `artifact_data_settings` | `GET`/`PUT /api/artifacts/{id}/data-settings` | Read or change live-data settings |
+| `artifact_reads` | `GET /api/artifacts/{id}/reads` | Readership summary + recent reads |
+| `artifact_webhook_add` | `POST /api/artifacts/{id}/webhooks` | Register an `artifact.changed` webhook |
 | `design_system_list` | `GET /api/design-systems` | List design systems |
 | `design_system_get` | `GET /api/design-systems/{ref}` | Read one design system |
 | `admin_artifacts_gc` | `POST /api/admin/artifacts/gc` | Trigger GC now (admin only) |
+| `admin_artifacts_audience` | `PUT /api/admin/service-accounts/{id}/artifact-audience` | Set/clear a service account's live-data audience (admin only) |
+
+`artifact_create`/`artifact_update`/`artifact_propose` also accept an
+optional `queries` argument — the live-data bundle for that version. See
+the **artifact-live-data** skill for how to write it, wire up
+`Agnes.data`/`Agnes.refresh`/`Agnes.onData` in the document, and choose
+`shared` versus `viewer` mode.
 
 A few operations have no MCP tool by design and stay REST/CLI-only: sharing
 `visibility`/`password`/`rotate-link` changes, trash/restore/purge, pinning
-the head, deleting a version, guest invitations, and the admin `usage`/
+the head, deleting a version, guest invitations (including flipping
+`may_propose`), removing a webhook, and the admin `usage`/
 `transfer-ownership` routes. Use `curl`/`httpx` (or `agnes artifact ...`/
 `agnes design-system ...`/`agnes admin artifacts ...` on the CLI) for
 those.
@@ -531,6 +551,37 @@ stay — revoking withdraws the capability, not the contribution. At most
 `publications.limits.max_invitations_per_publication` (default 20) open
 invitations may exist on one artifact at a time; revoked ones are
 reclaimed automatically to make room for a new invite.
+
+## Guest proposals
+
+By default a guest invitation may also submit a **proposed version**, not
+only comment — pass `--no-propose` (CLI) or `may_propose: false` (REST,
+`POST /api/artifacts/{id}/invitations`) to invite a comment-only guest.
+Flip it later with `agnes artifact invitation-update ID INVITATION_ID
+--no-may-propose` / `--may-propose`, or `PATCH .../invitations/{id}` with
+`{"may_propose": bool}` — no MCP tool for either, same reasoning as the rest
+of the invitations surface. A guest's proposal never executes its own
+queries and inherits none of the artifact's live-data snapshot; it is inert
+— reviewable and promotable like any proposal — until a manager promotes it.
+
+## Readership and change webhooks
+
+Turn on `readership_enabled` (a `PATCH /api/artifacts/{id}` setting) to
+record who opens the artifact and when; the reader page then shows a
+one-line "Reads are recorded" notice. `artifact_reads`/`agnes artifact
+reads ID` returns a summary (`total`, `unique_readers`) plus recent reads;
+public-link readers with no identity are counted anonymously, never
+identified.
+
+Register up to 5 **change webhooks** per artifact
+(`artifact_webhook_add`/`agnes artifact webhook add ID --url … [--events
+read,version,comment,proposal]`) to have Agnes POST one `artifact.changed`
+event — `{artifact_id, url, kinds}` and nothing else — whenever something
+happens; the receiver reads details back through the API. The response's
+`secret` is shown exactly once: the receiver verifies a delivery by hashing
+it (`sha256(secret)`) and HMAC-SHA256-ing the raw body with that as the key,
+comparing against the `x-agnes-signature` header. `agnes artifact webhook
+list|remove` manage the rest — no MCP tool for either.
 
 ## Export
 

@@ -9,8 +9,8 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -712,9 +712,15 @@ class TestToolRegistration:
             "artifact_comments",
             "artifact_comment",
             "artifact_share",
+            "artifact_data",
+            "artifact_refresh",
+            "artifact_data_settings",
+            "artifact_reads",
+            "artifact_webhook_add",
             "design_system_list",
             "design_system_get",
             "admin_artifacts_gc",
+            "admin_artifacts_audience",
             "publication_create",
             "publication_update",
             "publication_propose",

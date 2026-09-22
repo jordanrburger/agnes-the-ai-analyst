@@ -10456,6 +10456,21 @@
             ],
             "title": "Password"
           },
+          "queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries"
+          },
           "reader_menu": {
             "anyOf": [
               {
@@ -15703,6 +15718,21 @@
               }
             ],
             "title": "Note"
+          },
+          "queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries"
           },
           "title": {
             "anyOf": [

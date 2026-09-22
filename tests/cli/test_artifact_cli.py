@@ -20,8 +20,8 @@ import pytest
 from typer.testing import CliRunner
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
-import cli.commands.design_system as design_system_mod
 import cli.commands.artifact as artifact_mod
+import cli.commands.design_system as design_system_mod
 from cli.main import app
 
 
@@ -56,6 +56,9 @@ class FakeAPI:
     def delete(self, path, **kw):
         return self._dispatch("DELETE", path, **kw)
 
+    def patch(self, path, **kw):
+        return self._dispatch("PATCH", path, **kw)
+
 
 @pytest.fixture
 def api(monkeypatch) -> FakeAPI:
@@ -65,6 +68,7 @@ def api(monkeypatch) -> FakeAPI:
         monkeypatch.setattr(mod, "api_post", fake.post, raising=False)
         monkeypatch.setattr(mod, "api_put", fake.put, raising=False)
         monkeypatch.setattr(mod, "api_delete", fake.delete, raising=False)
+    monkeypatch.setattr(artifact_mod, "api_patch", fake.patch, raising=False)
     return fake
 
 
@@ -292,6 +296,215 @@ def test_501_prints_message(runner, api):
     result = runner.invoke(app, ["artifact", "list"])
     assert result.exit_code == 1
     assert "requires Postgres" in result.output or "Publications needs Postgres" in result.output
+
+
+# ---------------------------------------------------------------------------
+# wave 2 — live data, readership, webhooks, guest proposals (Task 7)
+# ---------------------------------------------------------------------------
+def test_create_with_queries_file(runner, api, tmp_path):
+    md = tmp_path / "r.md"
+    md.write_text("# R")
+    q = tmp_path / "queries.json"
+    q.write_text(json.dumps({"schema": 1, "queries": [{"name": "rev", "sql": "SELECT 1"}]}))
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://hub/p1"}))
+    result = runner.invoke(app, ["artifact", "create", "--markdown", str(md), "--queries", str(q)])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["queries"] == [{"name": "rev", "sql": "SELECT 1"}]
+
+
+def test_update_with_queries_file(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    q = tmp_path / "queries.json"
+    q.write_text(json.dumps([{"name": "rev", "sql": "SELECT 1"}]))
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    result = runner.invoke(
+        app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1", "--queries", str(q)]
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["queries"] == [{"name": "rev", "sql": "SELECT 1"}]
+
+
+def test_data_shows_manifest(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data",
+        httpx.Response(
+            200,
+            json={
+                "data_mode": "shared",
+                "queries": [{"name": "rev"}],
+                "snapshots": {"rev": {"refreshed_at": "2026-09-22T00:00:00Z", "row_count": 3}},
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "data_mode=shared" in result.output
+    assert "rev" in result.output
+
+
+def test_data_refresh_enqueues_then_shows(runner, api):
+    api.route("POST", "/api/artifacts/p1/data/refresh", httpx.Response(202, json={"job_id": "job1"}))
+    api.route("GET", "/api/artifacts/p1/data", httpx.Response(200, json={"data_mode": "shared", "queries": []}))
+    result = runner.invoke(app, ["artifact", "data", "p1", "--refresh"])
+    assert result.exit_code == 0, result.output
+    assert "job1" in result.output
+
+
+def test_data_settings_get(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data-settings",
+        httpx.Response(
+            200,
+            json={
+                "data_mode": "none",
+                "data_identity_user_id": None,
+                "refresh_min_interval_s": 3600,
+                "remote_allowed": False,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data-settings", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "data_mode=none" in result.output
+    assert api.calls[-1][0] == "GET"
+
+
+def test_data_settings_update(runner, api):
+    api.route(
+        "PUT",
+        "/api/artifacts/p1/data-settings",
+        httpx.Response(
+            200,
+            json={
+                "data_mode": "shared",
+                "data_identity_user_id": "svc1",
+                "refresh_min_interval_s": 60,
+                "remote_allowed": True,
+            },
+        ),
+    )
+    result = runner.invoke(
+        app,
+        ["artifact", "data-settings", "p1", "--mode", "shared", "--identity", "svc1", "--cadence", "60", "--remote"],
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {
+        "data_mode": "shared",
+        "data_identity_user_id": "svc1",
+        "refresh_min_interval_s": 60,
+        "remote_allowed": True,
+    }
+
+
+def test_reads_summary(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/reads",
+        httpx.Response(
+            200,
+            json={
+                "summary": {"total": 5, "unique_readers": 2},
+                "recent": [{"read_at": "2026-09-22T00:00:00Z", "version_number": 1, "user_id": "u1", "source": "page"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "reads", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "total=5" in result.output
+    assert "u1" in result.output
+
+
+def test_webhook_add(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/webhooks",
+        httpx.Response(201, json={"id": "wh1", "url": "https://receiver.example.com/hook", "secret": "s3cr3t"}),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "add", "p1", "--url", "https://receiver.example.com/hook"])
+    assert result.exit_code == 0, result.output
+    assert "s3cr3t" in result.output
+    assert api.calls[-1][2]["json"]["events"] == ["read", "version", "comment", "proposal"]
+
+
+def test_webhook_list(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/webhooks",
+        httpx.Response(200, json={"data": [{"id": "wh1", "url": "https://x", "events": ["read"]}]}),
+    )
+    result = runner.invoke(app, ["artifact", "webhook", "list", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "wh1" in result.output
+
+
+def test_webhook_remove(runner, api):
+    api.route("DELETE", "/api/artifacts/p1/webhooks/wh1", httpx.Response(204))
+    result = runner.invoke(app, ["artifact", "webhook", "remove", "p1", "wh1"])
+    assert result.exit_code == 0, result.output
+    assert "removed" in result.output
+
+
+def test_invite_no_propose(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/invitations",
+        httpx.Response(201, json={"id": "pin_1", "guest_url": "https://hub/invite"}),
+    )
+    result = runner.invoke(app, ["artifact", "invite", "p1", "--name", "Guest", "--no-propose"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"name": "Guest", "may_propose": False}
+
+
+def test_invitation_update(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/invitations/pin_1",
+        httpx.Response(200, json={"id": "pin_1", "may_propose": False}),
+    )
+    result = runner.invoke(app, ["artifact", "invitation-update", "p1", "pin_1", "--no-may-propose"])
+    assert result.exit_code == 0, result.output
+    assert "may_propose=False" in result.output
+    assert api.calls[-1][2]["json"] == {"may_propose": False}
+
+
+def test_admin_artifacts_audience_set(runner, api):
+    api.route(
+        "PUT",
+        "/api/admin/service-accounts/svc1/artifact-audience",
+        httpx.Response(200, json={"service_account_id": "svc1", "group_ids": ["g1", "g2"]}),
+    )
+    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1", "--groups", "g1,g2"])
+    assert result.exit_code == 0, result.output
+    assert "g1" in result.output
+    assert api.calls[-1][2]["json"] == {"group_ids": ["g1", "g2"]}
+
+
+def test_admin_artifacts_audience_clear(runner, api):
+    api.route(
+        "PUT",
+        "/api/admin/service-accounts/svc1/artifact-audience",
+        httpx.Response(200, json={"service_account_id": "svc1", "group_ids": None}),
+    )
+    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1", "--clear"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"group_ids": None}
+
+
+def test_admin_artifacts_audience_requires_one_of_groups_or_clear(runner, api):
+    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1"])
+    assert result.exit_code == 2
+
+
+def test_publish_alias_prints_deprecation_notice(runner, api, tmp_path):
+    md = tmp_path / "r.md"
+    md.write_text("# R")
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://hub/p1"}))
+    result = runner.invoke(app, ["publish", "create", "--markdown", str(md)])
+    assert result.exit_code == 0, result.output
+    assert "agnes publish create` is now `agnes artifact create`" in result.output
 
 
 # ---------------------------------------------------------------------------
