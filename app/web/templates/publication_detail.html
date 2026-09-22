@@ -162,10 +162,22 @@
   .pd-compare__pane[hidden] { display: none; }
   .pd-compare__kind { margin: 0 0 8px; font-size: 12.5px; color: var(--ds-text-muted); }
   .pd-compare__side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .pd-compare__version { padding: 14px 16px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim); }
-  .pd-compare__version h4 { margin: 0 0 4px; font-size: 14px; }
-  .pd-compare__version p { margin: 0 0 10px; font-size: 12.5px; color: var(--ds-text-secondary); }
-  .pd-compare__sidecta { margin: 14px 0 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .pd-compare__version { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .pd-compare__vhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pd-compare__version h4 { margin: 0; font-size: 14px; }
+  /* Author HTML renders on its own background; the frame is a neutral
+     border around it, whatever the Agnes theme. */
+  .pd-compare__frame {
+    display: block; width: 100%; height: min(62vh, 640px); border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim);
+  }
+  .pd-compare__gate {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface-sunken); color: var(--ds-text-primary); font-size: 13px;
+  }
+  .pd-compare__gate[hidden] { display: none; }
+  .pd-compare__sidenote { margin: 10px 0 0; }
   .pd-diff { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: auto; font-family: var(--ds-font-mono); font-size: 12.5px; line-height: 1.55; }
   .pd-diff + .pd-diff, .pd-compare__kind + .pd-diff { margin-top: 0; }
   .pd-diff__row { display: grid; grid-template-columns: 44px 44px 18px minmax(0, 1fr); }
@@ -613,11 +625,13 @@
      rendered as a colour-coded line diff with unchanged runs folded, plus
      the `queries.json` diff when either side has one. Built with
      createElement/textContent only: the diff text is author content.
-   * Side by side — the two versions as they render. Author HTML is only
-     ever rendered on the publications host (spec §8.1: its sandbox CSP and
-     `frame-ancestors` do not admit this origin as a parent), so this tab
-     opens the host's own side-by-side view, where both versions sit in
-     sandboxed frames, rather than framing them here. #}
+   * Side by side — the two versions as they render, each in a sandboxed
+     frame of the reader host's `/p/{share}/v/{n}/embed`: the one reader
+     route whose `frame-ancestors` names this origin (exactly; see
+     docs/artifacts.md). The author HTML still runs only on the reader
+     host, in an opaque origin. Without a reader-host session the frames
+     get a small gate page that posts `agnes-artifact-embed-gate` to this
+     window, and the modal shows the sign-in hint above the frames. #}
 {% if versions and pub.head_version %}
 <div id="pd-compare-modal" class="modal-backdrop modal-overlay pd-compare" role="dialog" aria-modal="true" aria-labelledby="pd-compare-title">
   <div class="modal-card">
@@ -650,22 +664,29 @@
       </div>
       <div class="pd-compare__pane" id="pd-compare-side" role="tabpanel" aria-labelledby="pd-compare-tab-side" hidden>
         {% if pub.url %}
+        <div class="pd-compare__gate" id="pd-compare-gate" role="status" hidden>
+          <span id="pd-compare-gate-text">Open the artifact once to sign in on the reader host, then reopen this comparison.</span>
+          <a class="btn btn-secondary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open the artifact ↗</a>
+        </div>
         <div class="pd-compare__side">
           <div class="pd-compare__version">
-            <h4 id="pd-compare-side-from-title">Older version</h4>
-            <p>As readers saw it.</p>
-            <a class="btn btn-secondary btn-sm" id="pd-compare-side-from" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+            <div class="pd-compare__vhead">
+              <h4 id="pd-compare-side-from-title">Older version</h4>
+              <a class="btn btn-secondary btn-sm" id="pd-compare-side-from" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+            </div>
+            <iframe class="pd-compare__frame" id="pd-compare-frame-from" title="Older version preview"
+                    sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"></iframe>
           </div>
           <div class="pd-compare__version">
-            <h4 id="pd-compare-side-to-title">Newer version</h4>
-            <p>As readers see it now.</p>
-            <a class="btn btn-secondary btn-sm" id="pd-compare-side-to" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+            <div class="pd-compare__vhead">
+              <h4 id="pd-compare-side-to-title">Newer version</h4>
+              <a class="btn btn-secondary btn-sm" id="pd-compare-side-to" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+            </div>
+            <iframe class="pd-compare__frame" id="pd-compare-frame-to" title="Newer version preview"
+                    sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"></iframe>
           </div>
         </div>
-        <div class="pd-compare__sidecta">
-          <a class="btn btn-primary" id="pd-compare-visual" href="{{ pub.url }}" target="_blank" rel="noopener">Open both side by side ↗</a>
-          <span class="pd-note">Opens on the artifact's own site, where both versions render next to each other.</span>
-        </div>
+        <p class="pd-note pd-compare__sidenote">A read-only preview: live data and the reader menu load only when a version is opened on its own.</p>
         {% else %}
         {{ detail.empty('No publications host is configured, so the versions cannot be rendered here.', icon='file') }}
         {% endif %}

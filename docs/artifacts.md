@@ -501,10 +501,19 @@ Audited as `artifact.webhook.test`.
   On the detail page, *Compare with head* opens a modal: **Changes** renders
   the `json` diff as a colour-coded line diff with unchanged runs folded
   (plus the `queries.json` diff when either side has one), and **Side by
-  side** links to the reader host's own `?format=visual` view. It does not
-  frame the versions itself: author content only ever renders on the
-  publications host, whose frame policy (`frame-ancestors 'self'`) admits no
-  main-origin parent.
+  side** renders both picked versions next to each other, each in a
+  sandboxed frame (`sandbox="allow-scripts"`, no referrer) of the reader
+  host's read-only `GET /p/{share_id}/v/{number}/embed` — see *Security
+  model* for why that one route, and only it, admits the main origin as a
+  parent. The frames use the viewer's reader-host session; a browser that
+  has none gets a small gate page that tells the modal, which then asks the
+  viewer to open the artifact once to sign in. The reader-host session
+  cookie is `SameSite=Lax`, so a framed request carries it only when the
+  publications host is **same-site** with the main origin (a subdomain of
+  the same registrable domain, same scheme — the usual
+  `hub.agnes.example.com` next to `agnes.example.com`). On a cross-site
+  pairing, instance-only artifacts always show the hint and the per-version
+  *Open* links are the way in; public artifacts render either way.
 - Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
   evict silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
@@ -751,7 +760,27 @@ Link: </context>; rel="describedby", </llms.txt>; rel="help"
 
 Only `/p/{share_id}/review/frame` replaces `frame-ancestors 'none'` with
 `frame-ancestors 'self'` (and `X-Frame-Options: SAMEORIGIN`) — the one
-document the same-host review page is allowed to embed. Non-content
+document the same-host review page is allowed to embed.
+
+`/p/{share_id}/v/{number}/embed` is the one route the **main Agnes origin**
+may frame (the detail page's side-by-side comparison). Its policy is the
+content policy above with two changes: `frame-ancestors <main origin>` —
+exactly the scheme, host and port of `PUBLIC_URL` / `server.public_url`, the
+same setting the sign-in handoff uses, never `*` and never the reader host
+itself (`'none'` when no public URL is set) — and `connect-src 'none'`,
+because the embed is a read-only preview that carries no live-data token.
+It sends **no** `X-Frame-Options` (the header cannot name one other origin;
+the route marks itself so the app-wide security-header middleware does not
+default `DENY` onto it). The sandbox stays exactly as it is, access is the
+version view's (reader session, proposal visibility), there is no reader
+menu, and it is not counted as a read. A signed-out or locked caller gets a
+gate page framable by the same origin that only `postMessage`s its reason to
+that origin — never the sign-in page, whose handoff cannot run in a frame.
+Every other reader route keeps `frame-ancestors 'none'`/`'self'`. A reverse
+proxy in front of the reader host must therefore not stamp its own
+`X-Frame-Options` (the bundled `Caddyfile` does so only on the main
+domain's block): the app already sets the right framing headers per route,
+and an edge `DENY` would break both this embed and `/review/frame`. Non-content
 responses (JSON, the review page, the unlock form) get the ordinary app
 security-header set plus `noindex` instead of the sandbox.
 

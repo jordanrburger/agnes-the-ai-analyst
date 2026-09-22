@@ -60,8 +60,12 @@ from app.artifacts.headers import (
     GATE_CSP,
     apply_chrome_headers,
     apply_content_headers,
+    apply_embed_headers,
     apply_static_headers,
     asset_origin_for,
+    embed_csp,
+    embed_gate_csp,
+    main_origin,
 )
 from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
@@ -111,6 +115,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "review.js": ("publications/review.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("publications/gate.js", "application/javascript; charset=utf-8"),
+    "embed-gate.js": ("publications/embed-gate.js", "application/javascript; charset=utf-8"),
     "review.css": ("publications/review.css", "text/css; charset=utf-8"),
     "menu.css": ("publications/menu.css", "text/css; charset=utf-8"),
 }
@@ -150,7 +155,16 @@ def _wants_html(request: Request) -> bool:
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
 _DOCUMENT_ENDPOINTS = frozenset(
-    {"head_document", "raw_document", "one_version", "review_frame", "review", "source", "export_markdown"}
+    {
+        "head_document",
+        "raw_document",
+        "one_version",
+        "version_embed",
+        "review_frame",
+        "review",
+        "source",
+        "export_markdown",
+    }
 )
 
 
@@ -204,13 +218,18 @@ class _ReaderRoute(APIRoute):
     def get_route_handler(self):
         original = super().get_route_handler()
         document = getattr(self.endpoint, "__name__", "") in _DOCUMENT_ENDPOINTS
+        embed = getattr(self.endpoint, "__name__", "") == "version_embed"
 
         async def handler(request: Request) -> Response:
             try:
                 return await original(request)
             except HandoffRequired as challenge:
+                if embed and _challenge_format(request, document=True) == "html":
+                    return _embed_gate_response(request, challenge.share_id, "sign_in")
                 return _handoff_response(request, challenge, document=document)
             except PasswordChallenge as challenge:
+                if embed and _challenge_format(request, document=True) == "html":
+                    return _embed_gate_response(request, challenge.share_id, "password")
                 return _password_response(request, challenge, document=document)
             except HandoffUnavailable as challenge:
                 response = JSONResponse({"error": challenge.detail, "hint": challenge.hint}, status_code=503)
@@ -423,6 +442,22 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
+    return response
+
+
+def _embed_gate_response(request: Request, share_id: str, reason: str) -> Response:
+    """The ``401`` a browser gets for an embed it may not read yet.
+
+    Framable by the main origin (so the modal can learn why the frame is
+    empty) and nothing else; no handoff nonce is set, because a sign-in that
+    starts inside a frame lands on the main origin's handoff page, which
+    refuses to be framed. The reader signs in by opening the artifact once.
+    """
+    parent = main_origin()
+    response = HTMLResponse(pages.embed_gate_page(share_id, reason=reason, parent_origin=parent), status_code=401)
+    if reason == "sign_in":
+        response.headers["www-authenticate"] = _WWW_AUTHENTICATE
+    apply_embed_headers(response, csp=embed_gate_csp(asset_origin_for(request), parent), parent_origin=parent)
     return response
 
 
@@ -981,7 +1016,7 @@ def _route_catalogue() -> list[dict]:
 
 @router.get("/_static/{name}", dependencies=[Depends(_require_host_scope)])
 def static_asset(name: str) -> Response:
-    """Serve one of the eight allowlisted assets. Anything else is ``404``.
+    """Serve one of the allowlisted assets. Anything else is ``404``.
 
     ``name`` never reaches the filesystem: it is a dictionary key, and the
     path that does reach ``FileResponse`` is the constant stored beside it.
@@ -1240,6 +1275,33 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     if raw:
         return _document_response(stream, request=request)
     return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
+
+
+@router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def version_embed(request: Request, number: int, ctx: ReaderContext = _READ) -> Response:
+    """One version as a read-only preview the MAIN Agnes origin may frame.
+
+    The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
+    of these next to each other. Same access as :func:`one_version` (the
+    reader's own session, proposal visibility), but:
+
+    * ``frame-ancestors`` names exactly the main origin and no
+      ``X-Frame-Options`` is sent (:func:`app.artifacts.headers.embed_csp`);
+      every other reader route stays unframable by it;
+    * no reader menu and no live-data token — a preview, not a reading
+      session — so ``connect-src`` is ``'none'``;
+    * not recorded as a read: the person comparing is managing the
+      artifact, not reading it.
+    """
+    _require_version_visibility(ctx, number)
+    parent = main_origin()
+    stream = _service().read_html(ctx.publication_id, number)
+    body = _with_head_snippet(stream, _ai_snippet(ctx, number))
+    response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request))
+    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent), parent_origin=parent)
+    return response
 
 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:

@@ -24,7 +24,9 @@ Why each piece earns its place:
   NOT there: no ``https:``, so a publication cannot pull a script off the
   network, and no ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
-  (:data:`FRAME_CSP`), the one document the same-host review page embeds.
+  (:data:`FRAME_CSP`), the one document the same-host review page embeds,
+  and ``/v/{n}/embed`` (:func:`embed_csp`), the read-only preview the MAIN
+  Agnes origin's compare modal frames — named exactly, never ``*``.
 * ``X-Robots-Tag`` is on EVERY reader response, content or not: a share link
   is "anyone who has the link", which is not the same as "index me".
 
@@ -41,7 +43,9 @@ must NOT be sandboxed into an opaque origin.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from starlette.responses import Response
@@ -148,6 +152,101 @@ def apply_content_headers(response: Response, *, frame: bool = False, asset_orig
     h["link"] = DESCRIBED_BY_LINK
 
 
+#: Private response header by which a route tells
+#: :class:`app.middleware.security_headers.SecurityHeadersMiddleware` "my CSP
+#: names an explicit ``frame-ancestors`` allowlist — do not default an
+#: ``X-Frame-Options`` onto me". The middleware strips it before the response
+#: leaves the process. ``X-Frame-Options`` cannot express "this one other
+#: origin" (``ALLOW-FROM`` is dead in every engine), and leaving ``DENY`` next
+#: to a CSP allowlist makes the response's two framing statements disagree.
+FRAME_ALLOWLIST_SENTINEL = "x-agnes-frame-allowlist"
+
+#: A browser origin: scheme, lower-case host (or bracketed IPv6), optional port.
+_ORIGIN_RE = re.compile(r"^https?://(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$")
+
+
+def main_origin() -> str:
+    """``scheme://host[:port]`` of the MAIN Agnes site, or ``""``.
+
+    Derived from the same setting the sign-in handoff redirects to
+    (:func:`app.instance_config.get_public_url`), reduced to an origin: path,
+    query and credentials are dropped, and anything that is not a plain
+    origin is refused rather than spliced into a CSP directive.
+    """
+    from app.instance_config import get_public_url
+
+    raw = get_public_url()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    origin = f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+    return origin if _ORIGIN_RE.match(origin) else ""
+
+
+def embed_csp(asset_origin: str | None, parent_origin: str) -> str:
+    """The content policy for ``/p/{share_id}/v/{n}/embed``.
+
+    Identical to :func:`content_csp` — the sandbox without
+    ``allow-same-origin`` stays the load-bearing clause — except:
+
+    * ``frame-ancestors`` names exactly ``parent_origin`` (the main Agnes
+      site, never ``*``, never the reader host itself), or ``'none'`` when
+      the instance has no public URL to name;
+    * ``connect-src 'none'``: the embed is a read-only preview and carries no
+      live-data token, so there is no channel worth opening.
+    """
+    policy = content_csp(asset_origin)
+    if asset_origin:
+        policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
+    ancestors = parent_origin or "'none'"
+    return policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")
+
+
+def embed_gate_csp(asset_origin: str, parent_origin: str) -> str:
+    """The policy of the small "sign in on the reader host first" page an
+    embed answers a signed-out caller with: :data:`GATE_CSP`'s shape (one
+    same-host script, inline styles, nothing else), framable by the main
+    origin so the parent can be told why the frame is empty."""
+    ancestors = parent_origin or "'none'"
+    script = f"'self' {asset_origin}" if asset_origin else "'self'"
+    return (
+        f"default-src 'none'; script-src {script}; style-src 'unsafe-inline'; img-src data:; "
+        f"form-action 'none'; frame-ancestors {ancestors}; base-uri 'none'; object-src 'none'"
+    )
+
+
+def apply_embed_headers(response: Response, *, csp: str, parent_origin: str) -> None:
+    """Stamp an embed response (the document or its gate page).
+
+    With a parent origin to name, ``X-Frame-Options`` is left OFF and the
+    middleware is told not to default one on (see
+    :data:`FRAME_ALLOWLIST_SENTINEL`); without one, the response is as
+    unframable as every other reader response.
+    """
+    h = response.headers
+    h["content-security-policy"] = csp
+    if parent_origin:
+        h[FRAME_ALLOWLIST_SENTINEL] = "1"
+        if "x-frame-options" in h:
+            del h["x-frame-options"]
+    else:
+        h["x-frame-options"] = "DENY"
+    h["x-content-type-options"] = "nosniff"
+    h["referrer-policy"] = "no-referrer"
+    h["cache-control"] = "private, no-store"
+    h["permissions-policy"] = PERMISSIONS_POLICY
+    h["x-robots-tag"] = ROBOTS
+
+
 def apply_chrome_headers(response: Response) -> None:
     """Stamp the non-content set: Agnes's own pages and JSON on the host.
 
@@ -185,11 +284,16 @@ def apply_static_headers(response: Response) -> None:
 __all__ = [
     "CONTENT_CSP",
     "DESCRIBED_BY_LINK",
+    "FRAME_ALLOWLIST_SENTINEL",
     "FRAME_CSP",
     "GATE_CSP",
     "PERMISSIONS_POLICY",
     "ROBOTS",
     "apply_chrome_headers",
     "apply_content_headers",
+    "apply_embed_headers",
     "apply_static_headers",
+    "embed_csp",
+    "embed_gate_csp",
+    "main_origin",
 ]

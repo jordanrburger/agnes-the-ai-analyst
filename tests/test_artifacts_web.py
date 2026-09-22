@@ -467,6 +467,30 @@ def test_versions_open_a_comparison_modal_not_a_raw_diff_tab(web_client, owner_h
     assert "Side by side" in text and "Changes" in text
 
 
+def test_side_by_side_frames_the_reader_embed_sandboxed(web_client, owner_headers, fake_service):
+    """The Side by side tab renders both versions in place: two frames of the
+    reader host's embed route, sandboxed without same-origin, sending no
+    referrer, with a sign-in hint for a browser the reader host does not know."""
+    import re
+    from pathlib import Path
+
+    pub = _make_pub(fake_service, "Framed doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    frames = re.findall(r"<iframe[^>]*pd-compare__frame[^>]*>", text)
+    assert len(frames) == 2
+    for tag in frames:
+        assert 'sandbox="allow-scripts"' in tag
+        assert "allow-same-origin" not in tag
+        assert 'referrerpolicy="no-referrer"' in tag
+        assert 'loading="lazy"' in tag
+    assert 'id="pd-compare-gate"' in text and "sign in on the reader host" in text
+    js = Path("app/web/static/js/publications.js").read_text()
+    assert '"/embed"' in js
+    assert "agnes-artifact-embed-gate" in js
+    # Only a message from one of the two frames may raise the hint.
+    assert "e.source === frames[k].contentWindow" in js
+
+
 def test_data_mode_is_three_plain_language_choices(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Mode doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
