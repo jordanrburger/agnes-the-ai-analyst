@@ -31,20 +31,14 @@ chokepoint, so a PRIVATE entity reaches exactly the groups it was shared with
 and no one else. Sharing one is therefore an ordinary owner-scoped grant, with
 the same containment rules as every other type.
 
-What is still missing is a different thing, and remains a real gap:
-
-  TODO — an owner cannot change their own store entity's ACCESS tier. A skill
-  kept Private has no path to Everyone from any surface: ``access`` is
-  accept-only at create (``POST /api/store/entities`` and its ``from-markdown``
-  sibling), and ``PUT /api/store/entities/{id}`` carries no ``access`` field.
-  Sharing it with a group is now possible; publishing it to the whole instance
-  after the fact is not.
-
-  The endpoint owes: private→everyone re-entering the guardrail/LLM review
-  pipeline as a fresh ``access=everyone`` upload does (landing on ``pending``,
-  never flipping ``visibility_status`` straight to ``approved``);
-  everyone→private as the cheap direction; owner-or-admin gating; DuckDB +
-  Postgres repo siblings in one change; REST × CLI × MCP coverage.
+The remaining gap this section used to describe — an owner had no path to
+change their own store entity's ACCESS tier after creation — is closed:
+``PUT /api/store/entities/{id}`` now accepts ``access`` (``agnes store update
+--access``, the MCP ``store_update`` tool). private→everyone re-enters the
+same guardrail/LLM review pipeline a fresh ``access=everyone`` upload does
+and lands on ``pending`` — never straight to ``approved``; everyone→private
+is a plain, review-free visibility flip. See
+``app.api.store._apply_access_tier_change``.
 
 ``agent`` IS shareable here even though agents are not listed in the Library
 (they live on ``/agents``): the grants are real because ``GET /api/v1/agents``

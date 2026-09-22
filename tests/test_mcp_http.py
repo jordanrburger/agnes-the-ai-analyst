@@ -620,6 +620,7 @@ class TestToolRegistration:
             # job's status/result — the counterpart to `admin_job_get` for a
             # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
             "agent_job_get",
+            "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.

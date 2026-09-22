@@ -4144,6 +4144,12 @@ KNOWN_UNTESTED = {
     # PUT /api/v1/agents/{agent_id}, whose backend split is already
     # exercised by tests/db_pg/test_agents_contract.py.
     "POST /api/agents/{agent_id}/builder/turn",
+    # The engine-backed half of the same builder — covered by
+    # tests/test_agent_builder_engine.py (the trailer parser, the sanitizer,
+    # the owner check). It parses a reply the page already holds and writes
+    # NOTHING (there is no apply on this path; Save is the only write), so
+    # there is no persistence of its own for a PG smoke test to exercise.
+    "POST /api/agents/{agent_id}/builder/engine-reply",
     # One /skills builder turn. Behaviourally covered by
     # tests/test_entity_builder_turns.py. Stateless and writes nothing — no
     # persistence of its own for a PG smoke test to exercise.
@@ -4628,6 +4634,72 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_conversation_export_pg.py (admin gate, policy gate,
     # cursor pagination across pages, format=json, audit row).
     "GET /api/admin/conversations/corpus",
+    # Artifacts (publications, spec 2026-09-15) — off by default
+    # (`artifacts.enabled`) and Postgres-only: every route resolves a PG-only
+    # repo (publications / publication_comments / design_systems) and answers
+    # the typed 501 on the DuckDB half of this both-backends sweep, and every
+    # real path needs a created artifact plus a configured object store, so
+    # none is parameter-free. Covered in dedicated harnesses instead:
+    # tests/test_artifacts_api.py (routing + level gates against a faked
+    # service, DuckDB 501 fail-clean), tests/db_pg/test_artifacts_api_pg.py
+    # (real PG end to end: create/list/get/patch, visibility, invitations,
+    # comments + replies + resolve, trash/restore/purge, diff, admin usage +
+    # transfer-ownership, design-system CRUD + versions),
+    # tests/test_artifacts_gc_api.py (admin GC), tests/test_artifacts_web.py
+    # + tests/test_artifacts_handoff.py (the /artifacts web pages),
+    # tests/test_design_systems_import_examples.py + tests/db_pg/
+    # test_design_systems_import_examples_pg.py (starter import),
+    # tests/test_artifacts_publish_from_files.py (the chat-session and
+    # Library-file "Publish" actions), and the parity sweeps'
+    # _PG_ONLY_ROUTE_EXEMPTIONS fail-clean assertions. Password, rotate-link,
+    # head pin, version delete and design-system fork are exercised at the
+    # service/repo layer (tests/artifacts/test_service.py, tests/db_pg/
+    # test_artifacts_pg.py, tests/db_pg/test_design_systems_pg.py) and through
+    # the CLI contract in tests/cli/test_artifact_cli.py.
+    "GET /api/artifacts",
+    "POST /api/artifacts",
+    "GET /api/artifacts/{publication_id}",
+    "PATCH /api/artifacts/{publication_id}",
+    "DELETE /api/artifacts/{publication_id}",
+    "DELETE /api/artifacts/{publication_id}/purge",
+    "POST /api/artifacts/{publication_id}/restore",
+    "PUT /api/artifacts/{publication_id}/visibility",
+    "PUT /api/artifacts/{publication_id}/password",
+    "DELETE /api/artifacts/{publication_id}/password",
+    "POST /api/artifacts/{publication_id}/rotate-link",
+    "PUT /api/artifacts/{publication_id}/head",
+    "GET /api/artifacts/{publication_id}/versions",
+    "POST /api/artifacts/{publication_id}/versions",
+    "GET /api/artifacts/{publication_id}/versions/{number}",
+    "DELETE /api/artifacts/{publication_id}/versions/{number}",
+    "POST /api/artifacts/{publication_id}/versions/{number}/promote",
+    "GET /api/artifacts/{publication_id}/diff/{spec}",
+    "GET /api/artifacts/{publication_id}/invitations",
+    "POST /api/artifacts/{publication_id}/invitations",
+    "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}",
+    "GET /api/artifacts/{publication_id}/comments",
+    "POST /api/artifacts/{publication_id}/comments",
+    "DELETE /api/artifacts/{publication_id}/comments/{thread_id}",
+    "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies",
+    "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve",
+    "GET /api/admin/artifacts/usage",
+    "POST /api/admin/artifacts/gc",
+    "POST /api/admin/artifacts/{publication_id}/transfer-ownership",
+    "GET /api/design-systems",
+    "POST /api/design-systems",
+    "GET /api/design-systems/{ref}",
+    "PUT /api/design-systems/{ref}",
+    "DELETE /api/design-systems/{ref}",
+    "POST /api/design-systems/{ref}/versions",
+    "DELETE /api/design-systems/{ref}/versions/{number}",
+    "POST /api/design-systems/{ref}/fork",
+    "POST /api/admin/design-systems/import-examples",
+    "GET /artifacts",
+    "GET /artifacts/design-systems",
+    "GET /artifacts/handoff",
+    "GET /artifacts/{publication_id}",
+    "POST /api/chat/sessions/{chat_id}/files/publish",
+    "POST /api/collections/{collection_id}/files/{file_id}/publish",
 }
 
 
