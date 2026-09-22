@@ -130,7 +130,15 @@ def _rebuild_from_registry_locked(output_dir: str | None) -> dict[str, Any]:
                 key, kind = resolve_sync_state_key_and_kind(name, row)
                 state.set_error(key, "missing_connection_token", key_kind=kind)
             combined["errors"].append({"table": f"(connection: {connection_id})", "error": str(exc)})
-            first_group = False
+            # Devin review (#2624/#2711, BUG_..._0002): `first_group` means
+            # "has any group actually WRITTEN this rebuild yet", not "have we
+            # visited the first group" — a group skipped here never called
+            # `extractor.run()`, so it must not be the one that flips
+            # `merge=True` onto the next group. Advancing it here made the
+            # first group to actually run seed (`merge=True`) from whatever
+            # extract.duckdb already existed on disk instead of starting
+            # fresh, so a row the registry no longer has kept surviving in
+            # `_meta` — a "full-registry rebuild" that silently wasn't one.
             continue
 
         result = extractor.run(target_dir, group_rows, url, token, merge=not first_group)

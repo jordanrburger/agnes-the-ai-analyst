@@ -1668,7 +1668,6 @@ class SyncOrchestrator:
         # scope, and the orchestrator must stay importable on an instance that
         # has no Databricks configured at all.
         from connectors.databricks.attach import UC_EXTENSION, attach_unity_catalog
-        from connectors.keboola.remote_attach import GLOBAL_ALIAS as KEBOOLA_GLOBAL_ALIAS
         from connectors.snowflake.attach import (
             SF_EXTENSION,
             attach_snowflake,
@@ -1728,21 +1727,24 @@ class SyncOrchestrator:
                 from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                 token = resolve_snowflake_token_for_token_env(token_env)
-            elif token_env and extension == "keboola" and alias != KEBOOLA_GLOBAL_ALIAS:
-                # #2624: a connection-scoped Keboola alias (`kbc_<connection_
-                # id>`, never the legacy global `kbc`) has no credential the
-                # generic resolver below can see — that one only reads the
-                # process env and the INSTANCE-WIDE named-secret vault,
-                # never a connection's own vault slot
-                # (`connection_secrets_repo`, keyed by `connection_id`). The
-                # connection is recovered by matching this alias against the
-                # instance's registered Keboola connections (the
-                # `_remote_attach` row itself carries no `connection_id`
-                # column — an extract-contract change out of scope here).
-                from connectors.keboola.remote_attach import resolve_token_for_alias
+                if not token:
+                    token = resolve_remote_attach_token(token_env)
+            elif token_env and extension == "keboola":
+                # #2624/#2711 (Devin review — BUG + SEC): shared with the
+                # read-only query path's replay of the same row
+                # (`src.db._reattach_remote_extensions`), so the two can
+                # never drift apart on which credential a Keboola alias
+                # resolves to. For a connection-scoped alias
+                # (`kbc_<connection_id>`) this DELIBERATELY does not fall
+                # through to the generic env/named-secret resolver below —
+                # every Keboola `_remote_attach` row shares the same literal
+                # `token_env`, so a fallback would silently ATTACH a named
+                # connection's URL with the GLOBAL project's token (CWE-668)
+                # instead of skipping the ATTACH.
+                from connectors.keboola.remote_attach import resolve_keboola_attach_token
 
-                token = resolve_token_for_alias(alias)
-            if not token:
+                token = resolve_keboola_attach_token(alias, token_env, fallback=resolve_remote_attach_token)
+            elif token_env:
                 token = resolve_remote_attach_token(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)

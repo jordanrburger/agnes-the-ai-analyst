@@ -167,6 +167,47 @@ class TestRebuildFromRegistry:
         assert state["status"] == "error"
         assert state["error"] == "missing_connection_token"
 
+    def test_a_failed_first_group_does_not_disable_pruning_for_the_next(self, registry_env, monkeypatch):
+        """Devin review on #2624/#2711 (BUG_..._0002): when the FIRST
+        dispatched group's credential is unresolvable, the next (healthy)
+        group must still run fresh (`merge=False`) — a skipped group must
+        not count as "this rebuild has already written something", or the
+        next group would seed from whatever stale extract.duckdb already
+        exists on disk, and a table removed from the registry would keep
+        surviving despite this being a full-registry rebuild."""
+        monkeypatch.delenv("KEBOOLA_STACK_URL", raising=False)
+        monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
+
+        from src.repositories import connection_secrets_repo, source_connections_repo
+
+        source_connections_repo().create(
+            id="conn-a",
+            name="Project A",
+            source_type="keboola",
+            config={"stack_url": "https://a.keboola.com"},
+        )
+        connection_secrets_repo().upsert("conn-a", "conn-a-token")
+
+        # The global (None) group is dispatched FIRST by construction
+        # (group_keboola_rows_by_connection sorts None first) and has no
+        # resolvable credential here; conn-a's group is healthy and runs
+        # second.
+        _register(_row("kbc_live", query_mode="remote"))
+        _register(_row("conn_a_live", query_mode="remote", connection_id="conn-a"))
+
+        calls = _patch_run(monkeypatch)
+
+        from connectors.keboola.extract_init import rebuild_from_registry
+
+        result = rebuild_from_registry()
+
+        assert len(calls) == 1
+        assert calls[0]["url"] == "https://a.keboola.com"
+        assert calls[0]["merge"] is False, (
+            "the first group that actually runs must be fresh, not merged onto a stale extract"
+        )
+        assert any("(connection: None)" in e.get("table", "") for e in result["errors"])
+
     def test_defaults_to_the_standard_extracts_keboola_output_dir(self, registry_env, monkeypatch):
         _register(_row("kbc_live", query_mode="remote"))
         calls = []

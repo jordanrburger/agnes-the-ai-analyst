@@ -1,5 +1,7 @@
 """Keboola extractor — produces extract.duckdb + data/*.parquet using DuckDB Keboola extension."""
 
+import contextlib
+import fcntl
 import logging
 import os
 import uuid
@@ -1113,7 +1115,63 @@ def _try_attach_extension(
         return False
 
 
+@contextlib.contextmanager
+def _extract_write_lock(output_path: Path):
+    """Blocking, cross-process advisory lock serializing every writer to
+    this Keboola extract (``<output_path>/extract.duckdb``).
+
+    Devin review on #2624/#2711 (BUG_..._0003): a scheduled sync pass
+    invokes :func:`run` once per credential group in a CHILD PROCESS
+    (``app.api.sync``'s extractor subprocess), while a `remote` row's
+    synchronous at-registration rebuild
+    (``connectors.keboola.extract_init.rebuild_from_registry``) invokes it
+    IN-PROCESS under its own ``_REBUILD_LOCK`` — a ``threading.RLock``,
+    which only serializes callers inside that one process and is invisible
+    to the subprocess. Both write the SAME fixed ``extract.duckdb.tmp``
+    path (unlinked, optionally seeded, then moved onto the live file), so
+    without a lock spanning BOTH call sites one writer's unlink/move could
+    delete or half-publish the other's in-flight build.
+
+    ``fcntl.flock`` is cross-process (unlike ``threading.Lock``), mirroring
+    the pattern ``connectors/bigquery/extractor.py::_try_acquire_file_lock``
+    already uses for the same class of problem — blocking here (not
+    try-and-fail) because a scheduled sweep and a synchronous registration
+    rebuild should simply wait their turn rather than abort one of them.
+    """
+    output_path.mkdir(parents=True, exist_ok=True)
+    lock_path = output_path / ".extract_write.lock"
+    f = open(lock_path, "w")
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        finally:
+            f.close()
+
+
 def run(
+    output_dir: str,
+    table_configs: list[dict[str, Any]],
+    keboola_url: str,
+    keboola_token: str,
+    merge: bool = False,
+) -> dict[str, Any]:
+    """Cross-process-locked entry point — see :func:`_run_locked` for the
+    extraction contract itself (args, ``merge`` semantics, return value).
+
+    Every writer to ``output_dir``'s extract (the scheduled-sync subprocess
+    and the synchronous registration rebuild alike) goes through this
+    function, never :func:`_run_locked` directly, so
+    :func:`_extract_write_lock` actually serializes them — see its
+    docstring for why that lock has to be cross-process (#2624/#2711).
+    """
+    with _extract_write_lock(Path(output_dir)):
+        return _run_locked(output_dir, table_configs, keboola_url, keboola_token, merge=merge)
+
+
+def _run_locked(
     output_dir: str,
     table_configs: list[dict[str, Any]],
     keboola_url: str,

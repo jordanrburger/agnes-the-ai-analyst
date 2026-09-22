@@ -63,6 +63,17 @@ def alias_for_connection(connection_id: str | None) -> str:
     DuckDB identifier (non-ASCII, too long, empty after sanitizing) still
     gets a stable, safe alias via a short hash, rather than losing the row's
     remote view outright.
+
+    Collision note (Devin review on #2624/#2711): sanitizing collapses every
+    disallowed character to `_`, so `conn-a` and `conn_a` would derive the
+    SAME alias if both were ever real `connection_id` values. They cannot be
+    today — every writer of a `source_connections` row (`app/api/admin_
+    source_connections.py`, `app/auth/keboola_provisioning.py`,
+    `app/connections_seed.py`) mints `id=str(uuid4())`, and a UUID4 string
+    never contains `_`. This function does not itself enforce that
+    invariant; a future caller that hands it a non-UUID `connection_id`
+    (an import/migration path, say) must pick IDs that stay distinct after
+    this sanitizing, or this function needs revisiting first.
     """
     if not connection_id:
         return GLOBAL_ALIAS
@@ -133,3 +144,35 @@ def resolve_token_for_alias(alias: str) -> str:
     import os
 
     return os.environ.get(token_env, "")
+
+
+def resolve_keboola_attach_token(alias: str, token_env: str, *, fallback) -> str:
+    """The one credential-resolution decision for a Keboola `_remote_attach`
+    row's re-ATTACH, shared verbatim by both replay sites —
+    `src.orchestrator.SyncOrchestrator._attach_remote_extensions` (the
+    rebuild/scheduler path) and `src.db._reattach_remote_extensions` (the
+    read-only query path, including the long-lived DuckLake reader).
+
+    Devin review on #2624/#2711 (BUG + SEC findings): before this helper
+    existed, only the orchestrator's rebuild path knew to resolve a named
+    alias through its connection's own vault slot — `src.db`'s query path
+    still called the generic env/named-secret resolver, which cannot see a
+    connection-scoped vault slot at all. Worse, on BOTH paths a named alias
+    that failed to resolve fell through to that same generic resolver as a
+    second attempt — and since every Keboola `_remote_attach` row carries
+    the SAME literal `token_env` (`'KEBOOLA_STORAGE_TOKEN'`) regardless of
+    alias, that "fallback" always found the GLOBAL project's token and
+    silently ATTACHed a NAMED project's URL with it (CWE-668: a named
+    connection's data queried under the wrong, unrelated credential).
+
+    `alias == GLOBAL_ALIAS`: `token_env` genuinely names the global,
+    instance-wide credential here, so `fallback` (the generic resolver) is
+    correct and unchanged from before this fix.
+
+    Any other (connection-scoped) alias: :func:`resolve_token_for_alias` is
+    the ONLY correct source, and there is deliberately no fallback — an
+    empty return means "skip this ATTACH", never "try the global one".
+    """
+    if alias == GLOBAL_ALIAS:
+        return fallback(token_env)
+    return resolve_token_for_alias(alias)

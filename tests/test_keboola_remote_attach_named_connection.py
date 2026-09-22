@@ -360,3 +360,163 @@ class TestOrchestratorKeboolaRemoteAttachCredential:
             conn.close()
 
         assert calls == [], "the global `kbc` alias must never reach the connection-scoped resolver"
+
+    def test_an_unresolved_named_alias_never_falls_back_to_the_global_token(self, orch_env, monkeypatch):
+        """Devin review on #2624/#2711 (SEC_..._0001 + BUG_..._0001, CWE-668):
+        before this fix, a named alias whose connection-scoped resolution
+        failed fell through to the SAME generic resolver the global `kbc`
+        alias uses — and since every Keboola `_remote_attach` row carries
+        the identical literal `token_env`, that fallback always found the
+        GLOBAL project's token and ATTACHed the NAMED project's URL with it.
+        No connection is registered here at all, so `resolve_token_for_alias`
+        is guaranteed to return "" — this must skip the ATTACH, not succeed
+        with the wrong credential."""
+        import connectors.keboola.remote_attach as remote_attach_mod
+        import src.orchestrator as orchestrator_mod
+        from src.orchestrator import SyncOrchestrator
+
+        generic_calls = []
+        monkeypatch.setattr(
+            orchestrator_mod,
+            "resolve_remote_attach_token",
+            lambda token_env: generic_calls.append(token_env) or "GLOBAL-TOKEN-MUST-NOT-BE-USED",
+        )
+        # A global token IS available in the environment — proving the skip
+        # is not merely "nothing to fall back to".
+        monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "GLOBAL-TOKEN-MUST-NOT-BE-USED")
+
+        alias = "kbc_conn_unregistered"
+        assert remote_attach_mod.resolve_token_for_alias(alias) == ""
+
+        conn = duckdb.connect(":memory:")
+        try:
+            conn.execute("ATTACH ':memory:' AS srcdb")
+            conn.execute(
+                "CREATE TABLE srcdb._remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)"
+            )
+            conn.execute(
+                "INSERT INTO srcdb._remote_attach VALUES (?, 'keboola', ?, 'KEBOOLA_STORAGE_TOKEN')",
+                [alias, "https://unregistered.keboola.com"],
+            )
+
+            class _AllowAllGate:
+                def allows(self, source_name):
+                    return True
+
+            orch = SyncOrchestrator()
+            orch._attach_remote_extensions(conn, "srcdb", gate=_AllowAllGate())
+
+            attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        finally:
+            conn.close()
+
+        assert generic_calls == [], "an unresolved named alias must never reach the generic (global) resolver"
+        assert alias not in attached, "the ATTACH must be skipped, never sent with the wrong (global) credential"
+
+
+# ── src.db._reattach_remote_extensions (query path) — same fix, other site ─
+#
+# Devin review on #2624/#2711 (BUG_..._0001): the rebuild path above and this
+# read-only query path independently replay `_remote_attach`, and only the
+# rebuild path originally knew to resolve a named Keboola alias through its
+# connection vault — this path (which EVERY read-only connection open runs,
+# including the long-lived DuckLake reader) still called the generic
+# resolver, which cannot see a connection-scoped vault slot at all.
+
+
+def _make_keboola_extract(path: Path, alias: str, url: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    c = duckdb.connect(str(path))
+    c.execute("CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)")
+    c.execute(
+        "INSERT INTO _remote_attach VALUES (?, 'keboola', ?, 'KEBOOLA_STORAGE_TOKEN')",
+        [alias, url],
+    )
+    c.close()
+
+
+class TestQueryPathKeboolaRemoteAttachCredential:
+    def test_named_connection_alias_resolves_via_its_own_vault_slot(self, orch_env, monkeypatch, tmp_path):
+        from src.db import _reattach_remote_extensions
+        from src.repositories import connection_secrets_repo, source_connections_repo
+        from tests._remote_attach_gate_util import allow_every_remote_source
+
+        allow_every_remote_source(monkeypatch)
+
+        source_connections_repo().create(
+            id="conn-a",
+            name="Project A",
+            source_type="keboola",
+            config={"stack_url": "https://a.keboola.com"},
+        )
+        connection_secrets_repo().upsert("conn-a", "conn-a-vault-token")
+
+        from connectors.keboola.remote_attach import alias_for_connection
+
+        alias = alias_for_connection("conn-a")
+
+        extracts_dir = tmp_path / "extracts"
+        _make_keboola_extract(extracts_dir / "keboola" / "extract.duckdb", alias, "https://a.keboola.com")
+
+        # A global env token that must NEVER be used for this named-connection
+        # alias — the whole point of the fix.
+        monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "global-should-not-be-used")
+
+        import connectors.keboola.remote_attach as remote_attach_mod
+
+        calls = []
+        original = remote_attach_mod.resolve_token_for_alias
+
+        def spy(a):
+            calls.append(a)
+            return original(a)
+
+        monkeypatch.setattr(remote_attach_mod, "resolve_token_for_alias", spy)
+
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts_dir / 'keboola' / 'extract.duckdb'}' AS keboola (READ_ONLY)")
+        try:
+            _reattach_remote_extensions(conn, extracts_dir)
+        finally:
+            conn.close()
+
+        assert calls == [alias], "the query path must resolve this alias via the Keboola-specific resolver too"
+
+    def test_an_unresolved_named_alias_never_falls_back_to_the_global_token(self, orch_env, monkeypatch, tmp_path):
+        """Mirrors the rebuild-path test of the same name — this is the
+        read-only query path Devin's BUG finding named explicitly as still
+        vulnerable to the CWE-668 fallback before this fix."""
+        from src.db import _reattach_remote_extensions
+        from tests._remote_attach_gate_util import allow_every_remote_source
+
+        allow_every_remote_source(monkeypatch)
+
+        alias = "kbc_conn_unregistered"
+        extracts_dir = tmp_path / "extracts"
+        _make_keboola_extract(extracts_dir / "keboola" / "extract.duckdb", alias, "https://unregistered.keboola.com")
+
+        # `src.db._reattach_remote_extensions` imports `resolve_remote_
+        # attach_token` LOCALLY (inside the function, unlike orchestrator.py's
+        # module-level import), so the patch target is the source module.
+        import src.orchestrator_security as security_mod
+
+        generic_calls = []
+        monkeypatch.setattr(
+            security_mod,
+            "resolve_remote_attach_token",
+            lambda token_env: generic_calls.append(token_env) or "GLOBAL-TOKEN-MUST-NOT-BE-USED",
+        )
+        monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "GLOBAL-TOKEN-MUST-NOT-BE-USED")
+
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts_dir / 'keboola' / 'extract.duckdb'}' AS keboola (READ_ONLY)")
+        try:
+            _reattach_remote_extensions(conn, extracts_dir)
+            attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        finally:
+            conn.close()
+
+        assert generic_calls == [], "an unresolved named alias must never reach the generic (global) resolver"
+        assert alias not in attached, "the ATTACH must be skipped, never sent with the wrong (global) credential"
