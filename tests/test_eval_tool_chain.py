@@ -731,3 +731,58 @@ def test_a_persona_with_path_characters_cannot_escape_the_run_directory(tmp_path
     path = write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": "../../etc/passwd"}))
     assert path.parent == tmp_path / "R1" / "A4"
     assert "/" not in path.name
+
+
+def test_two_personas_that_sanitise_alike_still_get_their_own_file(tmp_path):
+    """Sanitising is many-to-one: `sales/eu` and `sales eu` both reduce to
+    `sales-eu`, so the second run overwrote the first — the very collision the
+    persona component exists to stop, reintroduced one level down."""
+    from scripts.eval.records import iter_records
+
+    for persona in ("sales/eu", "sales eu"):
+        rec = _record("A4", _calls("fact_search"))
+        write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
+
+    assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
+
+
+def test_a_plain_persona_name_is_not_decorated(tmp_path):
+    """The digest is for names that needed changing; the common case stays
+    readable for whoever is reading the run directory."""
+    from scripts.eval.records import persona_slug
+
+    assert persona_slug("principal") == "principal"
+    assert persona_slug("sales-eu") == "sales-eu"
+
+
+def test_a_persona_rerun_retires_the_pre_persona_record(tmp_path):
+    """A runs directory written before personas were in the name holds
+    `X1_1.json` for the same slot. The qualified write no longer replaces it,
+    so without cleanup `iter_records` counted three records for two runs and
+    inflated every rate taken over the directory."""
+    from scripts.eval.records import iter_records
+
+    legacy = write_record(tmp_path, _record("A4", _calls("fact_search")))
+    assert legacy.name == "P1_1.json"
+
+    for persona in ("principal", "associate"):
+        rec = _record("A4", _calls("fact_search"))
+        write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": persona}))
+
+    assert not legacy.exists()
+    assert len(list(iter_records(tmp_path, "R1", arm="A4"))) == 2
+
+
+def test_retiring_the_legacy_record_touches_only_its_own_run_slot(tmp_path):
+    """Scoped to one exact path, never a glob — another run index, prompt or
+    arm is a different attempt and must survive."""
+    other_run = write_record(tmp_path, RunRecord(**{**_record("A4", None).__dict__, "run_index": 2}))
+    other_prompt = write_record(tmp_path, RunRecord(**{**_record("A4", None).__dict__, "prompt_id": "P2"}))
+    other_arm = write_record(tmp_path, _record("A0", None))
+
+    rec = _record("A4", None)
+    write_record(tmp_path, RunRecord(**{**rec.__dict__, "persona": "principal"}))
+
+    assert other_run.exists()
+    assert other_prompt.exists()
+    assert other_arm.exists()

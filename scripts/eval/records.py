@@ -1,14 +1,24 @@
 """The machine-readable run record -- "the run is the artifact" (design spec
 Sec 15.5). Every arm executor and every manual-transcript import produces one
-`RunRecord`, written as one JSON file per (round, arm, prompt, run#) under
-`runs/<round>/<arm>/<prompt>_<run#>.json`. Nothing is ever appended in place:
-a re-run of the same triple overwrites its own file, so the run directory
-always reflects the latest attempt and a crash mid-round loses at most the
-one in-flight run.
+`RunRecord`, written as one JSON file per (round, arm, prompt, persona, run#)
+under `runs/<round>/<arm>/`:
+
+    <prompt>_<run#>.json              - a run with no persona
+    <prompt>_<persona>_<run#>.json    - one persona of a multi-persona round
+
+The persona is in the name because a round loops personas INSIDE
+`(prompt, run_index)`, so without it each persona overwrote the previous
+one's file and a two-persona round kept half its own results. See
+`record_path` for how a persona becomes a filename component.
+
+Nothing is ever appended in place: a re-run of the same triple overwrites its
+own file, so the run directory always reflects the latest attempt and a crash
+mid-round loses at most the one in-flight run.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterator
@@ -119,6 +129,27 @@ class RunRecord:
 
 
 _UNSAFE_IN_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
+#: Longest readable persona component kept verbatim. Past it the slug is
+#: truncated and disambiguated by the digest below, same as an unsafe name.
+_MAX_PERSONA_CHARS = 40
+
+
+def persona_slug(persona: str) -> str:
+    """A filesystem-safe component that is UNIQUE per persona.
+
+    Sanitising alone is many-to-one -- `sales/eu` and `sales eu` both reduce to
+    `sales-eu`, so two configured personas shared one artifact path and the
+    second run overwrote the first, which is the very collision the persona
+    component was added to stop. A persona that is already short and safe is
+    used verbatim (the common case: `principal` stays `principal`); anything
+    the sanitiser or the length cap had to change carries a digest of the
+    ORIGINAL string, so two personas can only collide by being equal.
+    """
+    safe = _UNSAFE_IN_FILENAME.sub("-", persona)
+    if safe == persona and len(safe) <= _MAX_PERSONA_CHARS:
+        return safe
+    digest = hashlib.sha256(persona.encode("utf-8")).hexdigest()[:8]
+    return f"{safe[:_MAX_PERSONA_CHARS]}-{digest}"
 
 
 def record_path(
@@ -137,9 +168,7 @@ def record_path(
     the last persona's half of its own results (#2531 review). A run with no
     persona keeps the original name, so existing artifact trees are untouched.
     """
-    stem = f"{prompt_id}_{run_index}"
-    if persona:
-        stem = f"{prompt_id}_{_UNSAFE_IN_FILENAME.sub('-', persona)}_{run_index}"
+    stem = f"{prompt_id}_{persona_slug(persona)}_{run_index}" if persona else f"{prompt_id}_{run_index}"
     return runs_dir / round_id / arm / f"{stem}.json"
 
 
@@ -147,7 +176,31 @@ def write_record(runs_dir: Path, record: RunRecord) -> Path:
     path = record_path(runs_dir, record.round, record.arm, record.prompt_id, record.run_index, record.persona)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if record.persona:
+        _retire_unqualified_sibling(runs_dir, record)
     return path
+
+
+def _retire_unqualified_sibling(runs_dir: Path, record: RunRecord) -> None:
+    """Delete the pre-persona file for THIS run slot, if one is left over.
+
+    A runs directory written before personas were in the name holds
+    `<prompt>_<run#>.json` for the same `(round, arm, prompt, run_index)`. The
+    persona-qualified write no longer replaces it, so re-running that round
+    after upgrading left the stale file behind and `iter_records` counted it
+    as an extra run -- three records for two runs, inflating every rate taken
+    over the directory.
+
+    Scoped to the one exact path this run would have written under the old
+    scheme, never a glob: a persona run and a no-persona run of the same slot
+    are the same logical attempt, and the directory is defined as the latest
+    one. Best-effort -- a report is not worth failing a completed run over.
+    """
+    legacy = record_path(runs_dir, record.round, record.arm, record.prompt_id, record.run_index)
+    try:
+        legacy.unlink(missing_ok=True)
+    except OSError:  # pragma: no cover - unreadable runs dir, nothing to salvage
+        pass
 
 
 def read_record(path: Path) -> RunRecord:

@@ -9,7 +9,10 @@
 - **A persona no longer overwrites its sibling's record.** `record_path` puts
   the persona in the filename, since a round loops personas inside
   `(prompt, run_index)` and every later persona was clobbering the earlier
-  one's file. A run with no persona keeps the original name.
+  one's file. A run with no persona keeps the original name; two personas
+  that sanitise alike (`sales/eu` and `sales eu`) are kept apart by a digest
+  of the original, and a re-run retires the pre-persona file for that one run
+  slot so a stale record cannot be counted as an extra run.
 - Inline evidence only counts on the tools it means something on: a
   `ChainStep` declaring `inline_arguments` must now name `inline_tools`, so
   `include_claims` on a later unrelated `fact_search` no longer cites a
