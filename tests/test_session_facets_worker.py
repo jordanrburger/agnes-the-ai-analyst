@@ -1485,3 +1485,84 @@ def test_the_version_stamp_falls_back_to_created_at(monkeypatch):
     )
     assert mod._feedback_seen_at([]) is None
     assert mod._feedback_seen_at([{"verdict": "up"}]) is None
+
+
+def test_the_sweep_runs_even_when_the_extractor_cannot_be_built(monkeypatch):
+    """Reconciling late feedback needs Postgres, not an LLM.
+
+    An instance can hold facet rows and later lose its provider credentials.
+    Building the extractor first meant the whole tick aborted before the
+    sweep — so a thumb on an old conversation could never be applied, despite
+    needing no model call at all.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    import connectors.llm as llm_mod
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("no provider credentials")
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 1
+    assert facets.rows["c1"]["task_succeeded"] is False
+
+
+def test_an_extractor_failure_still_fails_the_walk_it_blocks(monkeypatch):
+    """The sweep running on is not a licence to silently swallow the outage."""
+    import app.worker.kinds_session_facets as mod
+
+    _facets, _marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+
+    import connectors.llm as llm_mod
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("no provider credentials")
+
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
+
+    out = run_session_facets({})
+
+    assert out["processed"] == 0
+    assert out.get("extractor_error"), "the outage must be reported, not hidden"
+
+
+def test_an_older_sweep_does_not_rewind_the_feedback_cursor(monkeypatch):
+    """Two handlers can overlap; completion order is not cursor order.
+
+    The main walk already guards its watermark this way. Without the same
+    guard here a stalled sweep replays a window every tick, and recurring
+    overlap can stop the cursor advancing at all.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    _stored(facets, "c1")
+    marks.feedback.updated = [("c1", _feedback_at(0))]
+    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
+
+    # This handler reads its start position, then a later-started sweep
+    # finishes first and records progress past it — mid-flight, exactly as an
+    # overlapping manual and scheduled job would.
+    ahead = datetime.now(UTC) + timedelta(hours=1)
+    real_list = marks.feedback.list_for_sessions
+
+    def _overtake(session_ids):
+        marks.values[mod.FEEDBACK_WATERMARK_NAME] = (ahead, "-")
+        return real_list(session_ids)
+
+    marks.feedback.list_for_sessions = _overtake
+
+    run_session_facets({})
+
+    assert marks.feedback_value == (ahead, "-"), "an older handler rewound the cursor"

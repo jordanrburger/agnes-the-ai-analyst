@@ -214,6 +214,18 @@ class SessionFacetsPgRepository:
         ``= NULL`` is never true — such a row could never be swept at all.
         """
         table = SessionFacet.__table__
+        # Built in Python rather than as a bare SQL literal: a NULL bind with
+        # no type attached makes Postgres refuse the statement outright
+        # ("could not determine data type"). A caller with no observed
+        # feedback can only win against a row that has none either.
+        feedback_at_least_as_new = (
+            table.c.feedback_seen_at.is_(None)
+            if feedback_seen_at is None
+            else sa.or_(
+                table.c.feedback_seen_at.is_(None),
+                sa.literal(feedback_seen_at, sa.DateTime(timezone=True)) >= table.c.feedback_seen_at,
+            )
+        )
         stmt = (
             sa.update(table)
             .where(
@@ -222,6 +234,18 @@ class SessionFacetsPgRepository:
                     table.c.thread_id == thread_id,
                     table.c.conversation_end.is_not_distinct_from(expected_conversation_end),
                     table.c.prompt_version.is_not_distinct_from(expected_prompt_version),
+                    # The conversation pair alone cannot order two SWEEPS of
+                    # the same unchanged conversation. Sweep A reads a
+                    # thumbs-down and stalls; the user flips to thumbs-up and
+                    # sweep B stores it; A then finishes, its pair still
+                    # matches, and it restores the withdrawn failure. Both
+                    # handlers can genuinely be in flight (the queue dedupes a
+                    # pending key, not a running one, and the manual enqueue
+                    # path has no key at all). So the same feedback ordering
+                    # `upsert` applies is applied here: a verdict computed
+                    # from older feedback never replaces one computed from
+                    # newer.
+                    feedback_at_least_as_new,
                 )
             )
             .values(

@@ -1014,3 +1014,66 @@ def test_an_extraction_that_saw_newer_feedback_wins(pg_engine, monkeypatch):
     row = repo.rows_for_threads("chat", ["t1"])["t1"]
     assert row["task_succeeded"] is True
     assert row["feedback_seen_at"] == new
+
+
+def test_update_reconciliation_refuses_an_older_feedback_snapshot(pg_engine, monkeypatch):
+    """Two sweeps can race each other, not just a sweep and an extraction.
+
+    Sweep A reads a thumbs-down and stalls. The user flips to thumbs-up, sweep
+    B reads that and stores success. A then finishes: the conversation has not
+    changed, so A's compare-and-set on `(conversation_end, prompt_version)`
+    still matches and it restores the withdrawn failure. Ordering by the
+    feedback version each sweep saw is what settles it — the same rule
+    `upsert` uses, applied to this writer too.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    down_at = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    up_at = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    def _reconcile(succeeded: bool, seen_at):
+        return repo.update_reconciliation(
+            source="chat",
+            thread_id="t1",
+            expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+            expected_prompt_version=1,
+            extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+            task_succeeded=succeeded,
+            failure_type="" if succeeded else "quality_issue",
+            failure_detail="",
+            failure_category=None if succeeded else "behavioral",
+            is_technical_failure=False,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=seen_at,
+        )
+
+    assert _reconcile(True, up_at) is True
+    assert _reconcile(False, down_at) is False, "the stalled sweep must not restore the old thumb"
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True
+    assert row["feedback_seen_at"] == up_at
+
+
+def test_update_reconciliation_accepts_a_newer_feedback_snapshot(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    common = dict(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+    assert repo.update_reconciliation(
+        **common, task_succeeded=False, feedback_seen_at=datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    )
+    assert repo.update_reconciliation(
+        **common, task_succeeded=True, feedback_seen_at=datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+    )
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True

@@ -391,15 +391,31 @@ def run_session_facets(payload: dict) -> dict:
     from connectors.llm import create_extractor_from_env_or_config
 
     ai_config = _resolve_ai_config(cfg["model"])
-    extractor = create_extractor_from_env_or_config(ai_config)
+    # Tolerated, not fatal. Reconciling late feedback reads and writes
+    # Postgres and makes no model call at all, so an instance that has facet
+    # rows and has since lost its provider credentials must still apply a new
+    # thumb. Building the extractor up front meant the whole tick aborted
+    # here and the stale verdict stood forever. The main walk is what
+    # genuinely needs the model, so only it is skipped — and the outage is
+    # reported on the result rather than swallowed.
+    extractor_error: str | None = None
+    try:
+        extractor = create_extractor_from_env_or_config(ai_config)
+    except Exception as exc:
+        extractor = None
+        extractor_error = f"{type(exc).__name__}: {exc}"
+        logger.warning(
+            "session-facets: no usable LLM (%s); running the late-feedback sweep only",
+            extractor_error,
+        )
     # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
     # `ai:` block, `create_extractor_from_env_or_config` falls back to an
     # env-credential extractor pinned to its own DEFAULT_MODEL and silently
     # ignores `session_analysis.model` — trusting cfg here would stamp every
     # `session_facets` row (and the llm_calls provenance beside it) with a
     # model that never ran, which is worse than the pin not applying.
-    model = extractor_model(extractor) or cfg["model"] or "unknown"
-    if cfg["model"] and model != cfg["model"]:
+    model = (extractor_model(extractor) if extractor is not None else None) or cfg["model"] or "unknown"
+    if extractor is not None and cfg["model"] and model != cfg["model"]:
         logger.warning(
             "session_analysis.model=%r could not be applied: no `ai:` block in "
             "instance.yaml, so the LLM was built from environment credentials "
@@ -423,6 +439,23 @@ def run_session_facets(payload: dict) -> dict:
     # Materialise the page BEFORE processing. The watermark must reflect
     # where the page ended, which is a property of the ordered page, not of
     # whichever worker happened to finish last.
+    if extractor is None:
+        # Hold the walk's watermark: these conversations are not done, they
+        # are unattempted, and the next tick with a working provider must
+        # still see them.
+        return {
+            "status": "ok",
+            "processed": 0,
+            "failed": 0,
+            "skipped_cached": 0,
+            "extractor_error": extractor_error,
+            "feedback_refreshed": _sweep_feedback_updates(
+                facets_repo=facets_repo,
+                feedback_repo=chat_message_feedback_repo(),
+                watermarks=watermarks,
+            ),
+        }
+
     raw_page = _iter_chat_conversations(
         since=since,
         cursor=start_cursor,
@@ -654,6 +687,34 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
 _RECONCILE_ATTEMPTS = 3
 
 
+def _advance_feedback_cursor(watermarks, position: tuple[datetime, str]) -> None:
+    """Move the feedback cursor forward, never backward.
+
+    Two handlers can genuinely be in flight — the queue dedupes a PENDING key,
+    not a running one, and the manual enqueue path has no key at all — and
+    each reads its start position once at the top, so completion order is not
+    cursor order. A handler that started first can otherwise overwrite
+    progress a later one already recorded, replaying a whole window every
+    tick and, under recurring overlap, never advancing at all.
+
+    The main walk guards its own watermark exactly like this, on the WHOLE
+    keyset pair: two positions can share a timestamp and differ by id, so a
+    timestamp-only test would rewind across everything between them. Narrow,
+    not airtight — a conditional UPDATE in the repository would close the
+    remaining window, but that repo is shared with the push sink and is not
+    this change's to redefine.
+    """
+    current = watermarks.get(FEEDBACK_WATERMARK_NAME)
+    if current is None or position >= tuple(current):
+        watermarks.set(FEEDBACK_WATERMARK_NAME, position[0], position[1])
+    else:
+        logger.info(
+            "session-facets: feedback cursor already at %s, not rewinding to %s",
+            current,
+            position,
+        )
+
+
 def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedback) -> bool | None:
     """Apply Rule 1 to one stored row.
 
@@ -779,7 +840,7 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     has_more = len(rows) > FEEDBACK_SWEEP_LIMIT
     rows = rows[:FEEDBACK_SWEEP_LIMIT]
     if not rows:
-        watermarks.set(FEEDBACK_WATERMARK_NAME, until, "-")
+        _advance_feedback_cursor(watermarks, (until, "-"))
         return 0
 
     # EVERY scanned id is reconciled — including one this tick just extracted.
@@ -829,9 +890,9 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     # jumping to `until` and silently dropping the remainder. Same resume
     # shape as the main walk's own.
     if has_more:
-        watermarks.set(FEEDBACK_WATERMARK_NAME, rows[-1][1], rows[-1][0])
+        _advance_feedback_cursor(watermarks, (rows[-1][1], rows[-1][0]))
     else:
-        watermarks.set(FEEDBACK_WATERMARK_NAME, until, "-")
+        _advance_feedback_cursor(watermarks, (until, "-"))
     return refreshed
 
 

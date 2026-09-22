@@ -402,6 +402,20 @@ Four details worth knowing:
   Only the six verdict columns (and that stamp) are held back. A
   stale-feedback extraction may still carry a genuinely newer transcript, and
   those facets land either way. A prompt-version bump rewrites everything.
+
+  The sweep's own compare-and-set applies the same ordering, because two
+  *sweeps* can race each other too: one reads a thumbs-down and stalls, the
+  user flips to thumbs-up, the other stores it, and the first would otherwise
+  restore the withdrawn failure — the conversation never changed, so the
+  freshness pair alone cannot tell them apart.
+- **The sweep does not need an LLM.** Reconciling late feedback reads and
+  writes Postgres only, so an instance holding facet rows that has since lost
+  its provider credentials still applies new thumbs; only the main walk is
+  skipped, and the outage is reported on the job result.
+- The feedback cursor only moves forward. Two handlers can be in flight (the
+  queue dedupes a pending key, not a running one), so a handler that started
+  first must not overwrite progress a later one recorded — the same guard the
+  main walk keeps on its own watermark, on the whole keyset pair.
 - The window's upper bound lags real time by `FEEDBACK_VISIBILITY_LAG`.
   `chat_message_feedback.updated_at` comes from `current_timestamp`, fixed at
   *transaction start*, so a write can carry a timestamp older than a freshly
