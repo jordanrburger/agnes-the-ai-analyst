@@ -552,6 +552,15 @@ _ISSUE_SCREENSHOT_REASON = (
 )
 
 
+_ISSUE_ATTACHMENT_REASON = (
+    "a file that came with a synced support comment: GET streams raw bytes for the browser to "
+    "draw inline in the thread, so there is no JSON analogue for MCP. Nor is there anything for a "
+    "CLI to do with it — the id only exists inside a comment body this instance rendered, and the "
+    "thread that names it is already reachable through `agnes issue show` (binary-body precedent: "
+    "_ISSUE_SCREENSHOT_REASON)"
+)
+
+
 _AUTHORING_SUGGESTIONS_REASON = (
     "Authoring-studio suggestion queue (v80) — web-form/admin-moderation flow. "
     "Non-admins submit a proposed create payload from the /admin/studio/{domain} "
@@ -2407,6 +2416,7 @@ _EXEMPT: dict[str, str] = {
         "CLI subcommand or MCP analogue"
     ),
     "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
+    "/api/issues/{issue_id}/attachments/{attachment_id}": _ISSUE_ATTACHMENT_REASON,
     # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
     # (`agnes admin conversations export`), MCP-exempt by design: it is a
     # bulk, admin-only pull of OTHER users' full conversation content (every

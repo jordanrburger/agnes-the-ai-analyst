@@ -51387,6 +51387,78 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/attachments/{attachment_id}": {
+      "get": {
+        "description": "Stream a file that came with a comment synced from the support tracker.\n\n**The same ownership check the screenshot route applies**, and for the\nsame reason: this is the reporter's own thread, and an admin reads it in\nthe course of supporting them. ``_owned_or_admin`` runs first and the\nlookup is then scoped to that report, so naming another report's\nattachment id answers 404 rather than serving it.\n\n404 covers three states on purpose \u2014 no such file, bytes not fetched yet,\nand a file that could not be fetched at all. They are one answer to a\nreader (the picture is not here), and the page says which by rendering\nthe filename in the image's place rather than by reading a status code.\n\nThe headers mirror :func:`get_screenshot`'s. ``nosniff`` is the\nload-bearing one here rather than a copied habit: the media type is the\ntracker's string about a file somebody outside this instance uploaded, so\na browser must not be free to decide it knows better. Anything that is\nnot an image is sent as a download rather than opened on this origin.",
+        "operationId": "get_comment_attachment_api_issues__issue_id__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Comment Attachment",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/comments": {
       "post": {
         "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.",

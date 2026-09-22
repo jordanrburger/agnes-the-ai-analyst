@@ -8,10 +8,11 @@ no ``src/db.py`` ladder step and no DuckDB repository sibling. See
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,6 +34,20 @@ ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
 ISSUE_STATUS_ACTIVE: str = "active"
 ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
 COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+
+#: What an external tracker's attachment id may look like.
+#:
+#: **One definition, because three layers enforce it and a drift between any
+#: two of them is silent.** The receiver refuses a ref outside this shape, the
+#: fetch refuses to build a path from one, and the serve route refuses to read
+#: one back -- and the sender mints a URL segment from it, which the browser
+#: renderer matches against the same character class. If the tracker ever
+#: emits an id containing, say, a dot, whichever layer widened first would
+#: store or serve files another layer answers 404 for, with no error anywhere.
+#:
+#: Wider than Jira's numeric ids on purpose (the receiver is vendor-neutral),
+#: and still narrow enough that nothing here can traverse a path.
+ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
@@ -254,4 +269,71 @@ class IssueComment(Base):
                 "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
             ),
         ),
+    )
+
+
+class IssueCommentAttachment(Base):
+    """A file that arrived with a comment synced from the external tracker.
+
+    A support agent replying with a screenshot reached the reporter as the
+    literal ``[image]`` until this existed, while the reporter's own
+    screenshot travelled outbound intact — an asymmetry that was easy to miss
+    precisely because one direction worked.
+
+    **Refs arrive on the push; bytes are fetched afterwards.** The sender
+    names each file and the fetch is a second call it already has credentials
+    for, so a thread carrying three screenshots costs the same push as one
+    carrying none. Fetched ONCE and stored, like ``screenshot_path``, rather
+    than proxied per view.
+
+    The lifecycle lives in three columns and mirrors the outbound send queue
+    on ``IssueReport``, deliberately — see migration ``0134`` for why each
+    one is shaped the way it is.
+    """
+
+    __tablename__ = "issue_comment_attachments"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    comment_id: Mapped[str] = mapped_column(String, ForeignKey("issue_comments.id", ondelete="CASCADE"), nullable=False)
+    #: Denormalized from the comment so the serve route authorizes against
+    #: the report it has already read instead of joining back through the
+    #: thread for every image on the page.
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    #: The tracker's own id for the file, and the only handle the fetch has.
+    external_attachment_id: Mapped[str] = mapped_column(Text, nullable=False)
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    #: As the tracker reported it. Read by the fetch, which refuses a file
+    #: larger than this instance will hold in memory before requesting it.
+    #: Stored rather than derived so that answer does not need the bytes.
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: NULL until the bytes land. **The absence IS the fetch queue**, the same
+    #: way a NULL ``external_key`` is the send queue: a transient failure
+    #: needs no flag, because the next tick simply tries again.
+    stored_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Non-retryable only — a file past the tracker's response ceiling, or one
+    #: deleted over there. Set on a blip and this file is stranded for ever.
+    fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        # Per COMMENT, not per issue: one file can legitimately be referenced
+        # by two comments (an agent quoting their own earlier screenshot).
+        # What it backstops is a duplicate inside ONE payload -- a re-push
+        # cannot reach it, because a comment already held is skipped before
+        # the attachment loop. See migration 0134.
+        Index("uq_issue_comment_attachments_ref", "comment_id", "external_attachment_id", unique=True),
+        Index(
+            "idx_issue_comment_attachments_pending",
+            "next_attempt_at",
+            "created_at",
+            postgresql_where=text("stored_path IS NULL AND fetch_error IS NULL"),
+        ),
+        Index("idx_issue_comment_attachments_lookup", "issue_id", "external_attachment_id"),
     )

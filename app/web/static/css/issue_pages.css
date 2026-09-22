@@ -337,6 +337,28 @@
   color: var(--ds-text-secondary);
 }
 
+/* An attachment that came with a support comment. Bounded rather than
+   sized: a screenshot from a 4K display is several times the drawer's width,
+   and `max-width: 100%` is what keeps it from forcing the whole comment card
+   to scroll sideways. `height: auto` alongside it so the aspect ratio
+   survives the clamp.
+
+   The fallback is what a reader sees when the bytes are not there — not
+   fetched yet, or a file too large for the tracker to hand over. It reads as
+   the muted aside it is, not as a broken image. */
+.iss-md .iss-attachment {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-light);
+}
+.iss-md .iss-attachment-missing {
+  color: var(--ds-text-muted);
+  font-style: italic;
+}
+
 /* Table. The look, the scrollbar and the edge fade are all the canonical
    `.ds-table --dense` inside `.data-table-wrap` (style-custom.css), which
    issue_markdown.js puts on directly — the same pair chat.js gives a

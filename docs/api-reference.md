@@ -3138,6 +3138,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues
 - /api/issues/{issue_id}
 - /api/issues/{issue_id}/screenshot
+- /api/issues/{issue_id}/attachments/{attachment_id}
 - /api/issues/{issue_id}/comments
 - /api/issues/mine
 - /api/admin/issues
@@ -3193,6 +3194,18 @@ reporter's own comment is stamped `author_kind: "reporter"`, an admin's
 attaches one PNG (magic-byte checked, 3 MiB cap) under
 `{DATA_DIR}/issues/{id}/screenshot.png`; `GET .../screenshot` streams it back
 (reporter or admin) with a `frame-ancestors 'self'` CSP header.
+
+`GET /api/issues/{issue_id}/attachments/{attachment_id}` (reporter or admin)
+streams a file that came with a comment synced from the external support
+tracker. The push names each file as a ref and this instance fetches the
+bytes once, storing them under
+`{DATA_DIR}/issues/{id}/attachments/{attachment_id}`; the route answers `404`
+for a file that does not exist, one whose bytes have not been fetched yet and
+one that could not be fetched at all, because they are one answer to a reader
+and the thread says which by naming the file in the picture's place. Only
+allowlisted image types are served with their own media type and shown
+inline — everything else, `image/svg+xml` included, is handed back as
+`application/octet-stream` with a download disposition.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
