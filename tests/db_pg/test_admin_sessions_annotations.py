@@ -25,6 +25,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.models.session_annotations import MAX_TAG_LENGTH
+
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -763,3 +765,78 @@ class TestAMalformedAssertionIsRefusedRatherThanIgnored:
         assert c.delete(
             "/api/admin/sessions/stale/five.jsonl/annotation", headers=_h(token)
         ).status_code == 204
+
+
+class TestTheTagFilterBoundsWhatAWriteBounds:
+    """Review of #2688 (🟡). A write canonicalizes a tag and THEN bounds it,
+    so the stored value can be a full `MAX_TAG_LENGTH` characters. The
+    filters bounded the raw query string instead, via FastAPI's own
+    `max_length`, which runs before anything is trimmed — so a stored
+    40-character tag became unfilterable the moment a caller put a space
+    around it. The read was refusing what the write had accepted."""
+
+    def test_a_maximum_length_tag_is_filterable_with_whitespace_around_it(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        longest = "b" * MAX_TAG_LENGTH
+        _seed_session("tagcap/one.jsonl", "tagcap-1")
+        assert _put(c, token, "tagcap", "one.jsonl", tags=[longest]).status_code == 200
+
+        # Exactly what a copy-paste out of a terminal looks like.
+        rows = _rows(c, token, tag=f"  {longest}  ")
+        assert [r["session_file"] for r in rows] == ["tagcap/one.jsonl"]
+
+    def test_internal_whitespace_is_collapsed_before_the_cap(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("tagcap/two.jsonl", "tagcap-2")
+        assert _put(c, token, "tagcap", "two.jsonl", tags=["needs a look"]).status_code == 200
+        rows = _rows(c, token, tag="Needs    a   look")
+        assert [r["session_file"] for r in rows] == ["tagcap/two.jsonl"]
+
+    def test_a_tag_too_long_once_normalized_is_still_refused(self, seeded_app_both):
+        """The cap moved, it did not disappear — and the message says the
+        bound is on the normalized value, since that is the surprising part."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 1440, "tag": "c" * (MAX_TAG_LENGTH + 1)},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "normalized" in str(resp.json()["detail"])
+
+    def test_a_whitespace_only_tag_is_refused_rather_than_matching_nothing(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_h(token),
+            params={"since_minutes": 1440, "tag": "   "},
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_search_and_kpis_carry_the_same_rule(self, seeded_app_both):
+        """All three read the tag through `_annotation_filter_terms`, so the
+        rule cannot drift between them."""
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        longest = "d" * MAX_TAG_LENGTH
+        for path, params in (
+            ("/api/admin/sessions/search", {"q": "anything", "tag": f" {longest} "}),
+            ("/api/admin/sessions/kpis", {"tag": f" {longest} "}),
+        ):
+            ok = c.get(path, headers=_h(token), params={"since_minutes": 1440, **params})
+            assert ok.status_code == 200, f"{path}: {ok.text}"
+            over = c.get(
+                path,
+                headers=_h(token),
+                params={"since_minutes": 1440, **params, "tag": "e" * (MAX_TAG_LENGTH + 1)},
+            )
+            assert over.status_code == 422, f"{path}: {over.text}"

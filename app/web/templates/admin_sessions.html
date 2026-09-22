@@ -399,10 +399,14 @@ remain in the table above either way.">Failing tools in this window</h3>
       // Whitelisted for the same reason as `source` above: a link carrying
       // an unknown value must not turn the page into a 422 it swallows.
       review:      ['needs_review', 'reviewed', 'unreviewed'].includes(p.get('review')) ? p.get('review') : '',
-      // A tag is free text, so there is no list to check it against — the
-      // API bounds its length and the recovery below clears it if the
-      // instance cannot serve annotation filters at all.
-      tag:         (p.get('tag') || '').slice(0, 40),
+      // A tag is free text, so there is no list to check it against. It IS
+      // normalized the way the server normalizes it before bounding —
+      // trimmed, whitespace collapsed, lowercased — because the server now
+      // refuses a tag that normalizes to nothing or overruns the cap, and a
+      // 422 from a hand-edited link is swallowed by every loader below and
+      // leaves the page on "Loading…" for good. The recovery further down
+      // clears it if the instance cannot serve annotation filters at all.
+      tag:         (p.get('tag') || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 40),
       // The window anchor the API takes on /list, /kpis AND /facets. The page
       // has no control for it yet, but it is read here and sent on all three
       // so a deep link (or a future control) can never leave the dropdowns

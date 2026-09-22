@@ -383,7 +383,22 @@ def _annotation_filter_terms(
     # other caller inherit it from one definition.
     if tag:
         normalized = canonical_tags([tag])
-        tag = normalized[0] if normalized else tag
+        if not normalized:
+            # A caller asked to filter by something that means nothing. Left
+            # alone this filters on whitespace and returns an empty list that
+            # looks like an answer.
+            raise HTTPException(
+                status_code=422, detail="tag must contain at least one non-whitespace character"
+            )
+        tag = normalized[0]
+        # Bounded HERE, on the normalized value, because that is what a write
+        # bounds. Enforcing the cap on the raw query string instead made a
+        # stored 40-character tag unfilterable the moment somebody put a
+        # space around it — the read refusing what the write had accepted.
+        if len(tag) > MAX_TAG_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters once normalized"
+            )
     return {"tag": tag, "review": review, "rating": rating}
 
 
@@ -502,8 +517,9 @@ def list_sessions(
     ),
     tag: str | None = Query(
         default=None,
-        max_length=40,
-        description="Only sessions a reviewer tagged with this tag (normalized lowercase). Postgres-only.",
+        description="Only sessions a reviewer tagged with this tag. Normalized the way a write "
+        f"normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at "
+        f"{MAX_TAG_LENGTH} characters. Postgres-only.",
     ),
     review: str | None = Query(
         default=None,
@@ -643,8 +659,8 @@ def search_sessions(
     ),
     tag: str | None = Query(
         default=None,
-        max_length=40,
-        description="Only sessions a reviewer tagged with this tag. Postgres-only.",
+        description="Only sessions a reviewer tagged with this tag. Normalized then bounded, "
+        "exactly as a write normalizes it. Postgres-only.",
     ),
     review: str | None = Query(
         default=None,
@@ -834,7 +850,10 @@ def kpis(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
     ),
-    tag: str | None = Query(default=None, max_length=40, description="Reviewer tag. Postgres-only."),
+    tag: str | None = Query(
+        default=None,
+        description="Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+    ),
     review: str | None = Query(
         default=None,
         pattern="^(needs_review|reviewed|unreviewed)$",

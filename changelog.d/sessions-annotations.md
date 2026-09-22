@@ -14,3 +14,7 @@
 
 - New Postgres-only table `session_annotations` (migration `0136`, A3 PG-first ratchet: no `src/db.py` step, no DuckDB sibling) keyed on `usage_session_summary.session_file` — deliberately without a foreign key, so an annotation outlives a summary row that a retention prune removes. `PUT …/annotation` is **partial**: only the fields in the body are written, and `null` clears where absent leaves alone, so rating a session never drops somebody else's tags. The three new filters are a correlated `EXISTS` inside the listing's own statement (same shape as the verdict filter, for the same reasons), refused on the frozen DuckDB backend with the typed `501` rather than answered as an unfiltered list; the column and both controls leave the page entirely there.
 - `rating` deliberately does not reuse the word *verdict*: a session already has one, from the facet pipeline. "The model said it succeeded, the reviewer said it was bad" is a finding worth being able to state, not a contradiction to paper over.
+
+### Fixed
+
+- The `tag` filter on the sessions listing, search and KPIs now normalizes the caller's value before bounding it, exactly as a write does. Bounding the raw query string first meant a stored 40-character tag stopped matching as soon as somebody pasted it with a space around it — the read refusing what the write had accepted.

@@ -345,6 +345,15 @@ sessions annotate`, and the Review cell on the page) writes only the fields
 it is given — `null` clears one, absent leaves it alone — so rating a
 session cannot drop somebody else's tags.
 
+Tags are canonicalized before they are bounded — trimmed, whitespace
+collapsed, lowercased, then capped at 40 characters — and the `tag` **filter**
+on `/list`, `/search` and `/kpis` applies the identical rule to what the
+caller sends, through the same helper. Bounding the raw query string instead
+would make a stored 40-character tag unfilterable the moment somebody pasted
+it with a space around it: the read refusing what the write accepted. A tag
+that normalizes to nothing, or that overruns the cap once normalized,
+answers `422` rather than an empty list that looks like an answer.
+
 Two reviewers at once: the write is partial, so editing *different* fields
 never collides. For the same field, a caller that read the row first may
 assert which version it edited — `expected_updated_at`, or `expect_absent`
