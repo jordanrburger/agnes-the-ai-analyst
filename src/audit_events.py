@@ -1798,6 +1798,19 @@ CATALOG: dict[str, AuditEvent] = {
     "publication.ownership.transfer": AuditEvent(
         "publication.ownership.transfer", "mutation", "A publication's ownership was transferred to another user."
     ),
+    "publication.data_settings.update": AuditEvent(
+        "publication.data_settings.update",
+        "mutation",
+        "An artifact's live-data settings changed (mode, backing account, cadence, remote/snapshot flags).",
+    ),
+    "publication.data.refresh": AuditEvent(
+        "publication.data.refresh", "mutation", "A shared live-data refresh was enqueued for an artifact."
+    ),
+    "artifact.audience.update": AuditEvent(
+        "artifact.audience.update",
+        "mutation",
+        "A service account's artifact audience (the groups it may serve live data to) was changed.",
+    ),
     "publication.viewer_session": AuditEvent(
         "publication.viewer_session",
         "auth",

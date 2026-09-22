@@ -100,6 +100,7 @@ class TestRegisterAllKinds:
         "publications-blob-delete",
         "publications-reserved-expire",
         "publications-reconcile",
+        "artifacts-refresh",
         "session-facets",
         "next-action-mining",
         "support-sync",

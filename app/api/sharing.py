@@ -58,7 +58,6 @@ from app.auth.access import is_user_admin
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
-    shareable_group_ids,
     SHAREABLE_TYPES,
     current_share_group_ids,
     is_shareable,
@@ -66,6 +65,7 @@ from app.services.library_sharing import (
     resolve_owner,
     set_shares,
     share_targets,
+    shareable_group_ids,
     visibility_for,
 )
 from src.audit_helpers import log_safe
@@ -330,6 +330,37 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         )
 
 
+def _guard_publication_audience(resource_id: str, group_ids: list[str]) -> None:
+    """Refuse a share that would hand an artifact's ``shared``-mode backing
+    account's authority to a group outside its audience (Task 4, spec §2.1).
+
+    Only fires when the artifact's data actually runs under a service
+    account — ``app.artifacts.access.audience_ok`` is ``True`` for every
+    other ``data_mode`` by design. The ``everyone`` sentinel is never
+    coverable by a finite audience list, so it always trips this guard on
+    a ``shared`` artifact.
+    """
+    from app.artifacts.access import audience_ok
+    from src.repositories import publications_repo
+
+    publication = publications_repo().get(resource_id)
+    if publication is None:
+        return  # 404 already raised by `_require_owned` before this runs
+    requested = [g for g in group_ids if g]
+    if not audience_ok(publication, requested):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "audience_exceeded",
+                "hint": (
+                    "this artifact runs its data under a service account whose artifact "
+                    "audience does not cover one or more of these groups — narrow the "
+                    "sharing, or ask an admin to widen the account's artifact audience"
+                ),
+            },
+        )
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -370,6 +401,8 @@ async def put_share_state(
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
         _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
+    if resource_type == "publication":
+        _guard_publication_audience(resource_id, payload.group_ids)
     try:
         result = set_shares(
             resource_type=resource_type,
@@ -380,6 +413,12 @@ async def put_share_state(
         )
         if resource_type == "publication" and payload.levels is not None:
             _apply_publication_levels(resource_id, payload.levels, actor_id=user["id"], is_admin=admin)
+        if resource_type == "publication":
+            from src.repositories import publications_repo
+
+            repo = publications_repo()
+            with repo.engine.begin() as conn:
+                repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
         # Stable machine token: the caller asked for a group they may not
         # share into (or, for publications, an out-of-vocabulary level).

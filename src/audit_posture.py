@@ -737,6 +737,8 @@ POSTURE: dict[str, str] = {
     # body) — named for the primary branch, same multi-action convention as
     # data_app.container_up above.
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_deactivate",
+    # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
+    "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -813,6 +815,9 @@ POSTURE: dict[str, str] = {
     # its own real "publication.version.delete" row on that path.
     "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.reject",
     "PUT /api/artifacts/{publication_id}/head": "publication.head.pin",
+    # Live data (Task 4, wave 2 spec §2.1/§2.3).
+    "PUT /api/artifacts/{publication_id}/data-settings": "publication.data_settings.update",
+    "POST /api/artifacts/{publication_id}/data/refresh": "publication.data.refresh",
     "POST /api/artifacts/{publication_id}/comments": "publication.comment.create",
     "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
     "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
@@ -1524,6 +1529,7 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/{user_id}": "exempt:ui_support",
@@ -1750,6 +1756,8 @@ READ_POSTURE: dict[str, str] = {
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{publication_id}/webhooks": "exempt:ui_support",
+    "GET /api/artifacts/{publication_id}/data-settings": "publication.read",
+    "GET /api/artifacts/{publication_id}/data": "publication.read",
     "GET /api/admin/artifacts/usage": "publication.usage",
     # No cataloged read action exists for design systems (only their four
     # mutations do -- src.audit_events.CATALOG); the catalogue is readable

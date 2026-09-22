@@ -615,11 +615,16 @@ def _aware_iso(value: Any) -> datetime | None:
 
 
 def live_data_service() -> LiveDataService:
-    """Build the service from the instance's configuration and repositories.
+    """Build the real service (Task 4) — the worker refresh job and the
+    ``/api/artifacts/{id}/data*`` routes call this, never the constructor
+    directly, so both get the same wiring: the real catalog query runner
+    (``app.api.query.run_catalog_query``), the real object store, and the
+    instance coordination backend as the viewer-mode cache.
 
-    Not cached, for the same reason ``src.artifacts.service.service`` is not:
-    the limits are editable in ``/admin/server-config``, and a service pinned
-    at import time would keep serving yesterday's caps.
+    Not cached — ``publications_limits()`` is editable in
+    ``/admin/server-config`` and a service pinned at import time would keep
+    serving yesterday's limits, same rationale as
+    :func:`src.artifacts.service.service`.
     """
     from app.coordination.factory import coordination
     from app.instance_config import publications_limits
@@ -635,3 +640,6 @@ def live_data_service() -> LiveDataService:
         cache=coordination(),
         limits=publications_limits(),
     )
+
+
+__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service"]
