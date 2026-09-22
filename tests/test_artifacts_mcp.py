@@ -586,6 +586,20 @@ class TestArtifactDataSettingsTool:
         assert mock_put.call_args[0][0].endswith("/api/artifacts/pub1/data-settings")
         assert mock_put.call_args[1]["json"] == {"data_mode": "shared", "data_identity_user_id": "svc1"}
 
+    def test_public_snapshot_switch_is_forwarded(self):
+        """REST accepts ``public_snapshot_allowed``; the MCP tool must too."""
+        mod = _import_mod()
+        data = {"public_snapshot_allowed": False}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_put = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.put = mock_put
+            result = _run(mod.artifact_data_settings("pub1", public_snapshot_allowed=False))
+
+        assert result == data
+        assert mock_put.call_args[1]["json"] == {"public_snapshot_allowed": False}
+
 
 # ── artifact_reads ─────────────────────────────────────────────────────────────
 

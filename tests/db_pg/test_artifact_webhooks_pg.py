@@ -137,3 +137,36 @@ def test_deleting_the_artifact_cascades_its_webhooks(repos):
 
     pubs.delete(pub["id"])
     assert hooks.list(pub["id"]) == []
+
+
+def test_create_with_a_cap_refuses_once_the_cap_is_reached(repos):
+    pubs, hooks = repos
+    pub = _mk(pubs)
+    assert _add(hooks, pub["id"], cap=2) is not None
+    assert _add(hooks, pub["id"], cap=2) is not None
+    assert _add(hooks, pub["id"], cap=2) is None
+    assert len(hooks.list(pub["id"])) == 2
+
+
+def test_concurrent_creates_never_exceed_the_cap(repos):
+    """Count and insert run under one per-artifact lock in one transaction,
+    so racing creates cannot both take the last slot."""
+    import threading
+
+    pubs, hooks = repos
+    pub = _mk(pubs)
+    _add(hooks, pub["id"])
+    barrier = threading.Barrier(8)
+    results: list = []
+
+    def one() -> None:
+        barrier.wait()
+        results.append(_add(hooks, pub["id"], cap=3))
+
+    threads = [threading.Thread(target=one) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(r is not None for r in results) == 2
+    assert len(hooks.list(pub["id"])) == 3

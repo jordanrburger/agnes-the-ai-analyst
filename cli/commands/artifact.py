@@ -667,7 +667,9 @@ def data(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"data_mode={body.get('data_mode')}")
+    # GET /data answers the manifest's ``mode``; ``data_mode`` is the
+    # settings-route name for the same value.
+    typer.echo(f"data_mode={body.get('mode')}")
     for q in body.get("queries") or []:
         snap = (body.get("snapshots") or {}).get(q.get("name")) or {}
         refreshed_at = snap.get("refreshed_at") or "never"
@@ -684,6 +686,11 @@ def data_settings(
     remote: bool | None = typer.Option(
         None, "--remote/--no-remote", help="Allow queries over query_mode=remote tables"
     ),
+    public_snapshot: bool | None = typer.Option(
+        None,
+        "--public-snapshot/--no-public-snapshot",
+        help="Serve the shared snapshot to public-link visitors (shared mode only)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show (no flags) or update the artifact's live-data settings."""
@@ -696,6 +703,8 @@ def data_settings(
         fields["refresh_min_interval_s"] = cadence
     if remote is not None:
         fields["remote_allowed"] = remote
+    if public_snapshot is not None:
+        fields["public_snapshot_allowed"] = public_snapshot
     if fields:
         resp = api_put(f"{_BASE}/{publication_id}/data-settings", json=fields)
     else:
@@ -708,7 +717,8 @@ def data_settings(
         return
     typer.echo(
         f"data_mode={row.get('data_mode')} identity={row.get('data_identity_user_id')} "
-        f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')}"
+        f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')} "
+        f"public_snapshot_allowed={row.get('public_snapshot_allowed')}"
     )
 
 

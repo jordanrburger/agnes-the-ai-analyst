@@ -1235,7 +1235,13 @@ class PublicationsService:
             secret_hash=secret_hash,
             events=list(dict.fromkeys(events)),
             created_by=self._user_id(actor),
+            # The check above is the cheap early answer; the repo re-checks
+            # under a per-artifact lock so two concurrent creates cannot
+            # both take the last slot.
+            cap=cap,
         )
+        if row is None:
+            raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
         row["secret"] = secret
         return row
 

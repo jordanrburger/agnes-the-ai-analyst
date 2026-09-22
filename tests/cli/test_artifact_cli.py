@@ -331,8 +331,10 @@ def test_data_shows_manifest(runner, api):
         "/api/artifacts/p1/data",
         httpx.Response(
             200,
+            # The real GET /data shape: the manifest calls it ``mode``
+            # (``data_mode`` is the data-settings route's name).
             json={
-                "data_mode": "shared",
+                "mode": "shared",
                 "queries": [{"name": "rev"}],
                 "snapshots": {"rev": {"refreshed_at": "2026-09-22T00:00:00Z", "row_count": 3}},
             },
@@ -397,6 +399,18 @@ def test_data_settings_update(runner, api):
         "refresh_min_interval_s": 60,
         "remote_allowed": True,
     }
+
+
+def test_data_settings_public_snapshot_switch(runner, api):
+    api.route(
+        "PUT",
+        "/api/artifacts/p1/data-settings",
+        httpx.Response(200, json={"data_mode": "shared", "public_snapshot_allowed": False}),
+    )
+    result = runner.invoke(app, ["artifact", "data-settings", "p1", "--no-public-snapshot"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"public_snapshot_allowed": False}
+    assert "public_snapshot_allowed=False" in result.output
 
 
 def test_reads_summary(runner, api):

@@ -32,7 +32,11 @@ class _FakeWebhooks:
         self.rows: dict[str, dict] = {}
         self._n = 0
 
-    def create(self, publication_id: str, *, url: str, secret_hash: str, events: list, created_by: str) -> dict:
+    def create(
+        self, publication_id: str, *, url: str, secret_hash: str, events: list, created_by: str, cap=None
+    ) -> dict | None:
+        if cap is not None and len(self.list(publication_id)) >= cap:
+            return None
         self._n += 1
         row = {
             "id": f"awh_{self._n}",

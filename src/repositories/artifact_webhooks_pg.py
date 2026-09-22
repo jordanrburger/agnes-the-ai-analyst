@@ -56,12 +56,29 @@ class ArtifactWebhooksPgRepository:
         secret_hash: str,
         events: list[str],
         created_by: str,
-    ) -> dict[str, Any]:
-        """Register one webhook. The per-artifact cap (5) is the service's
-        business rule, not a constraint here — it needs a friendly ``409``
-        with the current list, which a DB error cannot produce."""
+        cap: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Register one webhook; ``None`` when ``cap`` is already reached.
+
+        The per-artifact cap is the service's business rule (it answers a
+        friendly quota error, which a DB constraint cannot produce), but it
+        is ENFORCED here: counting and inserting in separate transactions let
+        two concurrent creates both take the last slot. A transaction-scoped
+        advisory lock per artifact serializes creates, so the count and the
+        insert below see the same set of rows."""
         webhook_id = prefixed("awh")
         with self._engine.begin() as conn:
+            if cap is not None:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_webhooks:' || CAST(:pid AS TEXT)))"),
+                    {"pid": publication_id},
+                )
+                count = conn.execute(
+                    sa.text("SELECT COUNT(*) FROM artifact_webhooks WHERE publication_id = :pid"),
+                    {"pid": publication_id},
+                ).scalar_one()
+                if int(count) >= int(cap):
+                    return None
             row = (
                 conn.execute(
                     sa.text(

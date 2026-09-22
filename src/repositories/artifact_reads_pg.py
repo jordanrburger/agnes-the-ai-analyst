@@ -12,7 +12,9 @@ Readership is opt-in per artifact and disclosed on the page. Two properties
 shape this module:
 
 - **One row per reader per artifact per window** (15 minutes by default).
-  :meth:`record` does it in ONE statement with two guards. The sliding
+  :meth:`record` does it in ONE transaction with three guards: a
+  per-(artifact, reader) advisory lock serializes the check-and-insert
+  (so reads straddling a window-slot boundary cannot both pass). The sliding
   window is an ``INSERT … SELECT … WHERE NOT EXISTS``; that alone still
   races under READ COMMITTED (two concurrent serves both see no row), so
   every row also carries ``window_bucket`` — ``read_at`` floored to a fixed
@@ -67,7 +69,21 @@ class ArtifactReadsPgRepository:
         window onto the one anonymous row.
         """
         read_id = prefixed("ard")
+        reader_key = f"u:{user_id}" if user_id else (f"g:{guest_id}" if guest_id else "anon")
         with self._engine.begin() as conn:
+            # Serialize this reader's reads of this artifact. The unique
+            # ``window_bucket`` index only catches two concurrent inserts that
+            # floor into the SAME slot; two reads straddling a slot boundary
+            # (10:14:59.999 / 10:15:00.001) land in different slots and both
+            # pass a NOT EXISTS that cannot see the other's uncommitted row.
+            # Under this transaction-scoped lock the second waits, and its
+            # INSERT — a new statement, so a new READ COMMITTED snapshot —
+            # sees the first one's committed row. The index stays as the
+            # second guard.
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(CAST(:pid AS TEXT) || ':' || CAST(:rk AS TEXT)))"),
+                {"pid": publication_id, "rk": reader_key},
+            )
             inserted = conn.execute(
                 sa.text(
                     """
