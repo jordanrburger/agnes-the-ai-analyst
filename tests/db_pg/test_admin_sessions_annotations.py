@@ -840,3 +840,44 @@ class TestTheTagFilterBoundsWhatAWriteBounds:
                 params={"since_minutes": 1440, **params, "tag": "e" * (MAX_TAG_LENGTH + 1)},
             )
             assert over.status_code == 422, f"{path}: {over.text}"
+
+
+class TestAMalformedFilterIsMalformedOnBothBackends:
+    """Review of #2688 (🟡), a regression the previous fix introduced.
+    Moving the tag bound out of FastAPI put it behind the store-availability
+    check, so the same nonsense request answered `422` on Postgres and a
+    typed `501 requires_postgres_backend` on DuckDB — telling the caller
+    their instance lacks a feature when what they sent was simply invalid.
+    Input validation comes first; capability second."""
+
+    def test_an_overlong_tag_is_422_on_whichever_backend_is_running(self, seeded_app_both):
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        for path, extra in (
+            ("/api/admin/sessions/list", {}),
+            ("/api/admin/sessions/search", {"q": "anything"}),
+            ("/api/admin/sessions/kpis", {}),
+        ):
+            resp = c.get(
+                path,
+                headers=_h(token),
+                params={"since_minutes": 1440, "tag": "f" * (MAX_TAG_LENGTH + 1), **extra},
+            )
+            assert resp.status_code == 422, f"{path} on {seeded_app_both['backend']}: {resp.text}"
+
+    def test_a_whitespace_only_tag_is_422_on_both_too(self, seeded_app_both):
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "   "}
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_a_VALID_filter_still_reports_the_backend_cannot_serve_it(self, seeded_app_both):
+        """The 501 has not gone away — it now means what it says."""
+        if seeded_app_both["backend"] == "pg":
+            pytest.skip("the refusal under test is the DuckDB one")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440, "tag": "billing"}
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"

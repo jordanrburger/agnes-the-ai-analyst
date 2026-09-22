@@ -275,3 +275,30 @@ class TestADeleteConflictShowsWhatItWouldDeleteNext:
     def test_the_message_says_what_a_second_click_would_do(self, seeded_app):
         text = _page(seeded_app)
         assert "Remove again to delete THAT." in text
+
+
+class TestAnOverlongTagInALinkIsDroppedNotTruncated:
+    """Review of #2688 (🟡). The page normalized a URL tag and then sliced it
+    to the cap — but lowercasing is not length-preserving in Unicode (`İ`
+    becomes two code points), so the slice queried a PREFIX of what the link
+    asked for, which can match a real but different tag. Showing somebody
+    else's sessions under a filter they did not ask for is worse than showing
+    none: it looks like an answer. Same reasoning `canonical_tags` gives for
+    keeping normalization and bounds apart on the server."""
+
+    def test_the_page_drops_rather_than_slices(self, seeded_app):
+        text = _page(seeded_app)
+        assert "function normalizeTag(raw)" in text
+        start = text.index("function normalizeTag(raw)")
+        body = text[start : text.index("\n  }", start)]
+        assert "toLowerCase()" in body
+        assert "> MAX_TAG_LENGTH ? '' :" in body, "an overlong tag must be dropped, not cut down"
+        assert ".slice(" not in body, "slicing a normalized tag queries a prefix of it"
+
+    def test_the_constant_is_declared_before_the_url_is_read(self, seeded_app):
+        """`readUrl()` runs immediately and calls `normalizeTag`, which closes
+        over the cap. A `const` declared after that call is still in its
+        temporal dead zone, and the page throws before rendering anything."""
+        text = _page(seeded_app)
+        assert text.index("const MAX_TAG_LENGTH") < text.index("const state = readUrl();")
+

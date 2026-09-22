@@ -372,10 +372,12 @@ def _annotation_filter_terms(
     lesson the verdict filter learned the hard way (see `_sessions_where` in
     `src/repositories/usage_pg.py`).
     """
-    if not tag and not review and not rating:
-        return {}
-    if store is None:
-        raise RequiresPostgresBackend("session annotation filters")
+    # Validate the input BEFORE asking whether this backend can serve it.
+    # A malformed filter is malformed on every backend; checking the store
+    # first made the same bad request answer 422 on Postgres and a typed 501
+    # on DuckDB, which tells the caller their instance lacks a feature when
+    # what they actually sent was nonsense.
+    #
     # Normalized through the SAME helper the writes use: tags are stored
     # lowercased and trimmed, so `--tag Billing` matched nothing at all —
     # an exact filter against a normalized column has to normalize too.
@@ -399,6 +401,10 @@ def _annotation_filter_terms(
             raise HTTPException(
                 status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters once normalized"
             )
+    if not tag and not review and not rating:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session annotation filters")
     return {"tag": tag, "review": review, "rating": rating}
 
 
