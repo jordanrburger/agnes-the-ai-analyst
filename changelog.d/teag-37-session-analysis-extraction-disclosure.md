@@ -10,3 +10,12 @@
   longer be located. The raw model response is never stored and this never
   fabricates one; only the clipped transcript plus the row's stored facets are
   shown.
+
+### Changed
+- **`/admin/session-analysis` is denser**, matching the visual language of
+  `/admin/sessions` and `/admin/access`: tighter card and section padding,
+  shorter table rows, smaller section-head type, and reduced whitespace
+  throughout the manage strip, KPI tiles, charts, panels, conversation cards
+  and detail drawer — including the new Prompt & vocabularies panel and
+  Extraction section, so they read as part of the same page rather than
+  standing out from it. No functional change.

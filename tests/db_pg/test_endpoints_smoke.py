@@ -2720,9 +2720,7 @@ class TestIssueReportsSmoke:
         """
         s = seeded_app_both
         if s["backend"] != "pg":
-            _assert_issue_501(
-                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
-            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s)))
             return
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
@@ -4803,9 +4801,7 @@ class TestAgentPromptBindingSmoke:
         from src.repositories import agents_repo
 
         agent_id = str(_uuid.uuid4())
-        agents_repo().create(
-            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
-        )
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke")
         return agent_id
 
     @staticmethod
@@ -4822,9 +4818,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_get_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].get(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4842,9 +4836,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_delete_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].delete(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].delete(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4859,9 +4851,7 @@ class TestAgentPromptBindingSmoke:
         """On DuckDB this must 501 rather than answer 200 with every agent in
         editor mode — a card full of Bind buttons for a feature that cannot
         work is worse than one that says why it is unavailable."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -5235,6 +5225,9 @@ class TestSessionAnalysisSmoke:
         "GET /api/admin/session-analysis/audit",
         "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
+        "GET /api/admin/session-analysis/prompt-disclosure",
+        "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction",
+        "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract",
     }
 
     @staticmethod
@@ -5332,4 +5325,37 @@ class TestSessionAnalysisSmoke:
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
             return
+        assert r.status_code == 409, r.text
+
+    def test_prompt_disclosure_is_static_and_backend_agnostic(self, seeded_app_both):
+        """No repository read behind it (TEAG-37) — it must serve on both
+        backends rather than fail clean like everything else on this page."""
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/prompt-disclosure", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["system_prompt"]
+        assert body["task_categories"]
+
+    def test_extraction_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/extraction",
+            headers=self._headers(env),
+        )
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        # No facet row stored for this thread — 404, not a 500.
+        assert r.status_code == 404, r.text
+
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+        """The disabled check runs before any repository read, so both
+        backends answer the same way here — unlike the rest of this page."""
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
+            headers=self._headers(env),
+        )
         assert r.status_code == 409, r.text
