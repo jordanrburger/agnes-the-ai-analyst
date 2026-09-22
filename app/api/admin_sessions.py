@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
+from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.repositories import (
     RequiresPostgresBackend,
@@ -32,6 +33,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -324,6 +326,68 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
     return {"outcome": outcome, "facet_category": category}
 
 
+def _decorate_rows(rows: list[dict]) -> list[dict]:
+    """The listing's row shape, derived once for every endpoint that serves it.
+
+    `/list` and `/search` hand the same rows to the same renderer, so the
+    derivations — timestamps, the on-disk directory, tokens, the price basis
+    — live here instead of in each endpoint.
+    """
+    out = []
+    for d in rows:
+        for k in ("started_at", "ended_at"):
+            v = d.get(k)
+            if isinstance(v, datetime):
+                d[k] = v.isoformat()
+        # `session_dir` is the on-disk directory name (UUID for upload-API
+        # path, OS-username for the legacy collector). The UI uses this for
+        # URL building so the transcript / download endpoints find the file
+        # — `username` is now the display email (v60), which is NOT a valid
+        # filesystem segment. Derived here rather than stored so older rows
+        # don't need a separate backfill. Empty string for rows missing the
+        # `<dir>/<file>` shape so the UI defaults to "_" instead of crashing.
+        sf = d.get("session_file") or ""
+        d["session_dir"] = sf.split("/", 1)[0] if "/" in sf else ""
+        # Tokens and USD are DERIVED here, not stored: the counters are on the
+        # row already, and pricing is model-aware (see `_tokens_and_cost`).
+        # Deriving per response also means a price-table correction reprices
+        # history on the next render instead of needing a backfill.
+        d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
+        # `priced_as` names the price-table key the figure was derived from,
+        # mirroring `chat-cost`'s field of the same name, and is None exactly
+        # when the guardrail default priced it — the number is then an upper
+        # bound, and `cost_basis` says so in one word.
+        model = d.get("primary_model")
+        d["cost_basis"] = _cost_basis_of(model)
+        d["priced_as"] = resolve_price_key(model)
+        d["cache_accounting"] = _CACHE_ACCOUNTING
+        out.append(d)
+    return out
+
+
+def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
+    """Join each row's verdict on in ONE read; returns whether that read failed.
+
+    The failure is returned rather than swallowed because `outcome: null` on
+    every row is the exact shape of "nobody has analyzed this conversation",
+    and the caller has to declare the column unavailable rather than serve
+    dashes that claim a measurement was taken.
+    """
+    verdicts: dict = {}
+    read_failed = False
+    if store is not None and out:
+        keys = [k for k in (_facet_key(d) for d in out) if k]
+        try:
+            verdicts = store.outcomes_for(keys)
+        except Exception:
+            read_failed = True
+            logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    for d in out:
+        key = _facet_key(d)
+        d["outcome"] = verdicts.get(key) if key else None
+    return read_failed
+
+
 # ---------------------------------------------------------------------------
 # GET /api/admin/sessions/list
 # ---------------------------------------------------------------------------
@@ -385,52 +449,8 @@ def list_sessions(
         limit=limit,
         offset=offset,
     )
-    out = []
-    for d in rows:
-        for k in ("started_at", "ended_at"):
-            v = d.get(k)
-            if isinstance(v, datetime):
-                d[k] = v.isoformat()
-        # `session_dir` is the on-disk directory name (UUID for upload-API
-        # path, OS-username for the legacy collector). The UI uses this for
-        # URL building so the transcript / download endpoints find the file
-        # — `username` is now the display email (v60), which is NOT a valid
-        # filesystem segment. Derived here rather than stored so older rows
-        # don't need a separate backfill. Empty string for rows missing the
-        # `<dir>/<file>` shape so the UI defaults to "_" instead of crashing.
-        sf = d.get("session_file") or ""
-        d["session_dir"] = sf.split("/", 1)[0] if "/" in sf else ""
-        # Tokens and USD are DERIVED here, not stored: the counters are on the
-        # row already, and pricing is model-aware (see `_tokens_and_cost`).
-        # Deriving per response also means a price-table correction reprices
-        # history on the next render instead of needing a backfill.
-        d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
-        # `priced_as` names the price-table key the figure was derived from,
-        # mirroring `chat-cost`'s field of the same name, and is None exactly
-        # when the guardrail default priced it — the number is then an upper
-        # bound, and `cost_basis` says so in one word.
-        model = d.get("primary_model")
-        d["cost_basis"] = _cost_basis_of(model)
-        d["priced_as"] = resolve_price_key(model)
-        d["cache_accounting"] = _CACHE_ACCOUNTING
-        out.append(d)
-
-    # One batched lookup for the page, not one per row: how a session WENT
-    # lives in another table (and another corpus) from how it RAN.
-    verdicts: dict = {}
-    verdict_read_failed = False
-    if store is not None and out:
-        keys = [k for k in (_facet_key(d) for d in out) if k]
-        try:
-            verdicts = store.outcomes_for(keys)
-        except Exception:
-            # An unreadable verdict store must not take the listing down —
-            # but it must not pass for "these were all unanalyzed" either.
-            verdict_read_failed = True
-            logger.exception("sessions list: reading session outcomes failed; serving rows without them")
-    for d in out:
-        key = _facet_key(d)
-        d["outcome"] = verdicts.get(key) if key else None
+    out = _decorate_rows(rows)
+    verdict_read_failed = _attach_verdicts(store, out)
 
     return {
         "rows": out,
@@ -439,6 +459,233 @@ def list_sessions(
         "limit": limit,
         "offset": offset,
         "next_offset": offset + limit if (offset + limit) < (total or 0) else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/admin/sessions/search
+# ---------------------------------------------------------------------------
+
+#: How many of the window's sessions one search may consider. The scan's own
+#: budget (`src/session_search.SearchLimits`) bounds the READING; this bounds
+#: the candidate set, so a 90-day window does not build a 40 000-row list in
+#: memory before the scanner can decline to read it.
+_SEARCH_CANDIDATE_CAP = 500
+
+
+def _search_path(session_file: str) -> Path | None:
+    """`<dir>/<name>.jsonl` from a listing row → a contained path, or None.
+
+    Same containment the transcript viewer applies (`_resolve_session_target`)
+    minus its identity lookups, which cost a query per row: the stored
+    `session_file` already carries the on-disk directory, so there is nothing
+    to derive — only to validate. Both segments pass the same allowlists, and
+    the resolved path must still be under the session root, so no `..` and no
+    symlink can walk out of it.
+    """
+    if not session_file or "/" not in session_file:
+        return None
+    dir_name, _, name = session_file.partition("/")
+    if not _USERNAME_RE.match(dir_name) or not _SESSION_FILE_RE.match(name):
+        return None
+    root = _session_data_dir().resolve()
+    path = (root / dir_name / name).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return None
+    return path
+
+
+def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
+    """The PII-free facet text a search should also reach.
+
+    `task_label` and `task_summary` are the analysis pipeline's own one-line
+    description of a conversation, already stored and already safe to show.
+    Matching them costs no IO and answers the common case — "the session
+    about the revenue reconciliation" — even for transcripts the scan's
+    budget never reached.
+    """
+    if not verdict:
+        return None
+    for field in ("label", "summary"):
+        value = verdict.get(field)
+        if isinstance(value, str) and folded in value.casefold():
+            return value
+    return None
+
+
+@router.get("/search")
+def search_sessions(
+    q: str = Query(
+        min_length=2,
+        max_length=200,
+        description="Text to look for. Matches the session id and filename, the "
+        "analysis pipeline's own task label/summary, and — for as many of the "
+        "window's transcripts as the read budget allows — the conversation itself.",
+    ),
+    since_minutes: int = Query(default=10080, ge=1, le=525600),
+    username: str | None = None,
+    model: str | None = None,
+    only_errors: bool = False,
+    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict before searching. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category before searching. Postgres-only.",
+    ),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
+    sort: str = Query(default="started_at:desc"),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+):
+    """Find sessions by what they were ABOUT, not just who ran them.
+
+    The listing's own `q` matches ids and filenames, which nobody knows by
+    heart. This one also reads the transcripts — on demand, never indexed,
+    so no conversation text is copied into app-state — for the sessions the
+    operator has already narrowed to with the filters they can see.
+
+    The budget is finite and the answer says so. `search.complete` is false
+    whenever a cap stopped the scan, `search.scanned` and `search.candidates`
+    say how much of the window was actually read, and `search.stopped` names
+    the cap that bit. Without that, a window too large to read looks exactly
+    like a window with nothing in it.
+    """
+    filters = {
+        "since": _window_since(since_minutes),
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        # Deliberately NOT the listing's `q`: that one is an id/filename
+        # predicate in SQL, and applying it here would drop every row whose
+        # match is in its transcript — the rows this endpoint exists to find.
+        "q": None,
+        "source": source,
+        "anchor": anchor,
+    }
+    store = _outcome_store()
+    filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    sort_col, _, sort_dir = sort.partition(":")
+    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+
+    repo = usage_repo()
+    candidates = repo.sessions_count(filters)
+    rows = _decorate_rows(
+        repo.sessions_list(
+            filters,
+            sort_col=sort_col,
+            direction=direction,
+            limit=_SEARCH_CANDIDATE_CAP,
+            offset=0,
+        )
+    )
+    verdict_read_failed = _attach_verdicts(store, rows)
+
+    folded = q.casefold()
+    matched: list[dict] = []
+    to_scan: list[tuple[str, Path]] = []
+    by_key: dict[str, dict] = {}
+    unresolved = 0
+    for d in rows:
+        name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
+        if folded in name_hay:
+            d["match"] = "name"
+            d["snippet"] = None
+            matched.append(d)
+            continue
+        summary_hit = _match_in_verdict(d.get("outcome"), folded)
+        if summary_hit:
+            d["match"] = "summary"
+            d["snippet"] = summary_hit
+            matched.append(d)
+            continue
+        path = _search_path(d.get("session_file") or "")
+        if path is None:
+            # A row whose stored path cannot be resolved — a legacy
+            # basename-only `session_file`, or one the containment check
+            # refuses — is exactly as unread as a file that will not open.
+            # Dropping it silently let `complete` certify an answer for a
+            # session nobody ever looked at.
+            unresolved += 1
+            continue
+        key = str(d.get("session_file"))
+        by_key[key] = d
+        to_scan.append((key, path))
+
+    report = scan_transcripts(to_scan, q)
+    for key, hit in report.hits.items():
+        d = by_key[key]
+        d["match"] = "transcript"
+        d["snippet"] = hit.snippet
+        d["match_role"] = hit.role
+        matched.append(d)
+
+    # Back into the listing's own order: the scan hands its hits back in the
+    # order it read them, and a result set that reorders itself by HOW a row
+    # matched would be unreadable beside the same rows in the table.
+    order = {id(d): i for i, d in enumerate(rows)}
+    matched.sort(key=lambda d: order[id(d)])
+
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.sessions_search",
+        resource="sessions",
+        params={
+            "chars": len(q),
+            "candidates": int(candidates or 0),
+            "scanned": report.scanned_files,
+            "matched": len(matched),
+        },
+    )
+
+    considered = len(rows)
+    # Three different things can leave part of the window unanswered: the
+    # candidate cap (too many sessions to consider), the scan budget (too
+    # much text to read) and a file that would not open. All three make the
+    # answer partial, and `complete` is false for every one of them — a
+    # search that read 5 of 42 transcripts and reported "searched them all"
+    # would turn 37 unanswered questions into a confident "not there".
+    over_cap = (candidates or 0) > considered
+    unsearched = max(0, (candidates or 0) - considered) + max(
+        0, len(to_scan) - report.scanned_files - report.unreadable
+    )
+    return {
+        "rows": matched[:limit],
+        "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "search": {
+            "q": q,
+            # How many sessions the filters selected, how many this request
+            # looked at at all, and how many transcripts it actually read.
+            "candidates": int(candidates or 0),
+            "considered": considered,
+            "scanned": report.scanned_files,
+            "scanned_bytes": report.scanned_bytes,
+            # Files that would not open PLUS rows whose stored path could not
+            # be resolved at all: one number, because they answer the reader's
+            # question identically — this session's text was not examined, so
+            # its silence is not evidence of anything.
+            "unreadable": report.unreadable + unresolved,
+            # Sessions whose text was never examined at all. A row matched by
+            # id or summary is NOT one of these: it has its answer already.
+            "unsearched": unsearched,
+            "matched": len(matched),
+            # True only when every candidate was actually answered.
+            "complete": not unsearched and not report.unreadable and not unresolved,
+            # EVERY limit that fired, not the last one to speak. Two
+            # independent caps can bite in one request — the candidate cap
+            # before the scan starts, a scan budget during it — and naming
+            # only the second attributed all of `unsearched` to it: "600 not
+            # searched because the file budget ran out" hid the 500 the
+            # window never offered the scanner at all. A reader who narrows
+            # the window on that advice fixes the wrong cap.
+            "stopped": (["candidate_cap"] if over_cap else []) + ([report.stopped] if report.stopped else []),
+        },
+        "limit": limit,
     }
 
 
@@ -686,14 +933,31 @@ def _safe_session_path(username: str, session_file: str) -> Path:
 
 def _flatten_text_content(content: Any) -> str:
     """Tool result `content` is often `list[{type:'text', text:'…'}]`. Flatten
-    to a string preserving newlines for readable rendering."""
+    to a string preserving newlines for readable rendering.
+
+    Returns a string for EVERY input and never raises. Session jsonl reaches
+    this function straight out of ``json.loads`` with no schema validation —
+    an uploaded transcript may hold ``{"type": "text", "text": 42}`` — and a
+    raise here does not merely lose a block: it 500s the whole transcript, so
+    one malformed block anywhere in a session makes that session unviewable.
+    A block whose text is not a string is dropped; the rest of the tool
+    result still renders.
+
+    TODO: replace with ``services.session_pipeline.lib.flatten_text_content``
+    (identical contract, one line apart) once #2720 lands that helper on
+    main. ``_render_transcript``'s own block walk stays either way — the
+    viewer deliberately renders tool_use/tool_result events too, and only
+    uses this helper for their text payload.
+    """
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         parts = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text") or "")
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
             elif isinstance(block, str):
                 parts.append(block)
         return "\n".join(parts)
@@ -758,11 +1022,18 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                 continue
             btype = block.get("type")
             if btype == "text":
+                # Same unvalidated input as _flatten_text_content above. This
+                # branch never raised, it just passed a non-string straight
+                # into an event field the API documents as text (the UI then
+                # renders it by coercion). Drop the block instead.
+                text = block.get("text")
+                if not isinstance(text, str):
+                    continue
                 events.append(
                     {
                         "kind": "text",
                         "role": role,
-                        "text": block.get("text") or "",
+                        "text": text,
                         "ts": ts,
                         "uuid": uuid,
                     }

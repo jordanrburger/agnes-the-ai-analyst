@@ -260,11 +260,19 @@
   }
 
   function agentPayload(a) {
-    return {
+    var p = {
       name: a.name, role: a.role, instructions: a.instructions,
       tone: a.tone, greeting: a.greeting, knowledge: a.knowledge,
       plugins: a.plugins, surfaces: a.surfaces, status: a.status
     };
+    /* A git-bound prompt is owned by the template repo. Omitting it — rather
+       than relying on the textarea's `readonly` — is what keeps an UNRELATED
+       edit (a greeting, a tone) saveable: the server 409s on a changed
+       prompt, so submitting one the assistant rewrote would reject the whole
+       save. `readonly` stops typing; it does not stop a conversational
+       patch. */
+    if (a.prompt_binding) delete p.instructions;
+    return p;
   }
 
   /* Commit the working copy. Resolves with the server's row (or null on
@@ -730,8 +738,21 @@
        `Unnamed`, so an un-named draft was never gated. */
     return '<label class="ag-field"><span>Role <em>— one line</em></span>' +
         '<input type="text" data-ag-field="role" value="' + esc(a.role) + '" placeholder="e.g. Answers revenue questions from our governed metrics." maxlength="90" autocomplete="off"></label>' +
-      '<label class="ag-field"><span>Instructions <em>— what it should do, and what it should avoid</em></span>' +
-        '<textarea rows="4" data-ag-field="instructions" placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' + esc(a.instructions) + '</textarea></label>' +
+      /* A git-bound prompt is owned by the template repo: the field is
+         read-only and says where to edit it, rather than offering a
+         textarea whose save the API would refuse with 409 source_owned.
+         An admin unbinds it from /admin/prompts. */
+      '<label class="ag-field"><span>Instructions <em>— ' +
+        (a.prompt_binding ? 'managed in the template repository' : 'what it should do, and what it should avoid') +
+        '</em></span>' +
+        '<textarea rows="4" data-ag-field="instructions"' + (a.prompt_binding ? ' readonly' : '') +
+        ' placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' +
+        esc(a.instructions) + '</textarea>' +
+        (a.prompt_binding
+          ? '<small class="ag-hint">Bound to <code>' + esc(a.prompt_binding.git_path) +
+            '</code> in the template repository — edit it there. Ask an admin to unbind it to edit here.</small>'
+          : '') +
+        '</label>' +
       '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
         TONES.map(function (t) {
           // `aria-pressed` is the selected state assistive tech reads; the
@@ -1974,6 +1995,10 @@
       /* A hand edit the session was never shown in full (see handEditNote)
          is the owner's until they send the next message. */
       if (handKept[k]) { kept.push(k); delete handKept[k]; return; }
+      /* Same reason as agentPayload: a bound prompt is not ours to change,
+         and showing a local edit that can never be saved is worse than
+         ignoring the patch. (Both transports, since both merge here.) */
+      if (k === 'instructions' && a.prompt_binding) return;
       var el = document.querySelector('[data-ag-field="' + k + '"]');
       var mine = (el && document.activeElement === el) ||
         JSON.stringify(a[k] === undefined ? null : a[k]) !==

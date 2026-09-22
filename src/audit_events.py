@@ -254,6 +254,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent_prompt.bind": AuditEvent(
+        "agent_prompt.bind",
+        "mutation",
+        "An agent's system prompt was bound to a template-repo file.",
+    ),
+    "agent_prompt.unbind": AuditEvent(
+        "agent_prompt.unbind",
+        "mutation",
+        "An agent's system-prompt git binding was removed.",
+    ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
     ),
@@ -1166,6 +1176,13 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
+    ),
+    "admin.sessions_search": AuditEvent(
+        "admin.sessions_search",
+        "read",
+        "An admin searched session transcripts from the session browser. Distinct "
+        "from `admin.sessions_browse` because this one READS conversation text off "
+        "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
         "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."

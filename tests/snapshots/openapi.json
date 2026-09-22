@@ -371,6 +371,141 @@
         "title": "AdminTokenItem",
         "type": "object"
       },
+      "AgentPromptBindingResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Sha"
+          },
+          "drifted": {
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "source_mode",
+          "git_path",
+          "base_sha",
+          "drifted",
+          "resolvable"
+        ],
+        "title": "AgentPromptBindingResponse",
+        "type": "object"
+      },
+      "AgentPromptBindingRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "drifted": {
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "slug",
+          "owner_email",
+          "source_mode",
+          "git_path",
+          "drifted",
+          "resolvable"
+        ],
+        "title": "AgentPromptBindingRow",
+        "type": "object"
+      },
+      "AgentPromptBindingsResponse": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPromptBindingRow"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "iwt_configured": {
+            "title": "Iwt Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iwt_configured",
+          "agents"
+        ],
+        "title": "AgentPromptBindingsResponse",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -703,6 +838,21 @@
           "action"
         ],
         "title": "BatchActionRequest",
+        "type": "object"
+      },
+      "BindAgentPromptRequest": {
+        "properties": {
+          "git_path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Git Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "git_path"
+        ],
+        "title": "BindAgentPromptRequest",
         "type": "object"
       },
       "BindBody": {
@@ -20181,6 +20331,62 @@
         ]
       }
     },
+    "/api/admin/agents/prompt-bindings": {
+      "get": {
+        "description": "Every live agent on the instance with its prompt-binding state \u2014 the\nadmin inventory behind the /admin/prompts \"Agent prompts\" card.\n\nRegistered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not\nrequired (the literal segment differs in POSITION, not just value, so no\nambiguity exists), but the read is deliberately batched: ONE\n``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.\n``list_for_admin`` already excludes soft-deleted and ``scratch`` preview\nrows, which are exactly the rows that must not be bindable.\n\n``iwt_configured`` lets the page disable binding controls wholesale\nrather than letting every row fail its own 409.",
+        "operationId": "list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Prompt Bindings",
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
     "/api/admin/agents/{agent_id}": {
       "delete": {
         "description": "The owner's delete, performed by an admin \u2014 same cascade, own audit action.",
@@ -20236,6 +20442,199 @@
         "summary": "Admin Delete Agent",
         "tags": [
           "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/prompt-binding": {
+      "delete": {
+        "description": "Return the agent to editor mode.\n\nIdempotent for a LIVE agent \u2014 unbinding one that is not bound is a 204,\nnot a 404, so the admin card never has to know the current state to\nclear it. An agent that does not exist is still a 404: auditing a no-op\nunbind against a typo'd id is noise in the trail, and the three routes\nshould not disagree about what an agent id is.\n\n(The delete cascade reaps a deleted agent's row through the repository\ndirectly, not this route, so 404ing here strands nothing.)",
+        "operationId": "unbind_agent_prompt_api_admin_agents__agent_id__prompt_binding_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unbind Agent Prompt",
+        "tags": [
+          "prompts"
+        ]
+      },
+      "get": {
+        "description": "Report an agent's prompt binding. An unbound agent is reported as\n``editor`` rather than 404 \u2014 \"no binding\" is a normal state, not a missing\nresource. ``RequiresPostgresBackend`` is deliberately NOT caught: the\napp-wide handler turns it into a typed 501.\n\nAn UNKNOWN agent is a 404 rather than a phantom ``editor`` row \u2014 all\nthree routes agree on what an agent id has to be, so a typo cannot read\nback as a plausible answer.",
+        "operationId": "get_agent_prompt_binding_api_admin_agents__agent_id__prompt_binding_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Prompt Binding",
+        "tags": [
+          "prompts"
+        ]
+      },
+      "put": {
+        "operationId": "bind_agent_prompt_api_admin_agents__agent_id__prompt_binding_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindAgentPromptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Agent Prompt",
+        "tags": [
+          "prompts"
         ]
       }
     },
@@ -35390,6 +35789,214 @@
           }
         },
         "summary": "List Sessions",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/search": {
+      "get": {
+        "description": "Find sessions by what they were ABOUT, not just who ran them.\n\nThe listing's own `q` matches ids and filenames, which nobody knows by\nheart. This one also reads the transcripts \u2014 on demand, never indexed,\nso no conversation text is copied into app-state \u2014 for the sessions the\noperator has already narrowed to with the filters they can see.\n\nThe budget is finite and the answer says so. `search.complete` is false\nwhenever a cap stopped the scan, `search.scanned` and `search.candidates`\nsay how much of the window was actually read, and `search.stopped` names\nthe cap that bit. Without that, a window too large to read looks exactly\nlike a window with nothing in it.",
+        "operationId": "search_sessions_api_admin_sessions_search_get",
+        "parameters": [
+          {
+            "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+              "maxLength": 200,
+              "minLength": 2,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_minutes",
+            "required": false,
+            "schema": {
+              "default": 10080,
+              "maximum": 525600,
+              "minimum": 1,
+              "title": "Since Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Username"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_errors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Errors",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(chat|cli)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "uploaded",
+              "pattern": "^(started|uploaded)$",
+              "title": "Anchor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "started_at:desc",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Sessions",
         "tags": [
           "admin-sessions"
         ]
@@ -51461,7 +52068,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.",
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {

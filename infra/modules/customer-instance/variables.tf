@@ -980,6 +980,23 @@ variable "caddy_image" {
   }
 }
 
+variable "boot_image" {
+  description = <<-EOT
+    The Compute Engine image the VM's boot disk is created from, as
+    "<project>/<image>" or "<project>/<family>". The default keeps the
+    Ubuntu 24.04 LTS family, which the provider resolves when the VM is
+    created and does not follow afterwards. An exact image pins the operating
+    system; changing it replaces the VM.
+  EOT
+  type        = string
+  default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
+    error_message = "boot_image must be \"<project>/<image or family>\", for example \"ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20260918\"."
+  }
+}
+
 variable "postgres_image" {
   description = <<-EOT
     Digest-pinned image reference for every Postgres side-car the module

@@ -1572,6 +1572,7 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/list",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/sessions/facets",
+        "GET /api/admin/sessions/search",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1584,6 +1585,12 @@ class TestAdminSessionsSmoke:
 
     def test_sessions_facets(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/sessions/facets", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+
+    def test_sessions_search(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/sessions/search", params={"q": "anything"}, headers=_admin_headers(seeded_app_both)
+        )
         assert r.status_code == 200
 
 
@@ -4768,6 +4775,99 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
+
+
+class TestAgentPromptBindingSmoke:
+    """Admin binding of an agent's system prompt to an IWT repo file
+    (2026-09-21 git-bound-agent-prompts design).
+
+    Backed by a PG-only repository, so this is also the fail-clean check: on
+    DuckDB the two routes that touch it must answer a TYPED 501, never a raw
+    500. The PUT's 404 precedes any repo touch (`agents` is a full pair), so
+    it is deterministic on both backends.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/admin/agents/{agent_id}/prompt-binding",
+        "GET /api/admin/agents/prompt-bindings",
+        "PUT /api/admin/agents/{agent_id}/prompt-binding",
+        "DELETE /api/admin/agents/{agent_id}/prompt-binding",
+    }
+
+    @staticmethod
+    def _seed_agent() -> str:
+        """A live agent to bind against. All three routes validate the agent
+        now, so a synthetic id would only ever exercise the 404 path."""
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(
+            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
+        )
+        return agent_id
+
+    @staticmethod
+    def _url(agent_id: str) -> str:
+        return f"/api/admin/agents/{agent_id}/prompt-binding"
+
+    _URL = "/api/admin/agents/smoke-agent/prompt-binding"
+
+    def test_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        """The existence check runs before the PG-only repo is touched, so a
+        typo'd id is a 404 everywhere rather than a 501 on one backend."""
+        r = seeded_app_both["client"].get(self._URL, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_get_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["source_mode"] == "editor"
+
+    def test_put_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            self._URL,
+            json={"git_path": "agents/nobody.md"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_delete_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 204, r.text
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(self._URL, headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+
+    def test_inventory_listing(self, seeded_app_both):
+        """On DuckDB this must 501 rather than answer 200 with every agent in
+        editor mode — a card full of Bind buttons for a feature that cannot
+        work is worse than one that says why it is unavailable."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert "agents" in r.json()
 
 
 def _collect_covered_routes() -> set:

@@ -144,3 +144,11 @@ def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
 def test_a_cancelled_send_for_a_builder_that_is_gone_touches_nothing():
     send = _block(PAGE, "function sendEngineTurn(text)", 1600)
     assert "err.kind === 'cancelled'" in send and "current() !== a" in send
+
+
+def test_a_git_bound_prompt_is_never_patched_on_either_transport():
+    """main's rule for the one-shot merge (a `prompt_binding` owns
+    `instructions`) must hold in the shared mergePatch, which both
+    transports use."""
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "if (k === 'instructions' && a.prompt_binding) return;" in merge

@@ -220,8 +220,21 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
   color: var(--ds-text-secondary);
 }
 
-/* Form fields — the same metrics as the admin pages' `.ds-field`. */
-.ds-drawer__field { display: block; margin-bottom: 16px; }
+/* Form fields — the same metrics as the admin pages' `.ds-field`.
+
+   The box is named rather than written twice: the issue drawer replaces its
+   reply textarea with a CodeMirror view inside this same field
+   (issue_pages.css, `.iss-editor`), and a view that does not carry these
+   numbers makes the reply box change size the moment the editor bundle
+   lands. Whatever inherits down — family, weight, line-height — the view
+   takes with `inherit`, exactly as `font: inherit` below does. */
+.ds-drawer__field {
+  display: block;
+  margin-bottom: 16px;
+  --ds-field-pad-y: 9px;
+  --ds-field-pad: var(--ds-field-pad-y) 12px;
+  --ds-field-font-size: 13px;
+}
 .ds-drawer__field > label {
   display: block;
   font-size: 12.5px;
@@ -234,9 +247,9 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
 .ds-drawer__field textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 9px 12px;
+  padding: var(--ds-field-pad);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ds-field-font-size);
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-btn);
   background: var(--ds-surface);

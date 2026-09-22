@@ -501,6 +501,12 @@ _PROMPTS_REASON = (
     "no analyst CLI/MCP analogue (mirrors the grandfathered "
     "/api/admin/{welcome,workspace-prompt}-template editors)"
 )
+_AGENT_PROMPT_BINDING_REASON = (
+    "admin-only operator action binding an agent's system prompt to a file in the Initial "
+    "Workspace Template repo — driven by the 'Agent prompts' card on /admin/prompts, with no "
+    "analyst CLI/MCP analogue by design (an analyst must not rebind another user's agent). The "
+    "owner-facing side is the read-only prompt the /agents builder renders from `prompt_binding`."
+)
 _IW_SYNC_IF_CONFIGURED_REASON = (
     "admin-web/scheduler-only nightly auto-sync wrapper (#622 Slice 3 PR-B) — "
     "the scheduler sidecar POSTs it via SCHEDULER_API_TOKEN; no analyst "
@@ -979,6 +985,26 @@ _EXEMPT: dict[str, str] = {
     # able to read across every user's conversations, so no MCP tool. The
     # underlying facts an agent legitimately needs are already reachable per
     # conversation through the chat surfaces it owns.
+    # The sessions browser's transcript search. CLI-reachable
+    # (`agnes admin sessions search`, like every other verb in that family),
+    # deliberately never MCP-exposed — the same reasoning as the
+    # /api/admin/session-analysis reads below, only sharper: this one returns
+    # SNIPPETS OF CONVERSATION TEXT, keyed on a caller-supplied needle, across
+    # every user on the instance. An agent-invokable form of it is a one-call
+    # cross-user transcript grep, which is exactly the lever a prompt-injected
+    # session would reach for, and the exfiltration is the response body
+    # itself. The rest of the family (`list`, `kpis`, `facets`, the transcript
+    # viewer and the download) is grandfathered CLI-only for the same reason;
+    # exposing the text search alone would be the one MCP door into a surface
+    # whose own listing has none.
+    "/api/admin/sessions/search": (
+        "admin-console cross-user transcript search behind /admin/sessions: "
+        "returns snippets of other users' conversation text for a "
+        "caller-supplied term. Reachable from the CLI like the rest of the "
+        "`agnes admin sessions` family, but an agent must not hold a one-call "
+        "grep over every user's conversations, so no MCP tool — the sibling "
+        "/api/admin/session-analysis reads are exempt on the same grounds"
+    ),
     "/api/admin/session-analysis/summary": (
         "admin-console read behind /admin/session-analysis: cross-user "
         "conversation-facet aggregates that back one page's charts. Not a "
@@ -1536,6 +1562,16 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/preview": _PROMPTS_REASON,
     "/api/admin/prompts/iwt-files": _PROMPTS_REASON,
+    # Binding an agent's prompt to a template-repo file. Deliberately NOT
+    # _PROMPTS_REASON: that reason names an existing /admin/prompts editor,
+    # and no admin page drives these routes yet, so borrowing it would claim
+    # a UI that does not exist. This is a REST-only operator action for now
+    # — an admin binds once per agent with an authenticated request, and the
+    # /admin/prompts card for it is tracked as follow-up work on #2682. The
+    # owner-facing half IS wired: the /agents builder reads `prompt_binding`
+    # and renders the prompt read-only.
+    "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,

@@ -748,7 +748,13 @@ async def add_comment(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """Add a public comment — the reporter follows up, or an admin replies."""
+    """Add a public comment — the reporter follows up, or an admin replies.
+
+    Both reach the support tracker. ``author_kind`` is derived here and never
+    taken from the caller: ``reporter`` when the author filed the report,
+    ``admin`` otherwise. The third kind, ``support``, is written only by the
+    inbound push and is never one of these.
+    """
     row = _owned_or_admin(repo, issue_id, user)
     text = _clean(body.body)
     if not text:
@@ -761,16 +767,17 @@ async def add_comment(
 
     log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
 
-    # Mirror a REPORTER's follow-up to the support tracker, in the
-    # background: the comment is stored either way, and a tracker that is
-    # slow or down must not delay or fail the 201 they are waiting on.
+    # Mirror this reply to the support tracker, in the background: the
+    # comment is stored either way, and a tracker that is slow or down must
+    # not delay or fail the 201 they are waiting on.
     #
-    # `deliver_comment` decides whether it goes — an admin's reply is
-    # excluded (outbound attribution is built from the reporter, so it would
-    # go out under their name) and a comment whose report has not filed yet
-    # has nowhere to land, so it is left for the worker. Scheduled
-    # unconditionally because those are the sender's rules to apply, not
-    # this route's to duplicate.
+    # **An admin's reply goes too, since 2026-09-22.** It used to be held
+    # back because the outbound attribution was built from the reporter and
+    # would have gone out under their name; the contract now carries the
+    # author. `deliver_comment` still decides whether it goes: a comment
+    # whose report has not filed yet has nowhere to land and is left for the
+    # worker. Scheduled unconditionally because those are the sender's rules
+    # to apply, not this route's to duplicate.
     from app.services.support_sender import deliver_comment
 
     # Registered as a plain sync callable: Starlette's `BackgroundTask` runs a
