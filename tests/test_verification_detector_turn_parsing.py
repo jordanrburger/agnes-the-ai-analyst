@@ -176,6 +176,54 @@ def test_turn_tag_injection_is_still_neutralised():
 
 
 # ---------------------------------------------------------------------------
+# Malformed input
+# ---------------------------------------------------------------------------
+
+
+def test_a_malformed_text_block_does_not_wedge_the_session():
+    """Session jsonl is parsed with ``json.loads`` and no schema validation,
+    so an uploaded transcript can carry ``{"type": "text", "text": 42}``. A
+    raise here is not merely a lost turn: ``run_processor`` leaves a session
+    that raised unmarked, so the same file would fail again on every
+    scheduler tick, forever. Drop the block, keep the conversation."""
+    turns = [
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": 42},
+                    {"type": "text", "text": None},
+                    {"type": "text", "text": {"nested": "object"}},
+                    {"type": "text", "text": "the part that is actually text"},
+                ],
+            },
+        }
+    ]
+
+    prompt = _conversation_of(turns)
+
+    assert "the part that is actually text" in prompt
+    assert "42" not in prompt
+    assert "nested" not in prompt
+
+
+def test_a_turn_of_only_malformed_blocks_is_dropped_not_blanked():
+    from services.session_pipeline.lib import conversation_turns
+
+    assert conversation_turns([{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": 1}]}}]) == []
+
+
+def test_non_string_message_content_never_raises():
+    """Every shape the parser can meet returns a string, never an
+    exception — the contract the docstring states."""
+    from services.session_pipeline.lib import flatten_text_content
+
+    for content in (42, None, {"unexpected": "dict"}, [123, 4.5], [{"type": "text"}]):
+        assert isinstance(flatten_text_content(content), str)
+
+
+# ---------------------------------------------------------------------------
 # Truncation and the empty-session shortcut
 # ---------------------------------------------------------------------------
 

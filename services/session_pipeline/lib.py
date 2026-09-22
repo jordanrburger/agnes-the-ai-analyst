@@ -97,6 +97,15 @@ def flatten_text_content(content: object) -> str:
     outputs are the machine's traffic, not what a person said, and a reader
     that folds them into the speaker's words both floods its own budget and
     misattributes query output to the analyst.
+
+    Returns a string for EVERY input and never raises. Session jsonl reaches
+    this function straight out of ``json.loads`` with no schema validation —
+    an uploaded transcript may hold ``{"type": "text", "text": 42}`` — and a
+    raise here would not merely lose a turn: ``run_processor`` leaves a
+    session that raised unmarked, so one malformed block anywhere in a file
+    would make that file fail again on every scheduler tick, forever. A block
+    that is not a string is dropped; whatever else the record holds still
+    reaches the caller.
     """
     if isinstance(content, str):
         return content
@@ -106,7 +115,9 @@ def flatten_text_content(content: object) -> str:
             if isinstance(block, str):
                 parts.append(block)
             elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text") or "")
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
         return "\n".join(p for p in parts if p)
     return ""
 
