@@ -36,8 +36,18 @@ from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
 from src.scheduler import format_duration_minutes
-from src.session_analysis.extract import MAX_RESPONSE_TOKENS
+from src.session_analysis.extract import MAX_RESPONSE_TOKENS, extract_facets
 from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.prompt import SYSTEM_PROMPT
+from src.session_analysis.record import (
+    FAILURE_TYPES,
+    OUTCOME_TYPES,
+    PROMPT_VERSION,
+    SENTIMENTS,
+    SOURCES,
+    TASK_CATEGORIES,
+    ConversationRecord,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -475,3 +485,217 @@ def backfill_estimate(
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
     }
+
+
+@router.get("/prompt-disclosure")
+def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+    """What actually produced these numbers: the live system prompt and the
+    four closed vocabularies the model chooses from (design TEAG-37).
+
+    Purely static — it renders the current in-process constants
+    (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
+    a stored row. There is nothing to store: an instance runs exactly one
+    prompt generation at a time, and this route always answers with it.
+    """
+    return {
+        "prompt_version": PROMPT_VERSION,
+        "system_prompt": SYSTEM_PROMPT,
+        "task_categories": list(TASK_CATEGORIES),
+        "outcome_types": list(OUTCOME_TYPES),
+        "failure_types": list(FAILURE_TYPES),
+        "sentiments": list(SENTIMENTS),
+    }
+
+
+def _facet_row(source: str, thread_id: str) -> dict | None:
+    """The one stored row for ``(source, thread_id)``, or ``None``.
+
+    Goes through the existing ``list_facets`` filter set (``thread_id`` is
+    already a supported filter) rather than adding a new repository method —
+    this is a read shape the repository already answers.
+    """
+    rows = _repo().list_facets(
+        source=source,
+        category=None,
+        succeeded=None,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flag=None,
+        thread_id=thread_id,
+        limit=1,
+        offset=0,
+    )
+    for row in rows:
+        if row.get("thread_id") == thread_id:
+            return row
+    return None
+
+
+def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+    """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
+    from the JSONL still on disk, or ``None`` when it cannot be found.
+
+    ``thread_id`` is the session id the turns themselves carry (see
+    ``services/session_processors/facets.py::record_from_turns``), not a
+    filename — so the file has to be located by content, via the same
+    ``usage_session_summary`` row the sessions browser already indexes by
+    ``session_id``.
+    """
+    from datetime import datetime as _dt
+
+    from app.api.admin_sessions import _resolve_session_target
+    from services.session_pipeline.lib import parse_jsonl
+    from services.session_processors.facets import record_from_turns
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    filters = {"since": _dt(1970, 1, 1, tzinfo=UTC), "q": thread_id}
+    rows = repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    for row in rows:
+        if row.get("session_id") != thread_id:
+            continue
+        session_file = row.get("session_file") or ""
+        basename = session_file.rsplit("/", 1)[-1]
+        username = row.get("username") or session_file.rsplit("/", 1)[0]
+        try:
+            _dir, path = _resolve_session_target(username, basename)
+        except HTTPException:
+            continue
+        turns = parse_jsonl(path)
+        if not turns:
+            continue
+        return record_from_turns(turns, thread_id=thread_id)
+    return None
+
+
+def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
+    """Reassemble the chat-corpus ``ConversationRecord`` for ``thread_id``,
+    or ``None`` when the conversation is no longer reachable.
+
+    Uses ``records_for_session_ids`` (an explicit-id lookup, not a
+    ``(since, until)`` window walk) — exactly the read the push sink's
+    late-feedback sweep already relies on for the same reason: this thread
+    id has nothing to do with any keyset position.
+    """
+    from app.worker.kinds_conversation_export import _repo_bundle
+    from app.worker.kinds_session_facets import record_from_conversation
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+
+    bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
+    records = records_for_session_ids(bundle, [thread_id])
+    if not records:
+        return None
+    return record_from_conversation(records[0])
+
+
+def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
+    """Reassemble the record either corpus's driver would build today."""
+    if source == "analyst":
+        return _locate_analyst_record(thread_id)
+    if source == "chat":
+        return _locate_chat_record(thread_id)
+    return None
+
+
+def _build_extractor(cfg: dict) -> tuple[Any, str]:
+    """The extractor + model a re-extraction would actually run on.
+
+    Mirrors ``services/session_processors/facets.py::build_facets_processor``'s
+    resolution: the model is read back OFF the extractor, never off ``cfg``,
+    because a missing ``ai:`` block falls back to an env-credential
+    extractor pinned to its own default and ``cfg["model"]`` would then name
+    a model that never ran.
+    """
+    from app.instance_config import load_instance_config
+    from connectors.llm import create_extractor_from_env_or_config
+
+    try:
+        instance_config = load_instance_config()
+    except (ValueError, FileNotFoundError):
+        instance_config = {}
+    ai_config = instance_config.get("ai") if instance_config else None
+    if cfg.get("model") and ai_config:
+        ai_config = {**ai_config, "model": cfg["model"]}
+    extractor = create_extractor_from_env_or_config(ai_config)
+    model = extractor_model(extractor) or cfg.get("model") or "unknown"
+    return extractor, model
+
+
+@router.get("/facets/{source}/{thread_id}/extraction")
+def extraction(
+    source: str,
+    thread_id: str,
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """The per-conversation "what actually produced this" reconstruction
+    (design TEAG-37).
+
+    The raw LLM response is never stored — only the parsed/coerced fields in
+    ``session_facets`` — so this is a RECONSTRUCTION, in one of three
+    states, never a replay of what the model actually saw:
+
+    * ``faithful`` — the transcript can still be located AND the stored row's
+      ``prompt_version`` matches the prompt running today: the clipped
+      transcript this driver would build today is shown alongside the
+      stored facets.
+    * ``stale`` — the transcript is still there but the prompt has moved on;
+      showing today's prompt against yesterday's facets would misrepresent
+      what produced them, so only the stored facets come back.
+    * ``gone`` — the transcript cannot be located at all (file rotated away,
+      chat window unreachable); only the stored facets come back.
+
+    Same three states and the same field names for both corpora — nothing
+    here distinguishes "analyst file missing" from "chat window
+    unreachable" by wording.
+    """
+    if source not in SOURCES:
+        raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
+    row = _facet_row(source, thread_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="no facets stored for this conversation")
+
+    record = _locate_record(source, thread_id)
+    if record is None:
+        return {"state": "gone", "row": row}
+    if row.get("prompt_version") != PROMPT_VERSION:
+        return {"state": "stale", "row": row, "current_prompt_version": PROMPT_VERSION}
+    return {
+        "state": "faithful",
+        "row": row,
+        "transcript": record.transcript,
+        "prompt_version": PROMPT_VERSION,
+    }
+
+
+@router.post("/facets/{source}/{thread_id}/reextract")
+def reextract(
+    source: str,
+    thread_id: str,
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Re-run extraction for one conversation now, synchronously.
+
+    The counterpart to a ``stale`` reconstruction: one LLM call, blocking
+    this request, then the ``session_facets`` row is overwritten with the
+    fresh generation (new ``prompt_version``, refreshed facets) via the same
+    ``upsert`` every driver already writes through.
+    """
+    if source not in SOURCES:
+        raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise HTTPException(status_code=409, detail="session_analysis is disabled")
+
+    record = _locate_record(source, thread_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="the transcript for this conversation can no longer be located; cannot re-extract",
+        )
+
+    extractor, model = _build_extractor(cfg)
+    facets = extract_facets(record, extractor, model=model, timeout_s=120.0)
+    repo = _repo()
+    repo.upsert(facets.to_row())
+    return {"row": _facet_row(source, thread_id)}

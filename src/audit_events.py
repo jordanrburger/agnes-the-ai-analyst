@@ -185,6 +185,13 @@ CATALOG: dict[str, AuditEvent] = {
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
     ),
+    "session_analysis.reextract": AuditEvent(
+        "session_analysis.reextract",
+        "system",
+        "An admin re-ran conversation-facet extraction for one conversation from the "
+        "session-analysis Audit view (TEAG-37). Cataloged like session_analysis.run: it "
+        "spends money (one LLM call) and overwrites the conversation's stored verdict.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -1168,6 +1175,13 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.extraction_view": AuditEvent(
+        "session_analysis.extraction_view",
+        "read",
+        "An admin opened the extraction-disclosure panel for one conversation "
+        "(TEAG-37) — a reconstructed, clipped transcript of another user's "
+        "conversation, alongside its stored facets.",
+    ),
     "session_analysis.facets_browse": AuditEvent(
         "session_analysis.facets_browse",
         "read",

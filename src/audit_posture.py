@@ -184,6 +184,10 @@ POSTURE: dict[str, str] = {
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
+    # Spends real money (one LLM call) and REWRITES a stored verdict, so it
+    # gets its own cataloged action rather than riding the fallback — who
+    # re-ran which conversation, and what it cost, is worth keeping.
+    "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -929,6 +933,15 @@ READ_POSTURE: dict[str, str] = {
     # what the user said. It is the same shape of access as
     # `admin.sessions_browse` below, which is cataloged, so this is too.
     "GET /api/admin/session-analysis/facets": "session_analysis.facets_browse",
+    # Static, in-process constants (the current system prompt + the four
+    # closed vocabularies) — no per-user content, nothing that changes
+    # between requests. Same shape as the other `exempt:ui_support` reads
+    # on this router.
+    "GET /api/admin/session-analysis/prompt-disclosure": "exempt:ui_support",
+    # Same reasoning as `facets_browse` right above, and a step further: this
+    # one reconstructs and returns a CLIPPED TRANSCRIPT of another user's
+    # conversation, not just its summary fields.
+    "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",

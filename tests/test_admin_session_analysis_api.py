@@ -83,12 +83,16 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     repo = _FakeRepo()
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: repo)
-    body = seeded_app["client"].get(
-        "/api/admin/session-analysis/facets"
-        "?source=chat&category=data-analysis&succeeded=false"
-        "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/facets"
+            "?source=chat&category=data-analysis&succeeded=false"
+            "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
 
     passed = dict(repo.last_list)
     since = passed.pop("since")
@@ -143,10 +147,14 @@ def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    body = seeded_app["client"].get(
-        "/api/admin/session-analysis/audit?days=30",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/audit?days=30",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
 
     assert body["enabled"] is True
     assert body["total"] == 10
@@ -167,10 +175,14 @@ def test_tools_reports_most_used(seeded_app, monkeypatch):
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    body = seeded_app["client"].get(
-        "/api/admin/session-analysis/tools",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/tools",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
     assert body["rows"][0] == {"tool": "query", "calls": 9}
 
 
@@ -340,10 +352,14 @@ def test_summary_carries_the_daily_trend(seeded_app, monkeypatch):
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    body = seeded_app["client"].get(
-        "/api/admin/session-analysis/summary?days=30",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/summary?days=30",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
     assert [d["day"] for d in body["by_day"]] == ["2026-09-14", "2026-09-15"]
     assert body["by_day"][0]["succeeded"] == 1
 
@@ -359,17 +375,19 @@ def test_the_estimate_reads_the_pinned_model_while_the_feature_is_off(seeded_app
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    monkeypatch.setattr(
-        mod, "extractor_model", lambda _e: ""
-    )  # provider will not say, so the pin must win
+    monkeypatch.setattr(mod, "extractor_model", lambda _e: "")  # provider will not say, so the pin must win
     monkeypatch.setattr(
         "app.instance_config.get_value",
         lambda *keys, default=None: "pinned-cheap-model" if keys[-1] == "model" else default,
     )
-    body = seeded_app["client"].post(
-        "/api/admin/session-analysis/backfill/estimate",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .post(
+            "/api/admin/session-analysis/backfill/estimate",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
     assert body["enabled"] is False
     assert body["model"] == "pinned-cheap-model"
 
@@ -463,9 +481,7 @@ def test_the_drill_through_is_audited_not_exempt():
     from src.audit_posture import READ_POSTURE
 
     declared = READ_POSTURE["GET /api/admin/session-analysis/facets"]
-    assert not declared.startswith("exempt:"), (
-        f"the cross-user drill-through is exempt from auditing ({declared})"
-    )
+    assert not declared.startswith("exempt:"), f"the cross-user drill-through is exempt from auditing ({declared})"
     assert is_cataloged(declared)
 
 
@@ -541,10 +557,14 @@ def test_run_on_duckdb_does_not_claim_the_chat_corpus_started(seeded_app, monkey
         lambda: type("R", (), {"enqueue": lambda _s, **kw: enqueued.append(kw)})(),
     )
 
-    body = seeded_app["client"].post(
-        "/api/admin/session-analysis/run?corpus=chat",
-        headers=_auth(seeded_app["admin_token"]),
-    ).json()
+    body = (
+        seeded_app["client"]
+        .post(
+            "/api/admin/session-analysis/run?corpus=chat",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
 
     assert body["started"] == [], body
     assert any("Postgres" in s.get("reason", "") for s in body["detail"]), body
@@ -576,3 +596,263 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
+
+
+# ---------------------------------------------------------------------------
+# Prompt disclosure (TEAG-37)
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_disclosure_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/prompt-disclosure")
+    assert resp.status_code in (401, 403)
+
+
+def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app):
+    from src.session_analysis.prompt import SYSTEM_PROMPT
+    from src.session_analysis.record import (
+        FAILURE_TYPES,
+        OUTCOME_TYPES,
+        PROMPT_VERSION,
+        SENTIMENTS,
+        TASK_CATEGORIES,
+    )
+
+    body = (
+        seeded_app["client"]
+        .get("/api/admin/session-analysis/prompt-disclosure", headers=_auth(seeded_app["admin_token"]))
+        .json()
+    )
+    assert body["prompt_version"] == PROMPT_VERSION
+    assert body["system_prompt"] == SYSTEM_PROMPT
+    assert body["task_categories"] == list(TASK_CATEGORIES)
+    assert body["outcome_types"] == list(OUTCOME_TYPES)
+    assert body["failure_types"] == list(FAILURE_TYPES)
+    assert body["sentiments"] == list(SENTIMENTS)
+
+
+# ---------------------------------------------------------------------------
+# Per-conversation extraction reconstruction (TEAG-37)
+# ---------------------------------------------------------------------------
+
+
+class _FakeExtractionRepo(_FakeRepo):
+    def __init__(self, row):
+        super().__init__()
+        self._row = row
+
+    def list_facets(self, *, thread_id=None, **kwargs):
+        if self._row and thread_id == self._row["thread_id"]:
+            return [self._row]
+        return []
+
+
+def _facet_row(**overrides):
+    row = {
+        "source": "analyst",
+        "thread_id": "th-1",
+        "prompt_version": 1,
+        "task_label": "Debug a join",
+        "task_summary": "wanted a join fixed",
+    }
+    row.update(overrides)
+    return row
+
+
+def _fake_record(**overrides):
+    from src.session_analysis.record import ConversationRecord
+
+    fields = {
+        "source": "analyst",
+        "thread_id": "th-1",
+        "conversation_start": None,
+        "conversation_end": None,
+        "transcript": "user: hi\nassistant: hello",
+        "messages": (),
+        "turn_count": 1,
+        "message_count": 2,
+        "tool_call_count": 0,
+        "tool_names": (),
+        "tool_error_count": 0,
+        "last_run_status": None,
+        "error_types": (),
+        "explicit_feedback_rating": None,
+        "total_tokens": None,
+        "total_cost": None,
+        "primary_model": None,
+    }
+    fields.update(overrides)
+    return ConversationRecord(**fields)
+
+
+def test_extraction_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/facets/analyst/th-1/extraction")
+    assert resp.status_code in (401, 403)
+
+
+def test_extraction_404s_when_no_facet_row_exists(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(None))
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/analyst/missing/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 404
+
+
+def test_extraction_is_faithful_when_transcript_found_and_prompt_current(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.record import PROMPT_VERSION
+
+    row = _facet_row(prompt_version=PROMPT_VERSION)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/analyst/th-1/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["state"] == "faithful"
+    assert body["transcript"] == "user: hi\nassistant: hello"
+    assert body["row"]["thread_id"] == "th-1"
+
+
+def test_extraction_is_stale_when_prompt_version_has_moved(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    row = _facet_row(prompt_version=0)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/analyst/th-1/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["state"] == "stale"
+    assert "transcript" not in body
+
+
+def test_extraction_is_gone_when_transcript_cannot_be_located(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    row = _facet_row()
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: None)
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/analyst/th-1/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["state"] == "gone"
+    assert body["row"]["thread_id"] == "th-1"
+    assert "transcript" not in body
+
+
+def test_extraction_rejects_an_unknown_source(seeded_app):
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/bogus/th-1/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Re-extract (TEAG-37)
+# ---------------------------------------------------------------------------
+
+
+def test_reextract_requires_admin(seeded_app):
+    resp = seeded_app["client"].post("/api/admin/session-analysis/facets/analyst/th-1/reextract")
+    assert resp.status_code in (401, 403)
+
+
+def test_reextract_404s_when_transcript_gone(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(_facet_row()))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: None)
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 404
+
+
+def test_reextract_409s_when_feature_disabled(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 409
+
+
+def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.deterministic import compute_deterministic
+    from src.session_analysis.extract import Facets, LlmFacets
+    from src.session_analysis.reconcile import reconcile
+
+    record = _fake_record()
+    repo = _FakeExtractionRepo(_facet_row())
+    upserted = []
+    repo.upsert = lambda row: upserted.append(row) or True
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: repo)
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
+
+    class _FakeExtractor:
+        pass
+
+    monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (_FakeExtractor(), "test-model"))
+
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None):
+        deterministic = compute_deterministic(rec)
+        llm = LlmFacets(
+            task_summary="s",
+            task_label="l",
+            task_category="other",
+            outcome_type="other",
+            task_succeeded=True,
+            failure_type="",
+            failure_detail="",
+            improvement_suggestion="",
+            conversation_completed=True,
+            user_acknowledgment=False,
+            follow_up_question=False,
+            task_completed=True,
+            estimated_satisfaction=3,
+            user_sentiment="neutral",
+            task_success_confidence=0.9,
+            explicit_feedback="",
+        )
+        from datetime import UTC as _UTC
+        from datetime import datetime as _datetime
+
+        return Facets(
+            record=rec,
+            deterministic=deterministic,
+            llm=llm,
+            reconciled=reconcile(rec, deterministic, llm),
+            model=model,
+            extracted_at=_datetime.now(_UTC),
+        )
+
+    monkeypatch.setattr(mod, "extract_facets", _fake_extract_facets)
+
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(upserted) == 1
+    assert upserted[0]["thread_id"] == "th-1"
+    assert resp.json()["row"]["thread_id"] == "th-1"

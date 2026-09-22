@@ -62,6 +62,19 @@
 .sa-manage-actions{ display:flex; gap:8px; align-items:center; }
 .sa-run-note{ font-size:12px; color:var(--ds-text-muted); }
 
+.sa-prompt-panel{ margin-top:12px; padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px;
+  background:var(--ds-surface); }
+.sa-prompt-head{ margin-bottom:8px; font-size:13px; }
+.sa-prompt-text{ white-space:pre-wrap; font:12px/1.5 var(--ds-font-mono, monospace); background:var(--ds-surface-alt, transparent);
+  border:1px solid var(--ds-border); border-radius:6px; padding:10px 12px; max-height:280px; overflow:auto; margin:0 0 12px; }
+.sa-prompt-vocab{ display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+@media(max-width:800px){ .sa-prompt-vocab{ grid-template-columns:repeat(2,1fr); } }
+.sa-prompt-vocab code{ display:inline-block; margin:2px 4px 0 0; padding:1px 6px; border-radius:10px;
+  background:var(--ds-surface-alt, var(--ds-border)); font-size:11px; }
+
+.sa-extraction{ margin-top:6px; }
+.sa-extraction-note{ font-size:12px; color:var(--ds-text-muted); }
+
 /* View switcher. A Map view joins these once clustering exists; nothing here
    assumes there are only three. */
 .sa-views{ display:flex; gap:4px; margin:18px 0 4px; border-bottom:1px solid var(--ds-border); }
@@ -190,9 +203,28 @@
     </div>
     <div class="sa-manage-actions">
       <a class="ds-btn ds-btn--ghost" href="/admin/server-config#session_analysis">Configure</a>
+      {{ ds.button(label="Prompt & vocabularies", variant="ghost", attrs='id="m-prompt-toggle" aria-expanded="false" aria-controls="sa-prompt-panel"') }}
       {{ ds.button(label="Run now", variant="primary", attrs='id="m-run"') }}
     </div>
     <span class="sa-run-note" id="m-note"></span>
+  </section>
+
+  <!-- Instance-level disclosure (TEAG-37): what actually produces these
+       numbers — the live system prompt and the four closed vocabularies the
+       model chooses from. Static: renders current in-process constants,
+       never reconstructs a stored row. Collapsed by default; fetched once,
+       on first open. -->
+  <section class="sa-prompt-panel" id="sa-prompt-panel" hidden aria-label="Extraction prompt disclosure">
+    <div class="sa-prompt-head">
+      <strong>Extraction prompt — version <span id="pd-version">—</span></strong>
+    </div>
+    <pre class="sa-prompt-text" id="pd-system-prompt"></pre>
+    <div class="sa-prompt-vocab">
+      <div><span class="sa-fact-label">Task categories</span><div id="pd-task-categories"></div></div>
+      <div><span class="sa-fact-label">Outcome types</span><div id="pd-outcome-types"></div></div>
+      <div><span class="sa-fact-label">Failure types</span><div id="pd-failure-types"></div></div>
+      <div><span class="sa-fact-label">Sentiments</span><div id="pd-sentiments"></div></div>
+    </div>
   </section>
 
   <section class="obs-kpis" aria-label="Session analysis metrics">
@@ -763,7 +795,83 @@
         // The transcript itself. `q` matches session_id, which is what a
         // thread id IS on both corpora — so a fork or resume that shares the
         // id lands on every file it produced rather than a guessed one.
-        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`);
+        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`) +
+      sec('Extraction', '<div class="sa-extraction" id="sa-extraction-body">Loading…</div>');
+    loadExtraction(r.source, r.thread_id);
+  }
+
+  // -- extraction disclosure (TEAG-37) -------------------------------------
+  //
+  // What actually produced the row above: the clipped transcript the model
+  // saw, in one of three states. Never a replay of the model's own raw
+  // response -- that is never stored. Fetched separately from the facet row
+  // itself because the reconstruction can be expensive (a file read, or a
+  // conversation-export rebuild) and the rest of the panel should not wait
+  // on it.
+  async function loadExtraction(source, threadId) {
+    const body = $('sa-extraction-body');
+    try {
+      const resp = await fetch(
+        `/api/admin/session-analysis/facets/${encodeURIComponent(source)}/${encodeURIComponent(threadId)}/extraction`,
+        { credentials: 'same-origin' },
+      );
+      if (!resp.ok) {
+        body.textContent = 'Could not load the extraction disclosure.';
+        return;
+      }
+      const d = await resp.json();
+      if (d.state === 'faithful') {
+        body.innerHTML =
+          '<div class="sa-extraction-note">This transcript is still on record and the prompt has not changed ' +
+          'since this row was extracted — what follows is exactly what the model saw.</div>' +
+          `<pre class="sa-prompt-text">${esc(d.transcript)}</pre>`;
+      } else if (d.state === 'stale') {
+        body.innerHTML =
+          '<div class="sa-extraction-note">The extraction prompt has changed since this row was extracted ' +
+          `(row: v${esc(d.row.prompt_version)}, current: v${esc(d.current_prompt_version)}) — showing ` +
+          'today’s prompt against yesterday’s facets would misrepresent what produced them, so no ' +
+          'transcript is shown here.</div>' +
+          `${ds_btn_html('Re-extract now', 'sa-reextract-btn')}` +
+          '<span class="sa-extraction-note" id="sa-reextract-note"></span>';
+        $('sa-reextract-btn').addEventListener('click', () => reextract(source, threadId));
+      } else {
+        body.innerHTML =
+          '<div class="sa-extraction-note">The transcript behind this row can no longer be located ' +
+          '(file rotated away, or the conversation is no longer reachable) — only the stored facets above ' +
+          'reflect this conversation.</div>';
+      }
+    } catch (e) {
+      body.textContent = 'Could not load the extraction disclosure.';
+    }
+  }
+
+  function ds_btn_html(label, id) {
+    return `<button type="button" class="ds-btn ds-btn--primary" id="${id}">${esc(label)}</button>`;
+  }
+
+  async function reextract(source, threadId) {
+    const btn = $('sa-reextract-btn');
+    const note = $('sa-reextract-note');
+    btn.disabled = true;
+    note.textContent = ' Re-extracting…';
+    try {
+      const resp = await fetch(
+        `/api/admin/session-analysis/facets/${encodeURIComponent(source)}/${encodeURIComponent(threadId)}/reextract`,
+        { method: 'POST', credentials: 'same-origin' },
+      );
+      const d = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        note.textContent = ' Could not re-extract: ' + esc(d.detail || resp.status);
+        btn.disabled = false;
+        return;
+      }
+      note.textContent = ' Done. Refreshing…';
+      if (d.row) renderDetail(d.row);
+      await loadConversations();
+    } catch (e) {
+      note.textContent = ' Could not re-extract.';
+      btn.disabled = false;
+    }
   }
 
   // -- audit --------------------------------------------------------------
@@ -952,6 +1060,33 @@
       btn.disabled = false;
     }
   }
+
+  // -- instance-level prompt disclosure (TEAG-37) -------------------------
+
+  let promptDisclosureLoaded = false;
+
+  async function loadPromptDisclosure() {
+    if (promptDisclosureLoaded) return;
+    const resp = await fetch('/api/admin/session-analysis/prompt-disclosure');
+    if (!resp.ok) return;
+    const d = await resp.json();
+    promptDisclosureLoaded = true;
+    $('pd-version').textContent = d.prompt_version;
+    $('pd-system-prompt').textContent = d.system_prompt;
+    const chips = (list) => (list || []).map((v) => `<code>${esc(v)}</code>`).join('');
+    $('pd-task-categories').innerHTML = chips(d.task_categories);
+    $('pd-outcome-types').innerHTML = chips(d.outcome_types);
+    $('pd-failure-types').innerHTML = chips(d.failure_types);
+    $('pd-sentiments').innerHTML = chips(d.sentiments);
+  }
+
+  $('m-prompt-toggle').addEventListener('click', () => {
+    const panel = $('sa-prompt-panel');
+    const nowHidden = !panel.hidden;
+    panel.hidden = nowHidden;
+    $('m-prompt-toggle').setAttribute('aria-expanded', String(!nowHidden));
+    if (!nowHidden) loadPromptDisclosure();
+  });
 
   async function loadTools() {
     const p = new URLSearchParams({ days: state.days });
