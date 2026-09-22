@@ -12203,7 +12203,7 @@
                 "type": "null"
               }
             ],
-            "description": "Publications only: group_id -> \"contribute\"|\"manage\". Ignored for every other resource type.",
+            "description": "Publications only: group_id -> \"read\"|\"contribute\"|\"manage\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
             "title": "Levels"
           }
         },
