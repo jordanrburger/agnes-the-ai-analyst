@@ -126,15 +126,82 @@ def test_get_data_manifest_and_refresh_enqueue(state_backend, seeded_app_both, f
     assert r.json()["mode"] == "none"
     assert r.json()["snapshots"] == {}
 
-    # enqueue_refresh does not itself gate on data_mode — the JOB does
-    # (LiveDataService.refresh_shared -> data_mode_mismatch), so the route
-    # always accepts and returns a job id; a caller sees the mode mismatch
-    # via the job's own status.
+    # Same gate as the reader host: no live data, no refresh.
     r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
-    assert r2.status_code == 202, r2.text
-    assert r2.json()["job_id"]
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["detail"]["error"] == "data_disabled"
 
-    # A second refresh call before the first job runs dedupes onto it.
+
+def test_shared_refresh_enqueues_once_then_honours_the_cadence(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    account_id = _service_account(admin_tok, c, [])
+    assert (
+        c.put(
+            f"/api/artifacts/{pub['id']}/data-settings",
+            json={"data_mode": "shared", "data_identity_user_id": account_id},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    r = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r.status_code == 202, r.text
+    # A second call before the job runs dedupes onto it.
+    r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r2.status_code == 202
+    assert r2.json()["job_id"] == r.json()["job_id"]
+
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts import live_data
+
+    later = datetime.now(UTC) + timedelta(minutes=30)
+    monkeypatch.setattr(live_data.LiveDataService, "next_allowed_at", lambda self, publication, viewer=None: later)
     r3 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
-    assert r3.status_code == 202
-    assert r3.json()["job_id"] == r2.json()["job_id"]
+    assert r3.status_code == 429, r3.text
+    assert r3.json()["detail"]["error"] == "refresh_too_soon"
+    assert r3.json()["detail"]["next_allowed_at"]
+
+
+def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seeded_app_both, fake_store):
+    """``GET /data`` and ``POST /data/refresh`` re-check the audience rule on
+    every call, like the reader host's data token does."""
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="audit-team")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    assert (
+        c.put(f"/api/sharing/publication/{pub['id']}", json={"group_ids": [group["id"]]}, headers=tok).status_code
+        == 200
+    )
+    account_id = _service_account(admin_tok, c, [group["id"]])
+    assert (
+        c.put(
+            f"/api/artifacts/{pub['id']}/data-settings",
+            json={"data_mode": "shared", "data_identity_user_id": account_id},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    assert c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).status_code == 200
+
+    # The admin narrows the account's audience: the data stops.
+    c.put(f"/api/admin/service-accounts/{account_id}/artifact-audience", json={"group_ids": []}, headers=admin_tok)
+    r = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "audience_exceeded"
+    r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["detail"]["error"] == "audience_exceeded"

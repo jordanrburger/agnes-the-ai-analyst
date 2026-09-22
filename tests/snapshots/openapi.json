@@ -46547,7 +46547,7 @@
     },
     "/api/artifacts/{publication_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_publication_level`` \u2014 has no single viewer identity for.",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_publication_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
         "operationId": "get_data_api_artifacts__publication_id__data_get",
         "parameters": [
           {
@@ -46727,6 +46727,7 @@
     },
     "/api/artifacts/{publication_id}/data/refresh": {
       "post": {
+        "description": "Enqueue a ``shared`` refresh under the backing account.\n\nSame gate as the reader host's refresh: the audience rule (``409\naudience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /\n``data_mode_mismatch``) and the author-set cadence \u2014 inside it the answer\nis ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has\nno last-result panel to render instead.",
         "operationId": "refresh_data_api_artifacts__publication_id__data_refresh_post",
         "parameters": [
           {

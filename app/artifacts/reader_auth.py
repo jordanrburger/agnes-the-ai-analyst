@@ -430,12 +430,15 @@ def mint_data_token(
 ) -> str:
     """The document's only credential (spec §2.3, §7).
 
-    Bound to four things that can each move underneath it: the artifact
-    (``art``), the version it was rendered from (``ver``), that version's
-    query manifest (``qh``) and the artifact's ``share_generation`` (``gen``).
-    A rotated link, a changed sharing setting or a new set of queries
-    therefore invalidates every token in the wild without revoking anything —
-    the same epoch trick as the unlock cookie, one level up.
+    Carries four claims: the artifact (``art``), the version the page was
+    rendered from (``ver``, informational only), the query manifest hash of
+    the artifact's HEAD version (``qh`` — the data routes always serve the
+    head's queries, whatever version the page shows) and the artifact's
+    ``share_generation`` (``gen``). :func:`verify_data_token` enforces
+    ``art``, ``gen`` and ``qh``: a rotated link, a changed sharing or data
+    setting, or a new head query set therefore invalidates every token in
+    the wild without revoking anything — the page reloads and gets a fresh
+    one. Same epoch trick as the unlock cookie, one level up.
 
     ``sub`` is the reader, and it is what makes the token usable at all: a
     public or guest reader has no instance identity, their token carries
@@ -457,17 +460,31 @@ def mint_data_token(
     )
 
 
+def _head_queries_hash(publication: dict) -> str:
+    """The head version's ``queries_hash``, ``""`` when there is none — the
+    value :func:`mint_data_token` is given for ``qh``."""
+    from src.repositories import publications_repo
+
+    number = publication.get("head_version")
+    if number is None:
+        return ""
+    version = publications_repo().get_version(str(publication["id"]), int(number))
+    return str((version or {}).get("queries_hash") or "")
+
+
 def verify_data_token(request: Request, share_id: str) -> DataContext:
     """Re-answer, from scratch, "may this token read this artifact's data?".
 
     Nothing is taken on the token's word except WHO is asking: the artifact
-    is re-resolved, its status, share generation and the caller's current
-    level are re-derived, and the backing account's audience is re-checked
-    (:func:`app.artifacts.access.audience_ok`). A trashed artifact, a
-    rotated link or a revoked grant therefore cuts the data off on the next
-    call rather than when the token expires.
+    is re-resolved, its status, share generation and head query set are
+    compared, the caller's account must still exist and be active, their
+    current level is re-derived, and the backing account's audience is
+    re-checked (:func:`src.artifacts.audience.require_audience`). A trashed
+    artifact, a rotated link, a revoked grant, a deactivated account or a
+    new query set therefore cuts the data off on the next call rather than
+    when the token expires.
     """
-    from app.artifacts.access import at_least, audience_ok, effective_level
+    from app.artifacts.access import at_least, effective_level
     from src.artifacts.errors import PublicationError
     from src.repositories import publications_repo, users_repo
 
@@ -499,8 +516,18 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
             hint="reload the document to get a fresh token",
         )
 
+    if str(claims.get("qh") or "") != _head_queries_hash(publication):
+        raise PublicationError(
+            "invalid_data_token",
+            403,
+            "this data token predates a change to the artifact's queries",
+            hint="reload the document to get a fresh token",
+        )
+
     subject = str(claims.get("sub") or "")
     user = users_repo().get_by_id(subject) if subject else None
+    if user is not None and (not bool(user.get("active", True)) or user.get("deactivated_at")):
+        user = None  # a deactivated account reads exactly like no account
     if user is None:
         raise PublicationError(
             "sign_in_required",
@@ -513,15 +540,9 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     if not at_least(level, "read"):
         raise NotFound("no such publication")
 
-    from src.artifacts.service import service
+    from src.artifacts.audience import require_audience
 
-    if not audience_ok(publication, service().share_group_ids(str(publication["id"]))):
-        raise PublicationError(
-            "audience_exceeded",
-            403,
-            "this artifact is shared beyond what its backing account may serve",
-            hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
-        )
+    require_audience(publication, status_code=403)
     return DataContext(publication=publication, user=dict(user), level=str(level), claims=claims)
 
 

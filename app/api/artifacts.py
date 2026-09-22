@@ -644,10 +644,19 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
     to one reader's own refresh, which this route — caller-agnostic by
-    ``require_publication_level`` — has no single viewer identity for."""
+    ``require_publication_level`` — has no single viewer identity for.
+
+    A ``shared`` artifact answers only while its backing account's audience
+    covers the artifact's current audience — the same rule the reader host's
+    data token enforces (``409 audience_exceeded`` otherwise)."""
+    from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
     _user, pub, _level = ctx
+    try:
+        require_audience(pub)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
     live = live_data_service()
     manifest = live.manifest_for(pub)
     snapshots = {
@@ -660,11 +669,35 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
 
 @router.post("/{publication_id}/data/refresh", status_code=202)
 async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
-    from src.artifacts.live_data import live_data_service
+    """Enqueue a ``shared`` refresh under the backing account.
+
+    Same gate as the reader host's refresh: the audience rule (``409
+    audience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /
+    ``data_mode_mismatch``) and the author-set cadence — inside it the answer
+    is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
+    no last-result panel to render instead."""
+    from src.artifacts.audience import require_audience
+    from src.artifacts.live_data import live_data_service, shared_refresh_pending
 
     user, pub, _level = ctx
+    live = live_data_service()
     try:
-        job_id = live_data_service().enqueue_refresh(pub["id"], human_id(user))
+        require_audience(pub)
+        pending = shared_refresh_pending(live, pub)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    if pending is not None:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "refresh_too_soon",
+                "message": f"the next refresh is allowed at {pending}",
+                "hint": "read the current snapshot with GET /api/artifacts/<id>/data",
+                "next_allowed_at": pending,
+            },
+        )
+    try:
+        job_id = live.enqueue_refresh(pub["id"], human_id(user))
     except PublicationError as exc:
         raise _translate(exc) from exc
     log_safe(

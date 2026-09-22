@@ -47,6 +47,35 @@ def test_audience_ok_false_without_identity_when_shared():
     assert audience_ok({"data_mode": "shared", "data_identity_user_id": None}, ["g1"]) is False
 
 
+def test_audience_counts_instance_wide_and_public_reach_as_everyone(monkeypatch):
+    """The effective audience is grants PLUS what visibility opens: an
+    ``instance``/``everyone`` or ``public`` artifact reaches the Everyone
+    group without a grant row, and only an account allowed to serve Everyone
+    covers it (spec §2.1)."""
+
+    class _Users:
+        def __init__(self) -> None:
+            self.audience: list[str] | None = ["g1"]
+
+        def artifact_audience(self, _uid):
+            return self.audience
+
+    users = _Users()
+    monkeypatch.setattr("src.repositories.users_repo", lambda: users)
+    monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "g-all")
+    base = {"id": "p", "data_mode": "shared", "data_identity_user_id": "svc"}
+
+    assert audience_ok({**base, "visibility": "instance", "instance_audience": "shared"}, ["g1"]) is True
+    assert audience_ok({**base, "visibility": "instance", "instance_audience": "shared"}, ["g2"]) is False
+    assert audience_ok({**base, "visibility": "instance", "instance_audience": "everyone"}, []) is False
+    assert audience_ok({**base, "visibility": "public", "instance_audience": "shared"}, []) is False
+    assert audience_ok({**base, "visibility": "instance", "instance_audience": "shared"}, ["everyone"]) is False
+
+    users.audience = ["g-all"]  # Everyone covers any sharing
+    assert audience_ok({**base, "visibility": "instance", "instance_audience": "everyone"}, ["g2"]) is True
+    assert audience_ok({**base, "visibility": "public", "instance_audience": "shared"}, []) is True
+
+
 # -- integration: sharing API refuses beyond the audience -------------------
 
 
@@ -162,3 +191,64 @@ def test_share_unaffected_when_data_mode_not_shared(state_backend, seeded_app_bo
         headers=tok,
     )
     assert r.status_code == 200, r.text
+
+
+def test_instance_wide_sharing_follows_the_audience_rule(state_backend, seeded_app_both, fake_store):
+    """``instance_audience=everyone`` is sharing with Everyone: refused while
+    the backing account may not serve Everyone, from the data-settings side
+    and the settings side, accepted once it may — and every change of reach
+    bumps ``share_generation``."""
+    _skip_unless_pg(state_backend)
+    c, tok, admin = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    from src.grant_scopes import carrier_group_id
+    from src.repositories import user_groups_repo
+
+    group = user_groups_repo().create(name="finance-2")
+    everyone = carrier_group_id()
+    assert everyone
+
+    wide = c.post("/api/artifacts", json={"markdown": "# Wide", "instance_audience": "everyone"}, headers=tok).json()
+    account_id = _account_with_audience(c, admin, [group["id"]], slug="svc-wide")
+    r = c.put(
+        f"/api/artifacts/{wide['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "audience_exceeded"
+
+    # A narrow artifact accepts the same account, then may not widen itself.
+    narrow = c.post("/api/artifacts", json={"markdown": "# Narrow"}, headers=tok).json()
+    ok = c.put(
+        f"/api/artifacts/{narrow['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert ok.status_code == 200, ok.text
+    widen = c.patch(f"/api/artifacts/{narrow['id']}", json={"instance_audience": "everyone"}, headers=tok)
+    assert widen.status_code == 409, widen.text
+    assert widen.json()["detail"]["error"] == "audience_exceeded"
+    public = c.put(f"/api/artifacts/{narrow['id']}/visibility", json={"visibility": "public"}, headers=tok)
+    assert public.status_code == 409, public.text
+
+    # An account allowed to serve Everyone covers instance-wide sharing.
+    c.put(
+        f"/api/admin/service-accounts/{account_id}/artifact-audience",
+        json={"group_ids": [everyone]},
+        headers=admin,
+    )
+    gen_before = c.get(f"/api/artifacts/{narrow['id']}/data-settings", headers=tok).json()["share_generation"]
+    widened = c.patch(f"/api/artifacts/{narrow['id']}", json={"instance_audience": "everyone"}, headers=tok)
+    assert widened.status_code == 200, widened.text
+    gen_after = c.get(f"/api/artifacts/{narrow['id']}/data-settings", headers=tok).json()["share_generation"]
+    assert gen_after > gen_before
+    r2 = c.put(
+        f"/api/artifacts/{wide['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert r2.status_code == 200, r2.text

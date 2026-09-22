@@ -625,7 +625,44 @@ class PublicationsService:
                 patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
-        return self._decorated(self.repo.update_settings(publication_id, **patch))
+        if "instance_audience" in patch:
+            self._require_reach_covered(publication, instance_audience=patch["instance_audience"])
+        widened = patch.get("instance_audience", publication.get("instance_audience")) != publication.get(
+            "instance_audience"
+        )
+        return self._decorated(self._write_settings(publication_id, patch, bump=widened))
+
+    def _require_reach_covered(
+        self, publication: dict, *, visibility: str | None = None, instance_audience: str | None = None
+    ) -> None:
+        """Refuse a visibility/audience change that would open a ``shared``
+        artifact to more people than its backing account may serve — the
+        same ``409 audience_exceeded`` as the sharing API (spec §2.1)."""
+        from src.artifacts.audience import audience_covers
+
+        if not audience_covers(
+            publication,
+            self.share_group_ids(str(publication["id"])),
+            visibility=visibility,
+            instance_audience=instance_audience,
+        ):
+            raise PublicationError(
+                "audience_exceeded",
+                409,
+                "this change would open the artifact to people its backing account may not serve",
+                hint="keep the narrower setting, or ask an admin to add Everyone to the account's artifact audience",
+            )
+
+    def _write_settings(self, publication_id: str, patch: dict[str, Any], *, bump: bool) -> dict:
+        """Apply a settings patch; with ``bump`` also move ``share_generation``
+        in the SAME transaction, so every data token minted under the old
+        reach dies with the write rather than when it expires."""
+        if not bump:
+            return self.repo.update_settings(publication_id, **patch)
+        with self.repo.engine.begin() as conn:
+            self.repo.update_settings_in(conn, publication_id, **patch)
+            self.repo.bump_share_generation(conn, publication_id)
+        return self._require(publication_id)
 
     # ------------------------------------------------------------------
     # live data (wave 2, spec §2.1)
@@ -710,6 +747,7 @@ class PublicationsService:
         return seconds
 
     def _require_audience_covers(self, publication_id: str, identity_user_id: str) -> None:
+        from src.artifacts.audience import audience_covers
         from src.repositories import users_repo
 
         audience = users_repo().artifact_audience(identity_user_id)
@@ -720,8 +758,13 @@ class PublicationsService:
                 "this account may not back an artifact",
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
-        beyond = sorted(set(self.share_group_ids(publication_id)) - set(audience))
-        if beyond:
+        publication = self._require(publication_id)
+        if not audience_covers(
+            publication,
+            self.share_group_ids(publication_id),
+            identity_user_id=identity_user_id,
+            data_mode="shared",
+        ):
             raise PublicationError(
                 "audience_exceeded",
                 409,
@@ -766,7 +809,9 @@ class PublicationsService:
         publication = self._require(publication_id)
         self._refuse_if_trashed(publication)
         self._check_visibility(visibility)
-        return self._decorated(self.repo.update_settings(publication_id, visibility=visibility))
+        self._require_reach_covered(publication, visibility=visibility)
+        changed = visibility != publication.get("visibility")
+        return self._decorated(self._write_settings(publication_id, {"visibility": visibility}, bump=changed))
 
     def set_password(self, *, actor: Any, publication_id: str, password: str | None) -> dict:
         """Set or clear the reader password. Either way the epoch moves, so

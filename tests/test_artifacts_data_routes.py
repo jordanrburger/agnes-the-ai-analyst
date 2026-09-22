@@ -112,13 +112,22 @@ class FakeJobs:
         return self.rows.get(job_id)
 
 
+EVERYONE = "g-everyone"
+
+
 class FakeUsers:
     def __init__(self) -> None:
-        self.audience: list[str] | None = ["g-sales"]
+        # The fixture's artifact is instance-wide (``everyone``), so the
+        # backing account must be allowed to serve Everyone.
+        self.audience: list[str] | None = ["g-sales", EVERYONE]
+        self.deactivated: set[str] = set()
 
     def get_by_id(self, user_id: str):
         if user_id in {READER, "svc"}:
-            return {"id": user_id, "email": f"{user_id}@example.com", "is_admin": False}
+            row = {"id": user_id, "email": f"{user_id}@example.com", "is_admin": False, "active": True}
+            if user_id in self.deactivated:
+                row.update(active=False, deactivated_at="2026-09-22T09:00:00+00:00")
+            return row
         return None
 
     def artifact_audience(self, user_id: str):
@@ -156,6 +165,7 @@ def data_client(shared_app, publications_on, reader_state, live, users, tmp_path
         status="published",
     )
     monkeypatch.setattr("src.repositories.users_repo", lambda: users)
+    monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: EVERYONE)
     # The reader's standing comes from the instance-wide audience, so neither
     # group membership nor a grant row has to exist for this fixture.
     monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id: set())
@@ -326,12 +336,33 @@ def test_a_trashed_artifact_answers_404(data_client, reader_state):
     assert data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).status_code == 404
 
 
-def test_a_backing_account_whose_audience_no_longer_covers_the_sharing_is_refused(data_client, reader_state, users):
-    reader_state["service"].share_groups = ["g-everyone"]
+def test_an_instance_wide_artifact_needs_an_account_that_may_serve_everyone(data_client, reader_state, users):
+    """``instance``/``everyone`` hands the data to every signed-in account
+    without writing a single grant — it still counts against the audience."""
+    users.audience = ["g-sales"]
     token = _token(reader_state["publication"])
     response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
     assert response.status_code == 403
     assert response.json()["error"] == "audience_exceeded"
+
+
+def test_a_deactivated_reader_token_is_refused(data_client, reader_state, users):
+    token = _token(reader_state["publication"])
+    users.deactivated.add(READER)
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_a_token_from_before_the_query_set_changed_is_dead(data_client, reader_state):
+    head = reader_state["repo"].get_version("pub_1", 1)
+    head["queries_hash"] = "h-new"
+    stale = _token(reader_state["publication"], queries_hash="h-old")
+    response = data_client.get(f"/p/{SHARE}/data", headers=_auth(stale))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+    fresh = _token(reader_state["publication"], queries_hash="h-new")
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(fresh)).status_code == 200
 
 
 def test_an_account_with_no_artifact_audience_cannot_back_data(data_client, reader_state, users):

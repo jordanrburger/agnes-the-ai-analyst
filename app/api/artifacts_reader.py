@@ -895,11 +895,15 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     if ctx.actor is None or not ctx.actor.get("id"):
         return None
     version = _version_for_token(ctx, number)
+    # ``qh`` is the HEAD's query set, not the shown version's: the data
+    # routes always serve the head's queries, and the token is refused once
+    # that set changes (``verify_data_token``).
+    head = version if number is None else _version_for_token(ctx, None)
     token = mint_data_token(
         pub,
         user_id=str(ctx.actor["id"]),
         version_number=(version or {}).get("number"),
-        queries_hash=(version or {}).get("queries_hash"),
+        queries_hash=(head or {}).get("queries_hash"),
     )
     return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
 
@@ -907,9 +911,10 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
     """The version row the token is bound to — best effort.
 
-    A missing row is not an error here: the token's binding claims are
-    metadata, and the checks with teeth (artifact, share generation, current
-    access) do not depend on them.
+    A missing row is not an error here: it mints ``qh=""``, which
+    ``verify_data_token`` compares against the same missing head and so
+    still accepts; the other checks (artifact, share generation, current
+    access) do not depend on the row at all.
     """
     from src.repositories import publications_repo
 
@@ -1509,7 +1514,9 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         raise PublicationError("data_disabled", 409, "this artifact does not have live data")
     if mode == "viewer":
         return _data_json(live.refresh_viewer(ctx.publication, viewer=ctx.user))
-    if not live.can_refresh(ctx.publication):
+    from src.artifacts.live_data import shared_refresh_pending
+
+    if shared_refresh_pending(live, ctx.publication) is not None:
         manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
         return _data_json(
             {

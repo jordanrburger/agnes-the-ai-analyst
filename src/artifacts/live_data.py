@@ -604,6 +604,33 @@ class LiveDataService:
         return str(detail if detail is not None else exc)[:500]
 
 
+def shared_refresh_pending(live: Any, publication: dict) -> str | None:
+    """The refresh gate both surfaces share — the reader host's
+    ``POST /p/{s}/data/refresh`` and the main-origin
+    ``POST /api/artifacts/{id}/data/refresh`` (CLI, MCP).
+
+    Refuses an artifact with no ``shared`` data outright (``409
+    data_disabled`` / ``data_mode_mismatch``) and otherwise answers the
+    author-set cadence: ``None`` when a refresh may be enqueued now, else the
+    ISO time of the next allowed one. The caller shapes the "not yet" answer
+    for its audience — the reader host a ``200`` with the last result, the
+    script-facing route a ``429``. The audience rule is checked before this
+    (:func:`src.artifacts.audience.require_audience`), not here.
+    """
+    mode = publication.get("data_mode") or "none"
+    if mode == "none":
+        raise PublicationError("data_disabled", 409, "this artifact does not have live data")
+    if mode != "shared":
+        raise PublicationError(
+            "data_mode_mismatch",
+            409,
+            f"this artifact's data mode is {mode!r}, not 'shared'",
+            hint="a viewer-mode refresh runs as the reader, from the document itself",
+        )
+    pending = live.next_allowed_at(publication)
+    return pending.isoformat() if pending is not None else None
+
+
 def _aware_iso(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None

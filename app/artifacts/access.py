@@ -95,31 +95,20 @@ def may_comment(level: str | None, publication: dict, *, is_guest: bool) -> bool
     return False
 
 
-def audience_ok(publication: dict, group_ids: list[str]) -> bool:
+def audience_ok(publication: dict, group_ids: list[str] | None = None) -> bool:
     """Whether the artifact's backing account may still serve this sharing.
 
-    Only ``shared`` mode has an account to answer for: it runs every query
-    under a service account whose ``artifact_audience`` an admin sets, and
-    ``group_ids`` are the groups the artifact is currently shared with. If
-    the sharing has since grown beyond that audience — a manager added a
-    group after the data settings were accepted — the account's authority
-    would be reaching people the admin never signed it up for, so every data
-    call stops until one of the two moves back.
-
-    ``viewer`` mode has nothing to check (the rows are the reader's own) and
-    ``none`` has no data at all.
+    Thin alias of :func:`src.artifacts.audience.audience_covers`, the one
+    definition of the rule: the artifact's EFFECTIVE audience — its grant
+    groups (``group_ids``, or the current grants when omitted) plus the
+    ``Everyone`` group when ``instance``/``everyone`` or ``public``
+    visibility opens it to every account — must fit inside the ``shared``
+    backing account's ``artifact_audience``. ``viewer`` and ``none`` modes
+    have no account to answer for and always pass.
     """
-    if (publication.get("data_mode") or "none") != "shared":
-        return True
-    identity = publication.get("data_identity_user_id")
-    if not identity:
-        return False
-    from src.repositories import users_repo
+    from src.artifacts.audience import audience_covers
 
-    audience = users_repo().artifact_audience(str(identity))
-    if audience is None:  # not marked usable for artifacts at all
-        return False
-    return not (set(group_ids) - set(audience))
+    return audience_covers(publication, group_ids)
 
 
 def require_publication_level(required: str):

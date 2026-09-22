@@ -336,9 +336,11 @@ def _guard_publication_audience(resource_id: str, group_ids: list[str]) -> None:
 
     Only fires when the artifact's data actually runs under a service
     account — ``app.artifacts.access.audience_ok`` is ``True`` for every
-    other ``data_mode`` by design. The ``everyone`` sentinel is never
-    coverable by a finite audience list, so it always trips this guard on
-    a ``shared`` artifact.
+    other ``data_mode`` by design. The requested groups are checked
+    together with what the artifact's visibility already opens it to
+    (``instance``/``everyone`` or ``public`` counts as the ``Everyone``
+    group); the ``everyone`` sentinel is the ``Everyone`` group too, so it
+    passes only for an account whose audience names ``Everyone``.
     """
     from app.artifacts.access import audience_ok
     from src.repositories import publications_repo

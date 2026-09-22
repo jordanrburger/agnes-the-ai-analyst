@@ -1074,7 +1074,9 @@ def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
 
 
 def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, catalog, monkeypatch):
-    pub = _create(svc, queries=_QUERIES)
+    # Instance-scoped on purpose: a public link reaches Everyone, which no
+    # account below may serve (see the next test).
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
     monkeypatch.setattr(
         "src.repositories.resource_grants_repo",
         lambda: _FakeGrants([{"resource_type": "publication", "resource_id": pub["id"], "group_id": "Finance"}]),
@@ -1099,6 +1101,45 @@ def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, cat
         actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all"
     )
     assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_all"
+
+
+def test_a_public_or_instance_wide_artifact_counts_as_shared_with_everyone(svc, catalog, monkeypatch):
+    pub = _create(svc, queries=_QUERIES)  # public + everyone
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: _FakeGrants([]), raising=False)
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"svc_sales": ["Sales"], "svc_everyone": ["Everyone-id"]}),
+        raising=False,
+    )
+    monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "Everyone-id")
+    with pytest.raises(PublicationError) as exc:
+        svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_sales")
+    assert exc.value.code == "audience_exceeded"
+    svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_everyone")
+
+    narrow = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    svc.set_data_settings(actor=U1, publication_id=narrow["id"], data_mode="shared", data_identity_user_id="svc_sales")
+    generation = svc.data_settings(narrow["id"])["share_generation"]
+    for widen in (
+        lambda: svc.update_settings(actor=U1, publication_id=narrow["id"], instance_audience="everyone"),
+        lambda: svc.set_visibility(actor=U1, publication_id=narrow["id"], visibility="public"),
+    ):
+        with pytest.raises(PublicationError) as exc:
+            widen()
+        assert exc.value.code == "audience_exceeded" and exc.value.status == 409
+    assert svc.data_settings(narrow["id"])["share_generation"] == generation
+
+
+def test_a_change_of_reach_bumps_the_share_generation(svc):
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    before = svc.data_settings(pub["id"])["share_generation"]
+    svc.update_settings(actor=U1, publication_id=pub["id"], instance_audience="everyone")
+    middle = svc.data_settings(pub["id"])["share_generation"]
+    assert middle > before
+    svc.update_settings(actor=U1, publication_id=pub["id"], title="Same reach")
+    assert svc.data_settings(pub["id"])["share_generation"] == middle
+    svc.set_visibility(actor=U1, publication_id=pub["id"], visibility="public")
+    assert svc.data_settings(pub["id"])["share_generation"] > middle
 
 
 def test_shared_data_without_a_backing_account_is_refused(svc, catalog):

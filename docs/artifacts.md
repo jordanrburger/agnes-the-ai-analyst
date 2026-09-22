@@ -254,13 +254,16 @@ never fails the others; a failure keeps the PREVIOUS snapshot and records
 **The data token and the in-document helper.** A document never holds a
 long-lived credential. Each reader response mints a short-lived (15 minute)
 JWT (`typ` claim distinguishes it from an ordinary access token) bound to
-the artifact id, the rendered version number, the manifest's hash and the
-artifact's `share_generation`, carried on the injected
-`<script src="/_static/agnes-artifact.js">`. Every `/data*` call
-re-verifies it from scratch (artifact re-resolved, status/generation/level
-re-derived, the backing account's audience re-checked), so a rotated link,
-a changed sharing setting, or a revoked grant cuts data off on the very
-next call rather than when the token happens to expire. The content
+the artifact id, the rendered version number (informational), the HEAD
+version's query-manifest hash and the artifact's `share_generation`,
+carried on the injected `<script src="/_static/agnes-artifact.js">`. Every
+`/data*` call re-verifies it from scratch (artifact re-resolved,
+status/generation/head query hash compared, the reader's account required
+to exist and be active, level re-derived, the backing account's audience
+re-checked), so a rotated link, a changed sharing or visibility setting, a
+revoked grant, a deactivated account or a new query set cuts data off on
+the very next call rather than when the token happens to expire — the
+document simply reloads for a fresh token. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
@@ -292,7 +295,11 @@ Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
 (read) returns the manifest plus current snapshots for scripts (CLI/MCP —
 `viewer` mode has nothing to show here, since there is no single reader
 identity outside a live request); `POST /api/artifacts/{id}/data/refresh`
-(manage) enqueues one `shared` refresh job. The reader-host counterpart —
+(manage) enqueues one `shared` refresh job. Both main-origin routes apply
+the same audience rule as the reader host (`409 audience_exceeded`); the
+refresh route also refuses an artifact with no `shared` data (`409
+data_disabled` / `data_mode_mismatch`) and answers `429 refresh_too_soon`
+with `next_allowed_at` inside the author-set cadence. The reader-host counterpart —
 what the document's own script actually calls — is `GET`/`POST
 /p/{share_id}/data*`, verified via the data token above rather than a
 session.
@@ -307,10 +314,19 @@ audience`, `{group_ids: [...]}`; an admin who has never set it gets `null`,
 meaning "may not back any artifact" — `[]` is a real, narrower "may serve
 no group", not "not configured"). Switching an artifact to `shared` mode,
 or widening its sharing while already `shared`, requires the backing
-account's `artifact_audience` to cover every group the artifact is now
-shared with — `409 audience_exceeded` otherwise
-(`app.artifacts.access.audience_ok`), checked both by `PUT …/data-settings`
-and the sharing API, and re-checked on every live `/data` call so a
+account's `artifact_audience` to cover the artifact's EFFECTIVE audience
+— `409 audience_exceeded` otherwise (`src/artifacts/audience.py`, the one
+definition every surface calls). The effective audience is every group the
+artifact is shared with PLUS the `Everyone` system group when its settings
+alone open it to every account: `visibility=instance` with
+`instance_audience=everyone` (every signed-in account may read it) or
+`visibility=public` (anyone with the link). Only an account whose audience
+names `Everyone` may therefore back an instance-wide or public artifact,
+and such an account covers any sharing. It is checked by `PUT
+…/data-settings`, the sharing API, `PATCH` of `instance_audience` and `PUT
+…/visibility` (a change of either also bumps `share_generation`, so data
+tokens minted under the old reach die at once), and re-checked on every
+live `/data` call, reader host and main origin alike, so a
 manager adding a group AFTER data settings were accepted stops the data
 flowing rather than quietly reaching people the admin never signed the
 account up for. `viewer` mode and `none` have nothing to check — a
