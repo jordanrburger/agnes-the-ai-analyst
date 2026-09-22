@@ -17,3 +17,7 @@
   the thread will not show.** A line underlined with `===` or `---` previewed
   as a heading and a four-space indent as code, while the thread renders
   both as ordinary text.
+- **Bold, italic, inline code and link no longer wrap the space or newline a
+  selection picked up.** A double-clicked word with its trailing space, or a
+  triple-clicked line, came out as `**word **`, which the thread prints with
+  the asterisks showing.

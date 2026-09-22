@@ -71,7 +71,7 @@ def _node_run(script: str) -> str:
 # why there is none), `test_issue_markdown_rendering.py` carries the meta-test
 # proving it is not so eager that it swallows a real assignment, and a second
 # copy is how one of the two ends up handling a case the other does not.
-from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only  # noqa: E402
+from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only, render, tags  # noqa: E402
 
 
 # ── The editing rules ─────────────────────────────────────────────────────
@@ -194,6 +194,32 @@ def test_a_numbered_list_numbers_only_the_lines_that_get_a_marker():
     """The blank line must not consume a number, or the list counts 1, 3."""
     after, _ = _applied("number", "one\n\ntwo", 0, 8)
     assert after == "1. one\n\n2. two"
+
+
+@pytest.mark.parametrize(
+    "action_id,tag",
+    [("bold", "strong"), ("italic", "em"), ("code", "code"), ("link", "a")],
+)
+@pytest.mark.parametrize(
+    "doc,start,end",
+    [
+        ("make this bold", 5, 10),  # a double-click that took the space after
+        ("make this bold", 4, 9),  # ...or the one before
+        ("one line\nnext", 0, 9),  # a triple-click takes the newline
+    ],
+)
+def test_whitespace_at_the_edge_of_a_selection_stays_outside_the_markers(
+    action_id: str, tag: str, doc: str, start: int, end: int
+):
+    """`**this **` is not bold: a closing run preceded by a space cannot
+    close. Double-clicking a word takes the space after it on some
+    platforms, and a triple-click takes the line's newline, so the button
+    produced markers the thread printed literally. The whitespace now stays
+    where it was and the markers go round the words."""
+    after, selected = _applied(action_id, doc, start, end)
+    assert tag in tags(render(after)), after
+    assert selected.strip() == selected
+    assert after.replace("**", "").replace("*", "").replace("`", "").replace("[", "").replace("](url)", "") == doc
 
 
 def test_the_code_block_button_gives_the_fence_its_own_line():

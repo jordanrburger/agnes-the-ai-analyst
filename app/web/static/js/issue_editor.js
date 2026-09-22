@@ -158,7 +158,23 @@
   //
   // Shape: (doc, from, to, action) -> {from, to, insert, selFrom, selTo}
 
+  /** [from, to] with whitespace taken off both ends.
+   *
+   *  A mark has to sit against the words it wraps: `**this **` is not bold,
+   *  because a closing run with a space before it cannot close, and the
+   *  thread prints the asterisks. Double-clicking a word takes the space
+   *  after it on some platforms and a triple-click takes the newline, so
+   *  an untrimmed selection was the ordinary way to reach that. */
+  function trimSelection(doc, from, to) {
+    while (from < to && /\s/.test(doc.charAt(from))) from++;
+    while (to > from && /\s/.test(doc.charAt(to - 1))) to--;
+    return { from: from, to: to };
+  }
+
   function editWrap(doc, from, to, action) {
+    var trimmed = trimSelection(doc, from, to);
+    from = trimmed.from;
+    to = trimmed.to;
     var text = doc.slice(from, to) || action.sample;
     var m = action.wrap;
     return {
@@ -174,6 +190,9 @@
   }
 
   function editLink(doc, from, to, action) {
+    var trimmed = trimSelection(doc, from, to);
+    from = trimmed.from;
+    to = trimmed.to;
     var label = doc.slice(from, to) || action.sample;
     // "url" is selected rather than the label: by the time someone reaches
     // for this button the words are usually typed and the destination never
