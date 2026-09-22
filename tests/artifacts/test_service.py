@@ -1180,6 +1180,27 @@ def test_a_change_of_reach_bumps_the_share_generation(svc):
     assert svc.data_settings(pub["id"])["share_generation"] > middle
 
 
+def test_trashing_bumps_the_share_generation_so_a_restore_does_not_revive_tokens(svc):
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    before = svc.data_settings(pub["id"])["share_generation"]
+    svc.trash(actor=U1, publication_id=pub["id"])
+    svc.restore(actor=U1, publication_id=pub["id"])
+    assert svc.data_settings(pub["id"])["share_generation"] > before
+
+
+def test_a_partial_data_settings_update_keeps_the_backing_account(svc, catalog, monkeypatch):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
+    )
+    svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    settings = svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="shared", remote_allowed=True)
+    assert settings["data_identity_user_id"] == "svc_all" and settings["remote_allowed"] is True
+    # Switching to a mode without an account clears it.
+    settings = svc.set_data_settings(actor=U1, publication_id=pub["id"], data_mode="viewer")
+    assert settings["data_identity_user_id"] is None
+
+
 def test_shared_data_without_a_backing_account_is_refused(svc, catalog):
     pub = _create(svc, queries=_QUERIES)
     with pytest.raises(PublicationError) as exc:

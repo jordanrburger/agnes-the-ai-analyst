@@ -711,8 +711,13 @@ class PublicationsService:
         patch: dict[str, Any] = {}
         if data_mode is not None:
             patch["data_mode"] = _one_of("data_mode", data_mode, ("none", "shared", "viewer"))
-        if data_identity_user_id is not None or "data_mode" in patch:
+        # An omitted identity keeps the stored one: a partial update such as
+        # {"data_mode": "shared", "remote_allowed": true} must not unset the
+        # backing account. Only a mode without an account clears it.
+        if data_identity_user_id is not None:
             patch["data_identity_user_id"] = data_identity_user_id
+        elif patch.get("data_mode") in ("none", "viewer"):
+            patch["data_identity_user_id"] = None
         if refresh_min_interval_s is not None:
             patch["refresh_min_interval_s"] = self._check_interval(refresh_min_interval_s)
         if remote_allowed is not None:
@@ -844,7 +849,9 @@ class PublicationsService:
         if publication["status"] == "trashed":
             return self._decorated(publication)
         return self._decorated(
-            self.repo.update_settings(publication_id, status="trashed", trashed_at=datetime.now(UTC))
+            # Bump share_generation with the status: a data token minted
+            # before trashing must stay dead after a restore.
+            self._write_settings(publication_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True)
         )
 
     def restore(self, *, actor: Any, publication_id: str) -> dict:
