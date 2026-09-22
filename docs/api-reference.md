@@ -1428,6 +1428,14 @@ synced IWT clone for the bind-git file picker.
 - /api/admin/prompts/{kind}/source
 - /api/admin/prompts/{kind}/bind-git
 - /api/admin/prompts/{kind}/preview
+- /api/admin/agents/{agent_id}/prompt-binding
+- /api/admin/agents/prompt-bindings
+
+An agent profile's system prompt binds the same way (`GET`/`PUT`/`DELETE` on
+`/api/admin/agents/{agent_id}/prompt-binding`, admin-only): `PUT` points it at
+a file in the IWT clone, after which the prompt is read from the repo on every
+spawn and the agent's owner gets `409 source_owned` from
+`PUT /api/v1/agents/{id}`. Requires the Postgres app-state backend.
 
 ### `/api/admin/bigquery` — BigQuery diagnostics
 

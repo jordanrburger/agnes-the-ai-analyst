@@ -211,6 +211,46 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _all_prompt_bindings() -> dict[str, str]:
+    """``{agent_id: git_path}`` for every git-bound agent, in ONE query.
+
+    The list endpoint serialises every row, so without this each row would
+    cost its own binding lookup. Same shape of fix as its batched
+    ``scope_rows``. Degrades to "nothing is bound" on a DuckDB instance,
+    which is the truth there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        rows = agent_prompt_bindings_repo().list_bound()
+    except RequiresPostgresBackend:
+        return {}
+    return {r["agent_id"]: r["git_path"] for r in rows}
+
+
+def _prompt_binding_git_path(agent_id: str) -> str | None:
+    """Repo path this agent's prompt is bound to, or None when unbound.
+
+    Swallows ``RequiresPostgresBackend``: a DuckDB-backed instance has no
+    bindings at all, so nothing is ever locked there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    # ONLY RequiresPostgresBackend is swallowed: a DuckDB instance has no
+    # bindings table, so "unbound" is the truth there. Any other repository
+    # error is NOT evidence the agent is unbound — swallowing it would let a
+    # transient Postgres failure disable this ownership guard and allow the
+    # owner to overwrite a repo-owned prompt's stored fallback. A lock fails
+    # CLOSED: the error propagates and the update aborts before it writes.
+    try:
+        meta = agent_prompt_bindings_repo().get(agent_id)
+    except RequiresPostgresBackend:
+        return None
+    if (meta.get("source_mode") or "editor") != "git":
+        return None
+    return meta.get("git_path")
+
+
 def _audit(actor: str, action: str, target: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor, action=action, resource=f"agent:{target}", params=params)
@@ -250,6 +290,7 @@ def _serialize(
     row: dict[str, Any],
     *,
     scope_rows: list[dict[str, Any]] | None = None,
+    prompt_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
@@ -288,6 +329,18 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    # Binding state so the builder can render the prompt read-only with a
+    # pointer to the repo file, instead of offering an editable textarea
+    # whose save would 409 (2026-09-21 git-bound-agent-prompts design).
+    # `prompt_bindings`, like `scope_rows`, lets the list endpoint supply one
+    # batched read — this serializer runs per row there, and a per-row binding
+    # lookup would be exactly the N+1 the note above warns about.
+    agent_key = str(out.get("id") or "")
+    if prompt_bindings is not None:
+        bound_git_path = prompt_bindings.get(agent_key)
+    else:
+        bound_git_path = _prompt_binding_git_path(agent_key)
+    out["prompt_binding"] = {"source_mode": "git", "git_path": bound_git_path} if bound_git_path else None
     knowledge, plugins = _hydrate_builder_axes(
         row["id"],
         _decode(row.get("knowledge"), []),
@@ -598,6 +651,9 @@ async def list_agents(
     # would turn this listing into an N+1 (mirrors the retired `/agents`
     # builder router's own batched read, Devin Review on #1520).
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in rows]) if rows else {}
+    # Same reason, one line down: ONE binding read for the whole listing
+    # rather than one per row (2026-09-21 git-bound-agent-prompts design).
+    bindings_by_agent = _all_prompt_bindings() if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -612,7 +668,14 @@ async def list_agents(
     auth = build_auth_context(user)
     return {
         "data": [
-            _serialize(r, scope_rows=scope_by_agent.get(r["id"], []), uid=uid, owner_names=owner_names, auth=auth)
+            _serialize(
+                r,
+                scope_rows=scope_by_agent.get(r["id"], []),
+                prompt_bindings=bindings_by_agent,
+                uid=uid,
+                owner_names=owner_names,
+                auth=auth,
+            )
             for r in rows
         ],
         "has_more": False,
@@ -659,6 +722,28 @@ async def update_agent(
     updates: dict[str, Any] = {k: v for k, v in supplied.items() if k != "instructions"}
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
+
+    # A git-bound prompt is owned by the template repo (2026-09-21
+    # git-bound-agent-prompts design). Checked AFTER the `instructions` alias
+    # is folded in, so both spellings of the field are covered by one guard.
+    # Only the prompt is locked — every other field stays editable.
+    # Compared against the CURRENT stored value, not merely present in the
+    # payload: the /agents builder serialises every editable field on every
+    # save (`agentPayload`), so a presence check would 409 an owner who only
+    # changed the tone. A no-op round-trip of the unchanged prompt is not an
+    # edit, and skipping the lookup for it also keeps the common save cheap.
+    prompt_changed = "system_prompt" in updates and (updates["system_prompt"] or "") != (
+        before.get("system_prompt") or ""
+    )
+    if prompt_changed:
+        bound_path = _prompt_binding_git_path(agent_id)
+        if bound_path:
+            raise _err(
+                409,
+                "source_owned",
+                f"this agent's prompt is bound to {bound_path} in the template repo; "
+                "edit it there, or ask an admin to unbind it",
+            )
     for key in ("knowledge", "plugins", "surfaces"):
         if key in updates:
             updates[key] = json.dumps(updates[key])
@@ -744,6 +829,27 @@ async def update_agent(
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
 
+        # KNOWN, ACCEPTED RACE: the lock above and this write are separate
+        # transactions, and a bind lands in a DIFFERENT table
+        # (`instance_templates`), so an admin binding in that window lets this
+        # prompt edit through onto a now-bound agent.
+        #
+        # A compensating re-check used to sit here, reverting the prompt and
+        # raising 409. It was removed because it was worse than the race: the
+        # raise returned BEFORE `_sync_builder_scope` below, so a save that
+        # also changed knowledge/plugins committed the JSON columns while the
+        # enforced `agent_scope` rows stayed old — reads and enforcement
+        # disagreeing, which is a real correctness problem rather than a
+        # cosmetic one. It also made a 409 mean "partially applied".
+        #
+        # What the race actually costs: `agents.system_prompt` is the
+        # FALLBACK while bound, never the effective prompt (that is the repo
+        # file), so behaviour is correct throughout. The stale value only
+        # surfaces on a later unbind — and what it holds is the owner's own
+        # most recent edit, which is a defensible thing to return to.
+        # Serialising two rare admin actions, or unwinding a partial write,
+        # is not worth paying for that.
+
     # SAME scope-write path as the /agents builder (Task C1.1): a
     # knowledge/plugins PUT replaces the builder-owned `agent_scope` rows
     # while preserving governance-owned ones (slack_channel/table/
@@ -802,6 +908,26 @@ async def delete_agent(
     _audit(user["id"], "agent.delete", agent_id)
 
 
+def _unbind_agent_prompt(agent_id: str) -> None:
+    """Drop a deleted agent's prompt binding ROW.
+
+    ``instance_templates.key`` has no foreign key to ``agents``, so nothing
+    reaps this row on its own. ``delete`` rather than ``unbind``: unbinding
+    would leave an editor-mode row behind for an agent that no longer exists,
+    which is the orphan this is supposed to prevent. An orphan is inert —
+    only a live agent's render path resolves a binding — so this stays
+    best-effort like the rest of the cascade.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        agent_prompt_bindings_repo().delete(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent %s: prompt-binding cleanup failed", agent_id)
+
+
 def _cascade_delete_agent_resources(agent_id: str) -> None:
     """Delete standing resources owned by a just-deleted agent: outbound
     webhook registrations (C14, agent-api V1b Task 8), harvested sandbox
@@ -818,6 +944,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     statements on the same connection/transaction discipline as the rest of
     this route.
     """
+    _unbind_agent_prompt(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)

@@ -616,6 +616,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.package_builder -----------------------------------------------
     "POST /api/admin/data-packages/builder/turn": "data_package.builder_turn",
     # -- app.api.prompts -------------------------------------------------------
+    "PUT /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.bind",
+    "DELETE /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.unbind",
     "DELETE /api/admin/prompts/{kind}": "prompt.delete",
     "POST /api/admin/prompts/{kind}/bind-git": "prompt.bind_git",
     "POST /api/admin/prompts/{kind}/preview": "prompt.preview",
@@ -1365,6 +1367,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     # -- app.api.prompts --
+    "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
+    "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
     # -- app.api.recipes --
