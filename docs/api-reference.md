@@ -1344,7 +1344,7 @@ the page a person writes rather than a machine: tags, a note, a review state
 and a good/bad call, with who/when. The PUT is **partial** — only the fields
 in the body are written, and `null` clears a field where leaving it out
 leaves it alone — so rating a session never drops somebody else's tags.
-Postgres-only (`session_annotations`, 0136); a DuckDB instance answers the
+Postgres-only (`session_annotations`, 0137); a DuckDB instance answers the
 typed `501`.
 
 - /api/admin/sessions/facets

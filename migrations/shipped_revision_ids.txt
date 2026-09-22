@@ -187,4 +187,5 @@
 0133_chat_messages_client_msg_id
 0134_issue_comment_attachments
 0135_issue_comment_support_kind
-0136_session_annotations
+0136_session_facets_llm_failure
+0137_session_annotations

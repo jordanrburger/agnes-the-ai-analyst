@@ -308,10 +308,7 @@ class ChatSurface(AgentSurface):
                 timeout=timeout_s,
                 transport=self._transport,
             ) as client:
-                resp = client.get(f"/api/chat/sessions/{session_id}/messages")
-                if resp.status_code != 200:
-                    return None
-                messages = resp.json()
+                messages = self._fetch_messages(client, session_id)
         except (httpx.HTTPError, ValueError):
             return None
         if not isinstance(messages, list):
@@ -325,6 +322,31 @@ class ChatSurface(AgentSurface):
             # OBSERVATION, never the answer that has already been paid for and
             # cannot be re-run for free.
             return None
+
+    def _fetch_messages(self, client: httpx.Client, session_id: str) -> Any:
+        """The run's messages, from whichever transcript endpoint the token can read.
+
+        The legacy chat endpoint is tried FIRST because it alone returns
+        `parts` — the ordered array this module grades. `/api/v1/sessions/{id}`
+        returns only the positionless `tool_calls` projection, which
+        `extract_tool_calls` records in list order: less faithful, and the
+        module already treats that as the honest second-best for a row with no
+        `parts`.
+
+        The fallback exists because an AGENT PAT cannot reach the chat
+        endpoint at all: `app/auth/pat_resolver.py` allows an agent PAT only
+        under `/api/v1/agents/`, `/api/v1/sessions/` and `/api/v1/jobs/`, so
+        the very credential the A4 arm is meant to run on got a 401 here and
+        recorded every completed run as unobserved (#2531 review).
+        """
+        resp = client.get(f"/api/chat/sessions/{session_id}/messages")
+        if resp.status_code == 200:
+            return resp.json()
+        resp = client.get(f"/api/v1/sessions/{session_id}")
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+        return body.get("messages") if isinstance(body, dict) else None
 
     def _poll_job(self, client: httpx.Client, job_id: str, timeout_s: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_s

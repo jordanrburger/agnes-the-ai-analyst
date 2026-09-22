@@ -329,23 +329,122 @@ first experience.
 
 Both routes require admin (`Depends(require_admin)`).
 
+## Late feedback
+
+A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation
+— but it lands in `chat_message_feedback`, which moves neither
+`chat_sessions.last_message_at` nor `conversation_end`. A conversation
+extracted at 10:05 and thumbed-down at 11:00 therefore satisfies *neither*
+revisit mechanism on its own: the chat driver's keyset walk has already
+passed it, and its `(conversation_end, prompt_version)` cache key is
+unchanged, so it reads as already done.
+
+The chat driver keeps a second cursor for exactly this, ordered by feedback
+time instead of conversation time (`session_facets:v<N>:feedback` in
+`export_watermarks`, the same shape `conversation-export` uses for the same
+problem). It runs after the main walk on every tick — including a tick whose
+walk found nothing, which is the steady state and precisely when a late thumb
+has no other way of being noticed.
+
+**It makes no LLM call.** Rule 1 returns before rules 2–5 are reached, so a
+rated conversation derives its entire verdict from the rating plus, on the
+negative branch, the model's `failure_type` and `failure_detail` — both
+already stored on the row. The transcript has not changed; only the feedback
+has. So the sweep reconciles **in place**, rewriting only the six reconciled
+columns plus `extracted_at`, and re-extraction stays reserved for a
+conversation that actually changed.
+
+Four details worth knowing:
+
+- Rule 1's negative branch needs the model's own `failure_type`/
+  `failure_detail`, and reconciliation overwrites those columns with
+  whichever rule won — so the row keeps the model's raw output separately in
+  `llm_failure_type` / `llm_failure_detail` (migration 0136), written once at
+  extraction and never touched again. That is what makes a swept verdict
+  identical to a freshly extracted one however often the thumb flips: a
+  *positive* rating deliberately clears the reconciled failure fields (a
+  successful row still labelled `capability_gap` contradicts itself), so an
+  up-then-down flip would otherwise have nothing left to carry forward.
+  Rows predating 0136 carry NULL and fall back to the reconciled fields,
+  trusted only when `success_signal_source` is `llm_verdict` or
+  `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
+  type (`rate_limit_error`, `abrupt_termination`), and feeding that back
+  through Rule 1 would store the self-contradictory `rate_limit_error` /
+  `behavioral` pairing.
+- **Every scanned conversation is reconciled, including one the same tick just
+  extracted.** Skipping those reads as an obvious saving — their record
+  already carried the feedback visible when the page was read — but it loses
+  data: a thumb landing *after* that read and before the scan is in neither
+  the record nor the sweep, while the watermark still advances past it, and
+  nothing revisits the conversation afterwards. The redundant case is free
+  anyway: the recomputed verdict matches what is stored, so no write happens.
+- The write is a compare-and-set on `(conversation_end, prompt_version)`. If
+  a fresh extraction moved the row on in between, the sweep re-reads and
+  decides again against the row that won — it does *not* assume that
+  extraction saw the thumb, because one that read the conversation first
+  stores a newer `conversation_end` that wins outright. While any
+  conversation stays unresolved the sweep holds its cursor rather than
+  stepping past a thumb it has not applied. The reverse
+  race is closed in `upsert`, by giving the verdict its own freshness clock.
+
+  Two writers produce verdicts — a full extraction and the sweep — and both
+  decide Rule 1 from a feedback snapshot. The conversation's own
+  `(conversation_end, prompt_version)` pair cannot order them (an extraction
+  that snapshotted one thumb and blocked in its LLM call writes at the same
+  pair as the sweep that has since applied the thumb replacing it), and
+  neither can `success_signal_source`, since both rows say
+  `explicit_feedback`. So each writer stamps `feedback_seen_at` — the newest
+  `chat_message_feedback.updated_at` it actually observed — and a verdict
+  computed from older feedback never replaces one computed from newer. NULL
+  orders below every timestamp: no feedback seen, an analyst-corpus row, or a
+  row predating the column.
+
+  Only the six verdict columns (and that stamp) are held back. A
+  stale-feedback extraction may still carry a genuinely newer transcript, and
+  those facets land either way. A prompt-version bump rewrites everything.
+
+  The sweep's own compare-and-set applies the same ordering, because two
+  *sweeps* can race each other too: one reads a thumbs-down and stalls, the
+  user flips to thumbs-up, the other stores it, and the first would otherwise
+  restore the withdrawn failure — the conversation never changed, so the
+  freshness pair alone cannot tell them apart.
+- **The sweep does not need an LLM.** Reconciling late feedback reads and
+  writes Postgres only, so an instance holding facet rows that has since lost
+  its provider credentials still applies new thumbs: the sweep runs first and
+  its writes commit, and the provider error is then re-raised so the job
+  fails. That ordering is deliberate — the worker marks any *returned* result
+  completed, so reporting the outage in the result dict would hide a dead
+  provider from job-failure monitoring.
+- The feedback cursor only moves forward. Two handlers can be in flight (the
+  queue dedupes a pending key, not a running one), so a handler that started
+  first must not overwrite progress a later one recorded — the same guard the
+  main walk keeps on its own watermark, on the whole keyset pair.
+- The window's upper bound lags real time by `FEEDBACK_VISIBILITY_LAG`.
+  `chat_message_feedback.updated_at` comes from `current_timestamp`, fixed at
+  *transaction start*, so a write can carry a timestamp older than a freshly
+  read `now()` and still be invisible to the sweep's snapshot. Sweeping to
+  `now()` and parking the cursor there would leave such a row in no window at
+  all. The cursor parks at the lagged bound instead, so the next window starts
+  exactly where this one stopped.
+- A conversation with no stored facet row is *waited for*, not skipped: its
+  first extraction may be in flight holding a pre-feedback record, and that
+  insert has no stored row to be ordered against. The wait is bounded by
+  `PENDING_EXTRACTION_GRACE` — a conversation that never gets extracted must
+  not pin the cursor and block every later thumb — after which the sweep moves
+  on and the walk applies the feedback whenever it reaches the conversation.
+
+Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
+the only way to pick up accumulated feedback.
+
 ## Known limitations
 
-- **Late feedback does not refresh an already-extracted facet.** A thumbs-up
-  or thumbs-down is reconciliation Rule 1 — the highest-priority signal there
-  is — but feedback is stored separately and moves neither
-  `chat_sessions.last_message_at` nor the conversation's `conversation_end`.
-  A conversation extracted at 10:05 and thumbed-down at 11:00 satisfies
-  neither revisit mechanism: the keyset walk has already passed it, and the
-  `(thread_id, conversation_end)` cache key is unchanged, so the stored
-  verdict stays stale and the dashboard keeps reporting the old outcome.
-  `conversation-export` solves the same problem with a separate late-feedback
-  sweep (`records_for_session_ids` in `src/conversation_export.py`); this
-  driver has no equivalent yet. Until it does, treat the success rate as
-  reflecting what the model judged at extraction time, not what users later
-  said. Bumping `PROMPT_VERSION` re-extracts everything and does pick up
-  accumulated feedback, but it pays for the whole corpus again — see the
-  bullet below.
+- **A thumbs-down on a technical failure is filed as behavioral.** Rule 1
+  hardcodes `failure_category="behavioral"`: a thumb is read as a statement
+  about the answer, so a conversation that failed on a rate limit and was
+  then thumbed down moves out of the technical bucket. This affects the
+  category split on the admin page, never the success rate. It applies
+  identically to a fresh extraction and to the late-feedback sweep above —
+  the sweep reproduces Rule 1 exactly rather than having its own opinion.
 - **A slow provider can overrun the tick budget.** `TICK_BUDGET_SECONDS`
   stops the worker STARTING new extractions; it cannot interrupt one already
   in flight, and the executor waits for every running call before the tick
