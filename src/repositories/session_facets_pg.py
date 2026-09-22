@@ -104,15 +104,22 @@ class SessionFacetsPgRepository:
         # timestamp — no feedback seen, an analyst row, or a row predating the
         # column. Only the six verdict columns are held back: a stale-feedback
         # extraction may still carry a genuinely newer transcript, and those
-        # facets should land. A prompt-version bump rewrites everything, as a
-        # bump must.
+        # facets should land.
+        #
+        # Deliberately NOT conditioned on `prompt_version`. The two are
+        # independent clocks: the prompt version orders MODEL-derived facets,
+        # `feedback_seen_at` orders the verdict. A newer generation that read
+        # the conversation before a thumb landed is still newer as an
+        # extraction and still rewrites every model facet — but it saw older
+        # feedback, and nothing about a prompt bump makes an older snapshot
+        # authoritative. A bump that saw the same feedback (or newer) does
+        # re-decide the verdict, which is what a bump is for.
         keeps_stored_verdict = sa.and_(
             table.c.feedback_seen_at.isnot(None),
             sa.or_(
                 insert.excluded.feedback_seen_at.is_(None),
                 insert.excluded.feedback_seen_at < table.c.feedback_seen_at,
             ),
-            insert.excluded.prompt_version <= table.c.prompt_version,
         )
         verdict_cols = (
             "task_succeeded",

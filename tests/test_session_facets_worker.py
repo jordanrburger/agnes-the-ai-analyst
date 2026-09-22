@@ -1004,8 +1004,14 @@ def test_a_reconciled_failure_type_is_not_fed_back_as_the_models(monkeypatch):
 
 
 def test_a_thread_with_no_stored_facet_row_is_skipped(monkeypatch):
-    """Feedback on a conversation the walk has not reached yet. The main walk
-    will extract it WITH the feedback folded in, so there is nothing to do."""
+    """Feedback on a conversation with no facets, long past the grace window.
+
+    The sweep has nothing to reconcile and stops waiting for it — the
+    conversation is extracted with the feedback folded in whenever the walk
+    reaches it. Inside the grace window the cursor is HELD instead, because a
+    first extraction may be in flight with a pre-feedback record; see
+    ``test_feedback_on_a_not_yet_extracted_conversation_holds_the_cursor``.
+    """
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod)
@@ -1566,3 +1572,50 @@ def test_an_older_sweep_does_not_rewind_the_feedback_cursor(monkeypatch):
     run_session_facets({})
 
     assert marks.feedback_value == (ahead, "-"), "an older handler rewound the cursor"
+
+
+def test_feedback_on_a_not_yet_extracted_conversation_holds_the_cursor(monkeypatch):
+    """A first extraction can already be in flight when the thumb lands.
+
+    Job A reads the conversation with no feedback and starts its LLM call. The
+    thumb arrives. The sweep scans it, finds NO facet row yet, and — treating
+    "nothing to reconcile" as done — advances past the thumb. A then inserts
+    its pre-feedback verdict as the row's first version, which no cursor ever
+    revisits. Recent feedback with no row is unresolved, not resolved.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    recent = datetime.now(UTC) - mod.FEEDBACK_VISIBILITY_LAG - timedelta(seconds=30)
+    marks.feedback.updated = [("not-yet-extracted", recent)]
+    marks.feedback.by_session = {"not-yet-extracted": [{"verdict": "down"}]}
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 0
+    assert facets.rows == {}
+    assert marks.feedback_value is None, "the cursor must wait for the extraction to land"
+
+
+def test_an_old_thumb_with_no_row_stops_holding_the_cursor(monkeypatch):
+    """The wait is bounded, or one conversation stalls every later thumb.
+
+    A conversation whose extraction permanently fails would otherwise pin the
+    feedback cursor for good — the same "one poisoned conversation stops the
+    corpus" failure the main walk refuses to accept. Past the grace window the
+    sweep gives up on it and moves on.
+    """
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
+    stale = datetime.now(UTC) - mod.PENDING_EXTRACTION_GRACE - timedelta(minutes=5)
+    marks.feedback.updated = [("never-extractable", stale)]
+    marks.feedback.by_session = {"never-extractable": [{"verdict": "down"}]}
+
+    out = run_session_facets({})
+
+    assert out["feedback_refreshed"] == 0
+    assert facets.rows == {}
+    assert marks.feedback_value is not None, "the cursor must not stall forever"

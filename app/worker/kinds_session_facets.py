@@ -127,6 +127,24 @@ FEEDBACK_SWEEP_LIMIT = 500
 #: minutes or days late, that is not a cost worth optimising.
 FEEDBACK_VISIBILITY_LAG = timedelta(seconds=60)
 
+#: How long the sweep waits for a conversation's FIRST facet row before
+#: giving up on applying a thumb to it.
+#:
+#: A first extraction can already be in flight when feedback lands: the job
+#: read the conversation with no feedback, and its insert — the row's first
+#: version — has nothing stored to be ordered against, so it lands stale. If
+#: the sweep had already stepped past that thumb (there was no row to
+#: reconcile, so it looked done), nothing would ever revisit it.
+#:
+#: Waiting closes that race; waiting FOREVER would recreate a worse one. A
+#: conversation whose extraction fails permanently would pin the cursor and
+#: block every later thumb in the corpus — the same "one poisoned
+#: conversation stops everything behind it" failure the main walk explicitly
+#: refuses (see `_TRANSIENT_LLM_ERRORS`). So the wait is bounded: past this
+#: window the sweep gives up on that one conversation and moves on, and the
+#: thumb is applied by the next extraction of it instead.
+PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
+
 #: Failure classes worth holding the watermark for. A rate limit or a
 #: timeout is the provider saying "not now", so the conversation deserves
 #: another tick. Everything else — a refusal, an unparseable response, an
@@ -859,6 +877,25 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
 
     refreshed = 0
     unresolved: list[str] = []
+
+    # A scanned conversation with NO facet row is not automatically done. Its
+    # first extraction may be in flight right now, holding a pre-feedback
+    # record whose insert cannot be ordered against anything. Bounded by
+    # PENDING_EXTRACTION_GRACE so a conversation that will never be extracted
+    # cannot pin the cursor.
+    pending_cutoff = datetime.now(UTC) - PENDING_EXTRACTION_GRACE
+    for session_id, updated_at in rows:
+        if session_id in stored:
+            continue
+        if updated_at > pending_cutoff:
+            unresolved.append(session_id)
+        else:
+            logger.info(
+                "session-facets: chat/%s still has no facets %s after its feedback; moving on",
+                session_id,
+                PENDING_EXTRACTION_GRACE,
+            )
+
     for thread_id, row in stored.items():
         outcome = _reconcile_one(
             facets_repo,
@@ -880,7 +917,7 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
         # tick is cheap: everything already reconciled compares equal and
         # writes nothing.
         logger.info(
-            "session-facets: %d conversation(s) still being re-extracted; holding the feedback cursor",
+            "session-facets: %d conversation(s) still being extracted; holding the feedback cursor",
             len(unresolved),
         )
         return refreshed

@@ -423,8 +423,12 @@ Four details worth knowing:
   `now()` and parking the cursor there would leave such a row in no window at
   all. The cursor parks at the lagged bound instead, so the next window starts
   exactly where this one stopped.
-- A conversation with no stored facet row yet is skipped: the main walk will
-  extract it with the feedback already folded in.
+- A conversation with no stored facet row is *waited for*, not skipped: its
+  first extraction may be in flight holding a pre-feedback record, and that
+  insert has no stored row to be ordered against. The wait is bounded by
+  `PENDING_EXTRACTION_GRACE` — a conversation that never gets extracted must
+  not pin the cursor and block every later thumb — after which the sweep moves
+  on and the walk applies the feedback whenever it reaches the conversation.
 
 Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
 the only way to pick up accumulated feedback.

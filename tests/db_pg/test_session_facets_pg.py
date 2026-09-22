@@ -1077,3 +1077,71 @@ def test_update_reconciliation_accepts_a_newer_feedback_snapshot(pg_engine, monk
         **common, task_succeeded=True, feedback_seen_at=datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
     )
     assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
+
+
+def test_a_prompt_upgrade_replaces_the_model_but_not_a_newer_verdict(pg_engine, monkeypatch):
+    """Prompt version and feedback version are independent clocks.
+
+    A v2 extraction reads the conversation before a thumbs-down and blocks in
+    its LLM call. The sweep applies the thumb to the stored v1 row and moves
+    on. The v2 extraction then lands: it is a newer GENERATION, which orders
+    the model's facets — but it says nothing about whose feedback snapshot is
+    newer, and its own is older. Letting the prompt bump disable the verdict
+    guard restored the withdrawn success permanently.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    old_feedback = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    new_feedback = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            failure_category="behavioral",
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=new_feedback,
+        )
+    )
+
+    repo.upsert(
+        _row(
+            "t1",
+            prompt_version=2,
+            task_succeeded=True,
+            failure_type="",
+            failure_category=None,
+            success_signal_source="llm_verdict",
+            feedback_seen_at=old_feedback,
+            task_summary="what v2 made of it",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["prompt_version"] == 2, "the generation bump lands"
+    assert row["task_summary"] == "what v2 made of it", "and rewrites the model's facets"
+    # ...but not a verdict derived from newer feedback than it saw.
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+    assert row["feedback_seen_at"] == new_feedback
+
+
+def test_a_prompt_upgrade_that_saw_the_same_feedback_rewrites_the_verdict(pg_engine, monkeypatch):
+    """A bump must still be able to re-decide — that is the point of a bump."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    seen = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+
+    repo.upsert(
+        _row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=seen)
+    )
+    repo.upsert(
+        _row(
+            "t1",
+            prompt_version=2,
+            task_succeeded=True,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=seen,
+        )
+    )
+
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
