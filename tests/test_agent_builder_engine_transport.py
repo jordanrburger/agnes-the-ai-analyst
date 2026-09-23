@@ -208,8 +208,22 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     configuration in front of them (Devin Review on this PR).
     """
     block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
-    assert "turnProposed = true;" in block, "a proposal that landed must be remembered"
-    assert block.index("turnProposed = true;") < block.index("engineReplyPatch(args.patch);")
+    # Remembered where the patch LANDS, never on the tool-call frame: that
+    # frame is the model's intent, and the sanitize round trip can still
+    # refuse it, fail, or find every field owned by the owner (Devin Review,
+    # second round). `mergePatch` reports whether the draft actually changed.
+    tool_call = _block(PAGE, "onToolCall: function (frame) {", 700)
+    assert "turnProposed" not in tool_call, "intent is not application"
+    assert "if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;" in PAGE
+    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 1800)
+    assert "if (!Object.keys(patch).length) return false;" in merge
+    assert "var applied = Object.keys(touched).length > 0;" in merge, (
+        "a patch whose every field the owner held changes nothing"
+    )
+    assert merge.index("var applied") < merge.index("renderCfgPane();"), (
+        "captured before the render that clears `touched`"
+    )
+    assert "return applied;" in merge
     # The denial is reachable ONLY when nothing was proposed.
     notice = block[block.index("else if (!turnAnswered) {") :]
     assert "turnProposed" in notice[:400], "the wording has to branch on it"

@@ -1552,8 +1552,10 @@
       if (!args.patch || typeof args.patch !== 'object') return;
       // A proposal reaches the panel on its own, ahead of the reply — so a
       // turn that dies afterwards has still changed what the owner is
-      // looking at, and must not be told otherwise (Devin Review).
-      turnProposed = true;
+      // looking at, and must not be told otherwise (Devin Review). The flag
+      // is set where the patch LANDS, not here: this frame is only the
+      // model's intent, and the sanitize round trip can still refuse it,
+      // fail, or find every field owned by the owner.
       engineReplyPatch(args.patch);
     },
     onUpdate: function () {
@@ -1677,7 +1679,7 @@
         .then(function (body) {
           if (current() !== a) return;
           convEngine = body.engine || null;
-          mergePatch(a, body.patch || {}, sent);
+          if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;
         });
     }).catch(function (err) {
       console.error('agents: proposed patch could not be read', err);
@@ -2009,7 +2011,7 @@
      changed since this turn went out (`sent` is the draft as dispatched).
      Writing over it took their caret and, for Instructions, their words. */
   function mergePatch(a, patch, sent) {
-    if (!Object.keys(patch).length) return;
+    if (!Object.keys(patch).length) return false;
     touched = {};
     var kept = [];
     EDITABLE.forEach(function (k) {
@@ -2034,9 +2036,14 @@
       sent[k] = deepCopy(patch[k]);
     });
     convKept = kept;
+    var applied = Object.keys(touched).length > 0;
     touch();
     renderCfgPane();
     syncPreview();
+    // Whether anything of the model's actually reached the draft — a patch
+    // whose every field the owner was holding changes nothing, and must not
+    // be reported as though it had.
+    return applied;
   }
 
   /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
