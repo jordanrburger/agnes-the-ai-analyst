@@ -1598,6 +1598,7 @@
           const body = await res.json();
           const rows = body.data || [];
           if (sendBox) sendBox.hidden = !body.may_comment;
+          document.querySelectorAll("[data-pd-comment-invite]").forEach(function (n) { n.hidden = !body.may_comment; });
           if (countsEl) {
             const c = body.counts;
             countsEl.textContent = c ? (c.open + " open · " + c.addressed + " addressed · " + c.dismissed + " dismissed") : "";

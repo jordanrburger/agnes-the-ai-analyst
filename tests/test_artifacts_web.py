@@ -1383,3 +1383,12 @@ def test_compare_side_by_side_scrolls_together(web_client, viewer_headers, fake_
     pub = _make_pub(fake_service, "Scroll sync")
     body = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="pd-compare-scroll-sync" checked' in body
+
+
+def test_admin_on_someone_elses_artifact_gets_watch_not_webhooks(web_client, seeded_app, fake_service):
+    # Webhooks follow ownership: an Admin opening another person's artifact is a
+    # reader with god-mode, so the page offers "Watch this artifact".
+    pub = _make_pub(fake_service, "Travel policy")
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=headers).text)
+    assert 'id="aw-panel"' in body and 'id="pd-webhooks-part"' not in body

@@ -14744,6 +14744,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "threads_open": int(comments["counts"].get("open") or 0),
             "may_comment": bool(comments.get("may_comment")),
             "is_page_admin": page_admin,
+            "is_owner": pub.get("owner_user_id") == human_id(user),
             "other_service_accounts": other_service_accounts,
             "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.

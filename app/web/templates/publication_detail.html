@@ -650,9 +650,10 @@
        data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
        data-review-url="{{ pub.review_url or '' }}">
     <p class="pd-note">{% if can_manage %}Readers comment on passages on the review page, or send a document comment
-      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% else %}Comment
-      on a passage on the review page, or write a document comment below — your notes or a complete suggested text,
-      in Markdown. Only Editors publish new versions.{% endif %}</p>
+      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% else %}Comments
+      from everyone who works on this artifact. <span data-pd-comment-invite hidden>Comment on a passage on the review
+      page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
+      Only Editors publish new versions.{% endif %}</p>
     <div class="pd-form-row pd-comments__filter">
       {{ ds.drawer_select(id='pd-comments-status', label='Show', selected='open', options=[
            {'value': 'open', 'label': 'Open'},
@@ -873,7 +874,9 @@
      {'value': 'comment', 'label': 'Comment', 'desc': 'Someone commented — on a passage or on the whole document.', 'on': True},
      {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
    ] %}
-{% if can_manage %}
+{# An Admin opening someone else's artifact is a reader who happens to hold
+   god-mode: they get "Watch", not the owner's webhooks. #}
+{% if can_manage and (is_owner or not is_page_admin) %}
 {{ detail.section_open('Webhooks', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   <div class="aw-part" id="pd-webhooks-part" data-aw-owner
        data-webhooks-url="/api/artifacts/{{ pub.id }}/webhooks" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
