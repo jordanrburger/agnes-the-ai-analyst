@@ -319,6 +319,14 @@
     --ds-assistant-soft: #e0f2fe;
     --ds-assistant-line: #bae6fd;
 
+    /* Support desk identity — soft yellow. The card a reply from the support
+       tracker sits on in an issue thread (issue_pages.css), told apart from
+       the instance's own admin on the same side. Its own pair rather than
+       the warn status accent: a reply is not a warning, and the drawer's
+       "Open" badge already wears warn. */
+    --ds-support-soft: #fff8e1;
+    --ds-support-line: #f3dc9b;
+
     --ds-motion-fast: .16s;
     --ds-motion-med: .24s;
     --ds-motion-slow: .32s;
@@ -432,6 +440,11 @@
    over whatever surface it lands on. Declaring -ink first lets -soft and
    -line derive from it, so a re-tint stays a one-value edit per resource. */
 :root[data-theme="dark"] {
+    /* Same derivation for the support desk's card tint (issue threads). */
+    --ds-support-ink:  #ffd970;
+    --ds-support-soft: color-mix(in srgb, var(--ds-support-ink) 14%, var(--ds-surface));
+    --ds-support-line: color-mix(in srgb, var(--ds-support-ink) 38%, var(--ds-surface));
+
     --ds-resource-data-ink:  #5ccdc2;
     --ds-resource-data-soft: color-mix(in srgb, var(--ds-resource-data-ink) 16%, var(--ds-surface));
     --ds-resource-data-line: color-mix(in srgb, var(--ds-resource-data-ink) 38%, var(--ds-surface));

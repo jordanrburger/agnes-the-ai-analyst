@@ -379,17 +379,28 @@
 
   // ── List ──────────────────────────────────────────────────────────────
 
+  //: A loud load (page start, filter click) that has not answered yet. A
+  //: quiet refresh started while one is out stands down: taking a generation
+  //: would drop the loud answer, and the quiet one may fail silently and leave
+  //: the spinner that load put up with nothing under it.
+  var listLoading = false;
+  //: The rows last painted, as data. A refresh that brings the same answer
+  //: back only re-reads the relative times, so the table under a reader's
+  //: selection or hover is not torn down every 30 seconds.
+  var listSignature = null;
+
   // `quiet` is the live refresh: the table stays up while it fetches, and a
   // failed refresh says nothing, because the rows on screen are still the
   // last good answer and a toast every 30 seconds on a flaky connection is
-  // noise. It still takes a generation, so a filter click made while it is in
-  // flight wins either way round.
+  // noise.
   function loadList(quiet) {
+    if (quiet && listLoading) return;
     var loading = document.getElementById("iss-loading");
     var empty = document.getElementById("iss-empty");
     var wrap = document.getElementById("iss-table-wrap");
     var tbody = document.getElementById("iss-tbody");
     if (!quiet) {
+      listLoading = true;
       loading.hidden = false;
       empty.hidden = true;
       wrap.hidden = true;
@@ -398,6 +409,7 @@
     var generation = ++listGeneration;
     getJson(url).then(function (res) {
       if (generation !== listGeneration) return;
+      listLoading = false;
       loading.hidden = true;
       if (res.status !== 200) {
         if (quiet) return;
@@ -406,6 +418,12 @@
         return;
       }
       var rows = (res.body && res.body.data) || [];
+      var signature = JSON.stringify(rows);
+      if (quiet && signature === listSignature) {
+        refreshRowTimes(tbody, rows);
+        return;
+      }
+      listSignature = signature;
       // A repaint must not take keyboard focus off the row the reader is on.
       var active = document.activeElement;
       var focusedId = active && active.parentNode === tbody ? active.getAttribute("data-id") : null;
@@ -420,11 +438,25 @@
       // `getJson` turns a malformed BODY into {status, body: null} but lets a
       // transport failure reject. Without this the spinner outlived the
       // failure and the page stayed blank until a reload (#2402).
-      if (generation !== listGeneration || quiet) return;
+      if (generation !== listGeneration) return;
+      listLoading = false;
+      if (quiet) return;
       loading.hidden = true;
       empty.hidden = false;
       toast("warn", "Couldn't load reports — check your connection.");
     });
+  }
+
+  // Same rows as on screen, so only "3m ago" can have moved. Positional,
+  // because an unchanged signature means the same rows in the same order.
+  function refreshRowTimes(tbody, rows) {
+    var trs = tbody.children;
+    for (var i = 0; i < rows.length && i < trs.length; i++) {
+      var updated = trs[i].querySelector('[data-field="updated"]');
+      var created = trs[i].querySelector('[data-field="created"]');
+      if (updated) updated.textContent = relTime(rows[i].last_activity_at || rows[i].created_at);
+      if (created) created.textContent = relTime(rows[i].created_at);
+    }
   }
 
   function renderRow(row) {
@@ -499,6 +531,10 @@
 
   function openDetail(id) {
     currentDetailId = id;
+    // The previous report's row, until this one answers. Left in place, a
+    // live refresh during a slow or failed open merged this report's fields
+    // onto that one and painted its comments into that thread.
+    currentDetailRow = null;
     // The address bar must never name a DIFFERENT report than the drawer is
     // now about. Writing `id` here instead would advertise something no
     // server has confirmed (that is why the write lives in the success
@@ -842,22 +878,73 @@
     return null;
   }
 
-  // Append the comments not already on screen, in order, and record them on
-  // `currentDetailRow`. Cards already there are never rebuilt: one may be
+  // Put the comments not already on screen into the thread, and record them
+  // on `currentDetailRow`. Cards already there are never rebuilt: one may be
   // receiving its uploads, and rebuilding it would orphan them. Returns the
-  // last card appended, or null when every comment was already shown.
+  // last card added, or null when every comment was already shown.
+  //
+  // **By `created_at`, not arrival.** The server orders the thread by the
+  // tracker's timestamp, and a reply the hourly sweep delivers late belongs
+  // above whatever the reporter posted in between. Appending it would show
+  // one order now and another on reload.
   function appendComments(comments) {
     var box = document.getElementById("iss-comments");
+    var known = {};
+    ((currentDetailRow && currentDetailRow.comments) || []).forEach(function (c) {
+      known[c.id] = true;
+    });
     var last = null;
     comments.forEach(function (c) {
-      if (commentCard(c.id)) return;
+      if (known[c.id]) return;
+      known[c.id] = true;
       var empty = box.querySelector(".iss-comments-empty");
       if (empty) empty.remove();
-      last = box.appendChild(renderComment(c));
+      var card = renderComment(c);
+      box.insertBefore(card, firstCardAfter(box, c.created_at));
+      last = card;
       if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([c]);
     });
     if (last) rescanTableCues();
     return last;
+  }
+
+  // The first card created after `iso`, or null for the end of the thread.
+  function firstCardAfter(box, iso) {
+    var at = Date.parse(iso);
+    if (isNaN(at)) return null;
+    var cards = box.children;
+    for (var i = 0; i < cards.length; i++) {
+      if (Date.parse(cards[i].getAttribute("data-created-at")) > at) return cards[i];
+    }
+    return null;
+  }
+
+  // A tracker reply's files are fetched AFTER its push is answered, so a card
+  // that arrives live can render before its images exist, and the renderer's
+  // fallback says "(not available)". A reload used to be the retry. Now the
+  // refresh is: a card still showing one is re-rendered from the same body,
+  // a bounded number of times, since a file past the tracker's size cap
+  // never arrives at all.
+  var MISSING_MEDIA_RETRIES = 12;
+
+  function retryMissingMedia() {
+    var byId = {};
+    ((currentDetailRow && currentDetailRow.comments) || []).forEach(function (c) {
+      byId[c.id] = c;
+    });
+    var missing = document.querySelectorAll("#iss-comments .iss-attachment-missing");
+    var retried = [];
+    for (var i = 0; i < missing.length; i++) {
+      var card = missing[i].closest(".iss-comment");
+      if (!card || retried.indexOf(card) !== -1) continue;
+      retried.push(card);
+      var c = byId[card.getAttribute("data-comment-id")];
+      var tries = Number(card.getAttribute("data-media-retries") || 0);
+      if (!c || tries >= MISSING_MEDIA_RETRIES) continue;
+      card.setAttribute("data-media-retries", String(tries + 1));
+      var body = card.querySelector(".iss-comment-body");
+      if (body) renderMarkdownInto(body, c.body);
+    }
   }
 
   // **One table, read once, for both the badge and the side of the thread.**
@@ -908,8 +995,9 @@
     var facet = commentFacet(c.author_kind);
     var card = el("div", {
       className: "iss-comment iss-comment--" + facet.side + (facet.tone ? " iss-comment--" + facet.tone : ""),
-      // What a live refresh keys on to tell a new comment from one on screen.
-      attrs: { "data-comment-id": c.id || "" },
+      // What a live refresh keys on: which comment this is, and where in the
+      // thread a late one goes.
+      attrs: { "data-comment-id": c.id || "", "data-created-at": c.created_at || "" },
     });
     var meta = el("div", { className: "iss-comment-meta" });
     // `author_display_name` FIRST: a comment synced from an external
@@ -1456,24 +1544,30 @@
   // when the state they describe actually moved.
   var DETAIL_REFRESH_MS = 10000;
   var LIST_REFRESH_MS = 30000;
-  var detailRefreshing = false;
+  //: When the refresh now in the air was sent, or 0. A time rather than a
+  //: flag: `fetch` has no timeout of its own, so a request lost to a laptop
+  //: sleeping mid-flight would otherwise hold a flag set, and stop the drawer
+  //: refreshing, for the rest of the page's life.
+  var detailRefreshSentAt = 0;
+  var REFRESH_STALE_MS = 30000;
 
   function refreshDetail() {
-    if (!currentDetailId || !currentDetailRow || detailRefreshing) return;
+    if (!currentDetailId || !currentDetailRow) return;
+    if (detailRefreshSentAt && Date.now() - detailRefreshSentAt < REFRESH_STALE_MS) return;
     // Pinned like every drawer action, for the same reason (#2402).
     var id = currentDetailId;
     var opening = detailGeneration;
-    detailRefreshing = true;
+    var sentAt = (detailRefreshSentAt = Date.now());
     getJson("/api/issues/" + encodeURIComponent(id))
       .then(function (res) {
-        detailRefreshing = false;
+        if (detailRefreshSentAt === sentAt) detailRefreshSentAt = 0;
         if (opening !== detailGeneration || res.status !== 200 || !res.body) return;
         applyLiveRow(res.body);
       })
       .catch(function () {
         // Quiet for the reason the list refresh is: the drawer still shows
         // the last good answer, and the next tick asks again.
-        detailRefreshing = false;
+        if (detailRefreshSentAt === sentAt) detailRefreshSentAt = 0;
       });
   }
 
@@ -1484,7 +1578,13 @@
     if (prev.updated_at && row.updated_at && Date.parse(row.updated_at) < Date.parse(prev.updated_at)) return;
     currentDetailRow = Object.assign({}, prev, row, { comments: prev.comments || [] });
     appendComments(row.comments || []);
+    retryMissingMedia();
     renderHeader(currentDetailRow);
+    // Neither holds an input, so repainting them costs nothing a reader has
+    // typed: the context list carries the Resolved pair, and the screenshot
+    // can land after a report that was opened the moment it was filed.
+    renderContext(currentDetailRow);
+    if (prev.screenshot_path !== row.screenshot_path) renderScreenshot(currentDetailRow);
     if (
       IS_ADMIN &&
       (prev.status !== row.status || prev.external_key !== row.external_key || prev.external_error !== row.external_error)

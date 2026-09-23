@@ -208,14 +208,14 @@
   align-self: flex-end;
 }
 /* The support desk's replies, told apart from this instance's own admin, who
-   sits on the same side. The warn pair because it is the one soft yellow in
-   the token set, in every theme. An inset ring rather than a border, so the
-   card keeps the size of its neighbours; without one the light tint barely
-   separates from a white drawer. The badge still says "Support": colour is
-   never the only signal. */
+   sits on the same side. `--ds-support-*` is an identity pair of its own
+   (design-tokens.css), not the warn status accent. An inset ring rather than
+   a border, so the card keeps the size of its neighbours; without one the
+   light tint barely separates from a white drawer. The badge still says
+   "Support": colour is never the only signal. */
 .iss-comment--support {
-  background: var(--ds-accent-warn-bg);
-  box-shadow: inset 0 0 0 1px var(--ds-accent-warn-line);
+  background: var(--ds-support-soft);
+  box-shadow: inset 0 0 0 1px var(--ds-support-line);
 }
 .iss-comment-meta {
   display: flex;

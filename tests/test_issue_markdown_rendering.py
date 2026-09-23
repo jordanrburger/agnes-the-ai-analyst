@@ -1019,15 +1019,19 @@ def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str
     assert [text_of(b) for b in badges] == [label]
 
 
-def test_the_support_tint_is_a_token_pair_that_exists_in_every_theme():
-    """The card is yellow by token, never by literal, so a theme flip cannot
-    leave it light-on-light. Both tokens must be defined wherever the other
-    accent pairs are."""
-    css = (ROOT / "app" / "web" / "static" / "css" / "issue_pages.css").read_text(encoding="utf-8")
-    rule = css[css.index(".iss-comment--support {") :]
+def test_the_support_tint_is_a_token_pair_with_a_dark_override():
+    """The card is yellow by token, never by literal, and the pair is flipped
+    under dark: a near-white fill under the theme's near-white text is the
+    failure the design contract's light-only-tint guard exists for."""
+    css_dir = ROOT / "app" / "web" / "static" / "css"
+    rule = (css_dir / "issue_pages.css").read_text(encoding="utf-8")
+    rule = rule[rule.index(".iss-comment--support {") :]
     rule = rule[: rule.index("}")]
-    assert "var(--ds-accent-warn-bg)" in rule and "var(--ds-accent-warn-line)" in rule
+    assert "var(--ds-support-soft)" in rule and "var(--ds-support-line)" in rule
     assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", rule), "a literal colour does not survive a theme flip"
+    tokens = (css_dir / "design-tokens.css").read_text(encoding="utf-8")
+    dark = [b for b in tokens.split(':root[data-theme="dark"] {')[1:] if "--ds-support-soft:" in b.split("\n}")[0]]
+    assert dark, "--ds-support-soft has no dark-theme value"
 
 
 def test_the_report_body_renders_through_the_same_renderer():

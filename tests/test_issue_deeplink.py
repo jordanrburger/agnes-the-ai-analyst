@@ -53,6 +53,12 @@ class El {
     this.disabled = false; this.parentNode = null;
   }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    c.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
   remove() {
     if (!this.parentNode) return;
     const i = this.parentNode.children.indexOf(this);
@@ -698,6 +704,74 @@ def test_a_failed_list_refresh_keeps_the_rows_and_says_nothing():
     assert res["asked"] == [_LIST_URL, _LIST_URL]
     assert res["rows"] == ["iss_abc123"] and res["tableHidden"] is False
     assert res["toasts"] == []
+
+
+def test_a_late_delivered_reply_takes_its_place_by_time_not_arrival():
+    """The server orders the thread by `created_at`. A reply the sweep
+    delivers after the reporter's newer comment must sit above it, where a
+    reload would put it."""
+    early = {**_REPLY, "id": "c0", "created_at": "2026-09-10T10:30:00Z"}
+    res = _run(
+        "boot();\nawait settle();\ntick(10000);\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [
+                {"status": 200, "body": {**_ROW, "comments": [_COMMENT]}},
+                {"status": 200, "body": {**_ROW, "comments": [early, _COMMENT]}},
+            ],
+        },
+    )
+    assert res["comments"] == ["c0", "c1"]
+
+
+def test_a_refresh_during_a_failed_open_paints_nothing_onto_the_last_report():
+    """Opening another report drops the previous row at once. Kept, the tick
+    during a slow or failed open merged the new report onto the old one."""
+    res = _run(
+        "boot();\nawait settle();\n"
+        'click(byId("iss-tbody").children[1]);\nawait settle();\n'
+        "tick(10000);\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            "/api/issues/mine?status=active&limit=200": {
+                "status": 200,
+                "body": {"data": [_ROW, _SECOND], "count": 2, "truncated": None},
+            },
+            _DETAIL_URL: _DETAIL,
+            "/api/issues/iss_second": {"status": 500, "body": None},
+        },
+    )
+    assert res["title"] == "Couldn't load"
+    assert res["asked"].count("/api/issues/iss_second") == 1, "no refresh without a loaded report"
+
+
+def test_a_quiet_refresh_stands_down_while_a_filter_load_is_out():
+    """Taking a generation would drop the filter's answer, and a quiet
+    refresh that then failed would leave its spinner over nothing."""
+    res = _run(
+        'const seg = byId("iss-status-filter").appendChild(new El("button"));\n'
+        'seg.className = "fbar-seg__btn";\nseg.setAttribute("data-status", "active");\n'
+        "boot();\nawait settle();\nclick(seg);\n"
+        "tick(30000);\nawait settle();\nemit();\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL], "the page load and the click, no third"
+    assert res["tableHidden"] is False
+
+
+def test_an_unchanged_list_is_not_rebuilt():
+    """Rebuilding 200 rows every 30 seconds drops a reader's selection for
+    nothing. The same answer only re-reads the relative times."""
+    res = _run(
+        "boot();\nawait settle();\nconst before = byId(\"iss-tbody\").children[0];\n"
+        "tick(30000);\nawait settle();\nemit({same: byId(\"iss-tbody\").children[0] === before});\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL]
+    assert res["same"] is True
 
 
 def test_an_unparseable_location_costs_the_page_nothing():
