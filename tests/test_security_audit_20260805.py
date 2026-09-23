@@ -431,19 +431,19 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
-        "HTML attribute value escaped for the attribute context (publications page chrome), not a SQL identifier",
+        "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
     ),
     (
         r'src="\{frame_src\}"',
-        "publications review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
+        "artifacts review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
     ),
     (
         r'import mermaid from "\{',
-        "publications designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
+        "artifacts designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
     ),
     (
         r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
-        "publications tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
+        "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
     ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (

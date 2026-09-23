@@ -4,7 +4,7 @@ What these tests are for: the pages come from the Hub, where every endpoint
 was ``/a/{id}`` and every comment call went to ``/api/artifacts/…``. A port
 that left one of those behind produces a page that looks right and links
 nowhere, which no other test in this task would notice. So this file pins the
-rewrite, the copy rule ("publication", never "artifact"), the escaping, and
+rewrite, the copy rule ("artifact", never "artifact"), the escaping, and
 the two invariants of the client scripts: ``review-helper.js`` posts only to
 its ``data-origin``, and ``review.js`` builds every node without HTML parsing.
 """
@@ -21,13 +21,13 @@ from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 
 SHARE = "sharE1"
-STATIC = Path("app/web/static/publications")
+STATIC = Path("app/web/static/artifacts")
 
 PAGE_FUNCTIONS = ("unlock_page", "versions_page", "review_page", "visual_diff_page")
 
@@ -66,15 +66,15 @@ def _rendered_pages() -> dict[str, str]:
 
 
 @pytest.mark.parametrize("name", sorted(_rendered_pages()))
-def test_no_page_keeps_a_hub_route_or_noun(name):
-    """``/a/{id}`` and ``/api/artifacts`` are the Hub's; neither survives."""
-    # The AI-assistant snippet is the one place the product noun "Artifact"
-    # is REQUIRED (it names the MCP tools and the CLI an assistant uses), so
-    # it is taken out before the Hub-port copy rule is checked.
+def test_no_page_keeps_a_hub_route(name):
+    """``/a/{id}`` is the Hub's route and never survives; a reader-host
+    page never links the main-origin ``/api/artifacts`` API either."""
+    # The AI-assistant snippet is the one place a main-origin reference is
+    # REQUIRED (it names the MCP tools and the CLI an assistant uses), so it
+    # is taken out before the check.
     body = _rendered_pages()[name].replace(pages.ai_head_snippet(SHARE), "")
     assert "/a/" not in body, f"{name} still links a Hub /a/ route"
     assert "/api/artifacts" not in body
-    assert "artifact" not in body.lower(), f"{name} still says 'artifact'"
     assert "keboola" not in body.lower()
 
 
@@ -103,7 +103,7 @@ def test_unlock_form_posts_to_the_reader_route_with_a_csrf_field():
     body = pages.unlock_page(SHARE, "nope", csrf_token="tok3n", base_url=BASE_URL)
     assert f'action="/p/{SHARE}/unlock"' in body
     assert 'name="csrf_token" value="tok3n"' in body
-    assert "X-Publication-Password" in body
+    assert "X-Artifact-Password" in body
     assert "nope" in body
 
 
@@ -127,9 +127,7 @@ def test_versions_page_links_versions_and_diffs():
 
 
 def test_review_page_embeds_the_sandboxed_frame_and_nothing_else():
-    body = pages.review_page(
-        SHARE, "T", version=3, comments_open=True, signed_in=True, base_url=BASE_URL
-    )
+    body = pages.review_page(SHARE, "T", version=3, comments_open=True, signed_in=True, base_url=BASE_URL)
     assert f'src="/p/{SHARE}/review/frame?v=3"' in body
     # `allow-scripts` WITHOUT `allow-same-origin` is what makes the frame an
     # opaque origin (spec §8.4); adding the latter would hand author script
@@ -179,13 +177,13 @@ def test_reader_menu_tag_discloses_readership_when_enabled():
     assert 'data-readership="1"' in tag
 
 
-def test_agent_head_links_and_note_use_publication_routes():
+def test_agent_head_links_and_note_use_artifact_routes():
     links = pages.agent_head_links(BASE_URL, SHARE)
     assert f'href="{BASE_URL}/p/{SHARE}/raw"' in links
     assert f'href="{BASE_URL}/p/{SHARE}/export/markdown"' in links
     assert f'href="{BASE_URL}/context"' in links
     note = pages.agent_note(BASE_URL, SHARE)
-    assert "X-Publication-Password" in note
+    assert "X-Artifact-Password" in note
     assert "/llms.txt" in note
 
 
@@ -259,7 +257,7 @@ def test_review_js_carries_no_guest_credential():
     """Guest invitations are gone: nothing on the review page reads a URL
     fragment or sends a guest header."""
     js = _code(STATIC / "review.js")
-    assert "X-Publication-Guest" not in js
+    assert "X-Artifact-Guest" not in js
     assert "invite=" not in js
 
 
@@ -275,7 +273,7 @@ def test_review_js_calls_the_reader_host_comment_routes():
     assert 'var PATH = "/p/" + encodeURIComponent(SHARE);' in js
     assert 'credentials: "same-origin"' in js
     assert "/api/artifacts" not in js
-    assert "/api/publications" not in js
+    assert "/api/artifacts" not in js
     assert "/api/artifacts" not in js
 
 
@@ -287,10 +285,10 @@ def test_reader_menu_js_builds_its_dom_without_parsing_markup():
     assert "/api/" not in js  # the menu calls nothing
 
 
-def test_the_six_publication_assets_exist_and_are_the_static_allowlist():
+def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
-    ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("publications/")}
+    ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("artifacts/")}
     assert ours == {
         "reader-menu.js",
         "read-notice.js",
@@ -346,7 +344,7 @@ def test_a_malformed_diff_spec_is_a_400(reader_client):
 def test_llms_txt_and_context_describe_the_real_routes(reader_client):
     text = reader_client.get("/llms.txt").text
     assert "/p/<share_id>" in text
-    assert "X-Publication-Guest" not in text
+    assert "X-Artifact-Guest" not in text
     assert "document comment" in text
     assert "artifact" in text.lower()
 
@@ -362,11 +360,11 @@ def test_llms_txt_and_context_describe_the_real_routes(reader_client):
 
 
 def test_context_reports_live_limits_not_the_defaults(reader_client, monkeypatch):
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
 
-    limits = publications_limits()
+    limits = artifacts_limits()
     limits["max_exports_per_hour"] = 7
-    monkeypatch.setattr("app.instance_config.publications_limits", lambda: limits)
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: limits)
     assert reader_client.get("/context").json()["limits"]["max_exports_per_hour"] == 7
 
 
@@ -380,7 +378,7 @@ def test_export_markdown_is_an_attachment_naming_its_provenance(reader_client):
     response = reader_client.get(f"/p/{SHARE}/export/markdown")
     assert response.status_code == 200
     assert response.headers["content-disposition"].startswith("attachment;")
-    assert response.headers["x-publication-markdown-source"] == "original"
+    assert response.headers["x-artifact-markdown-source"] == "original"
 
 
 def test_download_redirects_to_a_presigned_url(reader_client):

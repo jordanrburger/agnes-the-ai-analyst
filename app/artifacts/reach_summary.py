@@ -9,7 +9,7 @@ Split in two on purpose:
 
 * :func:`compose_reach_summary` is pure — resolved names in, sentences out —
   so every reach x data combination is a table-driven unit test;
-* :func:`reach_summary_for` resolves those names for one publication. The
+* :func:`reach_summary_for` resolves those names for one artifact. The
   audience gap comes from :func:`src.artifacts.audience.uncovered_groups`,
   the same comparison :func:`~src.artifacts.audience.audience_covers`
   enforces on every data call, so the card can never tell an owner "OK"
@@ -176,14 +176,14 @@ def reach_summary_for(
     shared_with: list[dict],
     data_settings: dict | None,
 ) -> dict[str, Any]:
-    """Resolve names and the audience gap for one publication, then compose.
+    """Resolve names and the audience gap for one artifact, then compose.
 
     ``pub`` is the RAW row (``password_hash`` present). A lookup failure
     degrades to "unknown account" rather than a 500 — the card is advice,
     the data routes are the enforcement.
     """
     from app.artifacts.reader_auth import public_snapshot_allowed
-    from app.instance_config import get_instance_name, publications_config
+    from app.instance_config import get_instance_name, artifacts_config
     from src.artifacts.audience import everyone_group_id, uncovered_groups
 
     settings = data_settings or {}
@@ -223,7 +223,7 @@ def reach_summary_for(
         # The STORED password: on a public link it gates, on instance the
         # card calls it out as inert (`password_active` is the gate's rule).
         has_password=bool(pub.get("password_hash") or pub.get("has_password")),
-        external_denied=publications_config().get("external_access") == "deny",
+        external_denied=artifacts_config().get("external_access") == "deny",
         instance_name=get_instance_name(),
         viewer_level=level,
         viewer_is_owner=str(pub.get("owner_user_id")) == str(viewer_id),

@@ -1,8 +1,8 @@
-"""Publications — main-origin REST API (spec §13, plan Task 6).
+"""Artifacts — main-origin REST API (spec §13, plan Task 6).
 
 **Postgres-only** (A3 PG-first ratchet). Every route resolves the service
 through :func:`_service`, which builds ``src.artifacts.service.service()``
-— itself resolving ``publications_repo()`` (PG-only) before anything else, so
+— itself resolving ``artifacts_repo()`` (PG-only) before anything else, so
 on a DuckDB-backed instance the FIRST thing that happens is
 ``RequiresPostgresBackend``, translated by ``app/main.py`` into a typed
 ``501`` before any request body is even inspected. When the repo resolves
@@ -11,16 +11,16 @@ turns that into a clean ``503`` — never an unhandled 500 either way.
 
 Gates (spec §7 table, ``app.artifacts.access``):
 
-- ``GET/POST /api/publications`` — any signed-in caller (a restricted
+- ``GET/POST /api/artifacts`` — any signed-in caller (a restricted
   ``AgentPrincipal`` may publish; ``human_id()`` resolves it to its owner).
-- Everything under ``/{publication_id}`` — ``require_publication_level(...)``,
-  which answers ``404 publication_not_found`` (never ``403``) when the
+- Everything under ``/{artifact_id}`` — ``require_artifact_level(...)``,
+  which answers ``404 artifact_not_found`` (never ``403``) when the
   caller cannot see the row at all — the same existence non-leak as
   ``app/api/sharing.py``.
-- ``/api/admin/publications/*`` lives in ``app/api/publications_admin.py``.
+- ``/api/admin/artifacts/*`` lives in ``app/api/artifacts_admin.py``.
 - Comment routes live in ``app/api/artifact_comments.py``.
 
-``PublicationError`` (``src/artifacts/errors.py``) is translated to
+``ArtifactError`` (``src/artifacts/errors.py``) is translated to
 ``HTTPException(status_code=exc.status, detail=exc.as_dict())`` at every
 route — one mapping, reused by every surface that calls the service.
 """
@@ -33,10 +33,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.artifacts import access as pub_access
-from app.artifacts.access import human_id, require_publication_level
+from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
-from app.instance_config import publications_config
-from src.artifacts.errors import PublicationError
+from app.instance_config import artifacts_config
+from src.artifacts.errors import ArtifactError
 from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
 
@@ -45,9 +45,9 @@ router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 # Built once at import time (ruff B008: a `Depends(...)` default must not be
 # a function CALL) — same pattern as `require_chat_access` in
 # `app/api/chat_session_files.py`.
-_require_read = require_publication_level("read")
-_require_manage = require_publication_level("manage")
-_require_owner = require_publication_level("owner")
+_require_read = require_artifact_level("read")
+_require_manage = require_artifact_level("manage")
+_require_owner = require_artifact_level("owner")
 
 
 def _service() -> Any:
@@ -59,24 +59,24 @@ def _service() -> Any:
     field of the payload is even looked at.
     """
     from src.artifacts.service import service
-    from src.artifacts.store import PublicationsStoreUnavailable
+    from src.artifacts.store import ArtifactsStoreUnavailable
 
     try:
         return service()
-    except PublicationsStoreUnavailable as exc:
+    except ArtifactsStoreUnavailable as exc:
         raise HTTPException(status_code=503, detail={"error": "storage_unavailable", "message": str(exc)}) from exc
 
 
-def _translate(exc: PublicationError) -> HTTPException:
+def _translate(exc: ArtifactError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.as_dict())
 
 
 def _actor(user: Any, *, level: str | None = None) -> dict:
-    """The dict shape every ``PublicationsService`` method takes as ``actor``.
+    """The dict shape every ``ArtifactsService`` method takes as ``actor``.
 
-    ``level`` (already resolved by ``require_publication_level``) lets the
+    ``level`` (already resolved by ``require_artifact_level``) lets the
     service skip a second group/grant lookup — see
-    ``PublicationsService._level``.
+    ``ArtifactsService._level``.
     """
     out: dict[str, Any] = {"id": human_id(user), "agent_id": getattr(user, "agent_id", None)}
     if level is not None:
@@ -99,7 +99,7 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
-class PublicationCreate(BaseModel):
+class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     html: str | None = None
     markdown: str | None = None
@@ -186,7 +186,7 @@ class HeadUpdate(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# collection (no publication_id yet)
+# collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
 ListSort = Literal["updated", "created", "opens", "title"]
@@ -206,13 +206,13 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
 
     try:
         normalized = normalize_keywords([keyword]) or []
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     return normalized[0] if normalized else None
 
 
 @router.get("")
-async def list_publications(
+async def list_artifacts(
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -292,10 +292,10 @@ class TagsUpdate(BaseModel):
 
 
 @router.post("", status_code=201)
-async def create_publication(
-    body: PublicationCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+async def create_artifact(
+    body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
-    cfg = publications_config()
+    cfg = artifacts_config()
     try:
         pub = svc.create(
             actor=_actor(user),
@@ -312,11 +312,11 @@ async def create_publication(
             summary=body.summary,
             keywords=body.keywords,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.create",
+        action="artifact.create",
         resource=pub["id"],
         params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
     )
@@ -324,115 +324,113 @@ async def create_publication(
 
 
 # ---------------------------------------------------------------------------
-# one publication
+# one artifact
 # ---------------------------------------------------------------------------
-@router.get("/{publication_id}")
-async def get_publication(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+@router.get("/{artifact_id}")
+async def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return {**svc._decorated(pub), **svc.head_summary(pub)}
 
 
-@router.patch("/{publication_id}")
-async def update_publication_settings(
+@router.patch("/{artifact_id}")
+async def update_artifact_settings(
     body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
     fields = body.fields()
     try:
-        updated = svc.update_settings(actor=_actor(user, level=level), publication_id=pub["id"], **fields)
-    except PublicationError as exc:
+        updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.settings.update", resource=pub["id"], params=fields)
+    log_safe(user_id=human_id(user), action="artifact.settings.update", resource=pub["id"], params=fields)
     return updated
 
 
-@router.put("/{publication_id}/visibility")
+@router.put("/{artifact_id}/visibility")
 async def set_visibility(
     body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.set_visibility(
-            actor=_actor(user, level=level), publication_id=pub["id"], visibility=body.visibility
-        )
-    except PublicationError as exc:
+        updated = svc.set_visibility(actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.visibility.update",
+        action="artifact.visibility.update",
         resource=pub["id"],
         params={"visibility": body.visibility},
     )
     return updated
 
 
-@router.put("/{publication_id}/password")
+@router.put("/{artifact_id}/password")
 async def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.set_password(actor=_actor(user, level=level), publication_id=pub["id"], password=body.password)
-    except PublicationError as exc:
+        updated = svc.set_password(actor=_actor(user, level=level), artifact_id=pub["id"], password=body.password)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.password.set", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.password.set", resource=pub["id"], params={})
     return updated
 
 
-@router.delete("/{publication_id}/password", status_code=204)
+@router.delete("/{artifact_id}/password", status_code=204)
 async def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.set_password(actor=_actor(user, level=level), publication_id=pub["id"], password=None)
-    except PublicationError as exc:
+        svc.set_password(actor=_actor(user, level=level), artifact_id=pub["id"], password=None)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.password.clear", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.password.clear", resource=pub["id"], params={})
 
 
-@router.post("/{publication_id}/rotate-link")
+@router.post("/{artifact_id}/rotate-link")
 async def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.rotate_link(actor=_actor(user, level=level), publication_id=pub["id"])
-    except PublicationError as exc:
+        updated = svc.rotate_link(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.link.rotate", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.link.rotate", resource=pub["id"], params={})
     return updated
 
 
-@router.delete("/{publication_id}", status_code=204)
-async def trash_publication(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+@router.delete("/{artifact_id}", status_code=204)
+async def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.trash(actor=_actor(user, level=level), publication_id=pub["id"])
-    except PublicationError as exc:
+        svc.trash(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.trash", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.trash", resource=pub["id"], params={})
 
 
-@router.post("/{publication_id}/restore")
-async def restore_publication(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+@router.post("/{artifact_id}/restore")
+async def restore_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.restore(actor=_actor(user, level=level), publication_id=pub["id"])
-    except PublicationError as exc:
+        updated = svc.restore(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.restore", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.restore", resource=pub["id"], params={})
     return updated
 
 
-@router.delete("/{publication_id}/purge", status_code=204)
-async def purge_publication(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
+@router.delete("/{artifact_id}/purge", status_code=204)
+async def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.purge(actor=_actor(user, level=level), publication_id=pub["id"])
-    except PublicationError as exc:
+        svc.purge(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.purge", resource=pub["id"], params={})
+    log_safe(user_id=human_id(user), action="artifact.purge", resource=pub["id"], params={})
 
 
 # ---------------------------------------------------------------------------
 # versions
 # ---------------------------------------------------------------------------
-@router.post("/{publication_id}/versions", status_code=201)
+@router.post("/{artifact_id}/versions", status_code=201)
 async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
@@ -440,7 +438,7 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
     try:
         v = svc.submit_version(
             actor=_actor(user, level=level),
-            publication_id=pub["id"],
+            artifact_id=pub["id"],
             content=body.content(),
             note=body.note,
             base_version=body.base_version,
@@ -450,18 +448,18 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
             summary=body.summary,
             keywords=body.keywords,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.version.submit",
+        action="artifact.version.submit",
         resource=pub["id"],
         params={"number": v["number"], "state": v["state"]},
     )
     return {**v, **svc.reader_urls(pub)}
 
 
-@router.get("/{publication_id}/versions")
+@router.get("/{artifact_id}/versions")
 async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
@@ -470,7 +468,7 @@ async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_s
     return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
-@router.get("/{publication_id}/versions/{number}")
+@router.get("/{artifact_id}/versions/{number}")
 async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from src.artifacts.errors import NotFound
 
@@ -481,7 +479,7 @@ async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any =
     return version
 
 
-@router.patch("/{publication_id}/versions/{number}/summary")
+@router.patch("/{artifact_id}/versions/{number}/summary")
 async def set_version_summary(
     number: int, body: SummaryUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
@@ -494,10 +492,8 @@ async def set_version_summary(
     user, pub, level = ctx
     fields = body.model_dump(exclude_unset=True)
     try:
-        return svc.set_version_summary(
-            actor=_actor(user, level=level), publication_id=pub["id"], number=number, **fields
-        )
-    except PublicationError as exc:
+        return svc.set_version_summary(actor=_actor(user, level=level), artifact_id=pub["id"], number=number, **fields)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
@@ -525,7 +521,7 @@ def _check_suggest_rate(user_id: str, per_minute: int) -> None:
         )
 
 
-@router.post("/{publication_id}/versions/{number}/summary/suggest")
+@router.post("/{artifact_id}/versions/{number}/summary/suggest")
 def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Ask the server-side model for a summary + keywords — returned, NOT saved.
 
@@ -545,53 +541,53 @@ def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc:
 
     user, pub, level = ctx
     actor = _actor(user, level=level)
-    config = publications_config()
+    config = artifacts_config()
     try:
         # Permission first — a caller who may not edit never spends a slot.
-        svc.require_summary_editor(actor=actor, publication_id=pub["id"], number=number)
+        svc.require_summary_editor(actor=actor, artifact_id=pub["id"], number=number)
         _check_suggest_rate(str(actor["id"]), config["summaries_suggest_per_minute"])
         return suggest_summary(
             svc,
             actor=actor,
-            publication_id=pub["id"],
+            artifact_id=pub["id"],
             number=number,
             timeout_s=float(config["summaries_suggest_timeout_seconds"]),
         )
     except SuggestionUnavailable as exc:
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
-@router.delete("/{publication_id}/versions/{number}", status_code=204)
+@router.delete("/{artifact_id}/versions/{number}", status_code=204)
 async def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.delete_live_version(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
-    except PublicationError as exc:
+        svc.delete_live_version(actor=_actor(user, level=level), artifact_id=pub["id"], number=number)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.version.delete", resource=pub["id"], params={"number": number})
+    log_safe(user_id=human_id(user), action="artifact.version.delete", resource=pub["id"], params={"number": number})
 
 
-@router.put("/{publication_id}/head")
+@router.put("/{artifact_id}/head")
 async def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.set_head(
-            actor=_actor(user, level=level), publication_id=pub["id"], mode=body.mode, number=body.number
+            actor=_actor(user, level=level), artifact_id=pub["id"], mode=body.mode, number=body.number
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.head.pin",
+        action="artifact.head.pin",
         resource=pub["id"],
         params={"mode": body.mode, "number": body.number},
     )
     return updated
 
 
-@router.get("/{publication_id}/diff/{spec}")
+@router.get("/{artifact_id}/diff/{spec}")
 async def diff_versions(
     spec: str,
     fmt: Literal["unified", "json", "html"] = "unified",
@@ -608,7 +604,7 @@ async def diff_versions(
         )
     try:
         content_type, body = svc.diff(pub["id"], int(a_raw), int(b_raw), fmt)
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     if content_type.startswith("application/json"):
         return Response(content=body, media_type=content_type)
@@ -619,7 +615,7 @@ class EmbedCodesBody(BaseModel):
     versions: list[int] = Field(min_length=1, max_length=2)
 
 
-@router.post("/{publication_id}/embed-codes")
+@router.post("/{artifact_id}/embed-codes")
 async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
     """One-time codes that let the compare modal frame ``/v/{n}/embed``.
 
@@ -650,22 +646,22 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
     from src.artifacts.secrets import embed_code_key, new_handoff_code
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
     user, pub, _level = ctx
-    config = instance_config.publications_config()
+    config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
-        raise HTTPException(status_code=404, detail={"error": "publications_disabled"})
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     if pub.get("status") == "trashed":
-        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     # A restricted principal (agent, data-app viewer, shared session) would
     # be redeemed as its HUMAN on the reader host — wider than its own scope.
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
 
     uid = human_id(user)
-    repo = publications_repo()
+    repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
     for number in numbers:
         version = repo.get_version(pub["id"], number)
@@ -677,7 +673,7 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
     for number in numbers:
         code = new_handoff_code()
         payload = {
-            "publication_id": str(pub["id"]),
+            "artifact_id": str(pub["id"]),
             "share_id": str(pub["share_id"]),
             "number": number,
             "user_id": uid,
@@ -694,12 +690,12 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
 # ---------------------------------------------------------------------------
 
 
-@router.put("/{publication_id}/tags")
+@router.put("/{artifact_id}/tags")
 async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
     """Set the caller's private tags on one artifact they can read.
 
     ``_require_read`` is the access check: an artifact the caller cannot
-    read is the usual ``404 publication_not_found``, so a tag can never be
+    read is the usual ``404 artifact_not_found``, so a tag can never be
     used to probe for one. Tag values are the caller's own content and never
     enter the audit row — the route's declared action is all that is logged.
     """
@@ -713,7 +709,7 @@ async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> di
         )
     except InvalidTag as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
-    return {"publication_id": pub["id"], "tags": tags}
+    return {"artifact_id": pub["id"], "tags": tags}
 
 
 # ---------------------------------------------------------------------------
@@ -721,17 +717,17 @@ async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> di
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{publication_id}/reads")
+@router.get("/{artifact_id}/reads")
 async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Manage-only: recent reads plus the summary counts (spec §3).
 
     Not audited beyond the route's own read posture — this exposes nothing
-    an owner/manager couldn't already infer from the publication itself.
+    an owner/manager couldn't already infer from the artifact itself.
     """
     _user, pub, _level = ctx
     try:
         return svc.reads_summary(pub["id"])
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
@@ -740,27 +736,27 @@ async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_ser
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{publication_id}/webhooks")
+@router.get("/{artifact_id}/webhooks")
 async def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     try:
         # Serialized again at the edge: the signing key must not ride out even
         # if a service implementation hands a raw row up.
         return {"data": [public_webhook(w) for w in svc.list_webhooks(pub["id"])]}
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
-@router.post("/{publication_id}/webhooks", status_code=201)
+@router.post("/{artifact_id}/webhooks", status_code=201)
 async def create_webhook(
     body: WebhookCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
     try:
         webhook = svc.create_webhook(
-            actor=_actor(user, level=level), publication_id=pub["id"], url=body.url, events=body.events
+            actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url, events=body.events
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
@@ -771,12 +767,12 @@ async def create_webhook(
     return public_webhook(webhook)
 
 
-@router.delete("/{publication_id}/webhooks/{webhook_id}", status_code=204)
+@router.delete("/{artifact_id}/webhooks/{webhook_id}", status_code=204)
 async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
     user, pub, _level = ctx
     try:
-        svc.delete_webhook(publication_id=pub["id"], webhook_id=webhook_id)
-    except PublicationError as exc:
+        svc.delete_webhook(artifact_id=pub["id"], webhook_id=webhook_id)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
@@ -786,7 +782,7 @@ async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), s
     )
 
 
-@router.post("/{publication_id}/webhooks/{webhook_id}/test")
+@router.post("/{artifact_id}/webhooks/{webhook_id}/test")
 async def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
 
@@ -800,8 +796,8 @@ async def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage)
 
     user, pub, _level = ctx
     try:
-        result = await run_in_threadpool(svc.send_test_webhook, publication_id=pub["id"], webhook_id=webhook_id)
-    except PublicationError as exc:
+        result = await run_in_threadpool(svc.send_test_webhook, artifact_id=pub["id"], webhook_id=webhook_id)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
@@ -826,33 +822,33 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
-@router.get("/{publication_id}/data-settings")
+@router.get("/{artifact_id}/data-settings")
 async def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return svc.data_settings(pub["id"])
 
 
-@router.put("/{publication_id}/data-settings")
+@router.put("/{artifact_id}/data-settings")
 async def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
     fields = body.fields()
     try:
-        updated = svc.set_data_settings(actor=_actor(user, level=level), publication_id=pub["id"], **fields)
-    except PublicationError as exc:
+        updated = svc.set_data_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="publication.data_settings.update", resource=pub["id"], params=fields)
+    log_safe(user_id=human_id(user), action="artifact.data_settings.update", resource=pub["id"], params=fields)
     return updated
 
 
-@router.get("/{publication_id}/data")
+@router.get("/{artifact_id}/data")
 async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
     to one reader's own refresh, which this route — caller-agnostic by
-    ``require_publication_level`` — has no single viewer identity for.
+    ``require_artifact_level`` — has no single viewer identity for.
 
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
@@ -863,7 +859,7 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
     _user, pub, _level = ctx
     try:
         require_audience(pub)
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
     manifest = live.manifest_for(pub)
@@ -875,7 +871,7 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
     return {**manifest, "snapshots": snapshots}
 
 
-@router.post("/{publication_id}/data/refresh", status_code=202)
+@router.post("/{artifact_id}/data/refresh", status_code=202)
 async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
@@ -892,7 +888,7 @@ async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_
     try:
         require_audience(pub)
         pending = shared_refresh_pending(live, pub)
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     if pending is not None:
         raise HTTPException(
@@ -906,15 +902,15 @@ async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_
         )
     try:
         job_id = live.enqueue_refresh(pub["id"], human_id(user))
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.data.refresh",
+        action="artifact.data.refresh",
         resource=pub["id"],
         params={"job_id": job_id},
     )
     return {"job_id": job_id}
 
 
-__all__ = ["PublicationCreate", "VersionSubmit", "WebhookCreate", "router"]
+__all__ = ["ArtifactCreate", "VersionSubmit", "WebhookCreate", "router"]

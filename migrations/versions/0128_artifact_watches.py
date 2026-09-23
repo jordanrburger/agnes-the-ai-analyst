@@ -112,9 +112,7 @@ def upgrade() -> None:
         op.create_table(
             _WATCHES,
             sa.Column("id", sa.String(), primary_key=True),
-            sa.Column(
-                "publication_id", sa.String(), sa.ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
-            ),
+            sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
             sa.Column("user_id", sa.String(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
             sa.Column("channel_id", sa.String(), sa.ForeignKey(f"{_CHANNELS}.id", ondelete="CASCADE"), nullable=False),
             sa.Column("events", JSONB(), nullable=False),
@@ -124,11 +122,11 @@ def upgrade() -> None:
             sa.Column(
                 "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
             ),
-            sa.UniqueConstraint("publication_id", "channel_id", name="uq_artifact_watches_pub_channel"),
+            sa.UniqueConstraint("artifact_id", "channel_id", name="uq_artifact_watches_pub_channel"),
         )
         # The two read shapes: "the watches on this artifact" (the change
         # fan-out) and "everything this user watches" (their own list).
-        op.create_index("ix_artifact_watches_pub", _WATCHES, ["publication_id"])
+        op.create_index("ix_artifact_watches_pub", _WATCHES, ["artifact_id"])
         op.create_index("ix_artifact_watches_user", _WATCHES, ["user_id"])
 
 

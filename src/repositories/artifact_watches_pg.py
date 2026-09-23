@@ -5,7 +5,7 @@ no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
 the API). Schema: migration ``0128_artifact_watches``, models
-``src.models.publications.ArtifactWatchChannel`` / ``ArtifactWatch``.
+``src.models.artifacts.ArtifactWatchChannel`` / ``ArtifactWatch``.
 
 Both tables belong to one USER. Every read here is either scoped to a
 ``user_id`` or used by the change fan-out and the delivery worker, which
@@ -348,7 +348,7 @@ class ArtifactWatchesPgRepository:
     # watches
     # ------------------------------------------------------------------
 
-    def create_watch(self, publication_id: str, user_id: str, *, channel_id: str, events: list[str]) -> dict[str, Any]:
+    def create_watch(self, artifact_id: str, user_id: str, *, channel_id: str, events: list[str]) -> dict[str, Any]:
         """One watch; a second watch of the same artifact through the same
         channel raises ``IntegrityError`` (the service answers 409)."""
         with self._engine.begin() as conn:
@@ -356,14 +356,14 @@ class ArtifactWatchesPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        INSERT INTO artifact_watches (id, publication_id, user_id, channel_id, events)
+                        INSERT INTO artifact_watches (id, artifact_id, user_id, channel_id, events)
                         VALUES (:id, :pid, :uid, :cid, CAST(:events AS JSONB))
                         RETURNING *
                         """
                     ),
                     {
                         "id": prefixed("awt"),
-                        "pid": publication_id,
+                        "pid": artifact_id,
                         "uid": user_id,
                         "cid": channel_id,
                         "events": json.dumps(list(events)),
@@ -391,26 +391,26 @@ class ArtifactWatchesPgRepository:
         "FROM artifact_watches w JOIN artifact_watch_channels c ON c.id = w.channel_id"
     )
 
-    def list_watches_for_user(self, user_id: str, *, publication_id: str | None = None) -> list[dict[str, Any]]:
+    def list_watches_for_user(self, user_id: str, *, artifact_id: str | None = None) -> list[dict[str, Any]]:
         sql = f"{self._WATCH_JOIN} WHERE w.user_id = :uid"
         params: dict[str, Any] = {"uid": user_id}
-        if publication_id is not None:
-            sql += " AND w.publication_id = :pid"
-            params["pid"] = publication_id
+        if artifact_id is not None:
+            sql += " AND w.artifact_id = :pid"
+            params["pid"] = artifact_id
         sql += " ORDER BY w.created_at, w.id"
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [r for r in (_watch(m) for m in rows) if r is not None]
 
-    def list_watches_for_publication(self, publication_id: str, *, active_only: bool = False) -> list[dict[str, Any]]:
+    def list_watches_for_artifact(self, artifact_id: str, *, active_only: bool = False) -> list[dict[str, Any]]:
         """Every user's watches on one artifact — for the change fan-out and
         an admin's support view, never for an owner or a manager."""
-        sql = f"{self._WATCH_JOIN} WHERE w.publication_id = :pid"
+        sql = f"{self._WATCH_JOIN} WHERE w.artifact_id = :pid"
         if active_only:
             sql += " AND c.active"
         sql += " ORDER BY w.created_at, w.id"
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"pid": publication_id}).mappings().all()
+            rows = conn.execute(sa.text(sql), {"pid": artifact_id}).mappings().all()
         return [r for r in (_watch(m) for m in rows) if r is not None]
 
     def delete_watch(self, watch_id: str, *, user_id: str) -> bool:

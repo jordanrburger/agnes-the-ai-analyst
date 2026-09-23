@@ -7,7 +7,7 @@ owner (``src/artifacts/watches.py`` has the model):
   channels (a signed URL, or one of their agents with a standing instruction
   whose answer reaches Agnes, Telegram or Slack), CRUD + a test delivery.
 - ``/api/artifacts/{id}/watches`` — route one artifact into one of those
-  channels. Gated by ``require_publication_level("read")``: anyone who may
+  channels. Gated by ``require_artifact_level("read")``: anyone who may
   read the artifact may watch it (404 for an artifact the caller cannot see
   at all). ``?all=true`` lists every user's watches, for an admin only.
 - ``/api/me/artifact-watches`` — everything the caller watches.
@@ -29,16 +29,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
-from app.artifacts.access import human_id, require_publication_level
+from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.artifacts import watches as w
-from src.artifacts.errors import PublicationError
+from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
 router = APIRouter(tags=["artifacts"])
 
-_require_read = require_publication_level("read")
+_require_read = require_artifact_level("read")
 
 _Event = Literal["version", "comment"]
 
@@ -128,7 +128,7 @@ async def create_watch_channel(
     uid = _person(user)
     try:
         row = w.create_channel(uid, **body.model_dump())
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=uid,
@@ -154,7 +154,7 @@ async def update_watch_channel(
     fields = body.model_dump(exclude_unset=True)
     try:
         row = w.update_channel(uid, channel_id, **fields)
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params={"fields": sorted(fields)})
     return row
@@ -168,7 +168,7 @@ async def delete_watch_channel(
     uid = _person(user)
     try:
         gone = w.delete_channel(uid, channel_id)
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(user_id=uid, action="artifact.watch_channel.delete", resource=gone["id"], params={})
 
@@ -186,7 +186,7 @@ async def test_watch_channel(
     try:
         channel = w.get_channel(uid, channel_id)
         result = await run_in_threadpool(w.test_channel, uid, channel["id"])
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=uid,
@@ -201,14 +201,14 @@ async def test_watch_channel(
 # owner webhooks: "Send test" before the webhook exists
 # ---------------------------------------------------------------------------
 
-_require_manage = require_publication_level("manage")
+_require_manage = require_artifact_level("manage")
 
 
 class WebhookTestUrl(BaseModel):
     url: str = Field(max_length=2048, description="The receiver to try — it need not be a saved webhook yet.")
 
 
-@router.post("/api/artifacts/{publication_id}/webhooks/test-url")
+@router.post("/api/artifacts/{artifact_id}/webhooks/test-url")
 async def send_webhook_test_url(
     body: WebhookTestUrl, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -221,9 +221,9 @@ async def send_webhook_test_url(
     user, pub, level = ctx
     try:
         result = await run_in_threadpool(
-            svc.send_test_url, actor=_actor(user, level=level), publication_id=pub["id"], url=body.url
+            svc.send_test_url, actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     # The URL is the caller's content, not ours to keep: only the outcome.
     log_safe(
@@ -246,7 +246,7 @@ async def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depe
     rows = svc.watches.list_watches_for_user(human_id(user))
     titles: dict[str, Any] = {}
     for row in rows:
-        pid = row["publication_id"]
+        pid = row["artifact_id"]
         if pid not in titles:
             pub = svc.repo.get(pid)
             titles[pid] = (pub or {}).get("title")
@@ -254,7 +254,7 @@ async def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depe
     return {"data": rows}
 
 
-@router.get("/api/artifacts/{publication_id}/watches")
+@router.get("/api/artifacts/{artifact_id}/watches")
 async def list_watches(
     all_users: bool = Query(False, alias="all"),
     ctx: Any = Depends(_require_read),
@@ -277,13 +277,13 @@ async def list_watches(
         )
         return {"data": rows, "scope": "all"}
     try:
-        rows = svc.list_watches(actor=_actor(user, level=level), publication_id=pub["id"])
-    except PublicationError as exc:
+        rows = svc.list_watches(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     return {"data": rows, "scope": "own"}
 
 
-@router.post("/api/artifacts/{publication_id}/watches", status_code=201)
+@router.post("/api/artifacts/{artifact_id}/watches", status_code=201)
 async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Watch this artifact through one of your channels (your default one
     when ``channel`` is omitted)."""
@@ -291,9 +291,9 @@ async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc
     uid = _person(user)
     try:
         row = svc.create_watch(
-            actor=_actor(user, level=level), publication_id=pub["id"], channel=body.channel, events=body.events
+            actor=_actor(user, level=level), artifact_id=pub["id"], channel=body.channel, events=body.events
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=uid,
@@ -304,13 +304,13 @@ async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc
     return row
 
 
-@router.delete("/api/artifacts/{publication_id}/watches/{watch_id}", status_code=204)
+@router.delete("/api/artifacts/{artifact_id}/watches/{watch_id}", status_code=204)
 async def delete_watch(watch_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     uid = _person(user)
     try:
-        svc.delete_watch(actor=_actor(user, level=level), publication_id=pub["id"], watch_id=watch_id)
-    except PublicationError as exc:
+        svc.delete_watch(actor=_actor(user, level=level), artifact_id=pub["id"], watch_id=watch_id)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(user_id=uid, action="artifact.watch.delete", resource=pub["id"], params={"watch_id": watch_id})
 

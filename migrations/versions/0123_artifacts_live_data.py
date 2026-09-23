@@ -3,13 +3,10 @@
 Spec ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §5,
 plan ``docs/superpowers/plans/2026-09-22-artifacts-wave2.md`` Task 1.
 
-Extends the wave-1 tables (``0122_publications``) and adds three:
+Extends the wave-1 tables (``0122_artifacts``) and adds three:
 ``artifact_data_snapshots`` (one stored result per artifact query),
 ``artifact_reads`` (opt-in readership) and ``artifact_webhooks`` (per-artifact
-change notifications). The pre-existing tables keep their wave-1
-``publication*`` names — only the product-facing surface was renamed to
-"Artifacts" — while the new tables are named for the product, which is why
-this revision mixes the two vocabularies on purpose.
+change notifications).
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 Alembic is the only schema step, there is no matching ``_vN_to_v(N+1)`` in
@@ -17,7 +14,7 @@ Alembic is the only schema step, there is no matching ``_vN_to_v(N+1)`` in
 
 Two notes worth keeping next to the DDL:
 
-- ``publications.share_generation`` is the fencing counter for data tokens.
+- ``artifacts.share_generation`` is the fencing counter for data tokens.
   Every act that should cut live-data access — link rotation, trashing, a
   sharing change — bumps it, and a token minted under an older generation is
   refused, which is what makes revocation immediate rather than "within the
@@ -29,7 +26,7 @@ Two notes worth keeping next to the DDL:
   answer on a document-serving path and never an integrity error to catch.
 
 Revision ID: 0123_artifacts_live_data
-Revises: 0122_publications
+Revises: 0122_artifacts
 Create Date: 2026-09-22
 """
 
@@ -42,7 +39,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0123_artifacts_live_data"
-down_revision: str | None = "0122_publications"
+down_revision: str | None = "0122_artifacts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -51,16 +48,16 @@ depends_on: str | Sequence[str] | None = None
 #: table. Kept as data so ``upgrade`` and ``downgrade`` walk the same list and
 #: cannot drift.
 _ADDED_COLUMNS: tuple[tuple[str, str, object, dict], ...] = (
-    ("publications", "data_mode", sa.String(), {"nullable": False, "server_default": sa.text("'none'")}),
-    ("publications", "data_identity_user_id", sa.String(), {"nullable": True}),
-    ("publications", "refresh_min_interval_s", sa.Integer(), {"nullable": False, "server_default": sa.text("3600")}),
-    ("publications", "remote_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
-    ("publications", "readership_enabled", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
-    ("publications", "share_generation", sa.Integer(), {"nullable": False, "server_default": sa.text("0")}),
-    ("publications", "public_snapshot_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
-    ("publication_versions", "queries_key", sa.Text(), {"nullable": True}),
-    ("publication_versions", "queries_hash", sa.String(), {"nullable": True}),
-    ("publication_invitations", "may_propose", sa.Boolean(), {"nullable": False, "server_default": sa.text("true")}),
+    ("artifacts", "data_mode", sa.String(), {"nullable": False, "server_default": sa.text("'none'")}),
+    ("artifacts", "data_identity_user_id", sa.String(), {"nullable": True}),
+    ("artifacts", "refresh_min_interval_s", sa.Integer(), {"nullable": False, "server_default": sa.text("3600")}),
+    ("artifacts", "remote_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
+    ("artifacts", "readership_enabled", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
+    ("artifacts", "share_generation", sa.Integer(), {"nullable": False, "server_default": sa.text("0")}),
+    ("artifacts", "public_snapshot_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
+    ("artifact_versions", "queries_key", sa.Text(), {"nullable": True}),
+    ("artifact_versions", "queries_hash", sa.String(), {"nullable": True}),
+    ("artifact_invitations", "may_propose", sa.Boolean(), {"nullable": False, "server_default": sa.text("true")}),
     ("users", "artifact_audience_group_ids", postgresql.JSONB(astext_type=sa.Text()), {"nullable": True}),
 )
 
@@ -87,9 +84,9 @@ def upgrade() -> None:
         op.create_table(
             "artifact_data_snapshots",
             sa.Column(
-                "publication_id",
+                "artifact_id",
                 sa.String(),
-                sa.ForeignKey("publications.id", ondelete="CASCADE"),
+                sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
                 primary_key=True,
             ),
             sa.Column("query_name", sa.String(), primary_key=True),
@@ -116,9 +113,9 @@ def upgrade() -> None:
             "artifact_reads",
             sa.Column("id", sa.String(), primary_key=True),
             sa.Column(
-                "publication_id",
+                "artifact_id",
                 sa.String(),
-                sa.ForeignKey("publications.id", ondelete="CASCADE"),
+                sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
                 nullable=False,
             ),
             sa.Column("version_number", sa.Integer(), nullable=False),
@@ -136,7 +133,7 @@ def upgrade() -> None:
         op.create_index(
             "ix_artifact_reads_pub_read_at",
             "artifact_reads",
-            ["publication_id", sa.text("read_at DESC")],
+            ["artifact_id", sa.text("read_at DESC")],
         )
 
     if "artifact_webhooks" not in tables:
@@ -144,9 +141,9 @@ def upgrade() -> None:
             "artifact_webhooks",
             sa.Column("id", sa.String(), primary_key=True),
             sa.Column(
-                "publication_id",
+                "artifact_id",
                 sa.String(),
-                sa.ForeignKey("publications.id", ondelete="CASCADE"),
+                sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
                 nullable=False,
             ),
             sa.Column("url", sa.Text(), nullable=False),
@@ -162,7 +159,7 @@ def upgrade() -> None:
             ),
             sa.Column("failures", sa.Integer(), nullable=False, server_default=sa.text("0")),
         )
-        op.create_index("ix_artifact_webhooks_pub", "artifact_webhooks", ["publication_id"])
+        op.create_index("ix_artifact_webhooks_pub", "artifact_webhooks", ["artifact_id"])
 
 
 def downgrade() -> None:

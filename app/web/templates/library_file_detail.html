@@ -50,11 +50,11 @@
 {% set _status_tone = {'indexed': 'ok', 'rejected': 'danger', 'pending': ''}[_status_kind] %}
 {% set _status_label = 'Indexed' if _status == 'indexed' else ('Rejected' if _status == 'rejected' else ('Needs review' if _status == 'needs_review' else _status|capitalize)) %}
 {# Publish (plan Task 11, spec §13/§19) — the file detail page's Publish
-   button, only for the file types a Publication accepts and only when the
+   button, only for the file types an Artifact accepts and only when the
    feature is on. `POST /api/collections/{slug}/files/{file_id}/publish`
    re-checks read access server-side; this only decides whether the button
    is worth drawing. #}
-{% set _publishable = publications_enabled and (file.file_type or '')|lower in ['html', 'htm', 'md', 'markdown'] %}
+{% set _publishable = artifacts_enabled and (file.file_type or '')|lower in ['html', 'htm', 'md', 'markdown'] %}
 
 {# The sharing note — one sentence, rendered in the rail's Sharing block under
    the editorial layout and in the legacy Sharing card, so the two placements
@@ -338,7 +338,7 @@
           .then(function (body) {
             (body.data || []).forEach(function (d) {
               /* `design_system` is provenance and must pin a VERSION:
-                 `PublicationsService._require_design_system` only accepts
+                 `ArtifactsService._require_design_system` only accepts
                  `<ref>@<number>`, so a bare slug 422s. A system with no
                  version yet has nothing to render against, so it is not
                  offered at all. */

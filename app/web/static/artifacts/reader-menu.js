@@ -11,8 +11,8 @@
  * WHY THE CSS IS INLINE HERE. The document's CSP is `style-src
  * 'unsafe-inline'` with no `'self'`, so `<link rel="stylesheet">` is blocked
  * inside it. The `CSS` constant below is therefore a byte-identical copy of
- * `app/web/static/publications/menu.css`, and
- * tests/test_publications_reader_pages.py fails if the two drift.
+ * `app/web/static/artifacts/menu.css`, and
+ * tests/test_artifacts_reader_pages.py fails if the two drift.
  *
  * THE STORED OBJECT IS NEVER MODIFIED. `/p/{id}/raw`, `/v/{n}` and every
  * download are byte-exact; this tag is appended to the RESPONSE only. An
@@ -26,11 +26,11 @@
 
   /* --- begin menu.css (see the header comment; keep byte-identical) --- */
   var CSS = `
-/* Reader-menu styles for the publications host (spec §8.5).
+/* Reader-menu styles for the artifacts host (spec §8.5).
  *
  * This sheet has a twin: 'reader-menu.js' carries the exact same text in its
  * 'CSS' constant and injects it as a '<style>' element. That duplication is
- * deliberate and guarded (tests/test_publications_reader_pages.py asserts the
+ * deliberate and guarded (tests/test_artifacts_reader_pages.py asserts the
  * two are byte-identical): the menu is injected into an AUTHOR's document,
  * whose CSP is 'style-src 'unsafe-inline'' with no ''self'', so a
  * '<link rel="stylesheet" href="/_static/menu.css">' inside that document is
@@ -40,7 +40,7 @@
  *
  * Every background is written 'var(--token, #hex)': the reader menu lands in a
  * document that has none of Agnes's design tokens (a self-contained
- * publication, possibly with its own '--*' names), so a working fallback is
+ * artifact, possibly with its own '--*' names), so a working fallback is
  * mandatory — and the fallback form is also what keeps the raw-hex design
  * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
  * only theme signal available inside somebody else's document.
@@ -312,7 +312,7 @@
   );
   item(
     link(base + "/versions?format=html", "Versions and history"),
-    "Every version this publication has had, who submitted it and what changed."
+    "Every version this artifact has had, who submitted it and what changed."
   );
   item(
     el("strong", null, "Suggest changes"),
@@ -354,7 +354,7 @@
     aboutNote
   );
 
-  var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the publication's settings.");
+  var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the artifact's settings.");
   panel.appendChild(foot);
 
   var root = document.body || document.documentElement;

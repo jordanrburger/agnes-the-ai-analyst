@@ -11,8 +11,8 @@ import pytest
 
 from tests.artifacts import reader_fixtures as _fx
 
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 
@@ -29,9 +29,9 @@ def reads(reader_state, monkeypatch):
 
 @pytest.fixture
 def missing_blob(reader_state, monkeypatch):
-    def _missing(publication_id, number=None):
+    def _missing(artifact_id, number=None):
         def _gen():
-            raise KeyError(f"publications/{publication_id}/v{number}/index.html")
+            raise KeyError(f"artifacts/{artifact_id}/v{number}/index.html")
             yield b""  # pragma: no cover - makes this a generator
 
         return _gen()
@@ -96,7 +96,7 @@ def test_a_failed_download_presign_is_not_a_read(reader_client, reader_state, re
     fired the readership webhook) while the reader got no redirect."""
     from src.artifacts.errors import NotFound
 
-    def _no_object(publication_id, number=None, *, kind="raw"):
+    def _no_object(artifact_id, number=None, *, kind="raw"):
         raise NotFound("the stored document is missing from the object store")
 
     monkeypatch.setattr(reader_state["service"], "presign_download", _no_object)

@@ -476,7 +476,7 @@
       loadVersions().then(function () {
         if (safeToSwap()) { reloadFrame(); return; }
         $("rv-live-text").textContent =
-          "v" + (data ? data.head_version : "?") + " of this publication has been published.";
+          "v" + (data ? data.head_version : "?") + " of this artifact has been published.";
         show($("rv-live"), true);
       });
     }, function () { /* a poll failure is not news; the next one will tell */ });

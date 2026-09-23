@@ -17,7 +17,7 @@ tell, so it is clamped (:func:`clamp_llm_result`).
 
 The LLM write can never overwrite an author: the repository stores a model
 summary only ``WHERE summary IS NULL`` (see
-``PublicationsPgRepository.set_llm_summary``), decided atomically in the
+``ArtifactsPgRepository.set_llm_summary``), decided atomically in the
 UPDATE rather than by a read-then-write here.
 """
 
@@ -160,7 +160,7 @@ def document_text(svc: Any, version: dict) -> str:
     markdown = svc._source_markdown(version)
     if markdown and markdown.strip():
         return markdown[:LLM_INPUT_CHARS]
-    html = svc.read_html_text(version["publication_id"], version["number"])
+    html = svc.read_html_text(version["artifact_id"], version["number"])
     return text_of_html(html)[:LLM_INPUT_CHARS]
 
 
@@ -191,19 +191,19 @@ def run_summarize_job(payload: dict) -> dict:
     author set a summary in the meantime. An LLM error propagates so the
     worker's retry policy applies.
     """
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
     from src.artifacts.service import service
     from src.observability import llm_context
 
-    publication_id = payload.get("publication_id")
+    artifact_id = payload.get("artifact_id")
     number = payload.get("number")
-    if not publication_id or not isinstance(number, int):
-        raise RuntimeError("artifacts-summarize: payload needs publication_id and an integer number")
-    if not publications_config().get("summaries_llm_enabled"):
+    if not artifact_id or not isinstance(number, int):
+        raise RuntimeError("artifacts-summarize: payload needs artifact_id and an integer number")
+    if not artifacts_config().get("summaries_llm_enabled"):
         return _skipped("artifacts.summaries.llm_enabled is off")
 
     svc = service()
-    version = svc.repo.get_version(publication_id, number)
+    version = svc.repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return _skipped("version is gone or not published")
     if version.get("summary"):
@@ -214,7 +214,7 @@ def run_summarize_job(payload: dict) -> dict:
         return _skipped("document has no text")
 
     extractor = _extractor()
-    with llm_context(workload="artifacts", purpose="artifact_summary", subject_id=publication_id):
+    with llm_context(workload="artifacts", purpose="artifact_summary", subject_id=artifact_id):
         result = extractor.extract_json(
             prompt=build_prompt(str(version.get("title") or ""), text),
             max_tokens=LLM_MAX_OUTPUT_TOKENS,
@@ -225,10 +225,10 @@ def run_summarize_job(payload: dict) -> dict:
     summary, keywords = clamp_llm_result(result)
     if not summary:
         return _skipped("model returned no usable summary")
-    stored = svc.repo.set_llm_summary(publication_id, number, summary=summary, keywords=keywords)
+    stored = svc.repo.set_llm_summary(artifact_id, number, summary=summary, keywords=keywords)
     if not stored:
         return _skipped("an author summary arrived first")
-    return {"status": "ok", "publication_id": publication_id, "number": number, "keywords": len(keywords)}
+    return {"status": "ok", "artifact_id": artifact_id, "number": number, "keywords": len(keywords)}
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +283,7 @@ class SuggestionUnavailable(Exception):
         self.message = message
 
 
-def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, timeout_s: float) -> dict:
+def suggest_summary(svc: Any, *, actor: dict, artifact_id: str, number: int, timeout_s: float) -> dict:
     """``{summary, keywords}`` for one version, from the server-side model —
     returned, NOT stored.
 
@@ -297,7 +297,7 @@ def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, 
     from connectors.llm.exceptions import LLMError
     from src.observability import llm_context
 
-    version = svc.require_summary_editor(actor=actor, publication_id=publication_id, number=number)
+    version = svc.require_summary_editor(actor=actor, artifact_id=artifact_id, number=number)
     try:
         extractor = _extractor()
     except ValueError as exc:
@@ -311,7 +311,7 @@ def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, 
         with llm_context(
             workload="artifacts",
             purpose="artifact_summary_suggest",
-            subject_id=publication_id,
+            subject_id=artifact_id,
             user_id=actor.get("id"),
         ):
             result = extractor.extract_json(
@@ -323,7 +323,7 @@ def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, 
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
-        log.warning("artifact summary suggestion failed for %s v%s: %s", publication_id, number, type(exc).__name__)
+        log.warning("artifact summary suggestion failed for %s v%s: %s", artifact_id, number, type(exc).__name__)
         raise SuggestionUnavailable(
             502, "llm_failed", f"The model did not answer ({type(exc).__name__}). Try again in a moment."
         ) from exc
@@ -333,7 +333,7 @@ def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, 
     return {
         "summary": summary,
         "keywords": keywords,
-        "suggestion_token": sign_suggestion(publication_id, number, summary),
+        "suggestion_token": sign_suggestion(artifact_id, number, summary),
     }
 
 
@@ -361,11 +361,11 @@ def _serializer() -> Any:
     return URLSafeTimedSerializer(get_signing_secret(), salt=_SUGGESTION_SALT)
 
 
-def sign_suggestion(publication_id: str, number: int, summary: str) -> str:
-    return _serializer().dumps({"p": publication_id, "n": number, "h": _digest(summary)})
+def sign_suggestion(artifact_id: str, number: int, summary: str) -> str:
+    return _serializer().dumps({"p": artifact_id, "n": number, "h": _digest(summary)})
 
 
-def suggestion_matches(token: Any, publication_id: str, number: int, summary: str | None) -> bool:
+def suggestion_matches(token: Any, artifact_id: str, number: int, summary: str | None) -> bool:
     """Whether ``summary`` (normalized) is the unedited suggestion ``token``
     was issued for. Any doubt — bad/expired token, other version, edited
     text — answers ``False``, which simply means "the author's"."""
@@ -379,7 +379,7 @@ def suggestion_matches(token: Any, publication_id: str, number: int, summary: st
         return False
     return (
         isinstance(data, dict)
-        and data.get("p") == publication_id
+        and data.get("p") == artifact_id
         and data.get("n") == number
         and data.get("h") == _digest(summary)
     )

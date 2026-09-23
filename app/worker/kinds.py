@@ -100,7 +100,7 @@ distribution mirror, and the api-role write conversions) map onto:
   ``webhook-deliver`` above, reusing the same SSRF-hardened transport for
   ``artifact_webhooks`` rows (change notifications:
   ``read``/``version``/``comment``/``proposal``). Enqueued by
-  ``src.artifacts.service.PublicationsService.notify_changed``. A separate
+  ``src.artifacts.service.ArtifactsService.notify_changed``. A separate
   kind rather than a branch inside ``_run_webhook_deliver`` because
   ``artifact_webhooks`` has its own row shape (``signing_key``) and is
   reached through its own repo factory — see
@@ -119,7 +119,7 @@ distribution mirror, and the api-role write conversions) map onto:
 - ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
   call that writes a summary + keywords for a version published without an
   author summary. Enqueued by
-  ``src.artifacts.service.PublicationsService._enqueue_summary`` only when
+  ``src.artifacts.service.ArtifactsService._enqueue_summary`` only when
   ``artifacts.summaries.llm_enabled`` is on; the handler re-checks the switch
   and skips cleanly when it has been turned off since. Logic lives in
   ``src.artifacts.summaries.run_summarize_job``.
@@ -1335,7 +1335,7 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     through an already agent-specific function.
 
     ``payload`` is ``{"webhook_id": ..., "body": {...}}``, built by
-    ``src.artifacts.service.PublicationsService.notify_changed``. Re-fetches
+    ``src.artifacts.service.ArtifactsService.notify_changed``. Re-fetches
     the webhook row fresh — a row deleted or deactivated between enqueue and
     this claim is a clean no-op, exactly like ``webhook-deliver``.
     """
@@ -1403,34 +1403,34 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
-def _publications_grace_seconds(payload: dict) -> int:
+def _artifacts_grace_seconds(payload: dict) -> int:
     """Resolve the reserved-version/reconcile grace window (Task 8, spec
     §6): an explicit ``payload["grace_seconds"]`` override first (used by
     tests and any future manual re-run with a different window), else
-    ``publications.upload_grace_seconds`` (default 900 —
-    ``app.instance_config.publications_config``)."""
+    ``artifacts.upload_grace_seconds`` (default 900 —
+    ``app.instance_config.artifacts_config``)."""
     override = payload.get("grace_seconds")
     if isinstance(override, (int, float)) and not isinstance(override, bool) and override >= 0:
         return int(override)
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    return int(publications_config()["upload_grace_seconds"])
+    return int(artifacts_config()["upload_grace_seconds"])
 
 
-def _run_publications_blob_delete(payload: dict) -> dict:
-    """``publications-blob-delete`` — drain the two-phase-delete outbox
+def _run_artifacts_blob_delete(payload: dict) -> dict:
+    """``artifacts-blob-delete`` — drain the two-phase-delete outbox
     (Task 8, spec §6). See ``src.artifacts.gc.drain_blob_deletions``."""
     from src.artifacts.gc import drain_blob_deletions
-    from src.artifacts.store import publications_object_store
-    from src.repositories import publications_repo
+    from src.artifacts.store import artifacts_object_store
+    from src.repositories import artifacts_repo
 
     limit = payload.get("limit")
     kwargs = {"limit": int(limit)} if isinstance(limit, (int, float)) and not isinstance(limit, bool) else {}
-    result = drain_blob_deletions(repo=publications_repo(), store=publications_object_store(), **kwargs)
+    result = drain_blob_deletions(repo=artifacts_repo(), store=artifacts_object_store(), **kwargs)
     log_safe(
         user_id=None,
-        action="publication.gc",
-        resource="job:publications-blob-delete",
+        action="artifact.gc",
+        resource="job:artifacts-blob-delete",
         params=result,
         result="success",
         client_kind="scheduler",
@@ -1438,23 +1438,23 @@ def _run_publications_blob_delete(payload: dict) -> dict:
     return result
 
 
-def _run_publications_reserved_expire(payload: dict) -> dict:
-    """``publications-reserved-expire`` — drop ``'reserved'`` versions whose
+def _run_artifacts_reserved_expire(payload: dict) -> dict:
+    """``artifacts-reserved-expire`` — drop ``'reserved'`` versions whose
     upload never landed (Task 8, spec §6). See
     ``src.artifacts.gc.expire_reserved``."""
     from src.artifacts.gc import expire_reserved
-    from src.artifacts.store import publications_object_store
-    from src.repositories import publications_repo
+    from src.artifacts.store import artifacts_object_store
+    from src.repositories import artifacts_repo
 
     result = expire_reserved(
-        repo=publications_repo(),
-        store=publications_object_store(),
-        grace_seconds=_publications_grace_seconds(payload),
+        repo=artifacts_repo(),
+        store=artifacts_object_store(),
+        grace_seconds=_artifacts_grace_seconds(payload),
     )
     log_safe(
         user_id=None,
-        action="publication.gc",
-        resource="job:publications-reserved-expire",
+        action="artifact.gc",
+        resource="job:artifacts-reserved-expire",
         params=result,
         result="success",
         client_kind="scheduler",
@@ -1462,33 +1462,33 @@ def _run_publications_reserved_expire(payload: dict) -> dict:
     return result
 
 
-def _run_publications_reconcile(payload: dict) -> dict:
-    """``publications-reconcile`` — diff the bucket against the metadata
+def _run_artifacts_reconcile(payload: dict) -> dict:
+    """``artifacts-reconcile`` — diff the bucket against the metadata
     database (Task 8, spec §6, §18). See ``src.artifacts.gc.reconcile``,
-    including the ``publications-reconcile`` coordination lease it takes
+    including the ``artifacts-reconcile`` coordination lease it takes
     internally (a concurrent call is a clean skip, not a race)."""
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
     from src.artifacts.gc import reconcile
     from src.artifacts.queries import MAX_QUERIES
-    from src.artifacts.store import publications_object_store
-    from src.repositories import design_systems_repo, publications_repo
+    from src.artifacts.store import artifacts_object_store
+    from src.repositories import design_systems_repo, artifacts_repo
 
-    grace = _publications_grace_seconds(payload)
+    grace = _artifacts_grace_seconds(payload)
     result = reconcile(
-        repo=publications_repo(),
-        store=publications_object_store(),
+        repo=artifacts_repo(),
+        store=artifacts_object_store(),
         grace_seconds=grace,
         design_systems_repo=design_systems_repo(),
         # A live-data refresh uploads its objects before it commits and can
         # legally run every query of a full manifest to its timeout, so its
         # not-yet-committed objects are protected for that long plus the
         # upload grace, then swept as abandoned.
-        data_grace_seconds=grace + MAX_QUERIES * int(publications_limits()["query_timeout_s"]),
+        data_grace_seconds=grace + MAX_QUERIES * int(artifacts_limits()["query_timeout_s"]),
     )
     log_safe(
         user_id=None,
-        action="publication.gc",
-        resource="job:publications-reconcile",
+        action="artifact.gc",
+        resource="job:artifacts-reconcile",
         params=result,
         result="success",
         client_kind="scheduler",
@@ -1514,17 +1514,17 @@ def _artifacts_refresh_lease_ttl_s() -> int:
     rare (no wasted warehouse spend); the same budget is what the reconcile
     pass grants an uncommitted run's objects (``data_grace_seconds``).
     """
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
     from src.artifacts.queries import MAX_QUERIES
 
-    return MAX_QUERIES * int(publications_limits()["query_timeout_s"]) + _ARTIFACTS_REFRESH_LEASE_MARGIN_S
+    return MAX_QUERIES * int(artifacts_limits()["query_timeout_s"]) + _ARTIFACTS_REFRESH_LEASE_MARGIN_S
 
 
 def _run_artifacts_refresh(payload: dict) -> dict:
     """``artifacts-refresh`` (Task 4, spec §2.1/§2.3) — run a ``shared``
     artifact's queries under its data identity and store the results.
 
-    Payload: ``{"publication_id", "requested_by", "generation"}`` —
+    Payload: ``{"artifact_id", "requested_by", "generation"}`` —
     ``generation`` is the target generation :meth:`src.artifacts.live_data.
     LiveDataService.enqueue_refresh` computed at enqueue time; it names WHAT
     this job was queued for but is not itself passed into
@@ -1539,38 +1539,38 @@ def _run_artifacts_refresh(payload: dict) -> dict:
     job exists to provide already collapsed concurrent requests onto one
     queued row; a second one finding the lease held has nothing left to do.
     """
-    publication_id = payload.get("publication_id")
-    if not publication_id:
-        raise RuntimeError("artifacts-refresh: payload missing publication_id")
+    artifact_id = payload.get("artifact_id")
+    if not artifact_id:
+        raise RuntimeError("artifacts-refresh: payload missing artifact_id")
 
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
     from app.coordination.leases import default_holder_id
     from src.artifacts.live_data import live_data_service
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    lease_name = f"artifacts-refresh:{publication_id}"
+    lease_name = f"artifacts-refresh:{artifact_id}"
     this_holder = default_holder_id()
     held_by_us: str | None = None
     try:
         if coordination().lease_acquire(lease_name, this_holder, ttl_s=_artifacts_refresh_lease_ttl_s()):
             held_by_us = this_holder
         else:
-            logger.info("artifacts-refresh: lease for %s already held — skipping", publication_id)
+            logger.info("artifacts-refresh: lease for %s already held — skipping", artifact_id)
             return {"skipped": "lock_held"}
     except CoordinationUnavailable:
         logger.warning("artifacts-refresh: coordination backend unavailable; proceeding unserialized")
 
     try:
-        publication = publications_repo().get(publication_id)
-        if publication is None or publication.get("status") == "trashed":
-            logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", publication_id)
+        artifact = artifacts_repo().get(artifact_id)
+        if artifact is None or artifact.get("status") == "trashed":
+            logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(publication, actor_user_id=payload.get("requested_by"))
+        result = live_data_service().refresh_shared(artifact, actor_user_id=payload.get("requested_by"))
         log_safe(
             user_id=payload.get("requested_by"),
-            action="publication.data.refresh",
-            resource=f"publication:{publication_id}",
+            action="artifact.data.refresh",
+            resource=f"artifact:{artifact_id}",
             params={"generation": result.get("generation"), "refreshed": result.get("refreshed")},
             result="success",
             client_kind="scheduler",
@@ -2242,10 +2242,10 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            name="publications-blob-delete",
-            handler=_run_publications_blob_delete,
+            name="artifacts-blob-delete",
+            handler=_run_artifacts_blob_delete,
             lane=LIGHT_LANE,
-            # A bounded page of DELETEs against the publications bucket —
+            # A bounded page of DELETEs against the artifacts bucket —
             # same cost class as the other LIGHT-lane outbox/sweep kinds.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=600,
@@ -2253,8 +2253,8 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            name="publications-reserved-expire",
-            handler=_run_publications_reserved_expire,
+            name="artifacts-reserved-expire",
+            handler=_run_artifacts_reserved_expire,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=600,
@@ -2262,8 +2262,8 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            name="publications-reconcile",
-            handler=_run_publications_reconcile,
+            name="artifacts-reconcile",
+            handler=_run_artifacts_reconcile,
             lane=LIGHT_LANE,
             # A full bucket listing under two prefixes — still bounded, but
             # generous relative to its siblings above since it is the one
@@ -2283,7 +2283,7 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             # Bounded by ``artifacts.limits.query_timeout_s`` per query times
             # a manifest's query count — comfortably under the LIGHT-lane
-            # default; the per-publication coordination lease inside the
+            # default; the per-artifact coordination lease inside the
             # handler (not this job-claim lease) is what stops two runs for
             # the same artifact overlapping.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,

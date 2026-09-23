@@ -3,7 +3,7 @@
 ``POST /api/collections/{collection_id}/files/{file_id}/publish`` (the
 Library file detail page) and ``POST /api/chat/sessions/{chat_id}/files/
 publish`` (the chat Files panel) both read a file's bytes through their
-module's existing read path and hand them to the Publications service.
+module's existing read path and hand them to the Artifacts service.
 
 The service is Postgres-only (A3), so these tests swap it for a recorder:
 what is pinned here is the routing contract -- which bytes reach ``create``

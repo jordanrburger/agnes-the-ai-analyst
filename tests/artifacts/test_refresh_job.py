@@ -25,36 +25,36 @@ def test_artifacts_refresh_is_registered_on_the_light_lane():
     assert kind.handler is _run_artifacts_refresh
 
 
-def test_missing_publication_id_raises():
+def test_missing_artifact_id_raises():
     with pytest.raises(RuntimeError):
         _run_artifacts_refresh({})
 
 
-def test_handler_skips_when_publication_not_found(monkeypatch):
+def test_handler_skips_when_artifact_not_found(monkeypatch):
     backend = MemoryCoordinationBackend()
     monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
 
     class _EmptyRepo:
-        def get(self, publication_id):
+        def get(self, artifact_id):
             return None
 
-    monkeypatch.setattr("src.repositories.publications_repo", lambda: _EmptyRepo())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _EmptyRepo())
 
-    out = _run_artifacts_refresh({"publication_id": "does-not-exist", "requested_by": "u1", "generation": 1})
+    out = _run_artifacts_refresh({"artifact_id": "does-not-exist", "requested_by": "u1", "generation": 1})
     assert out == {"skipped": "not_found"}
 
 
-def test_handler_skips_a_trashed_publication(monkeypatch):
+def test_handler_skips_a_trashed_artifact(monkeypatch):
     backend = MemoryCoordinationBackend()
     monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
 
     class _TrashedRepo:
-        def get(self, publication_id):
-            return {"id": publication_id, "status": "trashed"}
+        def get(self, artifact_id):
+            return {"id": artifact_id, "status": "trashed"}
 
-    monkeypatch.setattr("src.repositories.publications_repo", lambda: _TrashedRepo())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _TrashedRepo())
 
-    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 1})
+    out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 1})
     assert out == {"skipped": "not_found"}
 
 
@@ -65,11 +65,11 @@ def test_handler_skips_when_lease_already_held(monkeypatch):
 
     calls: list[str] = []
     monkeypatch.setattr(
-        "src.repositories.publications_repo",
+        "src.repositories.artifacts_repo",
         lambda: (_ for _ in ()).throw(AssertionError("should not resolve repo when lease is held")),
     )
 
-    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 1})
+    out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 1})
     assert out == {"skipped": "lock_held"}
     assert calls == []
 
@@ -78,14 +78,14 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
     backend = MemoryCoordinationBackend()
     monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
 
-    publication = {"id": "p1", "status": "draft", "data_mode": "shared"}
+    artifact = {"id": "p1", "status": "draft", "data_mode": "shared"}
 
     class _Repo:
-        def get(self, publication_id):
-            assert publication_id == "p1"
-            return publication
+        def get(self, artifact_id):
+            assert artifact_id == "p1"
+            return artifact
 
-    monkeypatch.setattr("src.repositories.publications_repo", lambda: _Repo())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
 
     class _FakeLiveData:
         def __init__(self):
@@ -98,7 +98,7 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
     fake = _FakeLiveData()
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake)
 
-    out = _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 2})
+    out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 2})
     assert out == {"generation": 2, "refreshed": True}
     assert fake.calls == [("p1", "u1")]
     # The lease was released — a second call can acquire it again.
@@ -111,7 +111,7 @@ def test_the_lease_covers_the_whole_sequential_query_budget(monkeypatch):
     from app.worker.kinds import _ARTIFACTS_REFRESH_LEASE_MARGIN_S, _artifacts_refresh_lease_ttl_s
     from src.artifacts.queries import MAX_QUERIES
 
-    monkeypatch.setattr("app.instance_config.publications_limits", lambda: {"query_timeout_s": 90})
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"query_timeout_s": 90})
     assert _artifacts_refresh_lease_ttl_s() == MAX_QUERIES * 90 + _ARTIFACTS_REFRESH_LEASE_MARGIN_S
     assert _artifacts_refresh_lease_ttl_s() > MAX_QUERIES * 90
 
@@ -127,10 +127,10 @@ def test_the_handler_acquires_the_lease_with_the_computed_ttl(monkeypatch):
 
     monkeypatch.setattr(backend, "lease_acquire", _acquire)
     monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
-    monkeypatch.setattr("app.instance_config.publications_limits", lambda: {"query_timeout_s": 60})
-    monkeypatch.setattr("src.repositories.publications_repo", lambda: type("_R", (), {"get": lambda self, _id: None})())
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"query_timeout_s": 60})
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: type("_R", (), {"get": lambda self, _id: None})())
 
-    _run_artifacts_refresh({"publication_id": "p1", "requested_by": "u1", "generation": 2})
+    _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 2})
     assert seen and seen[0] >= 50 * 60
 
 
@@ -154,11 +154,11 @@ def test_enqueue_refresh_dedupes_a_queued_job(pg_engine, monkeypatch):
     _upgrade(pg_engine)
     from src.repositories.artifact_data_pg import ArtifactDataPgRepository
     from src.repositories.jobs_pg import JobsPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
     jobs = JobsPgRepository(pg_engine)
     data_repo = ArtifactDataPgRepository(pg_engine)
-    pub_repo = PublicationsPgRepository(pg_engine)
+    pub_repo = ArtifactsPgRepository(pg_engine)
 
     from src.artifacts.live_data import LiveDataService
 

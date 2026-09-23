@@ -51,7 +51,7 @@ def _seed(conn) -> None:
     for pid, mode in (("p_any", "anyone"), ("p_shared", "shared"), ("p_off", "off")):
         _x(
             conn,
-            "INSERT INTO publications (id, share_id, owner_user_id, title, comments_mode, accept_versions_mode, "
+            "INSERT INTO artifacts (id, share_id, owner_user_id, title, comments_mode, accept_versions_mode, "
             "head_version, next_version) VALUES (:id, :id, 'owner', 'T', :m, 'anyone', 3, 5)",
             id=pid,
             m=mode,
@@ -66,7 +66,7 @@ def _seed(conn) -> None:
     ):
         _x(
             conn,
-            "INSERT INTO publication_versions (publication_id, number, state, title, note, base_version, "
+            "INSERT INTO artifact_versions (artifact_id, number, state, title, note, base_version, "
             "source_type, html_key, source_key, author_user_id, finalized_at) VALUES "
             f"('p_any', :n, :s, :t, :note, :b, 'markdown', :hk, :sk, :a, {finalized})",
             n=n,
@@ -74,8 +74,8 @@ def _seed(conn) -> None:
             t="Proposal title" if n == 4 else f"v{n}",
             note="tighten intro" if n == 4 else None,
             b=2 if n == 4 else None,
-            hk=f"publications/p_any/v{n}/index.html",
-            sk=f"publications/p_any/v{n}/source.md",
+            hk=f"artifacts/p_any/v{n}/index.html",
+            sk=f"artifacts/p_any/v{n}/source.md",
             a="proposer" if n == 4 else "owner",
         )
     # Threads on p_any: t_fixed on v1 resolved a day ago (v2 was published
@@ -90,7 +90,7 @@ def _seed(conn) -> None:
     ):
         _x(
             conn,
-            "INSERT INTO publication_comment_threads (id, publication_id, version_number, selector, body, "
+            "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, selector, body, "
             "author_user_id, author_guest_id, resolved, resolved_by, resolved_at) VALUES "
             f"(:id, 'p_any', :v, CAST(:sel AS jsonb), 'b', :uid, :gid, :r, :by, {resolved_at})",
             id=tid,
@@ -104,31 +104,31 @@ def _seed(conn) -> None:
     # Feedback: one open, one addressed in v3.
     _x(
         conn,
-        "INSERT INTO artifact_feedback (id, publication_id, version_number, author_user_id, author_label, title, "
+        "INSERT INTO artifact_feedback (id, artifact_id, version_number, author_user_id, author_label, title, "
         "body_markdown, status) VALUES ('afb_open', 'p_any', 3, 'reader', 'Reader', 'Round 1', '# Notes', 'open')",
     )
     _x(
         conn,
-        "INSERT INTO artifact_feedback (id, publication_id, version_number, author_user_id, author_label, title, "
+        "INSERT INTO artifact_feedback (id, artifact_id, version_number, author_user_id, author_label, title, "
         "body_markdown, status, addressed_in_version, status_note) VALUES "
         "('afb_done', 'p_any', 2, 'reader', 'Reader', NULL, 'fix it', 'addressed', 3, NULL)",
     )
     # Guests: an invitation and a guest read.
     _x(
         conn,
-        "INSERT INTO publication_invitations (id, publication_id, name, secret_hash, created_by, expires_at) "
+        "INSERT INTO artifact_invitations (id, artifact_id, name, secret_hash, created_by, expires_at) "
         "VALUES ('pin_1', 'p_any', 'Guest', 'h', 'owner', now() + interval '1 day')",
     )
     _x(
         conn,
-        "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, guest_id, anonymous, window_bucket) "
+        "INSERT INTO artifact_reads (id, artifact_id, version_number, user_id, guest_id, anonymous, window_bucket) "
         "VALUES ('ard_g', 'p_any', 3, NULL, 'pin_1', false, now()), "
         "('ard_u', 'p_any', 3, 'reader', NULL, false, now())",
     )
     # Events.
     _x(
         conn,
-        "INSERT INTO artifact_webhooks (id, publication_id, url, signing_key, events, created_by) VALUES "
+        "INSERT INTO artifact_webhooks (id, artifact_id, url, signing_key, events, created_by) VALUES "
         "('awh_1', 'p_any', 'https://x', 'k', CAST(:e AS jsonb), 'owner')",
         e=json.dumps(["read", "proposal", "feedback", "version"]),
     )
@@ -139,7 +139,7 @@ def _seed(conn) -> None:
     )
     _x(
         conn,
-        "INSERT INTO artifact_watches (id, publication_id, user_id, channel_id, events) VALUES "
+        "INSERT INTO artifact_watches (id, artifact_id, user_id, channel_id, events) VALUES "
         "('aw_1', 'p_any', 'reader', 'awc_1', CAST(:e AS jsonb)), "
         "('aw_2', 'p_shared', 'reader', 'awc_1', CAST(:r AS jsonb))",
         e=json.dumps(["feedback", "version"]),
@@ -163,21 +163,21 @@ def test_0130_moves_every_contribution_into_comments(pg_engine):
 
     insp = sa.inspect(pg_engine)
     tables = set(insp.get_table_names())
-    assert "artifact_feedback" not in tables and "publication_invitations" not in tables
-    thread_cols = {c["name"] for c in insp.get_columns("publication_comment_threads")}
+    assert "artifact_feedback" not in tables and "artifact_invitations" not in tables
+    thread_cols = {c["name"] for c in insp.get_columns("artifact_comment_threads")}
     assert {"status", "addressed_in_version", "status_note", "status_by", "status_at", "title"} <= thread_cols
     assert "resolved" not in thread_cols and "author_guest_id" not in thread_cols
-    pub_cols = {c["name"] for c in insp.get_columns("publications")}
+    pub_cols = {c["name"] for c in insp.get_columns("artifacts")}
     assert {"comments_open", "comments_visible"} <= pub_cols
     assert "comments_mode" not in pub_cols and "accept_versions_mode" not in pub_cols
     assert "guest_id" not in {c["name"] for c in insp.get_columns("artifact_reads")}
-    assert "author_guest_id" not in {c["name"] for c in insp.get_columns("publication_versions")}
+    assert "author_guest_id" not in {c["name"] for c in insp.get_columns("artifact_versions")}
 
     with pg_engine.connect() as conn:
-        threads = {r["id"]: r for r in _rows(conn, "SELECT * FROM publication_comment_threads")}
-        pubs = {r["id"]: r for r in _rows(conn, "SELECT id, comments_open, comments_visible FROM publications")}
-        versions = _rows(conn, "SELECT number, state FROM publication_versions WHERE publication_id = 'p_any'")
-        outbox = {r["object_key"] for r in _rows(conn, "SELECT object_key FROM publication_blob_deletions")}
+        threads = {r["id"]: r for r in _rows(conn, "SELECT * FROM artifact_comment_threads")}
+        pubs = {r["id"]: r for r in _rows(conn, "SELECT id, comments_open, comments_visible FROM artifacts")}
+        versions = _rows(conn, "SELECT number, state FROM artifact_versions WHERE artifact_id = 'p_any'")
+        outbox = {r["object_key"] for r in _rows(conn, "SELECT object_key FROM artifact_blob_deletions")}
         reads = _rows(conn, "SELECT id FROM artifact_reads")
         hook = _rows(conn, "SELECT events FROM artifact_webhooks")[0]["events"]
         watches = {r["id"]: r["events"] for r in _rows(conn, "SELECT id, events FROM artifact_watches")}
@@ -204,7 +204,7 @@ def test_0130_moves_every_contribution_into_comments(pg_engine):
     assert "tighten intro" in note["body"] and note["status"] == "open"
     assert sorted(v["number"] for v in versions) == [1, 2, 3]
     assert all(v["state"] == "live" for v in versions)
-    assert {"publications/p_any/v4/index.html", "publications/p_any/v4/source.md"} <= outbox
+    assert {"artifacts/p_any/v4/index.html", "artifacts/p_any/v4/source.md"} <= outbox
 
     # Settings.
     assert pubs["p_any"]["comments_open"] is True
@@ -231,16 +231,16 @@ def test_0130_downgrade_restores_the_old_shape(pg_engine):
 
     insp = sa.inspect(pg_engine)
     tables = set(insp.get_table_names())
-    assert {"artifact_feedback", "publication_invitations"} <= tables
-    thread_cols = {c["name"] for c in insp.get_columns("publication_comment_threads")}
+    assert {"artifact_feedback", "artifact_invitations"} <= tables
+    thread_cols = {c["name"] for c in insp.get_columns("artifact_comment_threads")}
     assert {"resolved", "resolved_by", "resolved_at", "author_guest_id"} <= thread_cols
     assert "status" not in thread_cols
-    pub_cols = {c["name"] for c in insp.get_columns("publications")}
+    pub_cols = {c["name"] for c in insp.get_columns("artifacts")}
     assert {"comments_mode", "accept_versions_mode"} <= pub_cols and "comments_open" not in pub_cols
     with pg_engine.connect() as conn:
         feedback = {r["id"]: r for r in _rows(conn, "SELECT * FROM artifact_feedback")}
-        modes = {r["id"]: r["comments_mode"] for r in _rows(conn, "SELECT id, comments_mode FROM publications")}
-        resolved = {r["id"]: r["resolved"] for r in _rows(conn, "SELECT id, resolved FROM publication_comment_threads")}
+        modes = {r["id"]: r["comments_mode"] for r in _rows(conn, "SELECT id, comments_mode FROM artifacts")}
+        resolved = {r["id"]: r["resolved"] for r in _rows(conn, "SELECT id, resolved FROM artifact_comment_threads")}
     assert feedback["afb_open"]["body_markdown"] == "# Notes" and feedback["afb_done"]["status"] == "addressed"
     assert modes == {"p_any": "anyone", "p_shared": "shared", "p_off": "shared"}
     assert resolved["t_fixed"] is True and resolved["t_open"] is False

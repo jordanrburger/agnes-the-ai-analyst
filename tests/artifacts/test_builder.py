@@ -3,7 +3,7 @@
 Ported from KBC Artifact Hub v0.20 (padak/kbc_ai_artifact) tests/test_builder.py
 -- only the ``TestBuildFromHtml`` / ``TestBuildFromMarkdown`` classes (the
 Hub's ``build_from_git`` and its git/CDN-pinning machinery are out of scope
-for Publications, see docs/superpowers/plans/2026-09-15-publications.md
+for Artifacts, see docs/superpowers/plans/2026-09-15-publications.md
 Task 4). The CDN-pinning assertions are replaced by a local-static-only
 check: the Markdown page template must never reach a CDN.
 """

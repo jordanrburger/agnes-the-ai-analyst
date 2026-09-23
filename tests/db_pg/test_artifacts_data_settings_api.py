@@ -1,9 +1,9 @@
 """``GET/PUT /api/artifacts/{id}/data-settings``, ``GET .../data`` and
 ``POST .../data/refresh`` (Task 4, spec §2.1/§2.3/§6).
 
-Postgres-only by necessity — every ``publications*``/``artifact_data`` table
+Postgres-only by necessity — every ``artifacts*``/``artifact_data`` table
 is PG-only (A3 ratchet); ``seeded_app_both`` skips the DuckDB side, which
-gets its own typed-501 pin in ``tests/test_publications_api.py``.
+gets its own typed-501 pin in ``tests/test_artifacts_api.py``.
 """
 
 from __future__ import annotations
@@ -20,20 +20,20 @@ def _auth(token: str) -> dict:
 @pytest.fixture
 def fake_store(monkeypatch) -> FakeObjectStore:
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     return store
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch, fake_store):
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":
-        pytest.skip("Publications tables are Postgres-only (A3 ratchet)")
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
 
 
 def _service_account(admin_headers, client, group_ids):
@@ -87,7 +87,7 @@ def test_data_settings_shared_needs_audience_coverage(state_backend, seeded_app_
     user_group_members_repo().add_member("analyst1", group["id"], source="test")
 
     r = c.put(
-        "/api/sharing/publication/" + pub["id"],
+        "/api/sharing/artifact/" + pub["id"],
         json={"group_ids": [group["id"]]},
         headers=tok,
     )
@@ -167,7 +167,7 @@ def test_shared_refresh_enqueues_once_then_honours_the_cadence(state_backend, se
     from src.artifacts import live_data
 
     later = datetime.now(UTC) + timedelta(minutes=30)
-    monkeypatch.setattr(live_data.LiveDataService, "next_allowed_at", lambda self, publication, viewer=None: later)
+    monkeypatch.setattr(live_data.LiveDataService, "next_allowed_at", lambda self, artifact, viewer=None: later)
     r3 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
     assert r3.status_code == 429, r3.text
     assert r3.json()["detail"]["error"] == "refresh_too_soon"
@@ -189,8 +189,7 @@ def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seed
     user_group_members_repo().add_member("analyst1", group["id"], source="test")
     pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
     assert (
-        c.put(f"/api/sharing/publication/{pub['id']}", json={"group_ids": [group["id"]]}, headers=tok).status_code
-        == 200
+        c.put(f"/api/sharing/artifact/{pub['id']}", json={"group_ids": [group["id"]]}, headers=tok).status_code == 200
     )
     account_id = _service_account(admin_tok, c, [group["id"]])
     assert (

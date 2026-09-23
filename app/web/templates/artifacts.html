@@ -1,10 +1,10 @@
 {% extends "base_page.html" %}
 {# Artifacts — the section index (plan Task 11, spec §19; list rebuild).
 
-   Server-rendered from `PublicationsService` directly (never an internal
+   Server-rendered from `ArtifactsService` directly (never an internal
    HTTP hop to `/api/artifacts`), one page of rows from
-   `PublicationsPgRepository.list_view` per request — see
-   `app.web.router.publications_list_page`.
+   `ArtifactsPgRepository.list_view` per request — see
+   `app.web.router.artifacts_list_page`.
 
    What the page is for: an author who publishes many artifacts a day for
    many people has to find and keep order in them. So:
@@ -31,7 +31,7 @@
    The table is the LIBRARY's table, component for component: `.data-table`
    inside `.data-table-wrap`, `ds.*` badges, and the sharing badge
    (`detail.visibility_chip`) as the row's share control. The "New artifact"
-   dialog and its behavior are unchanged (`js/publications.js`). #}
+   dialog and its behavior are unchanged (`js/artifacts.js`). #}
 {% block title %}Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% set page_hero_eyebrow = "Artifacts" %}
@@ -200,7 +200,7 @@
   .art-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 12px 0 0; font-size: 13px; color: var(--ds-text-muted); }
   .art-pager__count { margin-right: auto; }
 
-  /* ── New publication dialog ──────────────────────────────────────────
+  /* ── New artifact dialog ──────────────────────────────────────────
      Same `.modal-backdrop`/`.modal-card` shell every other dialog in the
      app uses; the fields inside are the `ds.drawer_*` vocabulary, stacked
      one per row (the select macro's default is a label/control ROW, which
@@ -429,7 +429,7 @@
           <span class="art-reach{{ ' art-reach--public' if p.visibility == 'public' }}" title="{{ _link }}: {{ _link_hint }}; {{ _share_hint }}">
             <span class="art-reach__link">{{ _link }}</span><span class="art-reach__sep" aria-hidden="true">·</span>
             {{- detail.visibility_chip(_sv,
-                 share={'type': 'publication', 'id': p.id, 'title': p.title,
+                 share={'type': 'artifact', 'id': p.id, 'title': p.title,
                         'note': 'Groups here are Readers of this Artifact; make one a Commenter or an Editor for more.'}
                         if p.can_share else None) -}}
           </span>
@@ -473,7 +473,7 @@
 {%- endmacro %}
 
 {% block page %}
-<div class="publications-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
+<div class="artifacts-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
   {# ── What can artifacts do? ── the life-situations strip above a list
      that has rows; the full landing replaces an empty, unfiltered view
      further down. See _artifacts_landing.html. #}
@@ -563,7 +563,7 @@
     </aside>
 
     <section class="art-results" aria-live="polite">
-      {% if not publications %}
+      {% if not artifacts %}
       <div class="empty-state">
         {% if watching and not (q or tag or keyword or status or live) %}
         <p>You are not watching anything here.</p>
@@ -598,12 +598,12 @@
       </section>
       {% endfor %}
       {% else %}
-      {{ artifacts_table(publications, 'publications-table') }}
+      {{ artifacts_table(artifacts, 'artifacts-table') }}
       {% endif %}
 
       {% if total %}
       <nav class="art-pager" aria-label="Pages">
-        <span class="art-pager__count">{{ offset + 1 }}–{{ offset + publications | length }} of {{ total }}</span>
+        <span class="art-pager__count">{{ offset + 1 }}–{{ offset + artifacts | length }} of {{ total }}</span>
         {% if prev_url %}{{ ds.button("Previous", variant="secondary", size="sm", href=prev_url) }}{% endif %}
         {% if next_url %}{{ ds.button("Next", variant="secondary", size="sm", href=next_url) }}{% endif %}
       </nav>
@@ -689,7 +689,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ static_url('js/publications.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_list.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_landing.js') }}" defer></script>

@@ -1,15 +1,15 @@
-# docker-compose.yml — self-contained stack for the Publications E2E suite
-# (tests/e2e/publications/test_publications_e2e.py). Publications is a
+# docker-compose.yml — self-contained stack for the Artifacts E2E suite
+# (tests/e2e/artifacts/test_artifacts_e2e.py). Artifacts is a
 # PG-only feature (A3 ratchet), so this stack always runs Postgres app-state
 # — never the DuckDB overlay the rest of the E2E suites default to.
 #
 # Object store: SeaweedFS's S3 gateway, not MinIO (licence reasons, spec
-# §17 / docs/publications.md). `src.object_store.S3ObjectStore` is a single
+# §17 / docs/artifacts.md). `src.object_store.S3ObjectStore` is a single
 # boto3-based implementation covering AWS S3, GCS's S3-interop endpoint and
 # SeaweedFS alike — nothing SeaweedFS-specific lives in application code,
 # only in this compose file's endpoint_url.
 #
-# `publications.host` is `hub.localhost` — `*.localhost` resolves to the
+# `artifacts.host` is `hub.localhost` — `*.localhost` resolves to the
 # loopback address by OS/browser convention (RFC 6761 §6.3), so the main
 # origin (`http://localhost:<port>`) and the reader host
 # (`http://hub.localhost:<port>`) reach the SAME container on the SAME
@@ -19,16 +19,16 @@
 # your resolver doesn't do this.
 #
 # Usage:
-#   AGNES_E2E_PUBLICATIONS=1 docker compose -f tests/e2e/publications/docker-compose.yml up -d --build
-#   AGNES_E2E_PUBLICATIONS=1 .venv/bin/python -m pytest tests/e2e/publications -q
-#   docker compose -f tests/e2e/publications/docker-compose.yml down -v
+#   AGNES_E2E_ARTIFACTS=1 docker compose -f tests/e2e/artifacts/docker-compose.yml up -d --build
+#   AGNES_E2E_ARTIFACTS=1 .venv/bin/python -m pytest tests/e2e/artifacts -q
+#   docker compose -f tests/e2e/artifacts/docker-compose.yml down -v
 
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: agnes
-      POSTGRES_PASSWORD: agnes-e2e-publications
+      POSTGRES_PASSWORD: agnes-e2e-artifacts
       POSTGRES_DB: agnes
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U agnes -d agnes"]
@@ -74,13 +74,13 @@ services:
             "s3",
             endpoint_url="http://seaweedfs:8333",
             region_name="us-east-1",
-            aws_access_key_id="e2e-publications-access-key",
-            aws_secret_access_key="e2e-publications-secret-key",
+            aws_access_key_id="e2e-artifacts-access-key",
+            aws_secret_access_key="e2e-artifacts-secret-key",
         )
         last_exc = None
         for _ in range(30):
             try:
-                client.create_bucket(Bucket="publications")
+                client.create_bucket(Bucket="artifacts")
                 print("bucket ready")
                 break
             except botocore.exceptions.ClientError as exc:
@@ -106,7 +106,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-publications@postgres:5432/agnes
+      DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-artifacts@postgres:5432/agnes
     restart: "no"
 
   app:
@@ -122,7 +122,7 @@ services:
       - "8000"
       # Matches the root Dockerfile's production CMD: without these, the
       # `secure=request.url.scheme == "https"` cookie logic in
-      # app/artifacts/reader_auth.py / app/api/publications_reader.py
+      # app/artifacts/reader_auth.py / app/api/artifacts_reader.py
       # never sees "https" — uvicorn only trusts X-Forwarded-Proto from a
       # reverse proxy (the `caddy` service below) when told to.
       - --proxy-headers
@@ -140,7 +140,7 @@ services:
       # deployment: instance.yaml lives at /app/config/instance.yaml.
       - ./instance.yaml:/app/config/instance.yaml:ro
     environment:
-      DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-publications@postgres:5432/agnes
+      DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-artifacts@postgres:5432/agnes
       DATA_DIR: /data
       # The main origin's own address, as seen from a BROWSER (not the
       # in-network "app" service name) — the instance handoff
@@ -148,10 +148,10 @@ services:
       # here to redeem a session, so this must be the same host:port a
       # test's browser can actually reach. Published container port
       # matches the compose `ports:` mapping below.
-      PUBLIC_URL: "http://localhost:${AGNES_E2E_PUBLICATIONS_PORT:-8010}"
+      PUBLIC_URL: "http://localhost:${AGNES_E2E_ARTIFACTS_PORT:-8010}"
       # 32+ chars — required by the production JWT secret check.
-      JWT_SECRET_KEY: "e2e-publications-secret-at-least-32-chars-long"
-      SESSION_SECRET: "e2e-publications-session-secret-32-chars-long"
+      JWT_SECRET_KEY: "e2e-artifacts-secret-at-least-32-chars-long"
+      SESSION_SECRET: "e2e-artifacts-session-secret-32-chars-long"
       # Deliberately NOT set: with LOCAL_DEV_MODE on, app/main.py seeds
       # SEED_ADMIN_EMAIL's fallback — get_local_dev_email() ("dev@localhost")
       # — as the admin at startup. Setting SEED_ADMIN_EMAIL to something
@@ -164,23 +164,23 @@ services:
       # NOT honor this, so the handoff/unlock/guest tests exercise the
       # real logic, not a bypass.
       LOCAL_DEV_MODE: "1"
-      AGNES_PUBLICATIONS_ENABLED: "true"
-      AGNES_PUBLICATIONS_HOST: "hub.localhost"
-      AGNES_PUBLICATIONS_EXTERNAL_ACCESS: "allow"
-      AGNES_PUBLICATIONS_OBJECT_STORE_BUCKET: "publications"
-      AGNES_PUBLICATIONS_OBJECT_STORE_PREFIX: "agnes/publications"
-      AGNES_PUBLICATIONS_OBJECT_STORE_ENDPOINT_URL: "http://seaweedfs:8333"
-      AGNES_PUBLICATIONS_OBJECT_STORE_REGION: "us-east-1"
+      AGNES_ARTIFACTS_ENABLED: "true"
+      AGNES_ARTIFACTS_HOST: "hub.localhost"
+      AGNES_ARTIFACTS_EXTERNAL_ACCESS: "allow"
+      AGNES_ARTIFACTS_OBJECT_STORE_BUCKET: "artifacts"
+      AGNES_ARTIFACTS_OBJECT_STORE_PREFIX: "agnes/artifacts"
+      AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL: "http://seaweedfs:8333"
+      AGNES_ARTIFACTS_OBJECT_STORE_REGION: "us-east-1"
       # The *_ENV indirection: the value of each `*_ENV` var NAMES the env
       # var that actually holds the credential — here, deliberately, the
       # same name — matching `config/instance.yaml.example`'s own default
       # and how Terraform's `runtime_secret_env` wires it in production.
-      AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY_ENV: "AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY"
-      AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY_ENV: "AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY"
-      AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY: "e2e-publications-access-key"
-      AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY: "e2e-publications-secret-key"
+      AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV: "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
+      AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV: "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
+      AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY: "e2e-artifacts-access-key"
+      AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY: "e2e-artifacts-secret-key"
     ports:
-      - "${AGNES_E2E_PUBLICATIONS_PORT:-8010}:8000"
+      - "${AGNES_E2E_ARTIFACTS_PORT:-8010}:8000"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 3s

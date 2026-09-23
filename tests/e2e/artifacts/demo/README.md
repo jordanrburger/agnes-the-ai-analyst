@@ -1,6 +1,6 @@
 # Artifacts demo kit
 
-Seeds the local Publications compose stack (`tests/e2e/publications/`) with the
+Seeds the local Artifacts compose stack (`tests/e2e/artifacts/`) with the
 Artifacts **user-test set**: demo data, people, groups, two service accounts and
 thirteen test artifacts ("Test 01 — …" to "Test 13 — …", plus "Test 14" left in
 the trash), so every Artifacts behaviour (live data, row policies, public links
@@ -20,11 +20,11 @@ Nothing here ships: `tests/` is excluded from the Docker image.
 
 ## Seed (one command)
 
-The stack must be up (`docker compose -f tests/e2e/publications/docker-compose.yml up -d`).
+The stack must be up (`docker compose -f tests/e2e/artifacts/docker-compose.yml up -d`).
 From the repository root, with the project venv:
 
 ```bash
-.venv/bin/python tests/e2e/publications/demo/seed.py
+.venv/bin/python tests/e2e/artifacts/demo/seed.py
 ```
 
 **It deletes every artifact on the instance that is not in the test set** (any
@@ -64,12 +64,12 @@ registry. Just re-run `seed.py`; it rewrites the files.
 ## Simulate data changes
 
 ```bash
-.venv/bin/python tests/e2e/publications/demo/simulate.py bump --region EU --pct 15
-.venv/bin/python tests/e2e/publications/demo/simulate.py new-day
-.venv/bin/python tests/e2e/publications/demo/simulate.py reset
-.venv/bin/python tests/e2e/publications/demo/simulate.py show
-.venv/bin/python tests/e2e/publications/demo/simulate.py requery      # stale-token test (Test 02)
-.venv/bin/python tests/e2e/publications/demo/simulate.py new-version  # next travel-policy version (Test 07 watch)
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py bump --region EU --pct 15
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py new-day
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py reset
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py show
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py requery      # stale-token test (Test 02)
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py new-version  # next travel-policy version (Test 07 watch)
 ```
 
 `bump`, `new-day` and `reset` rewrite the parquet files in the container and
@@ -132,10 +132,10 @@ receiver:
 ```bash
 # terminal 1: the tunnel, note its https URL
 # terminal 2: register the webhook (the seed prints the signing secret once)
-DEMO_WEBHOOK_URL=https://<your-tunnel-host>/hook .venv/bin/python tests/e2e/publications/demo/seed.py
+DEMO_WEBHOOK_URL=https://<your-tunnel-host>/hook .venv/bin/python tests/e2e/artifacts/demo/seed.py
 # terminal 3: the receiver, verifying signatures with that secret
 DEMO_WEBHOOK_SECRET='<secret from the seed output>' \
-  .venv/bin/python tests/e2e/publications/demo/webhook_receiver.py --port 8765
+  .venv/bin/python tests/e2e/artifacts/demo/webhook_receiver.py --port 8765
 ```
 
 Then read "Test 08 — Webhook and access analytics", add a comment, or push a

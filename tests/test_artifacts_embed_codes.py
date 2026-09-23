@@ -29,8 +29,8 @@ from tests.artifacts import reader_fixtures as _fx
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 
 SHARE = "sharE1"
@@ -40,11 +40,11 @@ HTML = {"Accept": "text/html,application/xhtml+xml"}
 
 
 @pytest.fixture
-def instance_publication(publication):
-    publication["visibility"] = "instance"
-    publication["instance_audience"] = "shared"
-    publication["owner_user_id"] = OWNER
-    return publication
+def instance_artifact(artifact):
+    artifact["visibility"] = "instance"
+    artifact["instance_audience"] = "shared"
+    artifact["owner_user_id"] = OWNER
+    return artifact
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def coordination_reset():
 
 
 @pytest.fixture
-def hosts(shared_app, seeded_app, publications_on, reader_state, instance_publication, coordination_reset):
+def hosts(shared_app, seeded_app, artifacts_on, reader_state, instance_artifact, coordination_reset):
     token = seeded_app["analyst_token"]
     return {
         "reader": TestClient(shared_app, base_url=BASE_URL),
@@ -95,7 +95,7 @@ def test_mint_returns_one_code_per_version_and_stores_only_a_hash(hosts, reader_
     assert response.headers["cache-control"] == "no-store"
     stored = json.loads(coordination().kv_get(embed_code_key(codes["1"])))
     assert stored == {
-        "publication_id": PUB,
+        "artifact_id": PUB,
         "share_id": SHARE,
         "number": 1,
         "user_id": OWNER,
@@ -119,11 +119,11 @@ def test_mint_refuses_unknown_and_reserved_versions(hosts, reader_state):
     assert _mint(hosts["main"], [2]).status_code == 404
 
 
-def test_mint_refuses_a_trashed_or_unreadable_artifact(hosts, instance_publication):
-    instance_publication["status"] = "trashed"
+def test_mint_refuses_a_trashed_or_unreadable_artifact(hosts, instance_artifact):
+    instance_artifact["status"] = "trashed"
     assert _mint(hosts["main"], [1]).status_code == 404
-    instance_publication["status"] = "draft"
-    instance_publication["owner_user_id"] = "somebody-else"
+    instance_artifact["status"] = "draft"
+    instance_artifact["owner_user_id"] = "somebody-else"
     assert _mint(hosts["main"], [1]).status_code == 404
 
 
@@ -186,22 +186,22 @@ def test_code_is_bound_to_its_share_and_host(hosts, coordination_reset):
     from app.coordination.factory import coordination
 
     reader = hosts["reader"]
-    payload = {"publication_id": PUB, "share_id": SHARE, "number": 1, "user_id": OWNER, "read_only": True}
+    payload = {"artifact_id": PUB, "share_id": SHARE, "number": 1, "user_id": OWNER, "read_only": True}
     coordination().kv_set(embed_code_key("other-host"), json.dumps({**payload, "host": "hub.other.example"}), ttl_s=60)
     assert _is_gate(reader.get(f"/p/{SHARE}/v/1/embed?c=other-host", headers=HTML))
     coordination().kv_set(embed_code_key("other-share"), json.dumps({**payload, "host": HOST}), ttl_s=60)
     assert _is_gate(reader.get("/p/zzzother/v/1/embed?c=other-share", headers=HTML))
 
 
-def test_code_rechecks_the_users_current_access(hosts, instance_publication):
+def test_code_rechecks_the_users_current_access(hosts, instance_artifact):
     code = _code(hosts["main"])
-    instance_publication["owner_user_id"] = "somebody-else"
+    instance_artifact["owner_user_id"] = "somebody-else"
     assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
 
 
-def test_code_for_a_trashed_artifact_redeems_nothing(hosts, instance_publication):
+def test_code_for_a_trashed_artifact_redeems_nothing(hosts, instance_artifact):
     code = _code(hosts["main"])
-    instance_publication["status"] = "trashed"
+    instance_artifact["status"] = "trashed"
     assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
 
 

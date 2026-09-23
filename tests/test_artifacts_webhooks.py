@@ -1,6 +1,6 @@
 """Change webhooks — service-level (wave 2 Task 5, spec §3).
 
-Exercises ``PublicationsService.create_webhook``/``list_webhooks``/
+Exercises ``ArtifactsService.create_webhook``/``list_webhooks``/
 ``delete_webhook``/``notify_changed`` against small in-memory fakes — same
 rationale as ``tests/test_artifacts_readership.py``. The repository
 CONTRACT (id shape, scoping, only-the-hash storage) is
@@ -16,15 +16,15 @@ from typing import Any
 import pytest
 
 from src.artifacts.errors import InvalidContent, NotFound, QuotaExceeded
-from src.artifacts.service import PublicationsService
+from src.artifacts.service import ArtifactsService
 
 
 class _FakeRepo:
-    def __init__(self, publication: dict) -> None:
-        self._pub = publication
+    def __init__(self, artifact: dict) -> None:
+        self._pub = artifact
 
-    def get(self, publication_id: str) -> dict | None:
-        return dict(self._pub) if publication_id == self._pub["id"] else None
+    def get(self, artifact_id: str) -> dict | None:
+        return dict(self._pub) if artifact_id == self._pub["id"] else None
 
 
 class _FakeWebhooks:
@@ -33,14 +33,14 @@ class _FakeWebhooks:
         self._n = 0
 
     def create(
-        self, publication_id: str, *, url: str, signing_key: str, events: list, created_by: str, cap=None
+        self, artifact_id: str, *, url: str, signing_key: str, events: list, created_by: str, cap=None
     ) -> dict | None:
-        if cap is not None and len(self.list(publication_id)) >= cap:
+        if cap is not None and len(self.list(artifact_id)) >= cap:
             return None
         self._n += 1
         row = {
             "id": f"awh_{self._n}",
-            "publication_id": publication_id,
+            "artifact_id": artifact_id,
             "url": url,
             "signing_key": signing_key,
             "events": list(events),
@@ -51,12 +51,12 @@ class _FakeWebhooks:
         self.rows[row["id"]] = row
         return dict(row)
 
-    def list(self, publication_id: str) -> list[dict]:
-        return [dict(r) for r in self.rows.values() if r["publication_id"] == publication_id]
+    def list(self, artifact_id: str) -> list[dict]:
+        return [dict(r) for r in self.rows.values() if r["artifact_id"] == artifact_id]
 
-    def delete(self, publication_id: str, webhook_id: str) -> bool:
+    def delete(self, artifact_id: str, webhook_id: str) -> bool:
         row = self.rows.get(webhook_id)
-        if row is None or row["publication_id"] != publication_id:
+        if row is None or row["artifact_id"] != artifact_id:
             return False
         del self.rows[webhook_id]
         return True
@@ -76,12 +76,12 @@ def _pub(**over: Any) -> dict:
     return base
 
 
-def _service(publication: dict, *, webhooks: _FakeWebhooks | None = None) -> PublicationsService:
-    svc = PublicationsService(
-        repo=_FakeRepo(publication),
+def _service(artifact: dict, *, webhooks: _FakeWebhooks | None = None) -> ArtifactsService:
+    svc = ArtifactsService(
+        repo=_FakeRepo(artifact),
         comments_repo=None,
         store=None,
-        limits={"max_webhooks_per_publication": 5},
+        limits={"max_webhooks_per_artifact": 5},
         config={"host": "hub.agnes.example.com"},
     )
     svc._webhooks = webhooks if webhooks is not None else _FakeWebhooks()
@@ -98,14 +98,14 @@ def _stub_url_validation(monkeypatch):
             raise ValueError("refused")
         return "203.0.113.1"
 
-    monkeypatch.setattr(PublicationsService, "_webhook_url_validator", staticmethod(lambda: _validate))
+    monkeypatch.setattr(ArtifactsService, "_webhook_url_validator", staticmethod(lambda: _validate))
 
 
 def test_create_webhook_returns_the_secret_once():
     svc = _service(_pub())
 
     row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["version"]
     )
 
     assert row["secret"].startswith("whsec_")
@@ -119,7 +119,7 @@ def test_create_webhook_stores_the_secret_it_returned_as_the_signing_key():
     svc = _service(_pub(), webhooks=webhooks)
 
     row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["version"]
     )
 
     assert webhooks.rows[row["id"]]["signing_key"] == row["secret"]
@@ -130,7 +130,7 @@ def test_create_webhook_refuses_an_unresolvable_or_ssrf_url():
 
     with pytest.raises(InvalidContent):
         svc.create_webhook(
-            actor={"id": "u1"}, publication_id="pub_1", url="https://internal.example/hook", events=["version"]
+            actor={"id": "u1"}, artifact_id="pub_1", url="https://internal.example/hook", events=["version"]
         )
 
 
@@ -138,30 +138,30 @@ def test_create_webhook_refuses_an_event_outside_the_vocabulary():
     svc = _service(_pub())
 
     with pytest.raises(InvalidContent):
-        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["bogus"])
+        svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["bogus"])
 
 
 def test_create_webhook_requires_at_least_one_event():
     svc = _service(_pub())
 
     with pytest.raises(InvalidContent):
-        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=[])
+        svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=[])
 
 
 def test_create_webhook_caps_at_five_per_artifact():
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
     for _ in range(5):
-        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+        svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["read"])
 
     with pytest.raises(QuotaExceeded):
-        svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+        svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["read"])
 
 
 def test_list_webhooks_never_exposes_a_secret():
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
-    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"])
+    svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["read"])
 
     listed = svc.list_webhooks("pub_1")
 
@@ -183,22 +183,20 @@ def test_public_webhook_strips_the_signing_key():
 def test_delete_webhook_scoped_to_its_artifact():
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
-    row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"]
-    )
+    row = svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["read"])
 
     with pytest.raises(NotFound):
-        svc.delete_webhook(publication_id="other", webhook_id=row["id"])
+        svc.delete_webhook(artifact_id="other", webhook_id=row["id"])
 
-    svc.delete_webhook(publication_id="pub_1", webhook_id=row["id"])
+    svc.delete_webhook(artifact_id="pub_1", webhook_id=row["id"])
     assert svc.list_webhooks("pub_1") == []
 
 
 def test_notify_changed_enqueues_one_delivery_per_matching_active_webhook(monkeypatch):
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
-    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"])
-    svc.create_webhook(actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook2", events=["comment"])
+    svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["version"])
+    svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook2", events=["comment"])
     jobs = _FakeJobs()
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
 
@@ -222,7 +220,7 @@ def test_notify_changed_skips_inactive_webhooks(monkeypatch):
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
     row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["version"]
     )
     webhooks.rows[row["id"]]["active"] = False
     jobs = _FakeJobs()
@@ -254,9 +252,7 @@ def test_a_receiver_verifies_with_the_plain_recipe_and_the_secret_it_was_shown()
 
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
-    row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"]
-    )
+    row = svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["read"])
     body = b'{"event":"artifact.changed","kinds":["version"]}'
 
     # What the worker puts in `x-agnes-signature` (it signs with the stored key).
@@ -284,14 +280,14 @@ class _RecordingSender:
 
 
 def _with_sender(monkeypatch, sender: _RecordingSender) -> None:
-    monkeypatch.setattr(PublicationsService, "_webhook_sender", staticmethod(lambda: sender))
+    monkeypatch.setattr(ArtifactsService, "_webhook_sender", staticmethod(lambda: sender))
 
 
-def _one_webhook(events: list[str] | None = None) -> tuple[PublicationsService, _FakeWebhooks, dict]:
+def _one_webhook(events: list[str] | None = None) -> tuple[ArtifactsService, _FakeWebhooks, dict]:
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)
     row = svc.create_webhook(
-        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=events or ["version"]
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=events or ["version"]
     )
     return svc, webhooks, row
 
@@ -301,7 +297,7 @@ def test_send_test_webhook_delivers_once_with_the_test_kind(monkeypatch):
     sender = _RecordingSender(status=204)
     _with_sender(monkeypatch, sender)
 
-    result = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    result = svc.send_test_webhook(artifact_id="pub_1", webhook_id=row["id"])
 
     assert result["ok"] is True and result["status_code"] == 204 and result["error"] is None
     assert isinstance(result["duration_ms"], int) and result["duration_ms"] >= 0
@@ -318,7 +314,7 @@ def test_send_test_webhook_reports_a_non_2xx_answer(monkeypatch):
     svc, _webhooks, row = _one_webhook()
     _with_sender(monkeypatch, _RecordingSender(status=500))
 
-    result = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    result = svc.send_test_webhook(artifact_id="pub_1", webhook_id=row["id"])
 
     assert result["ok"] is False and result["status_code"] == 500
     assert "500" in result["error"]
@@ -328,12 +324,12 @@ def test_send_test_webhook_reports_a_refused_or_failed_send(monkeypatch):
     svc, _webhooks, row = _one_webhook()
 
     _with_sender(monkeypatch, _RecordingSender(raises=ValueError("resolves to a private address")))
-    refused = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    refused = svc.send_test_webhook(artifact_id="pub_1", webhook_id=row["id"])
     assert refused["ok"] is False and refused["status_code"] is None
     assert "refused" in refused["error"]
 
     _with_sender(monkeypatch, _RecordingSender(raises=TimeoutError("timed out")))
-    failed = svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    failed = svc.send_test_webhook(artifact_id="pub_1", webhook_id=row["id"])
     assert failed["ok"] is False and failed["status_code"] is None and "timed out" in failed["error"]
 
 
@@ -343,7 +339,7 @@ def test_send_test_webhook_never_moves_the_failure_counter(monkeypatch):
     svc, webhooks, row = _one_webhook()
     _with_sender(monkeypatch, _RecordingSender(status=500))
 
-    svc.send_test_webhook(publication_id="pub_1", webhook_id=row["id"])
+    svc.send_test_webhook(artifact_id="pub_1", webhook_id=row["id"])
 
     assert webhooks.rows[row["id"]]["failures"] == 0
     assert webhooks.rows[row["id"]]["active"] is True
@@ -355,9 +351,9 @@ def test_send_test_webhook_is_scoped_to_its_artifact(monkeypatch):
     _with_sender(monkeypatch, sender)
 
     with pytest.raises(NotFound):
-        svc.send_test_webhook(publication_id="pub_1", webhook_id="awh_missing")
+        svc.send_test_webhook(artifact_id="pub_1", webhook_id="awh_missing")
     with pytest.raises(NotFound):
-        svc.send_test_webhook(publication_id="other", webhook_id=row["id"])
+        svc.send_test_webhook(artifact_id="other", webhook_id=row["id"])
     assert sender.calls == []
 
 

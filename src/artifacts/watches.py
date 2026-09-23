@@ -18,7 +18,7 @@ change on its own.
 This module is the user-scoped half: channel CRUD, the vocabularies, which
 surfaces a user can deliver to, digest scheduling and the agent prompt.
 Artifact-scoped watch CRUD (which needs the artifact's read gate) lives on
-``PublicationsService``; delivery (worker jobs) in
+``ArtifactsService``; delivery (worker jobs) in
 ``app/artifacts/watch_delivery.py``. Storage:
 ``src/repositories/artifact_watches_pg.py`` (Postgres-only, A3).
 """
@@ -31,7 +31,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts.errors import InvalidContent, NotFound, PublicationError, QuotaExceeded
+from src.artifacts.errors import InvalidContent, NotFound, ArtifactError, QuotaExceeded
 from src.artifacts.ids import prefixed
 from src.artifacts.secrets import new_signing_key
 
@@ -68,9 +68,9 @@ def public_channel(row: dict) -> dict:
 
 
 def max_channels_per_user() -> int:
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
 
-    return int(publications_limits().get("max_watch_channels_per_user", 20) or 20)
+    return int(artifacts_limits().get("max_watch_channels_per_user", 20) or 20)
 
 
 # ---------------------------------------------------------------------------
@@ -163,13 +163,13 @@ def may_manage(level: str | None) -> bool:
     return at_least(level, "manage")
 
 
-def watcher_level(user_id: str, publication: dict) -> str | None:
+def watcher_level(user_id: str, artifact: dict) -> str | None:
     """The watching user's level on the artifact now — the detail page's
     read gate, evaluated for them."""
     from app.artifacts.access import effective_level
     from app.auth.access import is_user_admin
 
-    return effective_level({"id": user_id, "is_admin": is_user_admin(user_id)}, publication)
+    return effective_level({"id": user_id, "is_admin": is_user_admin(user_id)}, artifact)
 
 
 def validate_url(url: str) -> None:
@@ -245,7 +245,7 @@ def _check_deliver_to(user_id: str, value: Any) -> str:
     if value not in DELIVER_TO:
         raise InvalidContent(f"deliver_to must be one of {', '.join(DELIVER_TO)}")
     if not available_surfaces(user_id).get(value):
-        raise PublicationError(
+        raise ArtifactError(
             "surface_unavailable",
             409,
             f"Agnes cannot reach you on {value.capitalize()} yet",
@@ -260,7 +260,7 @@ def _check_deliver_to(user_id: str, value: Any) -> str:
 
 def _require_agent_profiles() -> None:
     if not agent_profiles_enabled():
-        raise PublicationError(
+        raise ArtifactError(
             "agent_profiles_disabled",
             409,
             "agent profiles are turned off on this instance, so a watch cannot run an agent",
@@ -337,7 +337,7 @@ def create_channel(
     try:
         row = _repo().create_channel(user_id, cap=cap, **fields)
     except sa.exc.IntegrityError:
-        raise PublicationError("channel_exists", 409, f"you already have a channel named '{name}'") from None
+        raise ArtifactError("channel_exists", 409, f"you already have a channel named '{name}'") from None
     if row is None:
         raise QuotaExceeded(f"you already have {cap} watch channels", hint="remove one you no longer use")
     # A user's first channel — or one they ask for — is the default the
@@ -409,9 +409,7 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
     try:
         updated = _repo().update_channel(row["id"], user_id, **patch)
     except sa.exc.IntegrityError:
-        raise PublicationError(
-            "channel_exists", 409, f"you already have a channel named '{patch.get('name')}'"
-        ) from None
+        raise ArtifactError("channel_exists", 409, f"you already have a channel named '{patch.get('name')}'") from None
     if updated is None:
         raise NotFound("no such watch channel")
     return public_channel(updated)
@@ -522,8 +520,8 @@ def schedule_digest(channel_id: str, digest_minutes: int, event_id: str, *, now:
     )
 
 
-def fan_out(publication: dict, kind: str, *, repo: Any = None, comment_author: str | None = None) -> None:
-    """Route one change of ``publication`` into every active channel whose
+def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str | None = None) -> None:
+    """Route one change of ``artifact`` into every active channel whose
     watch on it subscribes to ``kind``. Best-effort, like the owner-webhook
     fan-out it runs beside: the write that caused the change already
     succeeded and must never be failed by this.
@@ -535,15 +533,15 @@ def fan_out(publication: dict, kind: str, *, repo: Any = None, comment_author: s
     try:
         watches = [
             w
-            for w in repo.list_watches_for_publication(publication["id"], active_only=True)
+            for w in repo.list_watches_for_artifact(artifact["id"], active_only=True)
             if kind in (w.get("events") or [])
         ]
     except Exception:
-        log.exception("watch fan-out: listing watches failed for publication=%s", publication.get("id"))
+        log.exception("watch fan-out: listing watches failed for artifact=%s", artifact.get("id"))
         return
     if kind not in WATCH_EVENTS:
         return
-    if kind == "comment" and not publication.get("comments_visible", True):
+    if kind == "comment" and not artifact.get("comments_visible", True):
         # Hidden comments: an Editor sees every thread, anyone else only the
         # ones they started — a watch never tells a reader more than that.
         sees: dict[str, bool] = {}
@@ -553,7 +551,7 @@ def fan_out(publication: dict, kind: str, *, repo: Any = None, comment_author: s
             if uid not in sees:
                 try:
                     sees[uid] = (comment_author is not None and uid == comment_author) or may_manage(
-                        watcher_level(uid, publication)
+                        watcher_level(uid, artifact)
                     )
                 except Exception:
                     log.exception("watch fan-out: level check failed for user=%s", uid)
@@ -565,10 +563,10 @@ def fan_out(publication: dict, kind: str, *, repo: Any = None, comment_author: s
     for watch in watches:
         event_id = prefixed("evt")
         change = {
-            "publication_id": publication["id"],
+            "artifact_id": artifact["id"],
             "watch_id": watch["id"],
             "kinds": [kind],
-            "head_version": publication.get("head_version"),
+            "head_version": artifact.get("head_version"),
             "event_id": event_id,
             "ts": ts,
         }
@@ -584,13 +582,13 @@ def merge_changes(changes: list[dict]) -> list[dict]:
     newest head version kept."""
     merged: dict[str, dict] = {}
     for change in changes:
-        pid = change.get("publication_id")
+        pid = change.get("artifact_id")
         if not pid:
             continue
         entry = merged.get(pid)
         if entry is None:
             merged[pid] = {
-                "publication_id": pid,
+                "artifact_id": pid,
                 "watch_id": change.get("watch_id"),
                 "kinds": list(change.get("kinds") or []),
                 "head_version": change.get("head_version"),
@@ -670,4 +668,3 @@ def compose_agent_prompt(instruction: str, entries: list[dict], *, event_id: str
     prompt = head + diff_part + tail
     clipped, _ = _clip(prompt, MAX_PROMPT_BYTES)
     return clipped
-

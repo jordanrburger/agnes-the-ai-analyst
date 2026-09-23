@@ -2923,7 +2923,6 @@ async def raw_file(
     )
 
 
-
 _PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
 
 
@@ -2940,7 +2939,7 @@ async def publish_collection_file(
     body: PublishFileBody,
     user=Depends(get_current_user),
 ) -> dict:
-    """Publish a Library file as a Publication -- the file detail page's
+    """Publish a Library file as an Artifact -- the file detail page's
     "Publish" action (spec section 13, 19) for ``.html``/``.md`` files.
 
     Reuses the SAME read gate and blob resolution as ``preview_file`` /
@@ -2948,9 +2947,9 @@ async def publish_collection_file(
     bytes, not a new access path.
     """
     from app.api.artifacts import _service, _translate
-    from app.instance_config import publications_config, publications_limits
+    from app.instance_config import artifacts_config, artifacts_limits
     from app.artifacts.access import human_id
-    from src.artifacts.errors import PublicationError
+    from src.artifacts.errors import ArtifactError
 
     row = _readable_file_or_404(collection_id, file_id, user)
     if not _document_text_visible(user, collection_id):
@@ -2963,16 +2962,18 @@ async def publish_collection_file(
             detail=f"'.{ext or 'unknown'}' cannot be published -- only .html/.htm/.md/.markdown.",
         )
     path = _blob_path_or_404(row)
-    max_bytes = publications_limits()["max_html_bytes"]
+    max_bytes = artifacts_limits()["max_html_bytes"]
     if path.stat().st_size > max_bytes:
-        raise HTTPException(status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB publications ceiling.")
+        raise HTTPException(
+            status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+        )
     text = path.read_bytes().decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
 
     if not (isinstance(user, dict) and user.get("id")):
         raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
 
-    cfg = publications_config()
+    cfg = artifacts_config()
     svc = _service()
     try:
         pub = svc.create(
@@ -2985,11 +2986,11 @@ async def publish_collection_file(
             password=None,
             design_system_ref=body.design_system,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id({"id": user["id"]}),
-        action="publication.create",
+        action="artifact.create",
         resource=pub["id"],
         params={
             "source": "collection_file",

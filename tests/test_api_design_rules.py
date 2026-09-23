@@ -159,7 +159,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # Artifact live-data refresh — enqueues one deduplicated worker job
         # that re-runs the artifact's queries; same trigger shape as the
         # profile/metadata-cache refreshes above (the reader host mirrors it).
-        "/api/artifacts/{publication_id}/data/refresh",
+        "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master

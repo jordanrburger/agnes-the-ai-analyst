@@ -5,7 +5,7 @@
   versions, changes settings, moderates comments); the owner and admins are
   Editors. The stored values (`read` / `contribute` / `manage`) are unchanged,
   and the role names are accepted as aliases wherever a level is given —
-  `PUT /api/sharing/publication/{id}` `levels`, `agnes artifact share --level
+  `PUT /api/sharing/artifact/{id}` `levels`, `agnes artifact share --level
   commenter`, MCP `artifact_share(level="editor")`.
 - **BREAKING Artifacts: one way to contribute — comments.** Feedback and
   proposed versions are merged into comments, of two kinds on one object: a
@@ -56,17 +56,17 @@
   `accept_versions_mode`, `POST …/versions/{n}/promote`, the reader host's
   `POST /p/{share_id}/versions`, `agnes artifact propose|promote|reject`
   (use `agnes artifact delete-version`), MCP `artifact_propose` /
-  `artifact_promote`, the `publications.limits.max_proposed_versions` limit.
+  `artifact_promote`, the `artifacts.limits.max_proposed_versions` limit.
 - **BREAKING Artifacts: feedback as a separate object** —
   `/api/artifacts/{id}/feedback*`, `/p/{share_id}/feedback`, `agnes artifact
   feedback …`, MCP `artifact_feedback_*` (use comments).
 - **BREAKING Artifacts: guest invitations.** External sharing is a public link
   with an optional password; there is no guest credential. Removed:
-  `/api/artifacts/{id}/invitations*`, `X-Publication-Guest`,
+  `/api/artifacts/{id}/invitations*`, `X-Artifact-Guest`,
   `/p/{share_id}/guest` and `/guest/session`, the `#invite=` link, `agnes
   artifact invite|invitations|invitation-update|revoke-invite`, MCP
   `artifact_invitation_*`, the *Guest invitations* panel,
-  `publications.invitation_ttl_days` and
-  `publications.limits.max_invitations_per_publication`.
+  `artifacts.invitation_ttl_days` and
+  `artifacts.limits.max_invitations_per_artifact`.
   `external_access: deny` now governs public links only. Guest-written
   comments stay (labelled "former guest").

@@ -1727,91 +1727,62 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation-corpus export was delivered -- an admin's pull request or a "
         "scheduled push-sink batch -- under the content-export policy.",
     ),
-    # -- 2026-09-15 Publications (spec docs/superpowers/specs/2026-09-15-
-    # publications-design.md, #2502) -- self-contained HTML/Markdown documents
+    # -- 2026-09-15 Artifacts (spec docs/superpowers/specs/2026-09-15-
+    # artifacts-design.md, #2502) -- self-contained HTML/Markdown documents
     # published at a stable link, with versions, comments, passwords and
     # design systems (proposals and guests until migration 0130). Every action below is explicit
-    # (no "publication."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
+    # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
-    "publication.create": AuditEvent(
-        "publication.create", "mutation", "A publication was created (version 1 submitted)."
+    "artifact.create": AuditEvent("artifact.create", "mutation", "An artifact was created (version 1 submitted)."),
+    "artifact.version.submit": AuditEvent(
+        "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
-    "publication.version.submit": AuditEvent(
-        "publication.version.submit", "mutation", "An Editor published a new version of an artifact."
-    ),
-    # No live writer since migration 0130 retired proposed versions (only
-    # Editors publish; everyone else comments). Kept per the append-only
-    # contract: rows written under these names are still in audit_log.
-    "publication.version.promote": AuditEvent(
-        "publication.version.promote", "mutation", "A proposed version was promoted to live."
-    ),
-    "publication.version.reject": AuditEvent(
-        "publication.version.reject", "mutation", "A proposed version was rejected."
-    ),
-    "publication.version.delete": AuditEvent("publication.version.delete", "mutation", "A version was deleted."),
-    "publication.head.pin": AuditEvent(
-        "publication.head.pin",
+    "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.head.pin": AuditEvent(
+        "artifact.head.pin",
         "mutation",
-        "The publication's head was pinned to a specific version (or unpinned back to latest).",
+        "The artifact's head was pinned to a specific version (or unpinned back to latest).",
     ),
-    "publication.settings.update": AuditEvent(
-        "publication.settings.update",
+    "artifact.settings.update": AuditEvent(
+        "artifact.settings.update",
         "mutation",
-        "A publication's settings changed (modes, reader menu, title, draft/final).",
+        "An artifact's settings changed (modes, reader menu, title, draft/final).",
     ),
-    "publication.visibility.update": AuditEvent(
-        "publication.visibility.update", "mutation", "A publication's visibility changed (instance <-> public)."
+    "artifact.visibility.update": AuditEvent(
+        "artifact.visibility.update", "mutation", "An artifact's visibility changed (instance <-> public)."
     ),
-    "publication.password.set": AuditEvent(
-        "publication.password.set", "mutation", "A password was set (or replaced) on a publication."
+    "artifact.password.set": AuditEvent(
+        "artifact.password.set", "mutation", "A password was set (or replaced) on an artifact."
     ),
-    "publication.password.clear": AuditEvent(
-        "publication.password.clear", "mutation", "A publication's password was removed."
+    "artifact.password.clear": AuditEvent("artifact.password.clear", "mutation", "An artifact's password was removed."),
+    "artifact.link.rotate": AuditEvent(
+        "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
     ),
-    "publication.link.rotate": AuditEvent(
-        "publication.link.rotate", "mutation", "A publication's share_id was rotated, invalidating the old link."
+    "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
+    "artifact.purge": AuditEvent(
+        "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
     ),
-    "publication.trash": AuditEvent("publication.trash", "mutation", "A publication was moved to trash."),
-    "publication.restore": AuditEvent("publication.restore", "mutation", "A trashed publication was restored."),
-    "publication.purge": AuditEvent(
-        "publication.purge", "mutation", "A publication was permanently deleted (blobs enqueued for deletion)."
-    ),
-    "publication.comment.create": AuditEvent(
-        "publication.comment.create",
+    "artifact.comment.create": AuditEvent(
+        "artifact.comment.create",
         "mutation",
         "A comment was added to an artifact version — a passage comment or a document comment.",
     ),
-    "publication.comment.reply": AuditEvent(
-        "publication.comment.reply", "mutation", "A reply was added to a comment thread."
+    "artifact.comment.reply": AuditEvent(
+        "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
-    # No live writer since migration 0130 (statuses replaced resolve) —
-    # read-side alias to "publication.comment.status" below.
-    "publication.comment.resolve": AuditEvent(
-        "publication.comment.resolve", "mutation", "A comment thread was resolved (or reopened)."
-    ),
-    "publication.comment.delete": AuditEvent("publication.comment.delete", "mutation", "A comment thread was deleted."),
-    # No live writer since migration 0130 removed guest invitations
-    # (external sharing is a public link). Kept for historical rows.
-    "publication.invitation.create": AuditEvent(
-        "publication.invitation.create", "mutation", "A guest invitation was created for a publication."
-    ),
-    "publication.invitation.update": AuditEvent(
-        "publication.invitation.update", "mutation", "A guest invitation's settings (e.g. may_propose) changed."
-    ),
-    "publication.invitation.revoke": AuditEvent(
-        "publication.invitation.revoke", "mutation", "A guest invitation was revoked."
-    ),
-    "publication.share.update": AuditEvent(
-        "publication.share.update",
+    "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.share.update": AuditEvent(
+        "artifact.share.update",
         "mutation",
-        "A publication's group grants and/or contribute/manage levels were changed.",
+        "An artifact's group grants and/or contribute/manage levels were changed.",
     ),
-    "publication.ownership.transfer": AuditEvent(
-        "publication.ownership.transfer", "mutation", "A publication's ownership was transferred to another user."
+    "artifact.ownership.transfer": AuditEvent(
+        "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
     ),
-    "publication.data_settings.update": AuditEvent(
-        "publication.data_settings.update",
+    "artifact.data_settings.update": AuditEvent(
+        "artifact.data_settings.update",
         "mutation",
         "An artifact's live-data settings changed (mode, backing account, cadence, remote/snapshot flags).",
     ),
@@ -1820,43 +1791,33 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A service account's artifact audience (the groups it may serve live data to) was changed.",
     ),
-    "publication.viewer_session": AuditEvent(
-        "publication.viewer_session",
+    "artifact.viewer_session": AuditEvent(
+        "artifact.viewer_session",
         "auth",
-        "A one-time handoff code was redeemed on the publications host.",
+        "A one-time handoff code was redeemed on the artifacts host.",
     ),
-    "publication.embed_code.create": AuditEvent(
-        "publication.embed_code.create",
+    "artifact.embed_code.create": AuditEvent(
+        "artifact.embed_code.create",
         "auth",
         "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
     ),
-    "publication.data.refresh": AuditEvent(
-        "publication.data.refresh",
+    "artifact.data.refresh": AuditEvent(
+        "artifact.data.refresh",
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
-    # No live writer since migration 0130 removed guest invitations.
-    "publication.guest_session": AuditEvent(
-        "publication.guest_session",
+    "artifact.unlock": AuditEvent(
+        "artifact.unlock",
         "auth",
-        "A browser exchanged an artifact guest invitation for a guest session cookie on the publications host.",
+        "A password-protected artifact was unlocked on the artifacts host.",
     ),
-    "publication.unlock": AuditEvent(
-        "publication.unlock",
-        "auth",
-        "A password-protected publication was unlocked on the publications host.",
-    ),
-    "publication.read": AuditEvent(
-        "publication.read", "read", "A publication's metadata or content was read through the main API."
-    ),
-    "publication.usage": AuditEvent(
-        "publication.usage", "read", "An admin read publications storage/usage statistics."
-    ),
-    # Wave 2 Task 5 (spec §3): named "artifact." rather than "publication."
-    # because these are the new product-facing surface — see the migration
-    # 0123 docstring for why the two prefixes coexist.
     "artifact.read": AuditEvent(
-        "artifact.read", "read", "A manager read an artifact's readership summary and recent reads."
+        "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
+    # Wave 2 Task 5 (spec §3): readership and change webhooks.
+    "artifact.reads.read": AuditEvent(
+        "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
     ),
     "artifact.webhook.create": AuditEvent(
         "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."
@@ -1871,16 +1832,6 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
-    ),
-    # No live writer since migration 0130 folded feedback into document
-    # comments — read-side aliases to the comment actions.
-    "artifact.feedback.submit": AuditEvent(
-        "artifact.feedback.submit", "mutation", "A reader or guest sent Markdown feedback on an artifact version."
-    ),
-    "artifact.feedback.status": AuditEvent(
-        "artifact.feedback.status",
-        "mutation",
-        "Artifact feedback was marked addressed, dismissed, withdrawn by its author, or reopened.",
     ),
     # Readers' watches (src/artifacts/watches.py): a user's own delivery
     # channels and the artifacts routed into them. The owner never sees them.
@@ -1929,18 +1880,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A version's author or an artifact manager asked the server-side model for a summary "
         "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
     ),
-    "publication.gc": AuditEvent(
-        "publication.gc",
+    "artifact.gc": AuditEvent(
+        "artifact.gc",
         "system",
-        "The publications garbage collector ran (outbox drain, reserved expiry, reconcile).",
+        "The artifacts garbage collector ran (outbox drain, reserved expiry, reconcile).",
     ),
     # Task 8: the reconcile pass's own finding, one row per key the metadata
     # database still references but the bucket no longer has -- a real
-    # integrity problem, distinct from "publication.gc"'s per-run summary.
-    "publication.blob_missing": AuditEvent(
-        "publication.blob_missing",
+    # integrity problem, distinct from "artifact.gc"'s per-run summary.
+    "artifact.blob_missing": AuditEvent(
+        "artifact.blob_missing",
         "system",
-        "The reconcile pass found a publication or design-system blob the database "
+        "The reconcile pass found an artifact or design-system blob the database "
         "still references, but the object store no longer has.",
     ),
     "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
@@ -1961,10 +1912,10 @@ CATALOG: dict[str, AuditEvent] = {
     "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
     # Migration 0130 (2026-09-23): one comment model. An Editor marks a
     # thread addressed in a version, dismisses or reopens it; its author may
-    # withdraw it. Replaces "publication.comment.resolve" and
+    # withdraw it. Replaces "artifact.comment.resolve" and
     # "artifact.feedback.status" (see LEGACY_ALIASES).
-    "publication.comment.status": AuditEvent(
-        "publication.comment.status",
+    "artifact.comment.status": AuditEvent(
+        "artifact.comment.status",
         "mutation",
         "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
     ),
@@ -1984,11 +1935,6 @@ CATALOG: dict[str, AuditEvent] = {
 # ---------------------------------------------------------------------------
 LEGACY_ALIASES: dict[str, str] = {
     "co_session_fork": "chat.copresence.invite",
-    # Migration 0130: feedback became document comments, resolve became a
-    # status. Old rows classify as the actions that replaced them.
-    "publication.comment.resolve": "publication.comment.status",
-    "artifact.feedback.submit": "publication.comment.create",
-    "artifact.feedback.status": "publication.comment.status",
 }
 
 

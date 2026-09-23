@@ -27,7 +27,7 @@ __all__ = [
     "facts_not_found_hint",
     "library_not_found_hint",
     "missing_table",
-    "publication_not_found_hint",
+    "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
     "policied_table_snapshot_hint",
     "remote_table_hint",
@@ -115,11 +115,11 @@ def issue_not_found_hint() -> str:
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
 
 
-def publication_not_found_hint(ref: str) -> str:
+def artifact_not_found_hint(ref: str) -> str:
     """Hint for a `404 not_found` from `agnes artifact ...` (Task 9 CLI).
 
-    `require_publication_level` answers `404`, never `403`, for a
-    publication the caller cannot see at all (existence non-leak, same rule
+    `require_artifact_level` answers `404`, never `403`, for a
+    artifact the caller cannot see at all (existence non-leak, same rule
     as `app/api/sharing.py`) — so this hint deliberately never claims the id
     itself is wrong; it names both plausible causes in one sentence, same
     pattern as `facts_not_found_hint` above.

@@ -26,7 +26,7 @@ if sys.platform == "win32":
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
-from cli.commands.artifact import artifact_app, publish_app
+from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
@@ -388,7 +388,6 @@ app.add_typer(config_app, name="config")
 app.add_typer(agent_app, name="agent")
 app.add_typer(global_app, name="global")
 app.add_typer(artifact_app, name="artifact")
-app.add_typer(publish_app, name="publish", help="(deprecated alias of `artifact`)")
 app.add_typer(design_system_app, name="design-system")
 
 

@@ -1,6 +1,6 @@
-"""Secret handling for Publications: password hashes, reader cookies, handoff codes.
+"""Secret handling for Artifacts: password hashes, reader cookies, handoff codes.
 
-Everything in here exists because the publications host is a SECOND origin
+Everything in here exists because the artifacts host is a SECOND origin
 that must not be handed the main origin's session cookie. So:
 
 * **Passwords** are argon2id hashes (``argon2-cffi``), never
@@ -18,7 +18,7 @@ that must not be handed the main origin's session cookie. So:
 
 The epoch check is what makes password changes and link rotation effective
 immediately: the unlock cookie carries the ``password_epoch`` it was minted
-under, and ``publications.password_epoch`` moves on every set/clear/rotate,
+under, and ``artifacts.password_epoch`` moves on every set/clear/rotate,
 so every cookie in the wild dies without anything having to be revoked.
 """
 
@@ -40,7 +40,7 @@ from app.auth.jwt import create_access_token, verify_token
 DEFAULT_COOKIE_TTL_SECONDS = 12 * 60 * 60
 
 
-def password_active(publication: dict) -> bool:
+def password_active(artifact: dict) -> bool:
     """Whether the artifact's stored password gates anything right now.
 
     A password protects a PUBLIC link only: on an ``instance`` artifact
@@ -50,7 +50,8 @@ def password_active(publication: dict) -> bool:
     data token, unlock, ``protected`` metadata) asks this, never
     ``password_hash`` directly.
     """
-    return bool(publication.get("password_hash")) and publication.get("visibility") == "public"
+    return bool(artifact.get("password_hash")) and artifact.get("visibility") == "public"
+
 
 #: ``typ`` claims. Distinct values are the whole point: a main-origin session
 #: token must not be usable on the reader host and vice versa.
@@ -72,11 +73,11 @@ HOST_CLAIM = "pub_host"
 _HANDOFF_CODE_BYTES = 32
 
 #: Coordination-backend key prefix for a pending handoff code.
-_HANDOFF_KEY_PREFIX = "publications:handoff:"
+_HANDOFF_KEY_PREFIX = "artifacts:handoff:"
 
 #: Coordination-backend key prefix for a pending one-time embed code (the
 #: compare modal's side-by-side preview; ``POST /api/artifacts/{id}/embed-codes``).
-_EMBED_KEY_PREFIX = "publications:embed:"
+_EMBED_KEY_PREFIX = "artifacts:embed:"
 
 #: One hasher for the process. ``PasswordHasher`` holds only parameters and
 #: is safe to share; constructing one per call would be pure overhead.
@@ -89,7 +90,7 @@ _hasher = PasswordHasher()
 
 
 def hash_secret(value: str) -> str:
-    """argon2id hash of a publication password."""
+    """argon2id hash of an artifact password."""
     return _hasher.hash(value)
 
 
@@ -108,7 +109,7 @@ def verify_secret(hashed: str, value: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# viewer cookie (an instance session, on the publications host)
+# viewer cookie (an instance session, on the artifacts host)
 # ---------------------------------------------------------------------------
 
 
@@ -124,7 +125,7 @@ def mint_viewer_cookie(
     """Prove "this browser is ``user_id``" to the reader host, for ``ttl_s``.
 
     Bound to ``host`` through :data:`HOST_CLAIM`: a cookie minted for one
-    instance's publications host is not accepted by another's, even with a
+    instance's artifacts host is not accepted by another's, even with a
     shared signing key. ``view_as`` makes it a read-only session (see
     :data:`VIEW_AS_CLAIM`).
     """
@@ -162,7 +163,7 @@ def read_viewer_cookie(value: str, host: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# unlock cookie (a password-locked publication)
+# unlock cookie (a password-locked artifact)
 # ---------------------------------------------------------------------------
 
 
@@ -170,7 +171,7 @@ def mint_unlock_cookie(share_id: str, epoch: int, ttl_s: int = DEFAULT_COOKIE_TT
     """Record "this browser knew the password of ``share_id`` at ``epoch``".
 
     The epoch is the revocation handle: a password change or a link rotation
-    bumps ``publications.password_epoch``, and every cookie minted under the
+    bumps ``artifacts.password_epoch``, and every cookie minted under the
     old epoch stops verifying with no per-cookie bookkeeping.
     """
     return create_access_token(
@@ -201,7 +202,7 @@ def read_unlock_cookie(value: str, share_id: str, epoch: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# one-time handoff (main origin -> publications host, spec §8.2)
+# one-time handoff (main origin -> artifacts host, spec §8.2)
 # ---------------------------------------------------------------------------
 
 

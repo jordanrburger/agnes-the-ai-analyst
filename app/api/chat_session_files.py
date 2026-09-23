@@ -1353,7 +1353,7 @@ async def publish_session_file(
     request: Request,
     user: dict = Depends(require_chat_access),
 ) -> dict:
-    """Publish a session-workspace ``.html``/``.md`` file as a Publication —
+    """Publish a session-workspace ``.html``/``.md`` file as an Artifact —
     the chat Files panel's "Publish" action (spec §13, §19).
 
     Reuses the SAME byte-reading branches as
@@ -1362,9 +1362,9 @@ async def publish_session_file(
     local filesystem.
     """
     from app.api.artifacts import _service, _translate
-    from app.instance_config import publications_config, publications_limits
+    from app.instance_config import artifacts_config, artifacts_limits
     from app.artifacts.access import human_id
-    from src.artifacts.errors import PublicationError
+    from src.artifacts.errors import ArtifactError
 
     def _unsupported_type_415(filename: str) -> HTTPException:
         return HTTPException(
@@ -1375,7 +1375,7 @@ async def publish_session_file(
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(body.path)
     cfg = _chat_config(request)
-    max_bytes = publications_limits()["max_html_bytes"]
+    max_bytes = artifacts_limits()["max_html_bytes"]
 
     if _files_source(cfg) == "engine":
         name = rel.rsplit("/", 1)[-1]
@@ -1394,7 +1394,7 @@ async def publish_session_file(
             )
         except EngineFileTooLarge:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB publications ceiling."
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
             ) from None
         except EngineFilesUnavailable:
             logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
@@ -1409,7 +1409,7 @@ async def publish_session_file(
             raise _unsupported_type_415(name)
         if resolved.stat().st_size > max_bytes:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB publications ceiling."
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
             )
         data = resolved.read_bytes()
 
@@ -1419,7 +1419,7 @@ async def publish_session_file(
     text = data.decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
 
-    svc_cfg = publications_config()
+    svc_cfg = artifacts_config()
     svc = _service()
     try:
         pub = svc.create(
@@ -1432,13 +1432,12 @@ async def publish_session_file(
             password=None,
             design_system_ref=body.design_system,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id({"id": user["id"]}),
-        action="publication.create",
+        action="artifact.create",
         resource=pub["id"],
         params={"source": "chat_session_file", "chat_id": chat_id, "visibility": pub["visibility"]},
     )
     return pub
-

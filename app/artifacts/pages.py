@@ -1,4 +1,4 @@
-"""HTML chrome for the publications host, ported from the Hub's ``src/pages.py``.
+"""HTML chrome for the artifacts host, ported from the Hub's ``src/pages.py``.
 
 These are NOT Agnes dashboard pages and deliberately do not extend
 ``base_page.html`` / ``base_ds.html``: they are served on a *second host* that
@@ -10,14 +10,14 @@ document, exactly as the Hub served it, with its palette declared inline.
 Three rules the port keeps:
 
 * **Every interpolation is escaped.** A title, a note, a design-system name and
-  a share id all originate with a publication's author or straight from the
+  a share id all originate with an artifact's author or straight from the
   URL, and these documents live on the same host as author-controlled content.
 * **No author HTML ever enters a chrome document.** The Hub used ``srcdoc``
   for that; Agnes embeds the sandboxed content route
   (``/p/{share_id}/review/frame``) via ``src=`` instead, so a chrome page's
   own bytes stay Agnes's. It is also the only way the §8.1 header set can
   govern the author's document, which a ``srcdoc`` string never carries.
-* **Copy says "publication".** The noun is the product's; "artifact" appears
+* **Copy says "artifact".** The noun is the product's; "artifact" appears
   nowhere.
 
 Deviations from the Hub, and why:
@@ -335,7 +335,7 @@ def agent_head_links(base: str, share_id: str) -> str:
     """``<link rel>`` relations telling a machine where the real things are.
 
     Standard relation names only, so a client that already understands them
-    needs no publications-specific knowledge: ``alternate`` for the same
+    needs no artifacts-specific knowledge: ``alternate`` for the same
     document in another representation, ``service-desc`` for the manifest,
     ``help`` for the documents that explain the host. Each ``help`` link
     carries a ``title`` because otherwise two of them are indistinguishable.
@@ -361,21 +361,21 @@ def agent_note(base: str, share_id: str) -> str:
     while dropping ``<link>`` relations, comments and response headers. This
     block is the orientation, in plain sentences with absolute URLs. It is
     Agnes's own text about Agnes's own routes — never anything from the
-    publication — and it only ever appears in a CHROME document, so
+    artifact — and it only ever appears in a CHROME document, so
     ``/p/{share_id}/raw`` stays the author's bytes.
     """
     base = html.escape(base.rstrip("/"), quote=True)
     pub = f"{base}/p/{html.escape(share_id, quote=True)}"
     return (
         '<nav class="pub-agents" aria-label="For AI agents">\n'
-        "<p>This is a publication served by Agnes. The readable document is at "
+        "<p>This is an artifact served by Agnes. The readable document is at "
         f'<a href="{pub}">{pub}</a>, the unwrapped HTML at '
         f'<a href="{pub}/raw">{pub}/raw</a> and a Markdown rendering at '
         f'<a href="{pub}/export/markdown">{pub}/export/markdown</a>. Version '
         f'history: <a href="{pub}/versions">{pub}/versions</a>. The share id in '
         "the URL is the only credential a reader needs; a password-protected "
-        "publication additionally takes the password in the "
-        "X-Publication-Password request header.</p>\n"
+        "artifact additionally takes the password in the "
+        "X-Artifact-Password request header.</p>\n"
         f'<p>Start at <a href="{base}/llms.txt">{base}/llms.txt</a>, then '
         f'<a href="{base}/context">{base}/context</a> for the machine-readable '
         "manifest of routes, authentication and limits.</p>\n"
@@ -441,7 +441,8 @@ def ai_head_snippet(share_id: str, version: int | None = None) -> str:
         + '<link rel="describedby" type="application/json" href="/context" title="Agent context">\n'
         + f'<link rel="alternate" type="text/markdown" href="/p/{s}/export/markdown">\n'
         + "".join(
-            f'<link rel="help" href="{route}" title="{html.escape(title, quote=True)}">\n' for route, title in DOCUMENT_HELP
+            f'<link rel="help" href="{route}" title="{html.escape(title, quote=True)}">\n'
+            for route, title in DOCUMENT_HELP
         )
         + f'<meta name="agnes:artifact" content="{meta}">\n'
     )
@@ -477,7 +478,7 @@ through Agnes. It is password-protected, so nothing about it is shown here.
 
 1. Ask the user for the artifact's password. Never guess it, and never put it
    in a URL.
-2. Request this URL again with the header `X-Publication-Password: <password>`.
+2. Request this URL again with the header `X-Artifact-Password: <password>`.
    Send the header on every request (for example `{link}/export/markdown` for
    the Markdown version).
 3. If the user manages the artifact, the password is not needed: send
@@ -625,11 +626,11 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
 def unlock_page(
     share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = ""
 ) -> str:
-    """The password form for a locked publication (spec §8.3).
+    """The password form for a locked artifact (spec §8.3).
 
     Also the first thing an assistant handed a locked link meets, so given
     ``base_url`` it carries the same hidden :func:`agent_note` as the
-    publication page — including the header the password goes in.
+    artifact page — including the header the password goes in.
     """
     safe_id = html.escape(share_id, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
@@ -638,10 +639,10 @@ def unlock_page(
         "Password required",
         _CONTROLS_CSS + _UNLOCK_CSS + _AGENT_NOTE_CSS + _AI_SECTION_CSS,
         f"""<div class="gate">
-<div class="rule">locked publication</div>
+<div class="rule">locked artifact</div>
 <div class="card">
 <h1>Password required</h1>
-<p>This publication is protected. Enter its password to continue.</p>
+<p>This artifact is protected. Enter its password to continue.</p>
 <form method="post" action="/p/{safe_id}/unlock">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
 <label for="password">Password</label>
@@ -651,7 +652,7 @@ def unlock_page(
 {error_html}
 </form>
 <p class="hint">Machines send the password in the
-<code>X-Publication-Password</code> header instead.</p>
+<code>X-Artifact-Password</code> header instead.</p>
 {_gate_script(share_id)}
 </div>
 {_ai_section(instructions)}
@@ -748,7 +749,7 @@ def versions_page(
     protected: bool,
     base_url: str = "",
 ) -> str:
-    """The human-facing version history for one publication (``?format=html``)."""
+    """The human-facing version history for one artifact (``?format=html``)."""
     safe_id = html.escape(share_id, quote=True)
     rows = "".join(
         _version_row(
@@ -785,7 +786,7 @@ def versions_page(
 </div>
 <h2 class="label">versions</h2>
 <ul class="vlist">{rows}</ul>
-<footer><span>Agnes &middot; Publications</span><span class="spacer"></span>
+<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>
 <a href="/llms.txt">for agents</a></footer>
 </main>
 {note}""",
@@ -876,7 +877,7 @@ Commenting is not open to you here.</p>
 </aside>
 </div>
 <div class="rv-live" id="rv-live" hidden>
-<span id="rv-live-text">A newer version of this publication has been
+<span id="rv-live-text">A newer version of this artifact has been
 published.</span>
 <button type="button" class="btn btn-sm btn-primary" id="rv-live-go">Show
 it</button>
@@ -904,7 +905,7 @@ def visual_diff_page(
     added: int | None = None,
     removed: int | None = None,
 ) -> str:
-    """Two versions of one publication side by side, as they look.
+    """Two versions of one artifact side by side, as they look.
 
     Each side is the sandboxed ``/review/frame`` route rather than the Hub's
     ``srcdoc``: author HTML never enters this document's bytes, and the §8.1
@@ -1014,7 +1015,7 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
             ),
             _card(
                 "Never drifts",
-                "A design system version is immutable, and every publication records "
+                "A design system version is immutable, and every artifact records "
                 "the version it was written in. A brand refresh is a new version, not "
                 "a silent edit under everything already published.",
             ),
@@ -1032,14 +1033,14 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         "<main>"
         '<section class="hero"><h1>Design systems</h1>'
         '<p class="lead">Register your brand once &mdash; design tokens, a written '
-        "style guide, a library of HTML components &mdash; and every publication an "
+        "style guide, a library of HTML components &mdash; and every artifact an "
         "agent writes comes out on-brand: versioned, stamped with the design system "
         "it used, and presented here as a live style guide.</p></section>"
         '<h2 class="label">why</h2>'
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Publications</span><span class="spacer"></span>'
+        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )
@@ -1077,7 +1078,7 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
         f'srcdoc="{html.escape(srcdoc, quote=True)}"></iframe>'
         '<h2 class="label">machine access</h2>'
         f'<div class="ds-machine">{machine}</div>'
-        '<footer><span>Agnes &middot; Publications</span><span class="spacer"></span>'
+        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         '<a href="/ds">gallery</a></footer>'
         "</main>",
     )

@@ -5,7 +5,7 @@ no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
 the API). Schema: migration ``0123_artifacts_live_data``, model
-``src.models.publications.ArtifactRead``. Spec:
+``src.models.artifacts.ArtifactRead``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
 Readership is opt-in per artifact and disclosed on the page. Two properties
@@ -48,7 +48,7 @@ class ArtifactReadsPgRepository:
     def record(
         self,
         *,
-        publication_id: str,
+        artifact_id: str,
         version_number: int,
         user_id: str | None = None,
         anonymous: bool = False,
@@ -81,13 +81,13 @@ class ArtifactReadsPgRepository:
             # second guard.
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext(CAST(:pid AS TEXT) || ':' || CAST(:rk AS TEXT)))"),
-                {"pid": publication_id, "rk": reader_key},
+                {"pid": artifact_id, "rk": reader_key},
             )
             inserted = conn.execute(
                 sa.text(
                     """
                     INSERT INTO artifact_reads
-                      (id, publication_id, version_number, user_id, anonymous, source, read_at,
+                      (id, artifact_id, version_number, user_id, anonymous, source, read_at,
                        window_bucket)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:uid AS TEXT), CAST(:anon AS BOOLEAN),
@@ -98,7 +98,7 @@ class ArtifactReadsPgRepository:
                            )
                      WHERE NOT EXISTS (
                         SELECT 1 FROM artifact_reads
-                         WHERE publication_id = CAST(:pid AS TEXT)
+                         WHERE artifact_id = CAST(:pid AS TEXT)
                            AND user_id IS NOT DISTINCT FROM CAST(:uid AS TEXT)
                            AND anonymous = CAST(:anon AS BOOLEAN)
                            AND read_at > current_timestamp - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
@@ -108,7 +108,7 @@ class ArtifactReadsPgRepository:
                 ),
                 {
                     "id": read_id,
-                    "pid": publication_id,
+                    "pid": artifact_id,
                     "ver": version_number,
                     "uid": user_id,
                     "anon": anonymous,
@@ -118,23 +118,23 @@ class ArtifactReadsPgRepository:
             ).rowcount
         return bool(inserted)
 
-    def list(self, publication_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    def list(self, artifact_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
         """Recent reads, newest first — what the Readers panel lists."""
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM artifact_reads WHERE publication_id = :pid "
+                        "SELECT * FROM artifact_reads WHERE artifact_id = :pid "
                         "ORDER BY read_at DESC, id DESC LIMIT :lim"
                     ),
-                    {"pid": publication_id, "lim": max(1, int(limit))},
+                    {"pid": artifact_id, "lim": max(1, int(limit))},
                 )
                 .mappings()
                 .all()
             )
         return [dict(r) for r in rows]
 
-    def summary(self, publication_id: str) -> dict[str, Any]:
+    def summary(self, artifact_id: str) -> dict[str, Any]:
         """``{readers, anonymous, last_read_at, by_version}`` for one artifact.
 
         ``readers`` counts DISTINCT signed-in readers,
@@ -154,10 +154,10 @@ class ArtifactReadsPgRepository:
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
                           COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
-                        FROM artifact_reads WHERE publication_id = :pid
+                        FROM artifact_reads WHERE artifact_id = :pid
                         """
                     ),
-                    {"pid": publication_id},
+                    {"pid": artifact_id},
                 )
                 .mappings()
                 .one()
@@ -166,9 +166,9 @@ class ArtifactReadsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT version_number, COUNT(*) AS reads FROM artifact_reads "
-                        "WHERE publication_id = :pid GROUP BY version_number ORDER BY version_number"
+                        "WHERE artifact_id = :pid GROUP BY version_number ORDER BY version_number"
                     ),
-                    {"pid": publication_id},
+                    {"pid": artifact_id},
                 )
                 .mappings()
                 .all()
@@ -186,7 +186,7 @@ class ArtifactReadsPgRepository:
             "by_version": {int(r["version_number"]): int(r["reads"]) for r in per_version},
         }
 
-    def readers(self, publication_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    def readers(self, artifact_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
         """One row per reader, most recent first — the Access analytics table.
 
         ``opens`` counts that reader's recorded windows; ``version_number``
@@ -204,13 +204,13 @@ class ArtifactReadsPgRepository:
                                MAX(read_at) AS last_read_at,
                                (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
                           FROM artifact_reads
-                         WHERE publication_id = :pid
+                         WHERE artifact_id = :pid
                          GROUP BY user_id, anonymous
                          ORDER BY MAX(read_at) DESC
                          LIMIT :lim
                         """
                     ),
-                    {"pid": publication_id, "lim": max(1, int(limit))},
+                    {"pid": artifact_id, "lim": max(1, int(limit))},
                 )
                 .mappings()
                 .all()

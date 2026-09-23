@@ -139,10 +139,10 @@
       // but flagged, so the dialog never silently implies access exists.
       var pending = {};
       (out[1].pending_group_ids || []).forEach(function (g) { pending[g] = true; });
-      // Publications only (spec §7): group_id -> "contribute"|"manage" ON
+      // Artifacts only (spec §7): group_id -> "contribute"|"manage" ON
       // TOP OF the plain read grant above. `out[1].levels` is `null` for
       // every other resource type.
-      var isPublication = opts.resourceType === 'publication';
+      var isArtifact = opts.resourceType === 'artifact';
       var levels = out[1].levels || {};
       els.loading.hidden = true;
       if (!groups.length) {
@@ -180,11 +180,11 @@
           pendingHint.textContent = 'pending admin approval';
           label.appendChild(pendingHint);
         }
-        // Publications: a level select next to the checkbox, above the
+        // Artifacts: a level select next to the checkbox, above the
         // plain read grant it rides on (app/artifacts/access.py::
         // LEVEL_ORDER). Not `is_everyone` — a level is a per-group
         // refinement, and "everyone" already carries only plain read.
-        if (isPublication && !g.is_everyone) {
+        if (isArtifact && !g.is_everyone) {
           var levelSelect = document.createElement('select');
           levelSelect.className = 'share-dialog__level';
           levelSelect.dataset.groupId = g.id;
@@ -266,12 +266,12 @@
     els.err.hidden = true;
     var opts = current;
     var body = { group_ids: ids };
-    // Publications only: `levels` for every CHECKED group whose select
+    // Artifacts only: `levels` for every CHECKED group whose select
     // reads above plain "read" — an unchecked group carries no level even
     // if its select was left elevated, so un-sharing also clears any
     // contribute/manage grant it held (server "reconcile to this end
-    // state" contract, app/api/sharing.py::_apply_publication_levels).
-    if (opts.resourceType === 'publication') {
+    // state" contract, app/api/sharing.py::_apply_artifact_levels).
+    if (opts.resourceType === 'artifact') {
       var levels = {};
       checkboxes.forEach(function (cb) {
         if (!cb.checked) return;

@@ -40,12 +40,12 @@ def upgrade() -> None:
     op.create_table(
         _TABLE,
         sa.Column("user_id", sa.String(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("publication_id", sa.String(), sa.ForeignKey("publications.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
         sa.Column("tag", sa.String(), nullable=False),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
-        sa.PrimaryKeyConstraint("user_id", "publication_id", "tag"),
+        sa.PrimaryKeyConstraint("user_id", "artifact_id", "tag"),
     )
     # "my artifacts tagged X" is the folder read; the PK already serves
     # "my tags on this artifact".

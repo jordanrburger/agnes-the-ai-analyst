@@ -1,14 +1,14 @@
-"""Response headers for the publications host — spec §8.1, verbatim.
+"""Response headers for the artifacts host — spec §8.1, verbatim.
 
-The publications host serves **author-controlled HTML** at a stable link. One
+The artifacts host serves **author-controlled HTML** at a stable link. One
 host, many authors, and nothing between them but this header set, so it is
 written down once here and asserted over the whole reader router by
-``tests/test_publications_headers.py`` rather than trusted to each handler.
+``tests/test_artifacts_headers.py`` rather than trusted to each handler.
 
 Why each piece earns its place:
 
 * ``sandbox`` **without** ``allow-same-origin`` is the load-bearing one: it
-  gives every document an opaque origin, so publication A's script cannot
+  gives every document an opaque origin, so artifact A's script cannot
   read B's DOM, cookies or storage even though A and B share a hostname and
   a cookie jar. Nothing else on this list would stop that.
 * ``connect-src`` is the reader host and nothing else: the document may ask
@@ -21,7 +21,7 @@ Why each piece earns its place:
   outlive the document that asked for it.
 * ``script-src 'self' 'unsafe-inline'`` exists for the two vendored libraries
   under ``/_static/`` and for the author's own inline scripts. Note what is
-  NOT there: no ``https:``, so a publication cannot pull a script off the
+  NOT there: no ``https:``, so an artifact cannot pull a script off the
   network, and no ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
   (:data:`FRAME_CSP`), the one document the same-host review page embeds,
@@ -31,7 +31,7 @@ Why each piece earns its place:
   is "anyone who has the link", which is not the same as "index me".
 
 ``Cache-Control: private, no-store`` rather than a revalidation policy: a
-publication's reader gate is re-evaluated per request (grants can be revoked,
+artifact's reader gate is re-evaluated per request (grants can be revoked,
 a password epoch can move), and a shared cache holding one byte of a
 password-locked document would outlive that decision.
 
@@ -72,7 +72,7 @@ PERMISSIONS_POLICY = (
 #: Told to every reader response — a share link is not an invitation to index.
 ROBOTS = "noindex, nofollow"
 
-#: The agent-discovery relations, relative to the publication so they resolve
+#: The agent-discovery relations, relative to the artifact so they resolve
 #: on whichever host answered. Mirrored by :func:`app.artifacts.pages.
 #: agent_head_links` in the document itself, because a text extractor keeps
 #: body text and drops response headers.

@@ -2,7 +2,7 @@
 comment/reply text.
 
 A comment thread is anchored to a *rendered text quote* of one specific
-version of one publication, W3C-annotation style: ``exact`` plus a short
+version of one artifact, W3C-annotation style: ``exact`` plus a short
 ``prefix`` and ``suffix`` of surrounding text so a highlight can be re-found
 in the rendered document even when the quote itself occurs more than once.
 Threads stay bound to the version they were made on -- there is no

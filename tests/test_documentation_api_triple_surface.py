@@ -343,8 +343,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
-    # Artifacts (spec 2026-09-15, plan Task 6; renamed from Publications
-    # 2026-09-22). One cohort row per PATH (`_live_surface_paths` collapses
+    # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
     # design_system_list/get. (2026-09-23: proposed versions were retired —
@@ -352,29 +351,29 @@ _COHORT: dict[str, tuple[str, str]] = {
     # artifact ...` / `agnes design-system ...`, Task 9) and the MCP tools
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
-    "/api/artifacts/{publication_id}": ("artifact show", "artifact_get"),
-    "/api/artifacts/{publication_id}/versions": ("artifact update", "artifact_update"),
+    "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
+    "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
-    "/api/artifacts/{publication_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
+    "/api/artifacts/{artifact_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
     # On demand: the server-side model's suggestion, returned without saving.
-    "/api/artifacts/{publication_id}/versions/{number}/summary/suggest": (
+    "/api/artifacts/{artifact_id}/versions/{number}/summary/suggest": (
         "artifact summary",
         "artifact_suggest_summary",
     ),
-    "/api/artifacts/{publication_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
-    "/api/artifacts/{publication_id}/comments": ("artifact comments", "artifact_comments"),
+    "/api/artifacts/{artifact_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
+    "/api/artifacts/{artifact_id}/comments": ("artifact comments", "artifact_comments"),
     # Live data (wave 2 Task 4, spec §2.1/§2.3/§6). REST landed in Task 4;
     # the CLI/MCP names below are Task 7's — until it lands these three
     # entries fail `test_cli_covers_all_endpoints`/`test_mcp_covers_all_
     # endpoints` on purpose (the same forcing-function role every other
     # `_COHORT` entry plays), not a Task 4 defect.
-    "/api/artifacts/{publication_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
-    "/api/artifacts/{publication_id}/data": ("artifact data", "artifact_data"),
+    "/api/artifacts/{artifact_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
+    "/api/artifacts/{artifact_id}/data": ("artifact data", "artifact_data"),
     # `agnes artifact data --refresh` is a flag on the `data` command, not a
     # separate subcommand — the resolver below only walks group/command
     # names, so the row points at `artifact data` itself (real coverage is
     # this command's `--refresh` option plus the `artifact_refresh` MCP tool).
-    "/api/artifacts/{publication_id}/data/refresh": ("artifact data", "artifact_refresh"),
+    "/api/artifacts/{artifact_id}/data/refresh": ("artifact data", "artifact_refresh"),
     "/api/admin/service-accounts/{service_account_id}/artifact-audience": (
         "admin artifacts audience",
         "admin_artifacts_audience",
@@ -383,14 +382,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     # same path, GET) has a CLI command (`agnes artifact webhook list`) but
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
-    "/api/artifacts/{publication_id}/reads": ("artifact reads", "artifact_reads"),
-    "/api/artifacts/{publication_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
+    "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
-    "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
     # Personal tags (list rebuild): the caller's private labels on one
     # artifact. Listing by tag rides `artifact list --tag` / `artifact_list(tag=)`.
-    "/api/artifacts/{publication_id}/tags": ("artifact tag", "artifact_tag"),
+    "/api/artifacts/{artifact_id}/tags": ("artifact tag", "artifact_tag"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
     # Wave 3 item 3: every Artifacts web-UI action is on CLI and MCP too.
@@ -399,22 +398,22 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (e.g. DELETE .../password is `artifact password --clear` /
     # `artifact_password(clear=True)`; DELETE /{id} is `artifact trash` /
     # `artifact_trash`; PATCH /{id} is `artifact settings` / `artifact_settings`).
-    "/api/artifacts/{publication_id}/visibility": ("artifact visibility", "artifact_settings"),
-    "/api/artifacts/{publication_id}/password": ("artifact password", "artifact_password"),
-    "/api/artifacts/{publication_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
-    "/api/artifacts/{publication_id}/restore": ("artifact restore", "artifact_restore"),
-    "/api/artifacts/{publication_id}/purge": ("artifact purge", "artifact_purge"),
-    "/api/artifacts/{publication_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
-    "/api/artifacts/{publication_id}/head": ("artifact head", "artifact_pin_head"),
-    "/api/artifacts/{publication_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/{artifact_id}/visibility": ("artifact visibility", "artifact_settings"),
+    "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
+    "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
+    "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
+    "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
+    "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
+    "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
     # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
     # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
     # DELETE removes it (`artifact_comment_delete`) — one row per path.
-    "/api/artifacts/{publication_id}/comments/{thread_id}": ("artifact comment-status", "artifact_comment_status"),
-    "/api/artifacts/{publication_id}/webhooks/{webhook_id}": ("artifact webhook remove", "artifact_webhook_remove"),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}": ("artifact comment-status", "artifact_comment_status"),
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}": ("artifact webhook remove", "artifact_webhook_remove"),
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
-    "/api/admin/artifacts/{publication_id}/transfer-ownership": (
+    "/api/admin/artifacts/{artifact_id}/transfer-ownership": (
         "admin artifacts transfer",
         "admin_artifacts_transfer",
     ),
@@ -431,11 +430,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/artifact-watch-channels/{channel_id}/test": ("artifact channel test", "artifact_watch_channel_test"),
     "/api/me/artifact-watches": ("artifact watch list", "artifact_watch_list"),
     # "Send test" to a URL before it is saved as a webhook.
-    "/api/artifacts/{publication_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
-    "/api/artifacts/{publication_id}/watches": ("artifact watch add", "artifact_watch_add"),
-    "/api/artifacts/{publication_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
-    # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
-    # 2026-09-22) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
+    "/api/artifacts/{artifact_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
+    "/api/artifacts/{artifact_id}/watches": ("artifact watch add", "artifact_watch_add"),
+    "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
+    # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
@@ -2576,7 +2574,7 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
-    "/api/artifacts/{publication_id}/embed-codes": (
+    "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames: mints single-use "
         "codes the reader host redeems instead of its session cookie, which a "
         "cross-site frame never carries. Refused to agent principals by design; a CLI "
@@ -2588,11 +2586,11 @@ _EXEMPT: dict[str, str] = {
         "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
         "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
     ),
-    # The chat/Library "Publish" actions reuse publication_create's shape
+    # The chat/Library "Publish" actions reuse artifact_create's shape
     # once it exists (spec §15) but the file-selection step itself is a
     # web/CLI affordance, not a distinct agent-facing tool.
     "/api/chat/sessions/{chat_id}/files/publish": (
-        "the chat Files panel's Publish action; publication_create (Task 10 MCP) covers "
+        "the chat Files panel's Publish action; artifact_create (Task 10 MCP) covers "
         "publishing new content directly, this convenience endpoint (source = an existing "
         "session file) is web-only"
     ),

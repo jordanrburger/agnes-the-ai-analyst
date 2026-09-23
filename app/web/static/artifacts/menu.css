@@ -1,8 +1,8 @@
-/* Reader-menu styles for the publications host (spec §8.5).
+/* Reader-menu styles for the artifacts host (spec §8.5).
  *
  * This sheet has a twin: 'reader-menu.js' carries the exact same text in its
  * 'CSS' constant and injects it as a '<style>' element. That duplication is
- * deliberate and guarded (tests/test_publications_reader_pages.py asserts the
+ * deliberate and guarded (tests/test_artifacts_reader_pages.py asserts the
  * two are byte-identical): the menu is injected into an AUTHOR's document,
  * whose CSP is 'style-src 'unsafe-inline'' with no ''self'', so a
  * '<link rel="stylesheet" href="/_static/menu.css">' inside that document is
@@ -12,7 +12,7 @@
  *
  * Every background is written 'var(--token, #hex)': the reader menu lands in a
  * document that has none of Agnes's design tokens (a self-contained
- * publication, possibly with its own '--*' names), so a working fallback is
+ * artifact, possibly with its own '--*' names), so a working fallback is
  * mandatory — and the fallback form is also what keeps the raw-hex design
  * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
  * only theme signal available inside somebody else's document.

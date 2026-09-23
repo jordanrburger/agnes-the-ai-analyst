@@ -1,7 +1,7 @@
-"""The publications-host middleware and the ``/_pub`` reachability rule.
+"""The artifacts-host middleware and the ``/_pub`` reachability rule.
 
 Two properties, and they are the foundation everything else in the reader
-rests on: a request on ``publications.host`` is tagged and rewritten, and the
+rests on: a request on ``artifacts.host`` is tagged and rewritten, and the
 internal prefix is NOT a second door into the reader from the main origin.
 """
 
@@ -11,7 +11,7 @@ import asyncio
 
 import pytest
 
-from app.artifacts.host_middleware import INTERNAL_PREFIX, PublicationsHostMiddleware
+from app.artifacts.host_middleware import INTERNAL_PREFIX, ArtifactsHostMiddleware
 from tests.artifacts import reader_fixtures as _fx
 
 # Re-exported by ASSIGNMENT, not by `from … import`: pytest finds a fixture as
@@ -19,8 +19,8 @@ from tests.artifacts import reader_fixtures as _fx
 # as a parameter is what ruff reports as F811. Same shape in every
 # reader-host test file.
 HOST = _fx.HOST
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 main_client = _fx.main_client
@@ -44,50 +44,50 @@ def _scope(path: str, host: bytes, kind: str = "http") -> dict:
 @pytest.fixture
 def configured(monkeypatch):
     monkeypatch.setattr(
-        "app.instance_config.publications_config",
+        "app.instance_config.artifacts_config",
         lambda: {"enabled": True, "host": HOST},
     )
 
 
 def test_host_match_rewrites_path(configured):
-    mw = PublicationsHostMiddleware(None)
+    mw = ArtifactsHostMiddleware(None)
     seen = _run(mw, _scope("/p/abc", f"{HOST}:443".encode()))
     assert seen["path"] == f"{INTERNAL_PREFIX}/p/abc"
-    assert seen["agnes_publications_host"] is True
+    assert seen["agnes_artifacts_host"] is True
     # The visitor's own path is preserved: the rewrite is not reversible
-    # downstream (a publication route could itself start with /_pub).
-    assert seen["agnes_publications_original_path"] == "/p/abc"
+    # downstream (an artifact route could itself start with /_pub).
+    assert seen["agnes_artifacts_original_path"] == "/p/abc"
 
 
 def test_host_match_is_case_and_dot_insensitive(configured):
-    mw = PublicationsHostMiddleware(None)
+    mw = ArtifactsHostMiddleware(None)
     seen = _run(mw, _scope("/p/abc", f"{HOST.upper()}.:8443".encode()))
     assert seen["path"] == f"{INTERNAL_PREFIX}/p/abc"
 
 
 def test_other_host_passes_through_untouched(configured):
-    mw = PublicationsHostMiddleware(None)
+    mw = ArtifactsHostMiddleware(None)
     seen = _run(mw, _scope("/admin", b"agnes.example.com"))
     assert seen["path"] == "/admin"
-    assert "agnes_publications_host" not in seen
+    assert "agnes_artifacts_host" not in seen
 
 
 def test_unconfigured_host_is_inert(monkeypatch):
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: {"enabled": False, "host": ""})
-    mw = PublicationsHostMiddleware(None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": False, "host": ""})
+    mw = ArtifactsHostMiddleware(None)
     seen = _run(mw, _scope("/p/abc", f"{HOST}:443".encode()))
     assert seen["path"] == "/p/abc"
-    assert "agnes_publications_host" not in seen
+    assert "agnes_artifacts_host" not in seen
 
 
 def test_websocket_scope_is_rewritten_too(configured):
     """The reader has no WebSocket routes today, and the tag still has to be
     set: a future one must not become reachable on the main origin just
     because this middleware skipped its scope type."""
-    mw = PublicationsHostMiddleware(None)
+    mw = ArtifactsHostMiddleware(None)
     seen = _run(mw, _scope("/p/abc", HOST.encode(), kind="websocket"))
     assert seen["path"] == f"{INTERNAL_PREFIX}/p/abc"
-    assert seen["agnes_publications_host"] is True
+    assert seen["agnes_artifacts_host"] is True
 
 
 def test_internal_prefix_on_main_host_is_404(main_client):
@@ -108,7 +108,7 @@ def test_internal_prefix_on_main_host_is_404(main_client):
         assert main_client.get(path).status_code == 404, path
 
 
-def test_reader_host_serves_the_publication(reader_client):
+def test_reader_host_serves_the_artifact(reader_client):
     response = reader_client.get("/p/sharE1")
     assert response.status_code == 200
     assert b"Hello world" in response.content

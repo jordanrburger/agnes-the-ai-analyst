@@ -1,12 +1,12 @@
 /* =====================================================================
  * artifacts_list.js — the /artifacts list page (views, groups, my tags).
  *
- * The page is a server render (`app.web.router.publications_list_page`);
+ * The page is a server render (`app.web.router.artifacts_list_page`);
  * views, search, filters, sorting and paging are plain links / a GET form,
  * so everything here is an enhancement:
  *
  *   - remember the view and the "Shared with me" grouping in localStorage
- *     (the head snippet in publications.html restores them on the next
+ *     (the head snippet in artifacts.html restores them on the next
  *     visit, before first paint);
  *   - submit the sort select on change;
  *   - collapse/expand a group band;
@@ -17,7 +17,7 @@
  *
  * Every string that reaches the DOM goes through `textContent` or an
  * attribute setter — never innerHTML — because tags are user input.
- * The "New artifact" dialog lives in publications.js, untouched.
+ * The "New artifact" dialog lives in artifacts.js, untouched.
  * ===================================================================== */
 (function () {
   "use strict";

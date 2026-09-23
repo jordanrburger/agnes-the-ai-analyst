@@ -1,11 +1,11 @@
-"""Publications metadata — POSTGRES-ONLY repository (A3 ratchet).
+"""Artifacts metadata — POSTGRES-ONLY repository (A3 ratchet).
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
-the API). Schema: migration ``0122_publications``, models
-``src/models/publications.py``. Spec:
+the API). Schema: migration ``0122_artifacts``, models
+``src/models/artifacts.py``. Spec:
 ``docs/superpowers/specs/2026-09-15-publications-design.md`` §5.
 
 **Transaction ownership.** Publishing a version is a two-phase dance across
@@ -81,11 +81,11 @@ _SETTINGS_WHITELIST = frozenset(
     }
 )
 
-#: The publication columns, qualified for the list query's joins (``users``
+#: The artifact columns, qualified for the list query's joins (``users``
 #: also has ``id``/``created_at``, so the bare list would be ambiguous there).
 _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
 
-#: Sort keys of :meth:`PublicationsPgRepository.list_view`. ``opens`` sorts on
+#: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
 _LIST_SORTS = {
@@ -101,14 +101,14 @@ _LIST_SORTS = {
 #: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
 _EDITS = (
     "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
-    "SELECT 1 FROM publication_grants mg WHERE mg.publication_id = p.id "
+    "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
     "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
 )
 _OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 
 #: The caller watches this artifact through any of their channels — the list
 #: page's "Watching" filter and each row's Watch toggle.
-_I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.publication_id = p.id AND aw.user_id = :uid)"
+_I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.artifact_id = p.id AND aw.user_id = :uid)"
 
 
 def _escape_like(value: str) -> str:
@@ -139,7 +139,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     if "password_hash" in fields:
         assignments.append("password_epoch = password_epoch + 1")
     statement = sa.text(
-        f"UPDATE publications SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
+        f"UPDATE artifacts SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
     )
     return statement, dict(fields)
 
@@ -147,7 +147,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: The head version of ``p`` — where the list reads the summary it shows and
 #: searches. ``head_version`` is NULL on an artifact with no live version, and
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
-_HEAD_VERSION_JOIN = "LEFT JOIN publication_versions hv ON hv.publication_id = p.id AND hv.number = p.head_version"
+_HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
 
 
 def _keywords(value: Any) -> list[str]:
@@ -171,7 +171,7 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     return row
 
 
-class PublicationsPgRepository:
+class ArtifactsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
@@ -181,7 +181,7 @@ class PublicationsPgRepository:
         return self._engine
 
     @contextmanager
-    def reach_lock(self, publication_id: str) -> Iterator[None]:
+    def reach_lock(self, artifact_id: str) -> Iterator[None]:
         """Serialize every change to WHO an artifact's data reaches.
 
         The sharing route (grant rows) and the data-settings / visibility
@@ -193,7 +193,7 @@ class PublicationsPgRepository:
         writes committed — so the second always validates against the first.
 
         A transaction-scoped advisory lock rather than ``SELECT … FOR
-        UPDATE`` on the publication row: the writes it guards commit through
+        UPDATE`` on the artifact row: the writes it guards commit through
         their own connections (the generic grants repository, the
         share-generation bump), and a row lock held here would make those
         UPDATEs wait on the very request that holds it.
@@ -201,11 +201,11 @@ class PublicationsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-                {"key": f"artifact-reach:{publication_id}"},
+                {"key": f"artifact-reach:{artifact_id}"},
             )
             yield
 
-    # -- the publication row ------------------------------------------
+    # -- the artifact row ------------------------------------------
     def create(
         self,
         *,
@@ -220,7 +220,7 @@ class PublicationsPgRepository:
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
     ) -> dict[str, Any]:
-        """Create one publication. ``share_id`` starts life equal to ``id``.
+        """Create one artifact. ``share_id`` starts life equal to ``id``.
 
         They are separate columns because ``rotate_share_id`` moves one and
         not the other: the id is the stable handle every internal reference
@@ -231,7 +231,7 @@ class PublicationsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO publications
+                    INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
                        design_system_ref)
@@ -255,19 +255,19 @@ class PublicationsPgRepository:
             )
         return self.get(pub_id)  # type: ignore[return-value]
 
-    def get(self, publication_id: str) -> dict[str, Any] | None:
-        return self._one("id = :v", publication_id)
+    def get(self, artifact_id: str) -> dict[str, Any] | None:
+        return self._one("id = :v", artifact_id)
 
-    def get_in(self, conn: Connection, publication_id: str) -> dict[str, Any] | None:
+    def get_in(self, conn: Connection, artifact_id: str) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
         The live-data refresh needs it: its fencing check ("is this still the
         head version, and is my generation still the newest?") has to read the
-        publication inside the same transaction that writes the snapshots, or
+        artifact inside the same transaction that writes the snapshots, or
         the answer is already stale by the time it is acted on.
         """
         row = (
-            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE id = :v"), {"v": publication_id})
+            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v"), {"v": artifact_id})
             .mappings()
             .first()
         )
@@ -314,7 +314,7 @@ class PublicationsPgRepository:
         - ``mine`` — the user owns it.
         - ``shared`` — the user does not own it but can read it: a
           ``resource_grants`` read grant to one of their groups (or an
-          everyone-scoped one), a ``publication_grants`` contribute/manage
+          everyone-scoped one), a ``artifact_grants`` contribute/manage
           level on one of their groups, or instance-wide visibility
           (``instance`` + ``everyone``). The same four ways
           ``app.artifacts.access.effective_level`` answers "read", so the
@@ -324,7 +324,7 @@ class PublicationsPgRepository:
         - ``instance`` — every artifact, no access filter. The CALLER gates
           this to admins; the repository only runs it.
 
-        Each row carries, beside the publication columns: ``owner_name`` /
+        Each row carries, beside the artifact columns: ``owner_name`` /
         ``owner_email``; ``via_group_ids`` (the caller's groups the row is
         reachable through — ``"everyone"`` for an everyone-scoped grant or
         instance-wide visibility — which is what "Shared with me, by group"
@@ -361,9 +361,9 @@ class PublicationsPgRepository:
         }
         own = "p.owner_user_id = :uid"
         reachable = (
-            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'publication' "
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
             "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
-            "OR EXISTS (SELECT 1 FROM publication_grants pg WHERE pg.publication_id = p.id "
+            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
             "AND pg.group_id = ANY(:groups)) "
             "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
         )
@@ -383,7 +383,7 @@ class PublicationsPgRepository:
         if tag:
             where += (
                 " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
-                "AND ut.publication_id = p.id AND ut.tag = :tag)"
+                "AND ut.artifact_id = p.id AND ut.tag = :tag)"
             )
             params["tag"] = tag
         if watching:
@@ -395,7 +395,7 @@ class PublicationsPgRepository:
             where += (
                 " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
                 "OR u.email ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.publication_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
                 "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
                 "WHERE kw.k ILIKE :q ESCAPE '\\'))"
@@ -408,36 +408,36 @@ class PublicationsPgRepository:
                      SELECT DISTINCT x FROM (
                        SELECT CASE WHEN g.scope = 'everyone' THEN 'everyone' ELSE g.group_id END AS x
                          FROM resource_grants g
-                        WHERE g.resource_type = 'publication' AND g.resource_id = p.id
+                        WHERE g.resource_type = 'artifact' AND g.resource_id = p.id
                           AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')
                        UNION
-                       SELECT pg.group_id FROM publication_grants pg
-                        WHERE pg.publication_id = p.id AND pg.group_id = ANY(:groups)
+                       SELECT pg.group_id FROM artifact_grants pg
+                        WHERE pg.artifact_id = p.id AND pg.group_id = ANY(:groups)
                        UNION
                        SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
                      ) via ORDER BY x
                    ) AS via_group_ids,
-                   (SELECT COUNT(*) FROM publication_comment_threads t
-                     WHERE t.publication_id = p.id AND t.status = 'open'
+                   (SELECT COUNT(*) FROM artifact_comment_threads t
+                     WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
                    ARRAY(
                      SELECT ut.tag FROM artifact_user_tags ut
-                      WHERE ut.user_id = :uid AND ut.publication_id = p.id ORDER BY ut.tag
+                      WHERE ut.user_id = :uid AND ut.artifact_id = p.id ORDER BY ut.tag
                    ) AS my_tags,
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
                    {_I_WATCH} AS i_watch,
                    COUNT(*) OVER () AS total_count
-              FROM publications p
+              FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
                        COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
-                  FROM artifact_reads r WHERE r.publication_id = p.id
+                  FROM artifact_reads r WHERE r.artifact_id = p.id
               ) rd ON TRUE
              WHERE {where}
              ORDER BY {_LIST_SORTS[sort]}, p.id
@@ -465,7 +465,7 @@ class PublicationsPgRepository:
                 total = int(
                     conn.execute(
                         sa.text(
-                            "SELECT COUNT(*) FROM publications p LEFT JOIN users u ON u.id = p.owner_user_id "
+                            "SELECT COUNT(*) FROM artifacts p LEFT JOIN users u ON u.id = p.owner_user_id "
                             f"{_HEAD_VERSION_JOIN} WHERE {where}"
                         ),
                         {k: v for k, v in params.items() if k not in ("limit", "offset")},
@@ -476,7 +476,7 @@ class PublicationsPgRepository:
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)
 
-    def update_settings(self, publication_id: str, **fields: Any) -> dict[str, Any]:
+    def update_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
         """Apply a whitelisted settings patch.
 
         An unknown key is a ``ValueError``, not a silent drop: the caller is
@@ -484,13 +484,13 @@ class PublicationsPgRepository:
         quietly does nothing is worse than a 400.
         """
         if not fields:
-            return self.get(publication_id)  # type: ignore[return-value]
+            return self.get(artifact_id)  # type: ignore[return-value]
         statement, params = _settings_update(fields)
         with self._engine.begin() as conn:
-            conn.execute(statement, {**params, "__id": publication_id})
-        return self.get(publication_id)  # type: ignore[return-value]
+            conn.execute(statement, {**params, "__id": artifact_id})
+        return self.get(artifact_id)  # type: ignore[return-value]
 
-    def update_settings_in(self, conn: Connection, publication_id: str, **fields: Any) -> None:
+    def update_settings_in(self, conn: Connection, artifact_id: str, **fields: Any) -> None:
         """:meth:`update_settings`, in the caller's transaction.
 
         Returns nothing, unlike its sibling: the fresh row could only be read
@@ -502,9 +502,9 @@ class PublicationsPgRepository:
         if not fields:
             return
         statement, params = _settings_update(fields)
-        conn.execute(statement, {**params, "__id": publication_id})
+        conn.execute(statement, {**params, "__id": artifact_id})
 
-    def rotate_share_id(self, publication_id: str) -> str:
+    def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
         share_id = secrets.token_urlsafe(18)
         with self._engine.begin() as conn:
@@ -513,14 +513,14 @@ class PublicationsPgRepository:
             # under it would otherwise keep answering for up to 15 minutes.
             conn.execute(
                 sa.text(
-                    "UPDATE publications SET share_id = :s, share_generation = share_generation + 1, "
+                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
                     "updated_at = current_timestamp WHERE id = :id"
                 ),
-                {"s": share_id, "id": publication_id},
+                {"s": share_id, "id": artifact_id},
             )
         return share_id
 
-    def set_data_settings(self, publication_id: str, **fields: Any) -> dict[str, Any]:
+    def set_data_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
         """Apply a whitelisted live-data/readership settings patch.
 
         An unknown key is a ``ValueError``, not a silent drop — same contract
@@ -537,19 +537,19 @@ class PublicationsPgRepository:
         if unknown:
             raise ValueError(f"not a data settings field: {sorted(unknown)}")
         if not fields:
-            return self.get(publication_id)  # type: ignore[return-value]
+            return self.get(artifact_id)  # type: ignore[return-value]
         assignments = ", ".join(f"{name} = :{name}" for name in fields)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    f"UPDATE publications SET {assignments}, share_generation = share_generation + 1, "
+                    f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1, "
                     "updated_at = current_timestamp WHERE id = :__id"
                 ),
-                {**fields, "__id": publication_id},
+                {**fields, "__id": artifact_id},
             )
-        return self.get(publication_id)  # type: ignore[return-value]
+        return self.get(artifact_id)  # type: ignore[return-value]
 
-    def bump_share_generation(self, conn: Connection, publication_id: str) -> int:
+    def bump_share_generation(self, conn: Connection, artifact_id: str) -> int:
         """Invalidate every data token already minted; returns the new value.
 
         Called by link rotation, trashing and any sharing change — in the
@@ -560,15 +560,15 @@ class PublicationsPgRepository:
         return int(
             conn.execute(
                 sa.text(
-                    "UPDATE publications SET share_generation = share_generation + 1, "
+                    "UPDATE artifacts SET share_generation = share_generation + 1, "
                     "updated_at = current_timestamp WHERE id = :id RETURNING share_generation"
                 ),
-                {"id": publication_id},
+                {"id": artifact_id},
             ).scalar_one()
         )
 
     def set_version_queries(
-        self, conn: Connection, publication_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
+        self, conn: Connection, artifact_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
     ) -> None:
         """Attach the published ``queries.json`` to one version.
 
@@ -579,14 +579,14 @@ class PublicationsPgRepository:
         """
         conn.execute(
             sa.text(
-                "UPDATE publication_versions SET queries_key = :key, queries_hash = :hash "
-                "WHERE publication_id = :pid AND number = :n"
+                "UPDATE artifact_versions SET queries_key = :key, queries_hash = :hash "
+                "WHERE artifact_id = :pid AND number = :n"
             ),
-            {"key": queries_key, "hash": queries_hash, "pid": publication_id, "n": number},
+            {"key": queries_key, "hash": queries_hash, "pid": artifact_id, "n": number},
         )
 
-    def delete(self, publication_id: str) -> list[str]:
-        """Delete a publication and return every object key it referenced.
+    def delete(self, artifact_id: str) -> list[str]:
+        """Delete an artifact and return every object key it referenced.
 
         The keys come back so the caller can enqueue them on the deletion
         outbox in the same transaction — the row is gone either way, and an
@@ -594,34 +594,34 @@ class PublicationsPgRepository:
         blob is not.
         """
         with self._engine.begin() as conn:
-            return self.delete_in(conn, publication_id)
+            return self.delete_in(conn, artifact_id)
 
-    def delete_in(self, conn: Connection, publication_id: str) -> list[str]:
+    def delete_in(self, conn: Connection, artifact_id: str) -> list[str]:
         """:meth:`delete`, in the caller's transaction.
 
         This is the form a purge actually needs: the row delete and the
-        matching ``publication_blob_deletions`` rows have to commit together
+        matching ``artifact_blob_deletions`` rows have to commit together
         (spec §6), so the service opens ONE transaction and calls this plus
         ``enqueue_blob_deletions`` inside it. A crash in between can then
         only orphan a blob — which the reconcile pass finds — never leave a
         live row pointing at content that is already gone.
         """
-        keys = self._version_keys(conn, publication_id)
-        # The live-data snapshot rows go with the publication (ON DELETE
+        keys = self._version_keys(conn, artifact_id)
+        # The live-data snapshot rows go with the artifact (ON DELETE
         # CASCADE); their objects must go through the outbox with the rest.
         keys += [
             k
             for k in conn.execute(
-                sa.text("SELECT object_key FROM artifact_data_snapshots WHERE publication_id = :id"),
-                {"id": publication_id},
+                sa.text("SELECT object_key FROM artifact_data_snapshots WHERE artifact_id = :id"),
+                {"id": artifact_id},
             ).scalars()
             if k
         ]
-        conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": publication_id})
+        conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
         return keys
 
     # -- versions ------------------------------------------------------
-    def allocate_version_number(self, conn: Connection, publication_id: str) -> int:
+    def allocate_version_number(self, conn: Connection, artifact_id: str) -> int:
         """Hand out the next version number inside the caller's transaction.
 
         A single guarded ``UPDATE … RETURNING`` is the whole allocator: two
@@ -631,17 +631,17 @@ class PublicationsPgRepository:
         """
         n = conn.execute(
             sa.text(
-                "UPDATE publications SET next_version = next_version + 1, updated_at = current_timestamp "
+                "UPDATE artifacts SET next_version = next_version + 1, updated_at = current_timestamp "
                 "WHERE id = :id RETURNING next_version - 1"
             ),
-            {"id": publication_id},
+            {"id": artifact_id},
         ).scalar_one()
         return int(n)
 
     def reserve_version(
         self,
         conn: Connection,
-        publication_id: str,
+        artifact_id: str,
         number: int,
         *,
         author_user_id: str | None,
@@ -665,8 +665,8 @@ class PublicationsPgRepository:
         conn.execute(
             sa.text(
                 """
-                INSERT INTO publication_versions
-                  (publication_id, number, state, author_user_id, author_agent_id, title, note,
+                INSERT INTO artifact_versions
+                  (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    summary, keywords, summary_source)
                 VALUES
@@ -678,7 +678,7 @@ class PublicationsPgRepository:
                 "summary": summary,
                 "keywords": _json(keywords),
                 "ssource": "author" if summary else None,
-                "pid": publication_id,
+                "pid": artifact_id,
                 "n": number,
                 "author": author_user_id,
                 "agent": author_agent_id,
@@ -695,7 +695,7 @@ class PublicationsPgRepository:
     def finalize_version(
         self,
         conn: Connection,
-        publication_id: str,
+        artifact_id: str,
         number: int,
         *,
         state: str,
@@ -707,10 +707,10 @@ class PublicationsPgRepository:
         conn.execute(
             sa.text(
                 """
-                UPDATE publication_versions
+                UPDATE artifact_versions
                    SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
                        finalized_at = current_timestamp
-                 WHERE publication_id = :pid AND number = :n
+                 WHERE artifact_id = :pid AND number = :n
                 """
             ),
             {
@@ -718,12 +718,12 @@ class PublicationsPgRepository:
                 "hb": html_bytes,
                 "sb": source_bytes,
                 "sha": html_sha256,
-                "pid": publication_id,
+                "pid": artifact_id,
                 "n": number,
             },
         )
 
-    def set_version_summary(self, publication_id: str, number: int, **fields: Any) -> dict[str, Any] | None:
+    def set_version_summary(self, artifact_id: str, number: int, **fields: Any) -> dict[str, Any] | None:
         """Edit a version's ``summary`` and/or ``keywords`` after publishing.
 
         Only the keys passed are touched (already normalized by the caller).
@@ -740,7 +740,7 @@ class PublicationsPgRepository:
         if source not in ("author", "llm"):
             raise ValueError(f"not a summary source: {source!r}")
         assignments: list[str] = []
-        params: dict[str, Any] = {"pid": publication_id, "n": number}
+        params: dict[str, Any] = {"pid": artifact_id, "n": number}
         if "summary" in fields:
             assignments.append("summary = :summary")
             assignments.append("summary_source = :ssource")
@@ -750,13 +750,13 @@ class PublicationsPgRepository:
             assignments.append("keywords = CAST(:keywords AS jsonb)")
             params["keywords"] = _json(fields["keywords"])
         if not assignments:
-            return self.get_version(publication_id, number)
+            return self.get_version(artifact_id, number)
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        f"UPDATE publication_versions SET {', '.join(assignments)} "
-                        "WHERE publication_id = :pid AND number = :n RETURNING *"
+                        f"UPDATE artifact_versions SET {', '.join(assignments)} "
+                        "WHERE artifact_id = :pid AND number = :n RETURNING *"
                     ),
                     params,
                 )
@@ -765,7 +765,7 @@ class PublicationsPgRepository:
             )
         return dict(row) if row else None
 
-    def set_llm_summary(self, publication_id: str, number: int, *, summary: str, keywords: list[str]) -> bool:
+    def set_llm_summary(self, artifact_id: str, number: int, *, summary: str, keywords: list[str]) -> bool:
         """Store a model-written summary — ONLY while the version has none.
 
         The ``summary IS NULL`` guard is in the UPDATE itself, so an author
@@ -777,89 +777,85 @@ class PublicationsPgRepository:
             result = conn.execute(
                 sa.text(
                     """
-                    UPDATE publication_versions
+                    UPDATE artifact_versions
                        SET summary = :summary, summary_source = 'llm',
                            keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
                                            THEN CAST(:keywords AS jsonb) ELSE keywords END
-                     WHERE publication_id = :pid AND number = :n AND summary IS NULL
+                     WHERE artifact_id = :pid AND number = :n AND summary IS NULL
                        AND state = 'live'
                     """
                 ),
-                {"pid": publication_id, "n": number, "summary": summary, "keywords": _json(list(keywords))},
+                {"pid": artifact_id, "n": number, "summary": summary, "keywords": _json(list(keywords))},
             )
         return bool(result.rowcount)
 
-    def get_version(self, publication_id: str, number: int) -> dict[str, Any] | None:
+    def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT * FROM publication_versions WHERE publication_id = :pid AND number = :n"),
-                    {"pid": publication_id, "n": number},
+                    sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+                    {"pid": artifact_id, "n": number},
                 )
                 .mappings()
                 .first()
             )
         return dict(row) if row else None
 
-    def list_versions(
-        self, publication_id: str, *, states: tuple[str, ...] = ("live",)
-    ) -> list[dict[str, Any]]:
+    def list_versions(self, artifact_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM publication_versions WHERE publication_id = :pid AND state = ANY(:states) "
+                        "SELECT * FROM artifact_versions WHERE artifact_id = :pid AND state = ANY(:states) "
                         "ORDER BY number DESC"
                     ),
-                    {"pid": publication_id, "states": list(states)},
+                    {"pid": artifact_id, "states": list(states)},
                 )
                 .mappings()
                 .all()
             )
         return [dict(r) for r in rows]
 
-    def delete_version(self, conn: Connection, publication_id: str, number: int) -> dict[str, Any]:
+    def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
         row = (
             conn.execute(
-                sa.text("DELETE FROM publication_versions WHERE publication_id = :pid AND number = :n RETURNING *"),
-                {"pid": publication_id, "n": number},
+                sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),
+                {"pid": artifact_id, "n": number},
             )
             .mappings()
             .first()
         )
         if row is None:
-            raise KeyError(f"{publication_id}@v{number}")
+            raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
-    def recompute_head(self, conn: Connection, publication_id: str) -> int | None:
+    def recompute_head(self, conn: Connection, artifact_id: str) -> int | None:
         """Re-seat ``head_version`` after a publish, delete or pin change.
 
         A pin wins while the version it names is still live; otherwise the
-        head falls back to the highest live version, and a publication with
+        head falls back to the highest live version, and an artifact with
         no live version at all drops back to ``latest`` so the next publish
         is served without a manual un-pin.
         """
         pub = (
             conn.execute(
-                sa.text("SELECT head_mode, head_version FROM publications WHERE id = :id FOR UPDATE"),
-                {"id": publication_id},
+                sa.text("SELECT head_mode, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
             .mappings()
             .one()
         )
         if pub["head_mode"] == "pinned" and pub["head_version"] is not None:
             live = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM publication_versions WHERE publication_id = :id AND number = :n AND state = 'live'"
-                ),
-                {"id": publication_id, "n": pub["head_version"]},
+                sa.text("SELECT 1 FROM artifact_versions WHERE artifact_id = :id AND number = :n AND state = 'live'"),
+                {"id": artifact_id, "n": pub["head_version"]},
             ).first()
             if live:
                 return int(pub["head_version"])
         latest = conn.execute(
-            sa.text("SELECT max(number) FROM publication_versions WHERE publication_id = :id AND state = 'live'"),
-            {"id": publication_id},
+            sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
+            {"id": artifact_id},
         ).scalar()
         # The mode is decided here rather than in a SQL CASE over ``:h``:
         # with no live version left the bind is NULL, and Postgres cannot
@@ -869,10 +865,10 @@ class PublicationsPgRepository:
         head_mode = "latest" if latest is None else pub["head_mode"]
         conn.execute(
             sa.text(
-                "UPDATE publications SET head_version = :h, head_mode = :mode, "
+                "UPDATE artifacts SET head_version = :h, head_mode = :mode, "
                 "updated_at = current_timestamp WHERE id = :id"
             ),
-            {"h": latest, "mode": head_mode, "id": publication_id},
+            {"h": latest, "mode": head_mode, "id": artifact_id},
         )
         return int(latest) if latest is not None else None
 
@@ -882,7 +878,7 @@ class PublicationsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM publication_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
+                        "SELECT * FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
                         "ORDER BY reserved_at"
                     ),
                     {"cutoff": older_than},
@@ -905,10 +901,10 @@ class PublicationsPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "DELETE FROM artifact_data_snapshots s USING publications p "
-                    "LEFT JOIN publication_versions v "
-                    "  ON v.publication_id = p.id AND v.number = p.head_version "
-                    "WHERE s.publication_id = p.id "
+                    "DELETE FROM artifact_data_snapshots s USING artifacts p "
+                    "LEFT JOIN artifact_versions v "
+                    "  ON v.artifact_id = p.id AND v.number = p.head_version "
+                    "WHERE s.artifact_id = p.id "
                     "  AND (v.queries_hash IS NULL OR s.queries_hash IS DISTINCT FROM v.queries_hash)"
                 )
             )
@@ -927,9 +923,9 @@ class PublicationsPgRepository:
                     # unioned in even though another repository owns the last
                     # table, because leaving them out would have the GC delete
                     # live data.
-                    "SELECT html_key AS k FROM publication_versions "
-                    "UNION SELECT source_key AS k FROM publication_versions WHERE source_key IS NOT NULL "
-                    "UNION SELECT queries_key AS k FROM publication_versions WHERE queries_key IS NOT NULL "
+                    "SELECT html_key AS k FROM artifact_versions "
+                    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
+                    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()
@@ -943,25 +939,25 @@ class PublicationsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT p.id, COALESCE(MAX(d.generation), 0) FROM publications p "
-                    "LEFT JOIN artifact_data_snapshots d ON d.publication_id = p.id GROUP BY p.id"
+                    "SELECT p.id, COALESCE(MAX(d.generation), 0) FROM artifacts p "
+                    "LEFT JOIN artifact_data_snapshots d ON d.artifact_id = p.id GROUP BY p.id"
                 )
             ).all()
         return {str(pid): int(gen) for pid, gen in rows}
 
     def usage(self) -> dict[str, Any]:
-        """Per-owner and instance-wide publication/version/byte totals."""
+        """Per-owner and instance-wide artifact/version/byte totals."""
         with self._engine.connect() as conn:
             owners = (
                 conn.execute(
                     sa.text(
                         """
                         SELECT p.owner_user_id,
-                               COUNT(DISTINCT p.id) AS publications,
+                               COUNT(DISTINCT p.id) AS artifacts,
                                COUNT(v.number) AS versions,
                                COALESCE(SUM(v.html_bytes + v.source_bytes), 0) AS bytes
-                          FROM publications p
-                          LEFT JOIN publication_versions v ON v.publication_id = p.id
+                          FROM artifacts p
+                          LEFT JOIN artifact_versions v ON v.artifact_id = p.id
                          GROUP BY p.owner_user_id
                          ORDER BY p.owner_user_id
                         """
@@ -974,9 +970,9 @@ class PublicationsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT (SELECT COUNT(*) FROM publications) AS publications,
-                               (SELECT COUNT(*) FROM publication_versions) AS versions,
-                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM publication_versions) AS bytes
+                        SELECT (SELECT COUNT(*) FROM artifacts) AS artifacts,
+                               (SELECT COUNT(*) FROM artifact_versions) AS versions,
+                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM artifact_versions) AS bytes
                         """
                     )
                 )
@@ -987,37 +983,37 @@ class PublicationsPgRepository:
             "owners": [
                 {
                     "owner_user_id": o["owner_user_id"],
-                    "publications": int(o["publications"]),
+                    "artifacts": int(o["artifacts"]),
                     "versions": int(o["versions"]),
                     "bytes": int(o["bytes"]),
                 }
                 for o in owners
             ],
             "instance": {
-                "publications": int(totals["publications"]),
+                "artifacts": int(totals["artifacts"]),
                 "versions": int(totals["versions"]),
                 "bytes": int(totals["bytes"]),
             },
         }
 
     # -- above-read grants ---------------------------------------------
-    def grants_for(self, publication_id: str) -> list[dict[str, Any]]:
+    def grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM publication_grants WHERE publication_id = :pid ORDER BY group_id"),
-                    {"pid": publication_id},
+                    sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id"),
+                    {"pid": artifact_id},
                 )
                 .mappings()
                 .all()
             )
         return [dict(r) for r in rows]
 
-    def set_grant(self, publication_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
         """Upsert one above-read level.
 
-        This writes ``publication_grants`` only. The matching plain-read
-        ``resource_grants`` row that makes the publication visible at all is
+        This writes ``artifact_grants`` only. The matching plain-read
+        ``resource_grants`` row that makes the artifact visible at all is
         the access layer's job, so that ``/admin/access`` stays the single
         place a read grant is created and revoked.
         """
@@ -1025,24 +1021,24 @@ class PublicationsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO publication_grants (publication_id, group_id, level, assigned_by)
+                    INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
                     VALUES (:pid, :gid, :level, :by)
-                    ON CONFLICT (publication_id, group_id)
+                    ON CONFLICT (artifact_id, group_id)
                     DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
                                   assigned_at = current_timestamp
                     """
                 ),
-                {"pid": publication_id, "gid": group_id, "level": level, "by": assigned_by},
+                {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by},
             )
 
-    def remove_grant(self, publication_id: str, group_id: str) -> None:
+    def remove_grant(self, artifact_id: str, group_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM publication_grants WHERE publication_id = :pid AND group_id = :gid"),
-                {"pid": publication_id, "gid": group_id},
+                sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid"),
+                {"pid": artifact_id, "gid": group_id},
             )
 
-    def level_for_groups(self, publication_id: str, group_ids: list[str]) -> str | None:
+    def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
 
         Strongest, not first: a user in two groups must get the union of what
@@ -1053,8 +1049,8 @@ class PublicationsPgRepository:
             return None
         with self._engine.connect() as conn:
             levels = conn.execute(
-                sa.text("SELECT level FROM publication_grants WHERE publication_id = :pid AND group_id = ANY(:groups)"),
-                {"pid": publication_id, "groups": list(group_ids)},
+                sa.text("SELECT level FROM artifact_grants WHERE artifact_id = :pid AND group_id = ANY(:groups)"),
+                {"pid": artifact_id, "groups": list(group_ids)},
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
         return best
@@ -1067,8 +1063,8 @@ class PublicationsPgRepository:
         return int(
             conn.execute(
                 sa.text(
-                    "INSERT INTO publication_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
-                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = publication_counters.value + 1 "
+                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + 1 "
                     "RETURNING value"
                 ),
                 {"s": scope, "k": key, "b": bucket},
@@ -1078,13 +1074,13 @@ class PublicationsPgRepository:
     def read_counter(self, scope: str, key: str, bucket: str) -> int:
         with self._engine.connect() as conn:
             value = conn.execute(
-                sa.text("SELECT value FROM publication_counters WHERE scope = :s AND key = :k AND bucket = :b"),
+                sa.text("SELECT value FROM artifact_counters WHERE scope = :s AND key = :k AND bucket = :b"),
                 {"s": scope, "k": key, "b": bucket},
             ).scalar()
         return int(value or 0)
 
     # -- blob-deletion outbox ------------------------------------------
-    def enqueue_blob_deletions(self, conn: Connection, publication_id: str | None, keys: list[str]) -> None:
+    def enqueue_blob_deletions(self, conn: Connection, artifact_id: str | None, keys: list[str]) -> None:
         """Queue object keys for deletion in the caller's transaction.
 
         Enqueuing in the SAME transaction that removes the metadata is the
@@ -1092,11 +1088,11 @@ class PublicationsPgRepository:
         reconcile pass finds), never leave a live row pointing at a blob that
         is already gone.
         """
-        rows = [{"id": f"pbd_{uuid4().hex[:16]}", "key": key, "pid": publication_id} for key in keys if key]
+        rows = [{"id": f"pbd_{uuid4().hex[:16]}", "key": key, "pid": artifact_id} for key in keys if key]
         if not rows:
             return
         conn.execute(
-            sa.text("INSERT INTO publication_blob_deletions (id, object_key, publication_id) VALUES (:id, :key, :pid)"),
+            sa.text("INSERT INTO artifact_blob_deletions (id, object_key, artifact_id) VALUES (:id, :key, :pid)"),
             rows,
         )
 
@@ -1105,7 +1101,7 @@ class PublicationsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM publication_blob_deletions WHERE done_at IS NULL "
+                        "SELECT * FROM artifact_blob_deletions WHERE done_at IS NULL "
                         "ORDER BY requested_at, id LIMIT :limit"
                     ),
                     {"limit": max(1, int(limit))},
@@ -1121,7 +1117,7 @@ class PublicationsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE publication_blob_deletions "
+                    "UPDATE artifact_blob_deletions "
                     "SET attempts = attempts + 1, last_error = :err, "
                     "    done_at = CASE WHEN :done THEN current_timestamp ELSE done_at END "
                     "WHERE id = :id"
@@ -1133,7 +1129,7 @@ class PublicationsPgRepository:
     def _one(self, where: str, value: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
-                conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE {where}"), {"v": value})
+                conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE {where}"), {"v": value})
                 .mappings()
                 .first()
             )
@@ -1158,7 +1154,7 @@ class PublicationsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_PUB_COLS} FROM publications p WHERE {where} "
+                        f"SELECT {_PUB_COLS} FROM artifacts p WHERE {where} "
                         "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
@@ -1168,10 +1164,10 @@ class PublicationsPgRepository:
             )
         return [_row(r) for r in rows]  # type: ignore[misc]
 
-    def _version_keys(self, conn: Connection, publication_id: str) -> list[str]:
+    def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
-            sa.text("SELECT html_key, source_key, queries_key FROM publication_versions WHERE publication_id = :id"),
-            {"id": publication_id},
+            sa.text("SELECT html_key, source_key, queries_key FROM artifact_versions WHERE artifact_id = :id"),
+            {"id": artifact_id},
         ).all()
         keys: list[str] = []
         for html_key, source_key, queries_key in rows:

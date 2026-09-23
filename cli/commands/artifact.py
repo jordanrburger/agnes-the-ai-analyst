@@ -2,14 +2,14 @@
 
 Every subcommand is a thin 1:1 wrapper around one `/api/artifacts*` route
 (`app/api/artifacts.py`, `app/api/artifact_comments.py`) plus the
-publication axis of the generic sharing endpoint (`app/api/sharing.py`).
+artifact axis of the generic sharing endpoint (`app/api/sharing.py`).
 No business logic lives here — the server is the single source of truth for
 levels, quotas and state transitions; this module only shapes CLI flags into
 the JSON body the route expects and renders the JSON response back.
 
 Error rendering: the Artifacts error envelope is always
 ``{"error": <code>, "message": <prose>, "hint": <next step>?}`` (nested under
-``detail`` — see ``src/artifacts/errors.py::PublicationError.as_dict``),
+``detail`` — see ``src/artifacts/errors.py::ArtifactError.as_dict``),
 except the A3 PG-first-ratchet ``501`` which puts ``error``/``feature`` at the
 TOP level and ``detail`` is a plain string (``app/main.py``'s
 ``RequiresPostgresBackend`` handler). :func:`_fail` renders both shapes.
@@ -24,8 +24,7 @@ from typing import Any
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
-from cli.deprecation import deprecated_group_notice
-from cli.query_hints import publication_not_found_hint
+from cli.query_hints import artifact_not_found_hint
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
 
@@ -92,7 +91,7 @@ def _fail(resp, *, ref: str | None = None) -> None:
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
     if resp.status_code == 404 and ref is not None:
-        typer.echo(publication_not_found_hint(ref), err=True)
+        typer.echo(artifact_not_found_hint(ref), err=True)
     raise typer.Exit(1)
 
 
@@ -227,7 +226,7 @@ def create(
 
 
 def _submit_version(
-    publication_id: str,
+    artifact_id: str,
     *,
     html: Path | None,
     markdown: Path | None,
@@ -254,9 +253,9 @@ def _submit_version(
     if q is not None:
         body["queries"] = q
     _add_summary(body, summary, summary_file, keywords)
-    resp = api_post(f"{_BASE}/{publication_id}/versions", json=body)
+    resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
     if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -269,7 +268,7 @@ def _submit_version(
 
 @artifact_app.command("update")
 def update(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False),
     markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False),
     markdown_source: Path | None = typer.Option(None, "--markdown-source", exists=True, dir_okay=False),
@@ -289,7 +288,7 @@ def update(
 ):
     """Publish a new version — Editors only. Anyone else: `agnes artifact comment --file`."""
     _submit_version(
-        publication_id,
+        artifact_id,
         html=html,
         markdown=markdown,
         markdown_source=markdown_source,
@@ -306,17 +305,17 @@ def update(
 
 
 @artifact_app.command("delete-version")
-def delete_version(publication_id: str = _ARTIFACT_REF, number: int = typer.Argument(...)):
+def delete_version(artifact_id: str = _ARTIFACT_REF, number: int = typer.Argument(...)):
     """Delete a version (Editors) — never the head, the only one, or one an open passage comment quotes."""
-    resp = api_delete(f"{_BASE}/{publication_id}/versions/{number}")
+    resp = api_delete(f"{_BASE}/{artifact_id}/versions/{number}")
     if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo(f"v{number} deleted")
 
 
 @artifact_app.command("head")
 def head(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     value: str = typer.Argument(..., help='"latest" or a version number'),
 ):
     """Pin the head to a specific version, or back to the latest live one."""
@@ -329,9 +328,9 @@ def head(
             typer.echo('VALUE must be "latest" or an integer version number.', err=True)
             raise typer.Exit(2) from exc
         body = {"mode": "pinned", "number": number}
-    resp = api_put(f"{_BASE}/{publication_id}/head", json=body)
+    resp = api_put(f"{_BASE}/{artifact_id}/head", json=body)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     typer.echo(f"head_version={row.get('head_version')}")
 
@@ -341,7 +340,7 @@ _SORTS = ("updated", "created", "opens", "title")
 
 
 @artifact_app.command("list")
-def list_publications(
+def list_artifacts(
     query: str | None = typer.Argument(
         None, help="Search title, owner name/email, your own tags and the current summary and keywords"
     ),
@@ -435,7 +434,7 @@ def my_tags(as_json: bool = typer.Option(False, "--json")):
 
 @artifact_app.command("tag")
 def tag_artifact(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     add: list[str] = typer.Option([], "--add", help="Tag to add (repeatable)"),
     remove: list[str] = typer.Option([], "--remove", help="Tag to remove (repeatable)"),
     clear: bool = typer.Option(False, "--clear", help="Remove all your tags first"),
@@ -451,9 +450,9 @@ def tag_artifact(
     payload: dict = {"add": list(add), "remove": list(remove)}
     if clear:
         payload["tags"] = []
-    resp = api_put(f"{_BASE}/{publication_id}/tags", json=payload)
+    resp = api_put(f"{_BASE}/{artifact_id}/tags", json=payload)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -464,7 +463,7 @@ def tag_artifact(
 
 @artifact_app.command("summary")
 def summary_cmd(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     version: int | None = typer.Option(None, "--version", help="Version to edit (default: the current head)"),
     set_text: str | None = typer.Option(None, "--set", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(
@@ -492,15 +491,15 @@ def summary_cmd(
         typer.echo("--suggest cannot be combined with --set, --summary-file, --keywords or --clear.", err=True)
         raise typer.Exit(2)
     if version is None:
-        resp = api_get(f"{_BASE}/{publication_id}")
+        resp = api_get(f"{_BASE}/{artifact_id}")
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         version = resp.json().get("head_version")
         if version is None:
             typer.echo("This artifact has no live version yet; pass --version.", err=True)
             raise typer.Exit(2)
     if suggest:
-        _suggest_summary(publication_id, version, apply=apply, as_json=as_json)
+        _suggest_summary(artifact_id, version, apply=apply, as_json=as_json)
         return
     body: dict[str, Any] = {}
     if clear:
@@ -516,11 +515,11 @@ def summary_cmd(
     if kw is not None:
         body["keywords"] = kw
     if body:
-        resp = api_patch(f"{_BASE}/{publication_id}/versions/{version}/summary", json=body)
+        resp = api_patch(f"{_BASE}/{artifact_id}/versions/{version}/summary", json=body)
     else:
-        resp = api_get(f"{_BASE}/{publication_id}/versions/{version}")
+        resp = api_get(f"{_BASE}/{artifact_id}/versions/{version}")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -531,16 +530,16 @@ def summary_cmd(
     typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
 
 
-def _suggest_summary(publication_id: str, version: int, *, apply: bool, as_json: bool) -> None:
+def _suggest_summary(artifact_id: str, version: int, *, apply: bool, as_json: bool) -> None:
     """``summary --suggest``: one model call on the server (up to its own
     budget, ~60 s by default), so the request waits longer than the usual 30 s."""
-    resp = api_post(f"{_BASE}/{publication_id}/versions/{version}/summary/suggest", json={}, timeout=120.0)
+    resp = api_post(f"{_BASE}/{artifact_id}/versions/{version}/summary/suggest", json={}, timeout=120.0)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     suggestion = resp.json()
     if apply:
         resp = api_patch(
-            f"{_BASE}/{publication_id}/versions/{version}/summary",
+            f"{_BASE}/{artifact_id}/versions/{version}/summary",
             json={
                 "summary": suggestion.get("summary"),
                 "keywords": suggestion.get("keywords") or [],
@@ -548,7 +547,7 @@ def _suggest_summary(publication_id: str, version: int, *, apply: bool, as_json:
             },
         )
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         row = resp.json()
         if as_json:
             typer.echo(json.dumps(row, indent=2, default=str))
@@ -568,15 +567,15 @@ def _suggest_summary(publication_id: str, version: int, *, apply: bool, as_json:
 
 @artifact_app.command("show")
 def show(
-    publication_id: str = _ARTIFACT_REF,
-    version: int | None = typer.Option(None, "--version", help="Show one version instead of the publication"),
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Show one version instead of the artifact"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """One publication's metadata, or one of its versions with --version."""
-    path = f"{_BASE}/{publication_id}" if version is None else f"{_BASE}/{publication_id}/versions/{version}"
+    """One artifact's metadata, or one of its versions with --version."""
+    path = f"{_BASE}/{artifact_id}" if version is None else f"{_BASE}/{artifact_id}/versions/{version}"
     resp = api_get(path)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -597,11 +596,11 @@ def show(
 
 
 @artifact_app.command("versions")
-def versions(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """List an artifact's versions."""
-    resp = api_get(f"{_BASE}/{publication_id}/versions")
+    resp = api_get(f"{_BASE}/{artifact_id}/versions")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     rows = body.get("data", [])
     if as_json:
@@ -619,14 +618,14 @@ def versions(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
 
 @artifact_app.command("diff")
 def diff(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     spec: str = typer.Argument(..., metavar="A..B", help="e.g. 1..3"),
     fmt: str = typer.Option("unified", "--format", help="unified | json | html"),
 ):
     """Diff two versions."""
-    resp = api_get(f"{_BASE}/{publication_id}/diff/{spec}", params={"fmt": fmt})
+    resp = api_get(f"{_BASE}/{artifact_id}/diff/{spec}", params={"fmt": fmt})
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo(resp.text)
 
 
@@ -648,7 +647,7 @@ def _comment_line(row: dict) -> str:
 
 @artifact_app.command("comments")
 def comments(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
     kind: str | None = typer.Option(None, "--kind", help="passage | document"),
     version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
@@ -657,9 +656,9 @@ def comments(
 ):
     """List comments (passage and document), or print one in full with --thread."""
     if thread is not None:
-        resp = api_get(f"{_BASE}/{publication_id}/comments/{thread}")
+        resp = api_get(f"{_BASE}/{artifact_id}/comments/{thread}")
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         row = resp.json()
         if as_json:
             typer.echo(json.dumps(row, indent=2, default=str))
@@ -672,9 +671,9 @@ def comments(
             typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
         return
     params = {k: v for k, v in (("status", status), ("kind", kind), ("version", version)) if v is not None}
-    resp = api_get(f"{_BASE}/{publication_id}/comments", params=params or None)
+    resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     rows = body.get("data", [])
     if as_json:
@@ -689,7 +688,7 @@ def comments(
 
 @artifact_app.command("comment")
 def comment(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     file: Path | None = typer.Option(
         None, "--file", exists=True, dir_okay=False, help="Markdown file — a document comment (max 200 KB)"
     ),
@@ -711,9 +710,9 @@ def comment(
         if thread is None:
             typer.echo("--thread is required with --delete.", err=True)
             raise typer.Exit(2)
-        resp = api_delete(f"{_BASE}/{publication_id}/comments/{thread}")
+        resp = api_delete(f"{_BASE}/{artifact_id}/comments/{thread}")
         if resp.status_code != 204:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         typer.echo(f"thread {thread} deleted")
         return
     if (file is None) == (body_text is None):
@@ -721,7 +720,7 @@ def comment(
         raise typer.Exit(2)
     text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
     if thread is not None:
-        resp = api_post(f"{_BASE}/{publication_id}/comments/{thread}/replies", json={"body": text})
+        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json={"body": text})
     else:
         payload: dict[str, Any] = {"body": text}
         if quote is not None:
@@ -733,9 +732,9 @@ def comment(
             payload["version"] = version
         if title is not None:
             payload["title"] = title
-        resp = api_post(f"{_BASE}/{publication_id}/comments", json=payload)
+        resp = api_post(f"{_BASE}/{artifact_id}/comments", json=payload)
     if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -748,7 +747,7 @@ def comment(
 
 @artifact_app.command("comment-status")
 def comment_status(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     thread_id: str = typer.Argument(..., help="The comment's id (from `artifact comments`)"),
     addressed_in: int | None = typer.Option(None, "--addressed-in", help="Mark addressed in this version number"),
     dismiss: bool = typer.Option(False, "--dismiss", help="Dismiss it (the author: withdraw your own)"),
@@ -771,9 +770,9 @@ def comment_status(
         body = {"status": "open"}
     if note is not None:
         body["note"] = note
-    resp = api_patch(f"{_BASE}/{publication_id}/comments/{thread_id}", json=body)
+    resp = api_patch(f"{_BASE}/{artifact_id}/comments/{thread_id}", json=body)
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -783,7 +782,7 @@ def comment_status(
 
 @artifact_app.command("share")
 def share(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     group: str | None = typer.Option(None, "--group", help='Group id to grant, or "everyone"'),
     level: str | None = typer.Option(
         None, "--level", help="reader | commenter | editor (or read | contribute | manage)"
@@ -793,9 +792,9 @@ def share(
     """Give a group a role — Reader, Commenter or Editor — or revoke it; no flags shows the current sharing."""
 
     if not group and not remove and level is None:
-        resp = api_get(f"/api/sharing/publication/{publication_id}")
+        resp = api_get(f"/api/sharing/artifact/{artifact_id}")
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         state = resp.json()
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
@@ -814,9 +813,9 @@ def share(
     if group is not None and stored is None:
         typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
-    resp = api_get(f"/api/sharing/publication/{publication_id}")
+    resp = api_get(f"/api/sharing/artifact/{artifact_id}")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     state = resp.json()
     group_ids = set(state.get("group_ids") or [])
     levels = dict(state.get("levels") or {})
@@ -830,11 +829,11 @@ def share(
         else:
             levels[group] = stored
     resp = api_put(
-        f"/api/sharing/publication/{publication_id}",
+        f"/api/sharing/artifact/{artifact_id}",
         json={"group_ids": sorted(group_ids), "levels": levels},
     )
     if resp.status_code not in (200, 202):
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     result = resp.json()
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
 
@@ -862,7 +861,7 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
 
 @artifact_app.command("settings")
 def settings(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
     status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions and comments)"),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
@@ -913,19 +912,19 @@ def settings(
     }
     row: dict | None = None
     if visibility is not None:
-        resp = api_put(f"{_BASE}/{publication_id}/visibility", json={"visibility": visibility})
+        resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         row = resp.json()
     if fields:
-        resp = api_patch(f"{_BASE}/{publication_id}", json=fields)
+        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         row = resp.json()
     if row is None:
-        resp = api_get(f"{_BASE}/{publication_id}")
+        resp = api_get(f"{_BASE}/{artifact_id}")
         if resp.status_code != 200:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -946,16 +945,16 @@ def settings(
 
 
 @artifact_app.command("links")
-def links(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+def links(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """Print every link to an artifact (the detail page's Open / Copy link buttons).
 
     The reader-host links also answer a request carrying
     `Authorization: Bearer <PAT>`, so a script can fetch the Markdown export
     with the same token the CLI uses.
     """
-    resp = api_get(f"{_BASE}/{publication_id}")
+    resp = api_get(f"{_BASE}/{artifact_id}")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     url = row.get("url")
     out = {
@@ -965,7 +964,7 @@ def links(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
         "meta_url": row.get("meta_url"),
         "versions_url": row.get("versions_url"),
         "export_markdown": f"{url}/export/markdown" if url else None,
-        "api": f"{_BASE}/{row.get('id') or publication_id}",
+        "api": f"{_BASE}/{row.get('id') or artifact_id}",
     }
     if as_json:
         typer.echo(json.dumps(out, indent=2))
@@ -978,17 +977,17 @@ def links(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
 
 
 @artifact_app.command("visibility")
-def visibility(publication_id: str = _ARTIFACT_REF, value: str = typer.Argument(..., help="instance | public")):
-    """Set a publication's visibility."""
-    resp = api_put(f"{_BASE}/{publication_id}/visibility", json={"visibility": value})
+def visibility(artifact_id: str = _ARTIFACT_REF, value: str = typer.Argument(..., help="instance | public")):
+    """Set an artifact's visibility."""
+    resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": value})
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo(f"visibility={value}")
 
 
 @artifact_app.command("password")
 def password(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     clear: bool = typer.Option(False, "--clear", help="Remove the password lock"),
 ):
     """Set (prompts, hidden) or clear (--clear) the password on a public link.
@@ -998,59 +997,59 @@ def password(
     already decides who may open it. --clear works on any artifact.
     """
     if clear:
-        resp = api_delete(f"{_BASE}/{publication_id}/password")
+        resp = api_delete(f"{_BASE}/{artifact_id}/password")
         if resp.status_code != 204:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         typer.echo("password cleared")
         return
     value = typer.prompt("Password", hide_input=True)
-    resp = api_put(f"{_BASE}/{publication_id}/password", json={"password": value})
+    resp = api_put(f"{_BASE}/{artifact_id}/password", json={"password": value})
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo("password set")
 
 
 @artifact_app.command("rotate-link")
-def rotate_link(publication_id: str = _ARTIFACT_REF):
+def rotate_link(artifact_id: str = _ARTIFACT_REF):
     """Burn the current share link and mint a new one."""
-    resp = api_post(f"{_BASE}/{publication_id}/rotate-link")
+    resp = api_post(f"{_BASE}/{artifact_id}/rotate-link")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     typer.echo(row.get("url") or f"share_id={row.get('share_id')}")
 
 
 @artifact_app.command("trash")
-def trash(publication_id: str = _ARTIFACT_REF):
-    """Move a publication to trash (recoverable with `restore`)."""
-    resp = api_delete(f"{_BASE}/{publication_id}")
+def trash(artifact_id: str = _ARTIFACT_REF):
+    """Move an artifact to trash (recoverable with `restore`)."""
+    resp = api_delete(f"{_BASE}/{artifact_id}")
     if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
-    typer.echo(f"{publication_id} trashed")
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} trashed")
 
 
 @artifact_app.command("restore")
-def restore(publication_id: str = _ARTIFACT_REF):
-    """Restore a trashed publication."""
-    resp = api_post(f"{_BASE}/{publication_id}/restore")
+def restore(artifact_id: str = _ARTIFACT_REF):
+    """Restore a trashed artifact."""
+    resp = api_post(f"{_BASE}/{artifact_id}/restore")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    typer.echo(f"{publication_id} restored")
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} restored")
 
 
 @artifact_app.command("purge")
 def purge(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     yes: bool = typer.Option(False, "--yes", help="Required — this is irreversible"),
 ):
-    """Permanently delete a publication and its blobs. Irreversible."""
+    """Permanently delete an artifact and its blobs. Irreversible."""
     if not yes:
         typer.echo("Purging is irreversible. Pass --yes to confirm.", err=True)
         raise typer.Exit(2)
-    resp = api_delete(f"{_BASE}/{publication_id}/purge")
+    resp = api_delete(f"{_BASE}/{artifact_id}/purge")
     if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
-    typer.echo(f"{publication_id} purged")
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} purged")
 
 
 # ---------------------------------------------------------------------------
@@ -1060,7 +1059,7 @@ def purge(
 
 @artifact_app.command("data")
 def data(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     refresh: bool = typer.Option(False, "--refresh", help="Enqueue a refresh first, then show the manifest"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -1068,13 +1067,13 @@ def data(
     (`shared` mode only — `viewer` snapshots belong to one reader, spec
     §2.3). Pass --refresh to enqueue a refresh (manager-only) first."""
     if refresh:
-        resp = api_post(f"{_BASE}/{publication_id}/data/refresh")
+        resp = api_post(f"{_BASE}/{artifact_id}/data/refresh")
         if resp.status_code != 202:
-            _fail(resp, ref=publication_id)
+            _fail(resp, ref=artifact_id)
         typer.echo(f"refresh queued: job_id={resp.json().get('job_id')}", err=True)
-    resp = api_get(f"{_BASE}/{publication_id}/data")
+    resp = api_get(f"{_BASE}/{artifact_id}/data")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -1091,7 +1090,7 @@ def data(
 
 @artifact_app.command("data-settings")
 def data_settings(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     mode: str | None = typer.Option(None, "--mode", help="none | shared | viewer"),
     identity: str | None = typer.Option(None, "--identity", help="Service account id backing shared mode"),
     cadence: int | None = typer.Option(None, "--cadence", help="Minimum seconds between refreshes"),
@@ -1118,11 +1117,11 @@ def data_settings(
     if public_snapshot is not None:
         fields["public_snapshot_allowed"] = public_snapshot
     if fields:
-        resp = api_put(f"{_BASE}/{publication_id}/data-settings", json=fields)
+        resp = api_put(f"{_BASE}/{artifact_id}/data-settings", json=fields)
     else:
-        resp = api_get(f"{_BASE}/{publication_id}/data-settings")
+        resp = api_get(f"{_BASE}/{artifact_id}/data-settings")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -1135,11 +1134,11 @@ def data_settings(
 
 
 @artifact_app.command("reads")
-def reads(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """Readership summary + recent reads (spec §3). Manage-level only."""
-    resp = api_get(f"{_BASE}/{publication_id}/reads")
+    resp = api_get(f"{_BASE}/{artifact_id}/reads")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -1160,11 +1159,11 @@ artifact_app.add_typer(webhook_app, name="webhook")
 
 
 @webhook_app.command("list")
-def webhook_list(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+def webhook_list(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """List an artifact's registered webhooks."""
-    resp = api_get(f"{_BASE}/{publication_id}/webhooks")
+    resp = api_get(f"{_BASE}/{artifact_id}/webhooks")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     rows = body.get("data", [])
     if as_json:
@@ -1179,7 +1178,7 @@ def webhook_list(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Opti
 
 @webhook_app.command("add")
 def webhook_add(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     url: str = typer.Option(..., "--url"),
     events: str = typer.Option(
         "read,version,comment",
@@ -1190,9 +1189,9 @@ def webhook_add(
 ):
     """Register one change webhook. The signing secret is shown ONCE."""
     event_list = [e.strip() for e in events.split(",") if e.strip()]
-    resp = api_post(f"{_BASE}/{publication_id}/webhooks", json={"url": url, "events": event_list})
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json={"url": url, "events": event_list})
     if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -1205,24 +1204,24 @@ def webhook_add(
 
 
 @webhook_app.command("remove")
-def webhook_remove(publication_id: str = _ARTIFACT_REF, webhook_id: str = typer.Argument(...)):
+def webhook_remove(artifact_id: str = _ARTIFACT_REF, webhook_id: str = typer.Argument(...)):
     """Delete a webhook."""
-    resp = api_delete(f"{_BASE}/{publication_id}/webhooks/{webhook_id}")
+    resp = api_delete(f"{_BASE}/{artifact_id}/webhooks/{webhook_id}")
     if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo(f"webhook {webhook_id} removed")
 
 
 @webhook_app.command("test")
 def webhook_test(
-    publication_id: str = _ARTIFACT_REF,
+    artifact_id: str = _ARTIFACT_REF,
     webhook_id: str = typer.Argument(...),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Send one test delivery now and show how the receiver answered."""
-    resp = api_post(f"{_BASE}/{publication_id}/webhooks/{webhook_id}/test", json={})
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks/{webhook_id}/test", json={})
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
         typer.echo(json.dumps(result, indent=2, default=str))
@@ -1236,54 +1235,6 @@ def webhook_test(
     raise typer.Exit(1)
 
 
-# ---------------------------------------------------------------------------
-# `agnes publish …` — DEPRECATED alias of `agnes artifact …`
-# ---------------------------------------------------------------------------
-# Same shape as `cli/commands/admin_semantic_model.py`: a dedicated Typer
-# (never the same instance registered under two names — a shared instance
-# cannot print a notice that names which spelling was actually typed),
-# hidden commands that delegate to the SAME functions above, so this alias
-# can never drift from what it forwards to.
-
-publish_app = typer.Typer(help="(deprecated alias of `agnes artifact`)")
-publish_app.callback()(deprecated_group_notice("publish", "artifact"))
-
-for _name, _fn in (
-    ("create", create),
-    ("update", update),
-    ("delete-version", delete_version),
-    ("head", head),
-    ("list", list_publications),
-    ("show", show),
-    ("versions", versions),
-    ("diff", diff),
-    ("comments", comments),
-    ("comment", comment),
-    ("comment-status", comment_status),
-    ("share", share),
-    ("visibility", visibility),
-    ("password", password),
-    ("rotate-link", rotate_link),
-    ("trash", trash),
-    ("restore", restore),
-    ("purge", purge),
-    ("data", data),
-    ("data-settings", data_settings),
-    ("reads", reads),
-):
-    publish_app.command(_name, hidden=True)(_fn)
-
-_publish_webhook_app = typer.Typer(hidden=True)
-for _name, _fn in (
-    ("list", webhook_list),
-    ("add", webhook_add),
-    ("remove", webhook_remove),
-    ("test", webhook_test),
-):
-    _publish_webhook_app.command(_name)(_fn)
-publish_app.add_typer(_publish_webhook_app, name="webhook", hidden=True)
-
-
 # Readers' watches — their own module (cli/commands/artifact_watch.py).
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -1294,4 +1245,4 @@ artifact_app.add_typer(_watch_app, name="watch")
 webhook_app.command("test-url")(_webhook_test_url)
 
 
-__all__ = ["artifact_app", "publish_app"]
+__all__ = ["artifact_app"]

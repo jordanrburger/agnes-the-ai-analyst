@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Seed the Artifacts user-test set on the local Publications compose stack.
+"""Seed the Artifacts user-test set on the local Artifacts compose stack.
 
-    /path/to/.venv/bin/python tests/e2e/publications/demo/seed.py
+    /path/to/.venv/bin/python tests/e2e/artifacts/demo/seed.py
 
 What it does, in order:
 
@@ -36,7 +36,7 @@ Env:
   DEMO_WEBHOOK_URL   public https URL of your webhook receiver (e.g. an
                      HTTPS tunnel to webhook_receiver.py). Without it the seed
                      shows the SSRF guard refusing a local http URL.
-  AGNES_E2E_PUBLICATIONS_PORT  main-origin port (default 8010)
+  AGNES_E2E_ARTIFACTS_PORT  main-origin port (default 8010)
 """
 
 from __future__ import annotations
@@ -166,7 +166,7 @@ def ensure_service_account(c, slug: str, name: str) -> dict:
 
 
 def retire_e2e_accounts(c) -> int:
-    """Deactivate the throwaway service accounts the Publications e2e suite
+    """Deactivate the throwaway service accounts the Artifacts e2e suite
     creates on every run (`e2e-artifact-data-<n>`), so the people pickers the
     tester uses (Access -> By person, the technical-account list) show the
     test cast rather than dozens of leftovers. Deactivated, not deleted."""
@@ -382,7 +382,7 @@ def share(c, art_id: str, levels: dict[str, str]) -> None:
     elevated = {g: lvl for g, lvl in levels.items() if lvl != "reader"}
     dc.expect(
         c.put(
-            f"/api/sharing/publication/{art_id}",
+            f"/api/sharing/artifact/{art_id}",
             json={"group_ids": list(levels), "levels": elevated, "confirm_broad_share": True},
         ),
         200,
@@ -666,7 +666,7 @@ def reset_watch_prerequisites(c, dev_id: str) -> list[str]:
     "Artifact watcher…" are the only agents touched."""
     done = []
     for w in dc.expect(c.get("/api/me/artifact-watches"), 200).get("data", []):
-        dc.expect(c.delete(f"/api/artifacts/{w['publication_id']}/watches/{w['id']}"), 204)
+        dc.expect(c.delete(f"/api/artifacts/{w['artifact_id']}/watches/{w['id']}"), 204)
         done.append(f"watch {w['id']}")
     for ch in dc.expect(c.get("/api/me/artifact-watch-channels"), 200).get("data", []):
         dc.expect(c.delete(f"/api/me/artifact-watch-channels/{ch['id']}"), 204)
@@ -732,7 +732,7 @@ def seed_09(c, state, g, sa) -> tuple[dict, list[str]]:
     my_tags(c, art["id"], ["finance", "board", "live-data"])
     lines = []
     r = c.put(
-        f"/api/sharing/publication/{art['id']}",
+        f"/api/sharing/artifact/{art['id']}",
         json={"group_ids": [g["Finance"], g["Sales"]], "levels": {}, "confirm_broad_share": True},
     )
     lines.append(f"share with Finance + Sales -> {r.status_code} {r.text[:160]}")
@@ -870,7 +870,7 @@ def main() -> None:
     c = dc.api()
     health = c.get("/api/health")
     if health.status_code != 200:
-        dc.die(f"stack not reachable at {dc.MAIN} - is the Publications compose stack up?", health)
+        dc.die(f"stack not reachable at {dc.MAIN} - is the Artifacts compose stack up?", health)
     state = load_state()
 
     print("Identity")

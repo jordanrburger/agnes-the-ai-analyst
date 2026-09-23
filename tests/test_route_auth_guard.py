@@ -152,7 +152,7 @@ def _is_authenticated(dependant, recognized_calls, seen=None) -> bool:
             return True
         if getattr(call, "__qualname__", "").startswith("require_resource_access.<locals>"):
             return True
-        if getattr(call, "__qualname__", "").startswith("require_publication_level.<locals>"):
+        if getattr(call, "__qualname__", "").startswith("require_artifact_level.<locals>"):
             return True
         if _is_authenticated(sub, recognized_calls, seen):
             return True

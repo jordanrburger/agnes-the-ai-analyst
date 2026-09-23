@@ -1,13 +1,13 @@
-"""Publications main-origin REST API — DuckDB-side, service faked.
+"""Artifacts main-origin REST API — DuckDB-side, service faked.
 
-``publications_repo()`` (and every table Publications touches) is
+``artifacts_repo()`` (and every table Artifacts touches) is
 Postgres-only (A3 ratchet), so exercising `app/api/artifacts.py`'s
 routing/gating logic against `seeded_app` (DuckDB-backed) needs the service
-and the ``require_publication_level`` gate swapped for in-memory fakes via
+and the ``require_artifact_level`` gate swapped for in-memory fakes via
 `app.dependency_overrides` — the exact mechanism the plan names ("the
 service faked through app.api.artifacts._service dependency"). The real,
 unfaked end-to-end path (real Postgres, real repos, real gating) is
-`tests/db_pg/test_publications_api_pg.py`.
+`tests/db_pg/test_artifacts_api_pg.py`.
 
 A small number of tests here intentionally do NOT override anything, to pin
 the DuckDB fail-clean contract: `/api/admin/artifacts/usage` and
@@ -56,9 +56,9 @@ def _now():
     return datetime.now(UTC)
 
 
-class FakePublicationsRepo:
-    """In-memory stand-in for `PublicationsPgRepository` — same method
-    surface `PublicationsService` calls, no SQL anywhere."""
+class FakeArtifactsRepo:
+    """In-memory stand-in for `ArtifactsPgRepository` — same method
+    surface `ArtifactsService` calls, no SQL anywhere."""
 
     def __init__(self) -> None:
         self.engine = _FakeEngine()
@@ -72,7 +72,7 @@ class FakePublicationsRepo:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
 
-    # -- the publication row --------------------------------------------
+    # -- the artifact row --------------------------------------------
     def create(
         self,
         *,
@@ -114,8 +114,8 @@ class FakePublicationsRepo:
         self._pubs[pub_id] = row
         return dict(row)
 
-    def get(self, publication_id: str) -> dict | None:
-        row = self._pubs.get(publication_id)
+    def get(self, artifact_id: str) -> dict | None:
+        row = self._pubs.get(artifact_id)
         return dict(row) if row else None
 
     def list_for_user(self, user_id, *, group_ids, status=None, q=None, limit=50) -> list[dict]:
@@ -162,42 +162,42 @@ class FakePublicationsRepo:
         ]
         return decorated[offset : offset + limit], len(decorated)
 
-    def update_settings(self, publication_id: str, **fields) -> dict:
-        row = self._pubs[publication_id]
+    def update_settings(self, artifact_id: str, **fields) -> dict:
+        row = self._pubs[artifact_id]
         row.update(fields)
         row["updated_at"] = _now()
         return dict(row)
 
-    def update_settings_in(self, conn, publication_id: str, **fields) -> None:
+    def update_settings_in(self, conn, artifact_id: str, **fields) -> None:
         if fields:
-            self._pubs[publication_id].update(fields)
-            self._pubs[publication_id]["updated_at"] = _now()
+            self._pubs[artifact_id].update(fields)
+            self._pubs[artifact_id]["updated_at"] = _now()
 
-    def bump_share_generation(self, conn, publication_id: str) -> int:
-        row = self._pubs[publication_id]
+    def bump_share_generation(self, conn, artifact_id: str) -> int:
+        row = self._pubs[artifact_id]
         row["share_generation"] = int(row.get("share_generation") or 0) + 1
         return row["share_generation"]
 
-    def rotate_share_id(self, publication_id: str) -> str:
+    def rotate_share_id(self, artifact_id: str) -> str:
         new_id = self._new_id("shr_")
-        self._pubs[publication_id]["share_id"] = new_id
+        self._pubs[artifact_id]["share_id"] = new_id
         return new_id
 
-    def delete_in(self, conn, publication_id: str) -> list[str]:
+    def delete_in(self, conn, artifact_id: str) -> list[str]:
         keys = [
             k
             for (pid, _n), v in self._versions.items()
-            if pid == publication_id
+            if pid == artifact_id
             for k in (v.get("html_key"), v.get("source_key"))
             if k
         ]
-        self._versions = {k: v for k, v in self._versions.items() if k[0] != publication_id}
-        self._pubs.pop(publication_id, None)
+        self._versions = {k: v for k, v in self._versions.items() if k[0] != artifact_id}
+        self._pubs.pop(artifact_id, None)
         return keys
 
     # -- versions ---------------------------------------------------------
-    def allocate_version_number(self, conn, publication_id: str) -> int:
-        row = self._pubs[publication_id]
+    def allocate_version_number(self, conn, artifact_id: str) -> int:
+        row = self._pubs[artifact_id]
         n = row["next_version"]
         row["next_version"] += 1
         return n
@@ -205,7 +205,7 @@ class FakePublicationsRepo:
     def reserve_version(
         self,
         conn,
-        publication_id,
+        artifact_id,
         number,
         *,
         author_user_id,
@@ -222,11 +222,11 @@ class FakePublicationsRepo:
         summary=None,
         keywords=None,
     ) -> None:
-        self._versions[(publication_id, number)] = {
+        self._versions[(artifact_id, number)] = {
             "summary": summary,
             "keywords": keywords,
             "summary_source": "author" if summary else None,
-            "publication_id": publication_id,
+            "artifact_id": artifact_id,
             "number": number,
             "state": "reserved",
             "author_user_id": author_user_id,
@@ -247,14 +247,14 @@ class FakePublicationsRepo:
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, publication_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
-        v = self._versions[(publication_id, number)]
+    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+        v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()
         )
 
-    def get_version(self, publication_id: str, number: int) -> dict | None:
-        v = self._versions.get((publication_id, number))
+    def get_version(self, artifact_id: str, number: int) -> dict | None:
+        v = self._versions.get((artifact_id, number))
         return dict(v) if v else None
 
     def _head_summary(self, pub: dict) -> dict:
@@ -265,8 +265,8 @@ class FakePublicationsRepo:
             "head_summary_source": head.get("summary_source"),
         }
 
-    def set_version_summary(self, publication_id: str, number: int, **fields) -> dict | None:
-        v = self._versions.get((publication_id, number))
+    def set_version_summary(self, artifact_id: str, number: int, **fields) -> dict | None:
+        v = self._versions.get((artifact_id, number))
         if v is None:
             return None
         if "summary" in fields:
@@ -276,20 +276,18 @@ class FakePublicationsRepo:
             v["keywords"] = fields["keywords"]
         return dict(v)
 
-    def list_versions(self, publication_id: str, *, states=("live",)) -> list[dict]:
-        return [dict(v) for (pid, _n), v in self._versions.items() if pid == publication_id and v["state"] in states]
+    def list_versions(self, artifact_id: str, *, states=("live",)) -> list[dict]:
+        return [dict(v) for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] in states]
 
-    def delete_version(self, conn, publication_id: str, number: int) -> dict:
-        row = self._versions.pop((publication_id, number), None)
+    def delete_version(self, conn, artifact_id: str, number: int) -> dict:
+        row = self._versions.pop((artifact_id, number), None)
         if row is None:
-            raise KeyError(f"{publication_id}@v{number}")
+            raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
-    def recompute_head(self, conn, publication_id: str) -> int | None:
-        pub = self._pubs[publication_id]
-        live = [
-            v["number"] for (pid, _n), v in self._versions.items() if pid == publication_id and v["state"] == "live"
-        ]
+    def recompute_head(self, conn, artifact_id: str) -> int | None:
+        pub = self._pubs[artifact_id]
+        live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
         if pub["head_mode"] == "pinned" and pub["head_version"] in live:
             head = pub["head_version"]
         else:
@@ -306,21 +304,21 @@ class FakePublicationsRepo:
         return self._counters[k]
 
     # -- group grants (the contribute/manage level, spec §7) -------------
-    def grants_for(self, publication_id: str) -> list[dict]:
+    def grants_for(self, artifact_id: str) -> list[dict]:
         return [
-            {"publication_id": pid, "group_id": gid, "level": level}
+            {"artifact_id": pid, "group_id": gid, "level": level}
             for (pid, gid), level in self._grants.items()
-            if pid == publication_id
+            if pid == artifact_id
         ]
 
-    def set_grant(self, publication_id: str, group_id: str, level: str, *, assigned_by=None) -> None:
-        self._grants[(publication_id, group_id)] = level
+    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by=None) -> None:
+        self._grants[(artifact_id, group_id)] = level
 
-    def remove_grant(self, publication_id: str, group_id: str) -> None:
-        self._grants.pop((publication_id, group_id), None)
+    def remove_grant(self, artifact_id: str, group_id: str) -> None:
+        self._grants.pop((artifact_id, group_id), None)
 
     # -- blob-deletion outbox -------------------------------------------
-    def enqueue_blob_deletions(self, conn, publication_id, keys) -> None:
+    def enqueue_blob_deletions(self, conn, artifact_id, keys) -> None:
         pass  # nothing in these tests reads the outbox back
 
 
@@ -334,11 +332,11 @@ class FakeCommentsRepo:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
 
-    def create_thread(self, *, publication_id, version_number, selector, body, title=None, author_user_id=None) -> dict:
+    def create_thread(self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
-            "publication_id": publication_id,
+            "artifact_id": artifact_id,
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
@@ -361,21 +359,21 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, publication_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
     ) -> list[dict]:
         return [
             dict(t)
             for t in self._threads.values()
-            if t["publication_id"] == publication_id
+            if t["artifact_id"] == artifact_id
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
-    def counts(self, publication_id: str, *, author_user_id=None) -> dict:
+    def counts(self, artifact_id: str, *, author_user_id=None) -> dict:
         out = {"open": 0, "addressed": 0, "dismissed": 0}
-        for t in self.list_threads(publication_id, author_user_id=author_user_id):
+        for t in self.list_threads(artifact_id, author_user_id=author_user_id):
             out[t["status"]] += 1
         return out
 
@@ -397,11 +395,11 @@ class FakeCommentsRepo:
     def delete_thread(self, thread_id: str) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
-    def count_threads_referencing(self, publication_id: str, version_number: int, *, open_only=True) -> int:
+    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
         return sum(
             1
             for t in self._threads.values()
-            if t["publication_id"] == publication_id
+            if t["artifact_id"] == artifact_id
             and t["version_number"] == version_number
             and t["selector"]
             and (not open_only or t["status"] == "open")
@@ -425,16 +423,16 @@ class FakeCommentsRepo:
         return total
 
 
-def _fake_require_level(fake_repo: FakePublicationsRepo, required: str):
-    """Replacement for `require_publication_level(required)` bound to the
+def _fake_require_level(fake_repo: FakeArtifactsRepo, required: str):
+    """Replacement for `require_artifact_level(required)` bound to the
     fake repo — 404 (never 403) when the row is invisible, matching the real
     dependency's contract, but computed from in-memory state instead of
-    `publication_grants`/`resource_grants` (both out of reach on DuckDB)."""
+    `artifact_grants`/`resource_grants` (both out of reach on DuckDB)."""
 
     from fastapi import Depends
 
     def _dep_impl(request: Request, user: dict = Depends(get_current_user)) -> tuple[dict, dict, str]:
-        pub = fake_repo.get(request.path_params["publication_id"])
+        pub = fake_repo.get(request.path_params["artifact_id"])
         level = None
         if pub is not None:
             if pub["owner_user_id"] == human_id(user):
@@ -442,7 +440,7 @@ def _fake_require_level(fake_repo: FakePublicationsRepo, required: str):
             elif pub["visibility"] == "instance" and pub["instance_audience"] == "everyone":
                 level = "read"
         if pub is None or level is None:
-            raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if _LEVEL_ORDER.index(level) < _LEVEL_ORDER.index(required):
             raise HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
         return user, pub, level
@@ -451,8 +449,8 @@ def _fake_require_level(fake_repo: FakePublicationsRepo, required: str):
 
 
 @pytest.fixture
-def fake_repo() -> FakePublicationsRepo:
-    return FakePublicationsRepo()
+def fake_repo() -> FakeArtifactsRepo:
+    return FakeArtifactsRepo()
 
 
 @pytest.fixture
@@ -474,14 +472,14 @@ def fake_config() -> dict:
 
 @pytest.fixture
 def fake_service(fake_repo, fake_comments_repo, fake_config):
-    from app.instance_config import publications_limits
-    from src.artifacts.service import PublicationsService
+    from app.instance_config import artifacts_limits
+    from src.artifacts.service import ArtifactsService
 
-    return PublicationsService(
+    return ArtifactsService(
         repo=fake_repo,
         comments_repo=fake_comments_repo,
         store=FakeObjectStore(),
-        limits=publications_limits(),
+        limits=artifacts_limits(),
         config=fake_config,
     )
 
@@ -490,7 +488,7 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
 def client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
     app = seeded_app["client"].app
 
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
 
     app.dependency_overrides[artifacts._service] = lambda: fake_service
     app.dependency_overrides[artifact_comments._service] = lambda: fake_service
@@ -539,9 +537,9 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
-def test_non_visible_publication_is_404_not_403(client: TestClient, other_user_headers, created_pub):
+def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
-    assert r.status_code == 404 and r.json()["detail"]["error"] == "publication_not_found"
+    assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
 
 
 def test_visibility_public_refused_when_external_access_denied(
@@ -585,7 +583,7 @@ def test_create_requires_exactly_one_of_html_or_markdown(client: TestClient, aut
     assert neither.status_code == 400 and neither.json()["detail"]["error"] == "invalid_content"
 
 
-def test_list_publications_mine(client: TestClient, auth_headers, created_pub):
+def test_list_artifacts_mine(client: TestClient, auth_headers, created_pub):
     r = client.get("/api/artifacts", headers=auth_headers)
     assert r.status_code == 200
     ids = {p["id"] for p in r.json()["data"]}
@@ -695,8 +693,8 @@ def test_webhook_test_route_delivers_and_reports(client, auth_headers, fake_serv
     pid = client.post("/api/artifacts", json={"markdown": "# Hooked"}, headers=auth_headers).json()["id"]
     seen: dict = {}
 
-    def _send(*, publication_id, webhook_id):
-        seen["args"] = (publication_id, webhook_id)
+    def _send(*, artifact_id, webhook_id):
+        seen["args"] = (artifact_id, webhook_id)
         return {"status_code": 204, "ok": True, "error": None, "duration_ms": 12}
 
     monkeypatch.setattr(fake_service, "send_test_webhook", _send)
@@ -747,7 +745,7 @@ def test_webhook_test_route_404s_an_unknown_webhook(client, auth_headers, fake_s
 
     pid = client.post("/api/artifacts", json={"markdown": "# Hookless"}, headers=auth_headers).json()["id"]
 
-    def _send(*, publication_id, webhook_id):
+    def _send(*, artifact_id, webhook_id):
         raise NotFound("no such webhook")
 
     monkeypatch.setattr(fake_service, "send_test_webhook", _send)

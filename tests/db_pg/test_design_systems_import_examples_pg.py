@@ -2,7 +2,7 @@
 
 The design-system tables are Postgres-only (A3 ratchet), so this is the only
 backend the import can actually run on end to end. Same shape as
-``tests/db_pg/test_publications_api_pg.py``: ``state_backend`` /
+``tests/db_pg/test_artifacts_api_pg.py``: ``state_backend`` /
 ``seeded_app_both`` parametrize both backends and every test skips on
 ``duckdb``, whose typed-501 contract is pinned in
 ``tests/test_design_systems_import_examples.py``.
@@ -22,14 +22,14 @@ def _auth(token: str) -> dict:
 @pytest.fixture
 def fake_store(monkeypatch) -> FakeObjectStore:
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     return store
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch, fake_store):
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
 
 
 def _skip_unless_pg(state_backend) -> None:
@@ -53,7 +53,7 @@ def test_import_creates_every_starter_system_with_a_head_version(state_backend, 
     listed = c.get("/api/design-systems", headers=admin).json()["data"]
     assert sorted(d["slug"] for d in listed) == expected
     # A starter system with no version would be unusable from the New
-    # publication dialog, so the bundle must land as v1.
+    # artifact dialog, so the bundle must land as v1.
     for d in listed:
         assert d["head_version"] == 1, d["slug"]
         assert d["name"]

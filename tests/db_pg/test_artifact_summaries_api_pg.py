@@ -16,14 +16,14 @@ from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_p
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch):
+def _artifacts_env(monkeypatch):
     from tests.artifacts.fakes import FakeObjectStore
 
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
 def _create(c, tok, title: str, **extra) -> dict:
@@ -218,8 +218,8 @@ def test_suggest_is_rate_limited_per_user(state_backend, seeded_app_both, fake_l
     _skip_unless_pg(state_backend)
     import app.api.artifacts as artifacts_api
 
-    real = artifacts_api.publications_config
-    monkeypatch.setattr(artifacts_api, "publications_config", lambda: {**real(), "summaries_suggest_per_minute": 1})
+    real = artifacts_api.artifacts_config
+    monkeypatch.setattr(artifacts_api, "artifacts_config", lambda: {**real(), "summaries_suggest_per_minute": 1})
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Q3")
     assert c.post(_suggest_url(pub), headers=me).status_code == 200

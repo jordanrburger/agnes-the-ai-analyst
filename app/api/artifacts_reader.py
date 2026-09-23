@@ -1,7 +1,7 @@
-"""The publications host's reader router — spec §8, the security-critical half.
+"""The artifacts host's reader router — spec §8, the security-critical half.
 
-Everything here answers on a SECOND hostname (``publications.host``), which
-:class:`app.artifacts.host_middleware.PublicationsHostMiddleware` rewrites
+Everything here answers on a SECOND hostname (``artifacts.host``), which
+:class:`app.artifacts.host_middleware.ArtifactsHostMiddleware` rewrites
 onto the internal prefix ``/_pub``. Two consequences shape the whole module:
 
 * **``/_pub`` is not a public URL.** Every route depends on
@@ -16,7 +16,7 @@ Response headers are the other half of the contract. Routes that carry AUTHOR
 content are decorated with :func:`_content_route` and stamp
 :func:`app.artifacts.headers.apply_content_headers`; everything else is
 Agnes-authored chrome or JSON and stamps ``apply_chrome_headers``.
-``tests/test_publications_headers.py`` walks the router and fails if a content
+``tests/test_artifacts_headers.py`` walks the router and fails if a content
 route is not marked, or a marked route does not carry the set — so the
 decorator is a declaration with teeth, not a comment.
 
@@ -24,8 +24,8 @@ Streaming discipline: a head document can be 30 MiB, so it is streamed out of
 the object store rather than buffered. The store's iterator is synchronous, so
 each chunk crosses into a worker thread (``asyncio.to_thread``) and the whole
 stream holds one slot of a per-process semaphore
-(``publications.limits.max_concurrent_streams``) — without it, N concurrent
-readers of large publications are N × 30 MiB of resident buffers and N blocked
+(``artifacts.limits.max_concurrent_streams``) — without it, N concurrent
+readers of large artifacts are N × 30 MiB of resident buffers and N blocked
 threads. A client disconnect cancels the generator, whose ``finally`` closes
 the store iterator; leaking those is how a process runs out of sockets.
 """
@@ -88,7 +88,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.auth.rate_limit import limiter
-from src.artifacts.errors import NotFound, PublicationError
+from src.artifacts.errors import NotFound, ArtifactError
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -104,22 +104,22 @@ log = logging.getLogger(__name__)
 
 #: Everything ``GET /_static/{name}`` will serve, and nothing else. An
 #: allowlist rather than a sanitised join: the vendored directory holds files
-#: a publication has no business fetching, and "no path escapes the root" is a
+#: an artifact has no business fetching, and "no path escapes the root" is a
 #: weaker claim than "only these seven names exist".
 _STATIC_FILES: dict[str, tuple[str, str]] = {
     "mermaid.min.js": ("vendor/mermaid.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.js": ("vendor/highlight.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.css": ("vendor/highlight.min.css", "text/css; charset=utf-8"),
-    "reader-menu.js": ("publications/reader-menu.js", "application/javascript; charset=utf-8"),
-    "read-notice.js": ("publications/read-notice.js", "application/javascript; charset=utf-8"),
-    "review-helper.js": ("publications/review-helper.js", "application/javascript; charset=utf-8"),
-    "review.js": ("publications/review.js", "application/javascript; charset=utf-8"),
-    "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
-    "gate.js": ("publications/gate.js", "application/javascript; charset=utf-8"),
-    "embed-gate.js": ("publications/embed-gate.js", "application/javascript; charset=utf-8"),
-    "embed-diff.js": ("publications/embed-diff.js", "application/javascript; charset=utf-8"),
-    "review.css": ("publications/review.css", "text/css; charset=utf-8"),
-    "menu.css": ("publications/menu.css", "text/css; charset=utf-8"),
+    "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
+    "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
+    "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
+    "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
+    "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
+    "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
+    "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
+    "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -127,10 +127,10 @@ _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
 #: ``{a}..{b}`` — the diff spec, as one path segment so a reader can type it.
 _DIFF_RE = re.compile(r"^(?P<a>\d{1,9})\.\.(?P<b>\d{1,9})$")
 
-#: Per-publication hourly unlock ceiling (spec §8.3). The slowapi limit below
-#: is per IP; this one bounds a distributed attempt on ONE publication, which
+#: Per-artifact hourly unlock ceiling (spec §8.3). The slowapi limit below
+#: is per IP; this one bounds a distributed attempt on ONE artifact, which
 #: rotating source addresses would otherwise walk straight past.
-_UNLOCK_PER_PUBLICATION_PER_HOUR = 500
+_UNLOCK_PER_ARTIFACT_PER_HOUR = 500
 
 #: Rate limit on the two anonymous credential-guessing surfaces.
 _GUESS_LIMIT = "30/hour"
@@ -213,7 +213,7 @@ class _ReaderRoute(APIRoute):
 
     The alternative — a ``try/except`` in each of ~30 handlers — is where a
     ``password_required`` starts answering ``401`` on one route and ``403`` on
-    another. :class:`src.artifacts.errors.PublicationError` already carries
+    another. :class:`src.artifacts.errors.ArtifactError` already carries
     its status (see that module), so this only has to render it.
     """
 
@@ -241,7 +241,7 @@ class _ReaderRoute(APIRoute):
                 response = JSONResponse({"error": challenge.detail}, status_code=403)
                 apply_chrome_headers(response)
                 return response
-            except PublicationError as exc:
+            except ArtifactError as exc:
                 response = JSONResponse(exc.as_dict(), status_code=exc.status)
                 apply_chrome_headers(response)
                 return response
@@ -266,18 +266,18 @@ def _content_route(func):
 
 
 def _require_host_scope(request: Request) -> None:
-    """404 unless the publications-host middleware tagged this request.
+    """404 unless the artifacts-host middleware tagged this request.
 
     The whole reachability story of ``/_pub`` rests on this one dependency.
     """
-    if not request.scope.get("agnes_publications_host"):
+    if not request.scope.get("agnes_artifacts_host"):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
 
 def _host() -> str:
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    return (publications_config().get("host") or "").strip().lower().rstrip(".")
+    return (artifacts_config().get("host") or "").strip().lower().rstrip(".")
 
 
 def _host_origin() -> str:
@@ -421,8 +421,8 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         response = JSONResponse(
             {
                 "error": "password_required",
-                "message": "this publication is password-protected",
-                "hint": "send the password in the X-Publication-Password header",
+                "message": "this artifact is password-protected",
+                "hint": "send the password in the X-Artifact-Password header",
             },
             status_code=401,
         )
@@ -475,9 +475,9 @@ def _stream_semaphore() -> asyncio.Semaphore:
     rather than frozen at import; rebuilding on change is safe because an
     in-flight stream holds a reference to the semaphore it acquired.
     """
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
 
-    limit = max(1, int(publications_limits()["max_concurrent_streams"]))
+    limit = max(1, int(artifacts_limits()["max_concurrent_streams"]))
     if _stream_gate["semaphore"] is None or _stream_gate["limit"] != limit:
         _stream_gate["limit"] = limit
         _stream_gate["semaphore"] = asyncio.Semaphore(limit)
@@ -522,7 +522,7 @@ async def _bounded(iterator: Iterator[bytes]):
             try:
                 close()
             except Exception:  # pragma: no cover - a closed generator may re-raise
-                log.debug("publication stream iterator close failed", exc_info=True)
+                log.debug("artifact stream iterator close failed", exc_info=True)
         semaphore.release()
 
 
@@ -587,7 +587,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.publication["share_id"]), number).encode("utf-8")
+    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
 
 
 def _document_response(
@@ -614,7 +614,7 @@ def _document_response(
 def _meta_payload(ctx: ReaderContext) -> dict:
     from app.artifacts.access import role_name
 
-    pub = ctx.publication
+    pub = ctx.artifact
     return {
         "share_id": pub["share_id"],
         "title": pub["title"],
@@ -706,7 +706,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
     return out
 
 
-def _author_names(publication_id: str, threads: list[dict]) -> dict[str, str]:
+def _author_names(artifact_id: str, threads: list[dict]) -> dict[str, str]:
     """Resolve the user ids one comment or version list mentions."""
     user_ids = set()
     for thread in threads:
@@ -804,7 +804,7 @@ CLI, or the `artifact_*` MCP tools (an agent with an MCP session already has
 them) — see {base}/context for the full surface.
 
 A password-protected artifact takes its password in the
-X-Publication-Password header; never put it in a URL.
+X-Artifact-Password header; never put it in a URL.
 
 Roles. Reader — reads. Commenter — reads and comments. Editor — publishes new
 versions and changes settings (the owner and admins are Editors). Whoever
@@ -891,10 +891,10 @@ def context() -> Response:
     change them in ``/admin/server-config`` — a manifest that advertised the
     defaults would be a document about a different instance.
     """
-    from app.instance_config import publications_config, publications_limits
+    from app.instance_config import artifacts_config, artifacts_limits
 
-    limits = publications_limits()
-    config = publications_config()
+    limits = artifacts_limits()
+    config = artifacts_config()
     from app.instance_config import get_public_url
 
     base = _host_origin()
@@ -914,7 +914,7 @@ def context() -> Response:
             "viewer_cookie": VIEWER_COOKIE,
             "bearer": "Authorization: Bearer <personal access token>",
             "personal_access_token_page": f"{main}{pages.PAT_PAGE_PATH}" if main else pages.PAT_PAGE_PATH,
-            "password_header": "X-Publication-Password",
+            "password_header": "X-Artifact-Password",
             "unauthenticated_response": {
                 "description": (
                     "A document route a caller may not read yet (instance-only without an "
@@ -1050,8 +1050,7 @@ def context() -> Response:
         },
         "contribute": {
             "description": (
-                "The full surface an assistant needs to read or comment on an "
-                "artifact, beyond the reader routes above."
+                "The full surface an assistant needs to read or comment on an artifact, beyond the reader routes above."
             ),
             "main_origin_api": {
                 "base_url": "/api/artifacts",
@@ -1125,7 +1124,7 @@ def _route_catalogue() -> list[dict]:
             {
                 "path": path,
                 "methods": sorted(route.methods or set()),
-                "content": bool(getattr(route, "publication_content", False)),
+                "content": bool(getattr(route, "artifact_content", False)),
             }
         )
     return sorted(out, key=lambda row: row["path"])
@@ -1234,8 +1233,8 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     apply_chrome_headers(response)
     log_safe(
         user_id=user_id,
-        action="publication.viewer_session",
-        resource=f"publication:{share_id}",
+        action="artifact.viewer_session",
+        resource=f"artifact:{share_id}",
         params={"host": _host(), "view_as": bool(view_as)},
     )
     return response
@@ -1247,7 +1246,7 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
 
 
 def _menu_tail(ctx: ReaderContext) -> bytes | None:
-    """The reader-menu tag, when this publication has the menu on.
+    """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
     script regardless of where ``</body>`` sits, and appending rather than
@@ -1258,7 +1257,7 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     menu's "Reads are recorded" disclosure is appended on its own instead --
     the owner may hide the menu, not the fact that reads are tracked.
     """
-    pub = ctx.publication
+    pub = ctx.artifact
     if not pub.get("reader_menu"):
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
@@ -1276,14 +1275,14 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
     """
     try:
         _service().record_read(
-            publication_id=ctx.publication_id,
+            artifact_id=ctx.artifact_id,
             version_number=version_number,
             user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
             anonymous=ctx.actor is None,
             source=source,
         )
     except Exception:
-        log.exception("readership recording failed for publication=%s", ctx.publication_id)
+        log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
 
 
 class _Primed:
@@ -1322,7 +1321,7 @@ def _open_document(ctx: ReaderContext, number: int, *, source: str) -> Iterator[
     readership webhook). A read is recorded only once the object has
     actually been fetched.
     """
-    iterator = _service().read_html(ctx.publication_id, number)
+    iterator = _service().read_html(ctx.artifact_id, number)
     try:
         first = next(iterator)
     except StopIteration:
@@ -1342,7 +1341,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     token at all, so nothing on the page even suggests a channel they do not
     have.
     """
-    pub = ctx.publication
+    pub = ctx.artifact
     if (pub.get("data_mode") or "none") == "none":
         return None
     if ctx.actor is None or not ctx.actor.get("id"):
@@ -1374,13 +1373,13 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
     still accepts; the other checks (artifact, share generation, current
     access) do not depend on the row at all.
     """
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    wanted = number if number is not None else ctx.publication.get("head_version")
+    wanted = number if number is not None else ctx.artifact.get("head_version")
     if wanted is None:
         return None
     try:
-        return publications_repo().get_version(ctx.publication_id, int(wanted))
+        return artifacts_repo().get_version(ctx.artifact_id, int(wanted))
     except Exception:  # pragma: no cover - a repo that cannot answer is not a reason to refuse the page
         log.debug("artifacts: could not read version %s for the data token", wanted, exc_info=True)
         return None
@@ -1396,9 +1395,9 @@ def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
 @_content_route
 def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     """The head version, streamed, with the reader menu appended (spec §8.5)."""
-    pub = ctx.publication
+    pub = ctx.artifact
     if pub.get("head_version") is None:
-        raise NotFound("this publication has no live version")
+        raise NotFound("this artifact has no live version")
     stream = _open_document(ctx, pub["head_version"], source="page")
     return _document_response(
         stream,
@@ -1419,14 +1418,14 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
     stream semaphore entirely.
     """
     svc = _service()
-    number = ctx.publication.get("head_version")
+    number = ctx.artifact.get("head_version")
     if number is None:
-        raise NotFound("this publication has no live version")
+        raise NotFound("this artifact has no live version")
     if download:
         # The redirect IS the delivery here; the object store serves it. The
         # read is recorded only once the presign succeeded, so a failed one
         # is neither counted nor announced to the readership webhook.
-        location = svc.presign_download(ctx.publication_id, number)
+        location = svc.presign_download(ctx.artifact_id, number)
         _record_read(ctx, number, source="raw")
         response = RedirectResponse(location, status_code=302)
         apply_chrome_headers(response)
@@ -1487,7 +1486,7 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
-    stream = _service().read_html(ctx.publication_id, number)
+    stream = _service().read_html(ctx.artifact_id, number)
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -1505,7 +1504,7 @@ _EMBED_DIFF_MAX_BYTES = 5 * 1024 * 1024
 
 def _read_for_diff(ctx: ReaderContext, number: int) -> str | None:
     """One version's stored HTML as text, or ``None`` if too big / missing."""
-    iterator = _service().read_html(ctx.publication_id, number)
+    iterator = _service().read_html(ctx.artifact_id, number)
     buffered = b""
     try:
         for chunk in iterator:
@@ -1572,7 +1571,7 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
     from app.artifacts.reader_auth import _password_satisfied, reader_level
     from app.coordination.factory import coordination
     from src.artifacts.secrets import embed_code_key
-    from src.repositories import publications_repo, users_repo
+    from src.repositories import artifacts_repo, users_repo
 
     raw = coordination().kv_delete(embed_code_key(code))
     if not raw:
@@ -1589,23 +1588,23 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
         or not ticket.get("user_id")
     ):
         return None
-    publication = publications_repo().get_by_share_id(share_id)
+    artifact = artifacts_repo().get_by_share_id(share_id)
     if (
-        publication is None
-        or publication.get("status") == "trashed"
-        or str(publication.get("id")) != str(ticket.get("publication_id") or "")
+        artifact is None
+        or artifact.get("status") == "trashed"
+        or str(artifact.get("id")) != str(ticket.get("artifact_id") or "")
     ):
         return None
     user = users_repo().get_by_id(str(ticket["user_id"]))
     if user is None:
         return None
-    level = reader_level(user, publication)
+    level = reader_level(user, artifact)
     if level is None:
         return None
-    if password_active(publication) and not at_least(level, "manage") and not _password_satisfied(request, publication):
+    if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return None
     return ReaderContext(
-        publication=publication,
+        artifact=artifact,
         actor={"id": human_id(user), "level": level},
         level=level,
         read_only=True,
@@ -1615,9 +1614,9 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
     """The version, when it is live — anything else (a reserved row still
     uploading, a number that never existed) answers ``404``."""
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    version = publications_repo().get_version(ctx.publication_id, number)
+    version = artifacts_repo().get_version(ctx.artifact_id, number)
     if version is None or version["state"] != "live":
         raise NotFound(f"no such version: v{number}")
     return version
@@ -1630,12 +1629,12 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
 
     ``FRAME_CSP`` (``frame-ancestors 'self'``) instead of ``'none'``, and one
     appended ``review-helper.js`` whose ``data-origin`` names this host — so
-    the selections it posts can only reach a parent on the publications host,
+    the selections it posts can only reach a parent on the artifacts host,
     not an attacker's page that managed to embed the frame.
     """
-    number = v if v is not None else ctx.publication.get("head_version")
+    number = v if v is not None else ctx.artifact.get("head_version")
     if number is None:
-        raise NotFound("this publication has no live version")
+        raise NotFound("this artifact has no live version")
     _require_version_visibility(ctx, int(number))
     tag = (
         '\n<script src="/_static/review-helper.js" data-origin="'
@@ -1656,7 +1655,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     if v is not None:
         # ``?v=N`` must name a live version.
         _require_version_visibility(ctx, v)
-    result = _service().read_source(ctx.publication_id, v)
+    result = _service().read_source(ctx.artifact_id, v)
     if result is None:
         raise NotFound("this version has no retained source")
     content_type, body = result
@@ -1678,7 +1677,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
 def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     """The document as Markdown — the author's own verbatim when retained.
 
-    The export counter is charged per publication per CLIENT, and the client
+    The export counter is charged per artifact per CLIENT, and the client
     key is derived here (the service cannot know who "the client" is): the
     signed-in user or the trusted client IP.
     """
@@ -1689,10 +1688,10 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
         _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
-    filename, content_type, body, kind = _service().export_markdown(ctx.publication_id, v, client_key=client_key)
+    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
-    response.headers["x-publication-markdown-source"] = kind
+    response.headers["x-artifact-markdown-source"] = kind
     apply_chrome_headers(response)
     response.headers["link"] = DESCRIBED_BY_LINK
     return response
@@ -1723,15 +1722,15 @@ def live(ctx: ReaderContext = _META) -> Response:
     Kept explicit so a field added later cannot silently start triggering
     every open review page's refresh.
     """
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    versions = publications_repo().list_versions(ctx.publication_id)
+    versions = artifacts_repo().list_versions(ctx.artifact_id)
     payload = {
-        "head_version": ctx.publication.get("head_version"),
-        "updated_at": str(ctx.publication.get("updated_at") or ""),
+        "head_version": ctx.artifact.get("head_version"),
+        "updated_at": str(ctx.artifact.get("updated_at") or ""),
         "versions_count": len(versions),
         "comment_threads": len(_visible_threads(ctx)),
-        "status": ctx.publication["status"],
+        "status": ctx.artifact["status"],
     }
     response = JSONResponse(payload)
     apply_chrome_headers(response)
@@ -1742,11 +1741,11 @@ def live(ctx: ReaderContext = _META) -> Response:
 def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ) -> Response:
     """The version list, as JSON or as the picker page (``?format=html``)."""
     from app.artifacts.access import at_least
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    rows = publications_repo().list_versions(ctx.publication_id)
-    head = ctx.publication.get("head_version")
-    names = _author_names(ctx.publication_id, rows)
+    rows = artifacts_repo().list_versions(ctx.artifact_id)
+    head = ctx.artifact.get("head_version")
+    names = _author_names(ctx.artifact_id, rows)
     by_number = {r["number"]: r for r in rows}
     payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
 
@@ -1755,10 +1754,10 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
         response = HTMLResponse(
             pages.versions_page(
                 ctx.share_id,
-                str(ctx.publication["title"]),
+                str(ctx.artifact["title"]),
                 payload,
                 head,
-                protected=password_active(ctx.publication),
+                protected=password_active(ctx.artifact),
                 base_url=_host_origin(),
             )
         )
@@ -1767,8 +1766,8 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             {
                 "share_id": ctx.share_id,
                 "head_version": head,
-                "head_mode": ctx.publication["head_mode"],
-                "status": ctx.publication["status"],
+                "head_mode": ctx.artifact["head_mode"],
+                "status": ctx.artifact["status"],
                 # Only an Editor publishes; everyone else comments.
                 "may_publish": ctx.actor is not None and at_least(ctx.level, "manage"),
                 "versions": payload,
@@ -1787,18 +1786,18 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
     """
     match = _DIFF_RE.match(spec)
     if not match:
-        raise PublicationError("invalid_diff_spec", 400, "the diff spec must look like 3..5")
+        raise ArtifactError("invalid_diff_spec", 400, "the diff spec must look like 3..5")
     a, b = int(match.group("a")), int(match.group("b"))
     _require_version_visibility(ctx, a)
     _require_version_visibility(ctx, b)
 
     response: Response
     if format == "visual":
-        from src.repositories import publications_repo
+        from src.repositories import artifacts_repo
 
-        repo = publications_repo()
-        older = repo.get_version(ctx.publication_id, a) or {}
-        newer = repo.get_version(ctx.publication_id, b) or {}
+        repo = artifacts_repo()
+        older = repo.get_version(ctx.artifact_id, a) or {}
+        newer = repo.get_version(ctx.artifact_id, b) or {}
         response = HTMLResponse(
             pages.visual_diff_page(
                 ctx.share_id,
@@ -1811,7 +1810,7 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
         apply_chrome_headers(response)
         return response
 
-    content_type, body = _service().diff(ctx.publication_id, a, b, format)
+    content_type, body = _service().diff(ctx.artifact_id, a, b, format)
     if content_type.startswith("application/json"):
         response = Response(content=body, media_type=content_type)
     else:
@@ -1836,7 +1835,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     """
     from app.artifacts.access import may_comment
 
-    number = v if v is not None else ctx.publication.get("head_version")
+    number = v if v is not None else ctx.artifact.get("head_version")
     if number is not None:
         # Same visibility gate as the frame, the version page and the
         # exports: readership rows carry no version foreign key, so without
@@ -1847,9 +1846,9 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     response = HTMLResponse(
         pages.review_page(
             ctx.share_id,
-            str(ctx.publication["title"]),
-            version=v if v is not None else ctx.publication.get("head_version"),
-            comments_open=ctx.actor is not None and may_comment(ctx.level, ctx.publication),
+            str(ctx.artifact["title"]),
+            version=v if v is not None else ctx.artifact.get("head_version"),
+            comments_open=ctx.actor is not None and may_comment(ctx.level, ctx.artifact),
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
         )
@@ -1867,24 +1866,22 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
 def _visible_threads(ctx: ReaderContext) -> list[dict]:
     """The threads this caller may see (service rule: everyone while comments
     are visible to everyone, else Editors all and the rest their own)."""
-    return _service().list_comments(actor=ctx.service_actor, publication_id=ctx.publication_id)["data"]
+    return _service().list_comments(actor=ctx.service_actor, artifact_id=ctx.artifact_id)["data"]
 
 
 @router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
 def list_comments(status: str | None = None, kind: str | None = None, ctx: ReaderContext = _READ) -> Response:
     """Passage and document comments the caller may see, with ``counts`` per
     status, ``scope`` (``all`` / ``own``) and ``may_comment``."""
-    out = _service().list_comments(
-        actor=ctx.service_actor, publication_id=ctx.publication_id, status=status, kind=kind
-    )
-    names = _author_names(ctx.publication_id, out["data"])
+    out = _service().list_comments(actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind)
+    names = _author_names(ctx.artifact_id, out["data"])
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
-            "status": ctx.publication["status"],
-            "head_version": ctx.publication.get("head_version"),
-            "comments_open": bool(ctx.publication.get("comments_open", True)),
-            "comments_visible": bool(ctx.publication.get("comments_visible", True)),
+            "status": ctx.artifact["status"],
+            "head_version": ctx.artifact.get("head_version"),
+            "comments_open": bool(ctx.artifact.get("comments_open", True)),
+            "comments_visible": bool(ctx.artifact.get("comments_visible", True)),
             "scope": out["scope"],
             "counts": out["counts"],
             "may_comment": out["may_comment"],
@@ -1910,7 +1907,7 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
 
     if ctx.actor is None:
         raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
-    if not may_comment(ctx.level, ctx.publication):
+    if not may_comment(ctx.level, ctx.artifact):
         raise InsufficientLevel("commenting is not open to you on this artifact")
 
 
@@ -1932,12 +1929,12 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
     if exact:
-        number = version if version is not None else ctx.publication.get("head_version")
+        number = version if version is not None else ctx.artifact.get("head_version")
         if number is None:
-            raise NotFound("this publication has no live version")
+            raise NotFound("this artifact has no live version")
         thread = _service().create_comment(
             actor=ctx.service_actor,
-            publication_id=ctx.publication_id,
+            artifact_id=ctx.artifact_id,
             body=text,
             version_number=int(number),
             selector={
@@ -1949,12 +1946,12 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     else:
         thread = _service().create_comment(
             actor=ctx.service_actor,
-            publication_id=ctx.publication_id,
+            artifact_id=ctx.artifact_id,
             body=text,
             version_number=version,
             title=body.get("title") if isinstance(body.get("title"), str) else None,
         )
-    _audit_comment(ctx, "publication.comment.create", thread["id"], kind=thread["kind"])
+    _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
     response = JSONResponse(
         {"id": thread["id"], "kind": thread["kind"], "version_number": thread["version_number"], "status": "open"},
         status_code=201,
@@ -1969,11 +1966,11 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
     body = await _json_body(request)
     row = _service().reply(
         actor=ctx.service_actor,
-        publication_id=ctx.publication_id,
+        artifact_id=ctx.artifact_id,
         thread_id=thread_id,
         body=body.get("body") or "",
     )
-    _audit_comment(ctx, "publication.comment.reply", thread_id)
+    _audit_comment(ctx, "artifact.comment.reply", thread_id)
     response = JSONResponse({"id": row["id"]}, status_code=201)
     apply_chrome_headers(response)
     return response
@@ -1990,13 +1987,15 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     raw_version = body.get("addressed_in_version")
     row = _service().set_comment_status(
         actor=ctx.service_actor,
-        publication_id=ctx.publication_id,
+        artifact_id=ctx.artifact_id,
         thread_id=thread_id,
         status=str(body.get("status") or ""),
-        addressed_in_version=raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None,
+        addressed_in_version=raw_version
+        if isinstance(raw_version, int) and not isinstance(raw_version, bool)
+        else None,
         note=body.get("note") if isinstance(body.get("note"), str) else None,
     )
-    _audit_comment(ctx, "publication.comment.status", thread_id, status=row["status"])
+    _audit_comment(ctx, "artifact.comment.status", thread_id, status=row["status"])
     response = JSONResponse(
         {"id": row["id"], "status": row["status"], "addressed_in_version": row.get("addressed_in_version")}
     )
@@ -2006,8 +2005,8 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
 
 @router.delete("/p/{share_id}/comments/{thread_id}", dependencies=[Depends(_require_host_scope)])
 def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
-    _service().delete_thread(actor=ctx.service_actor, publication_id=ctx.publication_id, thread_id=thread_id)
-    _audit_comment(ctx, "publication.comment.delete", thread_id)
+    _service().delete_thread(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
+    _audit_comment(ctx, "artifact.comment.delete", thread_id)
     response = Response(status_code=204)
     apply_chrome_headers(response)
     return response
@@ -2017,9 +2016,9 @@ async def _json_body(request: Request) -> dict:
     try:
         payload = await request.json()
     except Exception as exc:
-        raise PublicationError("invalid_body", 400, "a JSON object body is required") from exc
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required") from exc
     if not isinstance(payload, dict):
-        raise PublicationError("invalid_body", 400, "a JSON object body is required")
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required")
     return payload
 
 
@@ -2033,7 +2032,7 @@ def _audit_comment(ctx: ReaderContext, action: str, thread_id: str, **extra: Any
     log_safe(
         user_id=(ctx.actor or {}).get("id"),
         action=action,
-        resource=f"publication:{ctx.share_id}",
+        resource=f"artifact:{ctx.share_id}",
         params={"thread": thread_id, **extra, "surface": "reader_host"},
     )
 
@@ -2054,8 +2053,8 @@ def _data_json(payload: dict, status_code: int = 200) -> Response:
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is."""
-    manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
-    if ctx.user is None or view_as_refresh_refused(ctx.publication, ctx.claims):
+    manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
+    if ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
         # view-as session on a shared snapshot (read-only by design).
         manifest["can_refresh"] = False
@@ -2079,7 +2078,7 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     # The repo decodes the column as ``payload_json``; ``payload`` is what
     # the in-memory fakes hand back.
     payload = (row or {}).get("payload_json") or (row or {}).get("payload") or {}
-    if row is None or str(payload.get("publication_id") or "") != ctx.publication_id:
+    if row is None or str(payload.get("artifact_id") or "") != ctx.artifact_id:
         raise NotFound("no such refresh job")
     # The enqueue-time ``generation`` is only the target computed before the
     # worker ran; a finished job's own ``result`` (merged into the payload
@@ -2107,11 +2106,11 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
     there is nothing cached: the result exists, it just has to be computed
     for THIS reader, and the helper knows to follow a 409 with a refresh.
     """
-    snapshot = live.snapshot(ctx.publication, name, viewer=ctx.user)
+    snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
-        if (ctx.publication.get("data_mode") or "none") == "viewer":
-            raise PublicationError("refresh_required", 409, "this query has not been run for you yet")
-        raise PublicationError("no_snapshot", 404, "no snapshot for this query yet")
+        if (ctx.artifact.get("data_mode") or "none") == "viewer":
+            raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
+        raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
     return _data_json(snapshot)
 
 
@@ -2130,15 +2129,15 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
     and a ``429`` would just make it show nothing.
     """
-    mode = ctx.publication.get("data_mode") or "none"
+    mode = ctx.artifact.get("data_mode") or "none"
     if mode == "none":
-        raise PublicationError("data_disabled", 409, "this artifact does not have live data")
+        raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
     if mode == "viewer":
-        return _data_json(live.refresh_viewer(ctx.publication, viewer=ctx.user))
+        return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending
 
-    if shared_refresh_pending(live, ctx.publication) is not None:
-        manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
+    if shared_refresh_pending(live, ctx.artifact) is not None:
+        manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
         return _data_json(
             {
                 "refreshed": False,
@@ -2147,12 +2146,12 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
                 "queries": manifest.get("queries"),
             }
         )
-    job_id = live.enqueue_refresh(ctx.publication_id, ctx.user_id)
-    manifest = live.manifest_for(ctx.publication, viewer=ctx.user)
+    job_id = live.enqueue_refresh(ctx.artifact_id, ctx.user_id)
+    manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
     log_safe(
         user_id=ctx.user_id,
-        action="publication.data.refresh",
-        resource=f"publication:{ctx.publication['share_id']}",
+        action="artifact.data.refresh",
+        resource=f"artifact:{ctx.artifact['share_id']}",
         params={"job": job_id, "mode": mode, "surface": "reader_host"},
     )
     return _data_json(
@@ -2179,17 +2178,17 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
     anonymous caller guess a secret:
 
     * slowapi's ``30/hour`` per trusted client IP (the decorator above);
-    * a per-PUBLICATION hourly counter capped at 500 in the exact-under-
-      concurrency ``publication_counters`` table — rotating source addresses
+    * a per-ARTIFACT hourly counter capped at 500 in the exact-under-
+      concurrency ``artifact_counters`` table — rotating source addresses
       walk past the IP limit but not past this one;
     * the double-submit CSRF token, so another site cannot make a reader's
-      browser unlock a publication (and thereby plant a cookie) for them.
+      browser unlock an artifact (and thereby plant a cookie) for them.
 
     The cookie carries the CURRENT ``password_epoch``: a password change or a
     link rotation invalidates every cookie already issued, with no revocation
     bookkeeping.
     """
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
     # The one reader-host write that does not pass through
     # ``resolve_reader_context`` — apply its ``Origin: null`` refusal here
@@ -2203,13 +2202,13 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
         apply_chrome_headers(response)
         return response
 
-    publication = publications_repo().get_by_share_id(share_id)
-    if publication is None or publication.get("status") == "trashed":
-        raise NotFound("no such publication")
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
 
-    _charge_unlock_attempt(publication["id"])
+    _charge_unlock_attempt(artifact["id"])
 
-    if not password_active(publication):
+    if not password_active(artifact):
         # Not locked at all (no password, or one left inert on an
         # instance artifact): nothing to unlock, and saying so is not a leak —
         # /meta already reports `protected`.
@@ -2217,7 +2216,7 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
         apply_chrome_headers(response)
         return response
 
-    if not verify_secret(str(publication["password_hash"]), password):
+    if not verify_secret(str(artifact["password_hash"]), password):
         # A failed guess is deliberately NOT audited: this surface is
         # anonymous by design, so the row would be attributable to nobody,
         # and one per wrong guess is the flood spec §17 warns about. The two
@@ -2225,7 +2224,7 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
         # src/audit_posture.py.
         raise PasswordChallenge(share_id=share_id, error="That password was not accepted.")
 
-    epoch = int(publication.get("password_epoch") or 0)
+    epoch = int(artifact.get("password_epoch") or 0)
     response = RedirectResponse(f"/p/{share_id}", status_code=303)
     response.set_cookie(
         unlock_cookie_name(share_id),
@@ -2239,32 +2238,32 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
     apply_chrome_headers(response)
     log_safe(
         user_id=None,
-        action="publication.unlock",
-        resource=f"publication:{share_id}",
+        action="artifact.unlock",
+        resource=f"artifact:{share_id}",
         params={"surface": "reader_host"},
     )
     return response
 
 
-def _charge_unlock_attempt(publication_id: str) -> None:
-    """The per-publication hourly unlock ceiling (spec §8.3).
+def _charge_unlock_attempt(artifact_id: str) -> None:
+    """The per-artifact hourly unlock ceiling (spec §8.3).
 
     In the counters table rather than in slowapi's per-process buckets: the
-    point is to bound attempts on ONE publication across every source address
+    point is to bound attempts on ONE artifact across every source address
     and every replica, which an in-memory bucket per process cannot do.
     """
     from datetime import UTC, datetime
 
     from src.artifacts.errors import QuotaExceeded
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    repo = publications_repo()
+    repo = artifacts_repo()
     bucket = datetime.now(UTC).strftime("%Y-%m-%dT%H")
     with repo.engine.begin() as conn:
-        used = repo.bump_counter(conn, "unlock", publication_id, bucket)
-    if used > _UNLOCK_PER_PUBLICATION_PER_HOUR:
+        used = repo.bump_counter(conn, "unlock", artifact_id, bucket)
+    if used > _UNLOCK_PER_ARTIFACT_PER_HOUR:
         raise QuotaExceeded(
-            "too many unlock attempts on this publication in the last hour",
+            "too many unlock attempts on this artifact in the last hour",
             hint="wait for the hour to roll over",
         )
 
@@ -2300,11 +2299,11 @@ def _design_bundle(ref: str, number: int | None) -> tuple[dict, dict, dict]:
 
 
 def _token_sets(bundle: dict):
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
     from src.artifacts.designs import DesignLimits
     from src.artifacts.tokens import validate_document
 
-    limits = DesignLimits.from_config(publications_limits()["design_systems"])
+    limits = DesignLimits.from_config(artifacts_limits()["design_systems"])
     modes = bundle.get("modes") or {}
     base, dark, _warnings = validate_document(
         bundle.get("tokens") or {}, modes.get("dark"), limits=limits.token_limits()
@@ -2439,7 +2438,7 @@ def design_system_css(ref: str, v: int | None = None, mode: str = "all") -> Resp
     from src.artifacts.tokens import to_css
 
     if mode not in ("all", "light", "dark"):
-        raise PublicationError("invalid_mode", 400, "mode must be all, light or dark")
+        raise ArtifactError("invalid_mode", 400, "mode must be all, light or dark")
     _meta, _version, bundle = _design_bundle(ref, v)
     base, dark = _token_sets(bundle)
     try:
@@ -2490,7 +2489,7 @@ def _mark_content_routes() -> None:
             # no such field, and stamping it is the point -- the header test
             # reads it back off the registered route.
             marked = getattr(route, "endpoint", None) in _CONTENT_ENDPOINTS
-            setattr(route, "publication_content", marked)  # noqa: B010
+            setattr(route, "artifact_content", marked)  # noqa: B010
 
 
 _mark_content_routes()

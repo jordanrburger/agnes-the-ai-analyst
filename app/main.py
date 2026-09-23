@@ -1165,9 +1165,9 @@ async def lifespan(app):
 
     validate_deployment()
 
-    from app.startup_guards import validate_publications
+    from app.startup_guards import validate_artifacts
 
-    validate_publications()
+    validate_artifacts()
 
     # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
     # export"). Idempotent: setup_logging already tried at import; this
@@ -2934,7 +2934,7 @@ def create_app() -> FastAPI:
     # sandboxed into an opaque origin, so its helper's token-authenticated
     # fetches carry `Origin: null`, which the middleware above rejects at
     # preflight. Added AFTER it so it runs OUTSIDE it (answers the preflight
-    # first, stamps the response last) and still INSIDE the publications-host
+    # first, stamps the response last) and still INSIDE the artifacts-host
     # rewrite below (which tags the scope it keys on). Inert everywhere else.
     from app.artifacts.data_cors import ReaderDataCorsMiddleware
 
@@ -2953,15 +2953,15 @@ def create_app() -> FastAPI:
 
     app.add_middleware(DataAppSubdomainMiddleware)
 
-    # Publications host (spec 2026-09-15 §8): a request whose `Host` is
-    # `publications.host` is tagged and rewritten onto the internal `/_pub`
+    # Artifacts host (spec 2026-09-15 §8): a request whose `Host` is
+    # `artifacts.host` is tagged and rewritten onto the internal `/_pub`
     # prefix that `app/api/artifacts_reader.py` owns. Same pure-ASGI shape
     # and the same reason as the data-apps rewrite above — the reader streams
     # author HTML, so nothing here may buffer a body. Inert when
-    # `publications.host` is unset (the default).
-    from app.artifacts.host_middleware import PublicationsHostMiddleware
+    # `artifacts.host` is unset (the default).
+    from app.artifacts.host_middleware import ArtifactsHostMiddleware
 
-    app.add_middleware(PublicationsHostMiddleware)
+    app.add_middleware(ArtifactsHostMiddleware)
 
     # Read-only "view this page as another user" (app/auth/view_as.py): stamp
     # the request-scoped ticket, and refuse every non-GET/HEAD request (and
@@ -3192,7 +3192,6 @@ def create_app() -> FastAPI:
             get_guardrails_enabled,
             get_guardrails_llm_provider_ready,
             warn_retired_sharepoint_flags,
-            warn_publications_config_alias,
         )
 
         # One line per retired SharePoint switch still set in this instance's
@@ -3200,11 +3199,6 @@ def create_app() -> FastAPI:
         # `sharepoint.enabled`, so without this an upgrade turns the connector
         # off silently — see warn_retired_sharepoint_flags.
         warn_retired_sharepoint_flags()
-
-        # One-time note that Publications was renamed Artifacts (2026-09-22)
-        # — `publications:`/`AGNES_PUBLICATIONS_*` still work, this is purely
-        # informational. See warn_publications_config_alias.
-        warn_publications_config_alias()
 
         if get_guardrails_enabled() and not get_guardrails_llm_provider_ready():
             logger.warning("=" * 60)
@@ -3454,7 +3448,7 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
-    # Publications (spec 2026-09-15, plan Task 6) -- PG-only, same
+    # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_router)
@@ -3531,8 +3525,8 @@ def create_app() -> FastAPI:
     # holding page. See app/api/data_apps_proxy.py.
     app.include_router(data_apps_proxy_router)
 
-    # The publications reader host. Registered unconditionally: every route
-    # depends on the scope tag PublicationsHostMiddleware sets, so on the main
+    # The artifacts reader host. Registered unconditionally: every route
+    # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
     # origin the whole `/_pub` prefix answers 404 (and does so by route
     # dependency rather than by whether the feature happens to be enabled).
     from app.api.artifacts_reader import router as artifacts_reader_router

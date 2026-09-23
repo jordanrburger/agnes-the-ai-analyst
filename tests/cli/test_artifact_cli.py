@@ -105,7 +105,7 @@ def test_show_not_found_hints(runner, api):
     api.route(
         "GET",
         "/api/artifacts/nope",
-        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such publication"}}),
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
     )
     result = runner.invoke(app, ["artifact", "show", "nope"])
     assert result.exit_code == 1
@@ -312,12 +312,12 @@ def test_comment_status_needs_exactly_one_decision(runner, api):
 def test_share_grants_a_group_read(runner, api):
     api.route(
         "GET",
-        "/api/sharing/publication/p1",
+        "/api/sharing/artifact/p1",
         httpx.Response(200, json={"group_ids": [], "levels": {}}),
     )
     api.route(
         "PUT",
-        "/api/sharing/publication/p1",
+        "/api/sharing/artifact/p1",
         httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}),
     )
     result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", "read"])
@@ -326,10 +326,10 @@ def test_share_grants_a_group_read(runner, api):
 
 
 def test_share_grants_manage_level(runner, api):
-    api.route("GET", "/api/sharing/publication/p1", httpx.Response(200, json={"group_ids": [], "levels": {}}))
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json={"group_ids": [], "levels": {}}))
     api.route(
         "PUT",
-        "/api/sharing/publication/p1",
+        "/api/sharing/artifact/p1",
         httpx.Response(200, json={"group_ids": ["g1"], "levels": {"g1": "manage"}}),
     )
     result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", "manage"])
@@ -339,8 +339,8 @@ def test_share_grants_manage_level(runner, api):
 
 @pytest.mark.parametrize(("role", "stored"), [("Editor", "manage"), ("commenter", "contribute")])
 def test_share_accepts_the_role_names(runner, api, role, stored):
-    api.route("GET", "/api/sharing/publication/p1", httpx.Response(200, json={"group_ids": [], "levels": {}}))
-    api.route("PUT", "/api/sharing/publication/p1", httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}))
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json={"group_ids": [], "levels": {}}))
+    api.route("PUT", "/api/sharing/artifact/p1", httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}))
     result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", role])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {"g1": stored}}
@@ -376,15 +376,15 @@ def test_501_prints_message(runner, api):
         httpx.Response(
             501,
             json={
-                "detail": "Publications needs Postgres",
+                "detail": "Artifacts needs Postgres",
                 "error": "requires_postgres_backend",
-                "feature": "publications",
+                "feature": "artifacts",
             },
         ),
     )
     result = runner.invoke(app, ["artifact", "list"])
     assert result.exit_code == 1
-    assert "requires Postgres" in result.output or "Publications needs Postgres" in result.output
+    assert "requires Postgres" in result.output or "Artifacts needs Postgres" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -602,15 +602,6 @@ def test_admin_artifacts_audience_refuses_groups_and_clear_together(runner, api)
     assert result.exit_code == 2
 
 
-def test_publish_alias_prints_deprecation_notice(runner, api, tmp_path):
-    md = tmp_path / "r.md"
-    md.write_text("# R")
-    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://hub/p1"}))
-    result = runner.invoke(app, ["publish", "create", "--markdown", str(md)])
-    assert result.exit_code == 0, result.output
-    assert "agnes publish create` is now `agnes artifact create`" in result.output
-
-
 # ---------------------------------------------------------------------------
 # design-system
 # ---------------------------------------------------------------------------
@@ -679,7 +670,7 @@ def test_design_system_delete_with_yes(runner, api):
 # ---------------------------------------------------------------------------
 # admin artifacts
 # ---------------------------------------------------------------------------
-def test_admin_publications_usage(runner, api):
+def test_admin_artifacts_usage(runner, api):
     api.route(
         "GET",
         "/api/admin/artifacts/usage",
@@ -687,8 +678,8 @@ def test_admin_publications_usage(runner, api):
             200,
             json={
                 "bucket": "agnes-pub",
-                "owners": [{"owner_user_id": "u1", "publications": 2, "versions": 3, "bytes": 4096}],
-                "instance": {"publications": 2, "versions": 3, "bytes": 4096},
+                "owners": [{"owner_user_id": "u1", "artifacts": 2, "versions": 3, "bytes": 4096}],
+                "instance": {"artifacts": 2, "versions": 3, "bytes": 4096},
             },
         ),
     )
@@ -698,7 +689,7 @@ def test_admin_publications_usage(runner, api):
     assert "u1" in result.output
 
 
-def test_admin_publications_transfer(runner, api):
+def test_admin_artifacts_transfer(runner, api):
     api.route(
         "POST",
         "/api/admin/artifacts/p1/transfer-ownership",
@@ -709,22 +700,22 @@ def test_admin_publications_transfer(runner, api):
     assert "u2" in result.output
 
 
-def test_admin_publications_gc(runner, api):
+def test_admin_artifacts_gc(runner, api):
     api.route(
         "POST",
         "/api/admin/artifacts/gc",
-        httpx.Response(202, json={"status": "queued", "jobs": {"publications-blob-delete": "job1"}}),
+        httpx.Response(202, json={"status": "queued", "jobs": {"artifacts-blob-delete": "job1"}}),
     )
     result = runner.invoke(app, ["admin", "artifacts", "gc"])
     assert result.exit_code == 0, result.output
     assert "queued" in result.output
 
 
-def test_admin_publications_gc_skipped(runner, api):
+def test_admin_artifacts_gc_skipped(runner, api):
     api.route(
         "POST",
         "/api/admin/artifacts/gc",
-        httpx.Response(202, json={"status": "skipped", "reason": "publications_disabled"}),
+        httpx.Response(202, json={"status": "skipped", "reason": "artifacts_disabled"}),
     )
     result = runner.invoke(app, ["admin", "artifacts", "gc"])
     assert result.exit_code == 0, result.output
@@ -783,7 +774,7 @@ def test_list_empty_shared_view_says_so(runner, api):
 
 
 def test_tag_add_remove(runner, api):
-    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"publication_id": "p1", "tags": ["board"]}))
+    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"artifact_id": "p1", "tags": ["board"]}))
     result = runner.invoke(app, ["artifact", "tag", "p1", "--add", "Board", "--remove", "old"])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"add": ["Board"], "remove": ["old"]}
@@ -791,7 +782,7 @@ def test_tag_add_remove(runner, api):
 
 
 def test_tag_clear_replaces_with_empty_set(runner, api):
-    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"publication_id": "p1", "tags": []}))
+    api.route("PUT", "/api/artifacts/p1/tags", httpx.Response(200, json={"artifact_id": "p1", "tags": []}))
     result = runner.invoke(app, ["artifact", "tag", "p1", "--clear"])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"add": [], "remove": [], "tags": []}
@@ -810,7 +801,7 @@ def test_tag_on_unreadable_artifact_fails(runner, api):
     api.route(
         "PUT",
         "/api/artifacts/nope/tags",
-        httpx.Response(404, json={"detail": {"error": "publication_not_found"}}),
+        httpx.Response(404, json={"detail": {"error": "artifact_not_found"}}),
     )
     result = runner.invoke(app, ["artifact", "tag", "nope", "--add", "x"])
     assert result.exit_code == 1
@@ -1089,7 +1080,7 @@ def test_links_prints_every_reader_url(runner, api):
 def test_share_without_flags_shows_the_current_sharing(runner, api):
     api.route(
         "GET",
-        "/api/sharing/publication/p1",
+        "/api/sharing/artifact/p1",
         httpx.Response(200, json={"visibility": "shared", "group_ids": ["g1", "g2"], "levels": {"g2": "manage"}}),
     )
     result = runner.invoke(app, ["artifact", "share", "p1"])

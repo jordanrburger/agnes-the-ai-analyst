@@ -87,36 +87,36 @@ def _group_ids(user_id: str) -> list[str]:
     return sorted(_user_group_ids(user_id))
 
 
-def _read_grant_matches(publication_id: str, group_ids: list[str]) -> bool:
+def _read_grant_matches(artifact_id: str, group_ids: list[str]) -> bool:
     from src.repositories import resource_grants_repo
 
-    return resource_grants_repo().has_grant(group_ids, "publication", publication_id, include_everyone=True)
+    return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
 
 
-def _level_for_groups(publication_id: str, group_ids: list[str]) -> str | None:
-    from src.repositories import publications_repo
+def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
+    from src.repositories import artifacts_repo
 
-    return publications_repo().level_for_groups(publication_id, group_ids)
+    return artifacts_repo().level_for_groups(artifact_id, group_ids)
 
 
-def effective_level(user: Any, publication: dict) -> str | None:
+def effective_level(user: Any, artifact: dict) -> str | None:
     if _is_admin(user):
         return "admin"
     uid = human_id(user)
-    if publication["owner_user_id"] == uid:
+    if artifact["owner_user_id"] == uid:
         return "owner"
     groups = _group_ids(uid)
-    granted = _level_for_groups(publication["id"], groups)
+    granted = _level_for_groups(artifact["id"], groups)
     if granted:
         return granted
-    if _read_grant_matches(publication["id"], groups):
+    if _read_grant_matches(artifact["id"], groups):
         return "read"
-    if publication["visibility"] == "instance" and publication["instance_audience"] == "everyone":
+    if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
         return "read"
     return None
 
 
-def may_comment(level: str | None, publication: dict) -> bool:
+def may_comment(level: str | None, artifact: dict) -> bool:
     """Commenters and Editors always; everyone else who can open the artifact
     only while "Anyone who can open it may comment" (``comments_open``) is on.
     ``level`` is ``None`` for a caller with no identity, who never may."""
@@ -124,17 +124,17 @@ def may_comment(level: str | None, publication: dict) -> bool:
         return False
     if at_least(level, "contribute"):
         return True
-    return bool(publication.get("comments_open", True))
+    return bool(artifact.get("comments_open", True))
 
 
-def may_see_all_comments(level: str | None, publication: dict) -> bool:
+def may_see_all_comments(level: str | None, artifact: dict) -> bool:
     """Editors always; everyone else only while "Comments are visible to
     everyone who can open it" (``comments_visible``) is on — otherwise they
     see only the threads they started."""
-    return at_least(level, "manage") or bool(publication.get("comments_visible", True))
+    return at_least(level, "manage") or bool(artifact.get("comments_visible", True))
 
 
-def audience_ok(publication: dict, group_ids: list[str] | None = None) -> bool:
+def audience_ok(artifact: dict, group_ids: list[str] | None = None) -> bool:
     """Whether the artifact's backing account may still serve this sharing.
 
     Thin alias of :func:`src.artifacts.audience.audience_covers`, the one
@@ -147,25 +147,25 @@ def audience_ok(publication: dict, group_ids: list[str] | None = None) -> bool:
     """
     from src.artifacts.audience import audience_covers
 
-    return audience_covers(publication, group_ids)
+    return audience_covers(artifact, group_ids)
 
 
-def require_publication_level(required: str):
-    """Dependency factory: ``(user, publication, level)`` or 404/403.
+def require_artifact_level(required: str):
+    """Dependency factory: ``(user, artifact, level)`` or 404/403.
 
-    404 (never 403) when the caller cannot see the publication at all — the
+    404 (never 403) when the caller cannot see the artifact at all — the
     same existence non-leak rule as ``app/api/sharing.py``."""
 
     def _dep(request: Request, user: Any = Depends(get_current_user)):
-        from src.repositories import publications_repo
+        from src.repositories import artifacts_repo
 
-        pub = publications_repo().get(request.path_params["publication_id"])
+        pub = artifacts_repo().get(request.path_params["artifact_id"])
         level = effective_level(user, pub) if pub else None
         if pub is None or level is None:
-            raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
             raise HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
         return user, pub, level
 
-    _dep.__qualname__ = f"require_publication_level.<locals>._dep[{required}]"
+    _dep.__qualname__ = f"require_artifact_level.<locals>._dep[{required}]"
     return _dep

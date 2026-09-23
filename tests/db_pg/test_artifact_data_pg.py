@@ -25,15 +25,15 @@ def repos(pg_engine):
         )
 
     from src.repositories.artifact_data_pg import ArtifactDataPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    pubs = PublicationsPgRepository(pg_engine)
+    pubs = ArtifactsPgRepository(pg_engine)
     return pubs, ArtifactDataPgRepository(pg_engine)
 
 
 def _upsert(data, pub_id, name, **over):
     kwargs = {
-        "publication_id": pub_id,
+        "artifact_id": pub_id,
         "query_name": name,
         "generation": 1,
         "version_number": 1,

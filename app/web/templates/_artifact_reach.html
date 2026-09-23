@@ -1,10 +1,10 @@
 {#- "Who sees what" — the artifact detail page's reach card.
 
-   Included twice by `publication_detail.html`: as the first rail block on
+   Included twice by `artifact_detail.html`: as the first rail block on
    the editorial (paper) layout, and at the top of the main column where
    there is no rail. Every sentence is computed server-side by
    `app/artifacts/reach_summary.py` (`reach`); this only lays it out. The
-   card's styles live in `publication_detail.html`'s `head_extra`
+   card's styles live in `artifact_detail.html`'s `head_extra`
    (`.pd-reach*`), because page CSS never goes in the body.
 
    `reach_variant` is `side` (rail) or `section` (main column). -#}

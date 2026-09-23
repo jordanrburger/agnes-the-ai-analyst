@@ -11,7 +11,7 @@ recorded as ``dismissed`` with a note, never deleted).
 by a reader-host link holder never needs the raw user id, and a renamed or
 deleted account does not rewrite who said what.
 
-The publication FK cascades (purging an artifact drops its feedback); the
+The artifact FK cascades (purging an artifact drops its feedback); the
 author ids carry no FK, same as the comment tables — a guest id is an
 invitation id and an account can be deleted without erasing its feedback.
 
@@ -46,7 +46,7 @@ def upgrade() -> None:
     op.create_table(
         _TABLE,
         sa.Column("id", sa.String(), primary_key=True),
-        sa.Column("publication_id", sa.String(), sa.ForeignKey("publications.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
         sa.Column("version_number", sa.Integer(), nullable=False),
         sa.Column("author_user_id", sa.String(), nullable=True),
         sa.Column("author_guest_id", sa.String(), nullable=True),
@@ -72,7 +72,7 @@ def upgrade() -> None:
     )
     # The one read shape: "this artifact's feedback, optionally only the open
     # ones, newest first".
-    op.create_index(_INDEX, _TABLE, ["publication_id", "status", "created_at"])
+    op.create_index(_INDEX, _TABLE, ["artifact_id", "status", "created_at"])
 
 
 def downgrade() -> None:

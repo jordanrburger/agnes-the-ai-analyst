@@ -166,7 +166,7 @@ class ObjectStore(Protocol):
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         """Yield every key under *prefix* (paginated). Used by the
-        publications reconcile job; the distribution mirror keeps its own
+        artifacts reconcile job; the distribution mirror keeps its own
         marker index and does not call this."""
         ...
 

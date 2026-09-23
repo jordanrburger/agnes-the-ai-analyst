@@ -138,10 +138,10 @@ def _data_app_owner(resource_id: str) -> str | None:
     return row.get("owner_user_id") if row else None
 
 
-def _publication_owner(resource_id: str) -> str | None:
-    from src.repositories import publications_repo
+def _artifact_owner(resource_id: str) -> str | None:
+    from src.repositories import artifacts_repo
 
-    row = publications_repo().get(resource_id)
+    row = artifacts_repo().get(resource_id)
     return row.get("owner_user_id") if row else None
 
 
@@ -157,7 +157,7 @@ _OWNER_RESOLVERS[ResourceType.AGENT.value] = _agent_owner
 _OWNER_RESOLVERS[ResourceType.CORPUS_FILE.value] = _corpus_file_owner
 _OWNER_RESOLVERS[ResourceType.DATA_APP.value] = _data_app_owner
 _OWNER_RESOLVERS[ResourceType.STORE_ENTITY.value] = _store_entity_owner
-_OWNER_RESOLVERS[ResourceType.PUBLICATION.value] = _publication_owner
+_OWNER_RESOLVERS[ResourceType.ARTIFACT.value] = _artifact_owner
 _OWNER_RESOLVERS[ResourceType.DESIGN_SYSTEM.value] = _design_system_owner
 
 #: Human labels for the shareable types, used in error messages.
@@ -167,7 +167,7 @@ SHAREABLE_TYPES: dict[str, str] = {
     ResourceType.CORPUS_FILE.value: "file",
     ResourceType.DATA_APP.value: "app",
     ResourceType.STORE_ENTITY.value: "item",
-    ResourceType.PUBLICATION.value: "publication",
+    ResourceType.ARTIFACT.value: "artifact",
     ResourceType.DESIGN_SYSTEM.value: "design system",
 }
 
@@ -257,7 +257,7 @@ def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
 
     The BATCHED sibling of :func:`current_share_group_ids`, which is what a
     list page wants: the underlying read lists every grant of the type
-    anyway, so asking it once per row turned a page of 100 publications into
+    anyway, so asking it once per row turned a page of 100 artifacts into
     100 identical full reads. Same sentinel collapse, same failure posture
     (an unreadable grants table means "nothing is shared", never a 500).
     """

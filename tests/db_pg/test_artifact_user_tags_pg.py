@@ -1,13 +1,13 @@
 """Personal artifact tags + the artifacts list query — repository contract, on Postgres.
 
-PG-side by necessity: ``artifact_user_tags`` and every ``publications*``
+PG-side by necessity: ``artifact_user_tags`` and every ``artifacts*``
 table are Postgres-only (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
 discipline"). The DuckDB side's contract is that resolving the repo raises
 the typed ``RequiresPostgresBackend`` — pinned at the bottom of this file.
 
 Two repositories meet here because the list page is where they meet:
 ``ArtifactUserTagsPgRepository`` writes the private labels, and
-``PublicationsPgRepository.list_view`` reads them back (the ``my_tags``
+``ArtifactsPgRepository.list_view`` reads them back (the ``my_tags``
 column, the ``tag`` filter and the ``q`` search over tags) in the same single
 query as the views, readership counts and owner names.
 """
@@ -46,10 +46,10 @@ def repos(pg_engine):
 
     from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
     from src.repositories.artifact_user_tags_pg import ArtifactUserTagsPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
     return (
-        PublicationsPgRepository(pg_engine),
+        ArtifactsPgRepository(pg_engine),
         ArtifactUserTagsPgRepository(pg_engine),
         ArtifactReadsPgRepository(pg_engine),
     )
@@ -60,7 +60,7 @@ def _grant(engine, pub_id: str, group_id: str, *, scope: str | None = None, rid:
         conn.execute(
             sa.text(
                 "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, scope) "
-                "VALUES (:id, :gid, 'publication', :rid, :scope)"
+                "VALUES (:id, :gid, 'artifact', :rid, :scope)"
             ),
             {"id": rid or f"rg-{pub_id}-{group_id}", "gid": group_id, "rid": pub_id, "scope": scope},
         )
@@ -297,9 +297,9 @@ def test_opens_are_counted_once_and_only_shown_to_who_may_see_readership(repos, 
     theirs = _mk(pubs, owner_user_id="u2", title="Theirs", instance_audience="everyone")
     for pub in (mine, theirs):
         pubs.update_settings(pub["id"], readership_enabled=True)
-        reads.record(publication_id=pub["id"], version_number=1, user_id="u2")
-        reads.record(publication_id=pub["id"], version_number=1, user_id="u3")
-        reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+        reads.record(artifact_id=pub["id"], version_number=1, user_id="u2")
+        reads.record(artifact_id=pub["id"], version_number=1, user_id="u3")
+        reads.record(artifact_id=pub["id"], version_number=1, anonymous=True)
     # A second read by u2 outside the dedup window: one more open, same reader.
     with pg_engine.begin() as conn:
         conn.execute(
@@ -308,7 +308,7 @@ def test_opens_are_counted_once_and_only_shown_to_who_may_see_readership(repos, 
                 "window_bucket = window_bucket - interval '1 hour'"
             )
         )
-    reads.record(publication_id=mine["id"], version_number=1, user_id="u2")
+    reads.record(artifact_id=mine["id"], version_number=1, user_id="u2")
 
     rows = {r["id"]: r for r in pubs.list_view("u1", group_ids=[])[0]}
     assert rows[mine["id"]]["opens_total"] == 4 and rows[mine["id"]]["opens_unique"] == 2
@@ -326,19 +326,15 @@ def test_open_comment_counts_respect_comment_visibility(repos):
     """``open_comments`` counts the open threads the CALLER may see: every
     one while comments are visible to everyone, else only their own — unless
     they are an Editor (owner, manage level, admin)."""
-    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
 
     pubs, _tags, _reads = repos
-    comments = PublicationCommentsPgRepository(pubs.engine)
+    comments = ArtifactCommentsPgRepository(pubs.engine)
     pub = _mk(pubs, owner_user_id="u3", instance_audience="everyone")
     _reserve(pubs, pub["id"], state="live")
     for author in ("u1", "u2"):
-        comments.create_thread(
-            publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id=author
-        )
-    done = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u2"
-    )
+        comments.create_thread(artifact_id=pub["id"], version_number=1, selector=None, body="b", author_user_id=author)
+    done = comments.create_thread(artifact_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u2")
     comments.set_status(done["id"], status="dismissed", by="u3")
 
     def count(uid: str, **kw) -> int:

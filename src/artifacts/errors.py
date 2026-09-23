@@ -18,10 +18,10 @@ from __future__ import annotations
 from typing import Any
 
 
-class PublicationError(Exception):
-    """A publication operation refused, with the code a router emits.
+class ArtifactError(Exception):
+    """An artifact operation refused, with the code a router emits.
 
-    Raised directly for a one-off (``PublicationError("weird", 400, "...")``)
+    Raised directly for a one-off (``ArtifactError("weird", 400, "...")``)
     and through the subclasses below for the cataloged codes.
     """
 
@@ -43,10 +43,10 @@ class PublicationError(Exception):
         return f"{type(self).__name__}(code={self.code!r}, status={self.status}, message={self.message!r})"
 
 
-class _Coded(PublicationError):
+class _Coded(ArtifactError):
     """Base for the fixed (code, status) pairs: ``Finalized("...")``."""
 
-    CODE = "publication_error"
+    CODE = "artifact_error"
     STATUS = 400
 
     def __init__(self, message: str, hint: str | None = None) -> None:
@@ -54,7 +54,7 @@ class _Coded(PublicationError):
 
 
 class NotFound(_Coded):
-    """No such publication, version or comment thread.
+    """No such artifact, version or comment thread.
 
     Also the answer when the caller may not see it at all — existence
     non-leak, the same rule as ``app/api/sharing.py``.
@@ -65,7 +65,7 @@ class NotFound(_Coded):
 
 
 class Finalized(_Coded):
-    """The publication is ``final``: versions, comments and content are frozen."""
+    """The artifact is ``final``: versions, comments and content are frozen."""
 
     CODE = "finalized"
     STATUS = 409
@@ -112,14 +112,14 @@ class InvalidState(_Coded):
 
 
 class ExternalAccessDenied(_Coded):
-    """``publications.external_access: deny`` — no public links."""
+    """``artifacts.external_access: deny`` — no public links."""
 
     CODE = "external_access_denied"
     STATUS = 403
 
 
 class PasswordRequired(_Coded):
-    """A password-locked publication, and the caller sent no unlock proof."""
+    """A password-locked artifact, and the caller sent no unlock proof."""
 
     CODE = "password_required"
     STATUS = 401
@@ -185,9 +185,9 @@ class StorageFailed(_Coded):
 
 
 class InsufficientLevel(_Coded):
-    """The caller can see the publication but not do this to it.
+    """The caller can see the artifact but not do this to it.
 
-    Additive: the route gate (``require_publication_level``) covers the
+    Additive: the route gate (``require_artifact_level``) covers the
     coarse level, but "withdraw your OWN comment" and "only an Editor
     publishes" are decisions only the service can make.
     """

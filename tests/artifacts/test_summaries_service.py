@@ -1,7 +1,7 @@
 """Version summaries on Postgres — the service, the repository and the LLM job.
 
 Reuses ``tests/artifacts/test_service.py``'s fixtures (a real
-``PublicationsPgRepository`` over an Alembic-migrated database, a fake object
+``ArtifactsPgRepository`` over an Alembic-migrated database, a fake object
 store). The job queue is replaced by a recorder so "was a job enqueued" is a
 plain list check, and the LLM by a fake extractor, so nothing leaves the
 process.
@@ -46,7 +46,7 @@ def jobs(monkeypatch) -> _Jobs:
 def _submit(service, pub, **over):
     kwargs = {
         "actor": U1,
-        "publication_id": pub["id"],
+        "artifact_id": pub["id"],
         "content": {"markdown": "# Next\n\nmore"},
         "note": None,
         "base_version": pub["head_version"],
@@ -102,8 +102,8 @@ def test_llm_switch_on_without_summary_enqueues_one_job_per_version(make_svc, jo
     pub = _create(svc_on, keywords=["only-keywords"])
     _submit(svc_on, pub)
     assert [(k, p) for k, p, _ in jobs.enqueued] == [
-        ("artifacts-summarize", {"publication_id": pub["id"], "number": 1}),
-        ("artifacts-summarize", {"publication_id": pub["id"], "number": 2}),
+        ("artifacts-summarize", {"artifact_id": pub["id"], "number": 1}),
+        ("artifacts-summarize", {"artifact_id": pub["id"], "number": 2}),
     ]
     assert jobs.enqueued[0][2] == f"artifacts-summarize:{pub['id']}:1"
 
@@ -123,38 +123,38 @@ def test_a_queue_failure_never_fails_the_publish(make_svc, monkeypatch):
 
 def test_owner_edits_only_the_fields_sent(svc, jobs):
     pub = _create(svc, summary="Old.", keywords=["a"])
-    row = svc.set_version_summary(actor=U1, publication_id=pub["id"], number=1, keywords=["B", "c"])
+    row = svc.set_version_summary(actor=U1, artifact_id=pub["id"], number=1, keywords=["B", "c"])
     assert row["summary"] == "Old." and row["keywords"] == ["b", "c"]
-    row = svc.set_version_summary(actor=U1, publication_id=pub["id"], number=1, summary="New.")
+    row = svc.set_version_summary(actor=U1, artifact_id=pub["id"], number=1, summary="New.")
     assert row["summary"] == "New." and row["keywords"] == ["b", "c"] and row["summary_source"] == "author"
 
 
 def test_clearing_the_summary_clears_its_source(svc, jobs):
     pub = _create(svc, summary="Old.")
-    row = svc.set_version_summary(actor=U1, publication_id=pub["id"], number=1, summary=None)
+    row = svc.set_version_summary(actor=U1, artifact_id=pub["id"], number=1, summary=None)
     assert row["summary"] is None and row["summary_source"] is None
 
 
 def test_a_reader_who_is_neither_author_nor_manager_is_refused(svc, jobs):
     pub = _create(svc)  # public + everyone: u2 can read it
     with pytest.raises(InsufficientLevel):
-        svc.set_version_summary(actor=U2, publication_id=pub["id"], number=1, summary="Mine now.")
+        svc.set_version_summary(actor=U2, artifact_id=pub["id"], number=1, summary="Mine now.")
 
 
 def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs):
     pub = _create(svc)
     version = _submit(svc, pub, actor=U2_EDITOR)
     assert version["state"] == "live"
-    row = svc.set_version_summary(actor=U2_READER, publication_id=pub["id"], number=version["number"], summary="Fix.")
+    row = svc.set_version_summary(actor=U2_READER, artifact_id=pub["id"], number=version["number"], summary="Fix.")
     assert row["summary"] == "Fix."
     with pytest.raises(InsufficientLevel):
-        svc.set_version_summary(actor=U2_READER, publication_id=pub["id"], number=1, summary="Not mine.")
+        svc.set_version_summary(actor=U2_READER, artifact_id=pub["id"], number=1, summary="Not mine.")
 
 
 def test_unknown_version_is_not_found(svc, jobs):
     pub = _create(svc)
     with pytest.raises(NotFound):
-        svc.set_version_summary(actor=U1, publication_id=pub["id"], number=99, summary="x")
+        svc.set_version_summary(actor=U1, artifact_id=pub["id"], number=99, summary="x")
 
 
 # -- search --------------------------------------------------------------------
@@ -221,7 +221,7 @@ def test_job_writes_an_llm_summary_labelled_for_the_ledger(job_env):
 
     svc_on, fake = job_env
     pub = _create(svc_on, content={"markdown": "# Revenue\n\nQ3 revenue grew."}, keywords=["kept"])
-    result = run_summarize_job({"publication_id": pub["id"], "number": 1})
+    result = run_summarize_job({"artifact_id": pub["id"], "number": 1})
 
     assert result["status"] == "ok"
     v1 = svc_on.repo.get_version(pub["id"], 1)
@@ -238,7 +238,7 @@ def test_job_fills_keywords_when_the_author_gave_none(job_env):
 
     svc_on, _fake = job_env
     pub = _create(svc_on, content={"html": "<h1>Deck</h1><p>Board pack.</p>"})
-    run_summarize_job({"publication_id": pub["id"], "number": 1})
+    run_summarize_job({"artifact_id": pub["id"], "number": 1})
     assert svc_on.repo.get_version(pub["id"], 1)["keywords"] == ["revenue", "q3"]
 
 
@@ -247,8 +247,8 @@ def test_job_never_overwrites_an_author_summary(job_env):
 
     svc_on, fake = job_env
     pub = _create(svc_on)
-    svc_on.set_version_summary(actor=U1, publication_id=pub["id"], number=1, summary="Author wins.")
-    result = run_summarize_job({"publication_id": pub["id"], "number": 1})
+    svc_on.set_version_summary(actor=U1, artifact_id=pub["id"], number=1, summary="Author wins.")
+    result = run_summarize_job({"artifact_id": pub["id"], "number": 1})
     assert result["status"] == "skipped" and fake.calls == []
     assert svc_on.repo.get_version(pub["id"], 1)["summary"] == "Author wins."
 
@@ -256,7 +256,7 @@ def test_job_never_overwrites_an_author_summary(job_env):
 def test_the_conditional_write_loses_to_an_author_who_got_there_first(job_env):
     svc_on, _fake = job_env
     pub = _create(svc_on)
-    svc_on.set_version_summary(actor=U1, publication_id=pub["id"], number=1, summary="Author.")
+    svc_on.set_version_summary(actor=U1, artifact_id=pub["id"], number=1, summary="Author.")
     assert svc_on.repo.set_llm_summary(pub["id"], 1, summary="Model.", keywords=["x"]) is False
     assert svc_on.repo.get_version(pub["id"], 1)["summary"] == "Author."
 
@@ -267,7 +267,7 @@ def test_job_skips_cleanly_when_the_switch_was_turned_off(job_env, monkeypatch):
     svc_on, fake = job_env
     pub = _create(svc_on)
     monkeypatch.setenv("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "0")
-    assert run_summarize_job({"publication_id": pub["id"], "number": 1})["status"] == "skipped"
+    assert run_summarize_job({"artifact_id": pub["id"], "number": 1})["status"] == "skipped"
     assert fake.calls == []
 
 
@@ -276,7 +276,7 @@ def test_job_skips_a_missing_version(job_env):
 
     svc_on, fake = job_env
     pub = _create(svc_on)
-    assert run_summarize_job({"publication_id": pub["id"], "number": 7})["status"] == "skipped"
+    assert run_summarize_job({"artifact_id": pub["id"], "number": 7})["status"] == "skipped"
     assert fake.calls == []
 
 
@@ -284,7 +284,7 @@ def test_job_rejects_a_malformed_payload(job_env):
     from src.artifacts.summaries import run_summarize_job
 
     with pytest.raises(RuntimeError):
-        run_summarize_job({"publication_id": "x"})
+        run_summarize_job({"artifact_id": "x"})
 
 
 # -- on demand: "Generate with AI" ----------------------------------------------
@@ -301,7 +301,7 @@ def suggest_env(monkeypatch, svc, jobs):
 def _suggest(service, pub, actor=U1, number=1):
     from src.artifacts.summaries import suggest_summary
 
-    return suggest_summary(service, actor=actor, publication_id=pub["id"], number=number, timeout_s=5.0)
+    return suggest_summary(service, actor=actor, artifact_id=pub["id"], number=number, timeout_s=5.0)
 
 
 def test_suggest_returns_a_clamped_suggestion_without_saving_it(suggest_env):
@@ -362,12 +362,12 @@ def test_saving_the_suggestion_unchanged_is_llm_and_edited_is_author(suggest_env
     token = out["suggestion_token"]
 
     row = service.set_version_summary(
-        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"], suggestion_token=token
+        actor=U1, artifact_id=pub["id"], number=1, summary=out["summary"], suggestion_token=token
     )
     assert row["summary_source"] == "llm"
 
     row = service.set_version_summary(
-        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"] + " Edited.", suggestion_token=token
+        actor=U1, artifact_id=pub["id"], number=1, summary=out["summary"] + " Edited.", suggestion_token=token
     )
     assert row["summary_source"] == "author"
 
@@ -378,10 +378,10 @@ def test_a_suggestion_token_cannot_be_replayed_onto_another_version_or_forged(su
     _submit(service, pub)  # v2
     out = _suggest(service, pub)  # issued for v1
     row = service.set_version_summary(
-        actor=U1, publication_id=pub["id"], number=2, summary=out["summary"], suggestion_token=out["suggestion_token"]
+        actor=U1, artifact_id=pub["id"], number=2, summary=out["summary"], suggestion_token=out["suggestion_token"]
     )
     assert row["summary_source"] == "author"
     row = service.set_version_summary(
-        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"], suggestion_token="forged"
+        actor=U1, artifact_id=pub["id"], number=1, summary=out["summary"], suggestion_token="forged"
     )
     assert row["summary_source"] == "author"

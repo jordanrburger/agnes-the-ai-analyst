@@ -1,6 +1,6 @@
 """``LiveDataService`` — whose authority runs the SQL, and what is kept.
 
-Postgres-backed (every ``publications*`` table is PG-only under the A3
+Postgres-backed (every ``artifacts*`` table is PG-only under the A3
 ratchet) with three doubles: a :class:`tests.artifacts.fakes.FakeObjectStore`
 for the snapshot objects, a fake query runner and an in-memory cache. A real
 runner wants an analytics DuckDB, a registry and a bucket, none of which say
@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from src.artifacts.errors import PublicationError
+from src.artifacts.errors import ArtifactError
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
@@ -134,9 +134,9 @@ def cache() -> FakeCache:
 
 @pytest.fixture
 def limits() -> dict:
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
 
-    return publications_limits()
+    return artifacts_limits()
 
 
 @pytest.fixture
@@ -144,26 +144,26 @@ def repos(pg_engine, monkeypatch):
     _upgrade(pg_engine)
     _seed(pg_engine)
     from src.repositories.artifact_data_pg import ArtifactDataPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
     # The service resolves the catalog through the factory at call time.
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
     return {
-        "pub": PublicationsPgRepository(pg_engine),
+        "pub": ArtifactsPgRepository(pg_engine),
         "data": ArtifactDataPgRepository(pg_engine),
     }
 
 
 @pytest.fixture
 def svc(repos, store, limits):
-    from src.artifacts.service import PublicationsService
+    from src.artifacts.service import ArtifactsService
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
-    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
 
     engine = repos["data"].engine
-    return PublicationsService(
+    return ArtifactsService(
         repo=repos["pub"],
-        comments_repo=PublicationCommentsPgRepository(engine),
+        comments_repo=ArtifactCommentsPgRepository(engine),
         store=store,
         limits=limits,
         config={
@@ -272,7 +272,7 @@ def test_a_second_refresh_claims_the_next_generation(svc, repos, live):
 
 def test_a_refused_identity_is_never_downgraded_to_the_caller(svc, repos, live, runner):
     pub = _artifact(svc, repos, mode="shared", data_identity_user_id="gone")
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.refresh_shared(pub, actor_user_id="u1")
     assert exc.value.code == "data_identity_unavailable"
     assert runner.calls == []
@@ -280,7 +280,7 @@ def test_a_refused_identity_is_never_downgraded_to_the_caller(svc, repos, live, 
 
 def test_refreshing_the_wrong_mode_is_refused(svc, repos, live):
     pub = _artifact(svc, repos, mode="viewer")
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.refresh_shared(pub, actor_user_id="u1")
     assert exc.value.code == "data_mode_mismatch"
 
@@ -288,15 +288,15 @@ def test_refreshing_the_wrong_mode_is_refused(svc, repos, live):
 # -- cadence -------------------------------------------------------------
 
 
-def _age_snapshots(repos, publication_id: str, *, seconds: int) -> None:
+def _age_snapshots(repos, artifact_id: str, *, seconds: int) -> None:
     """Move every snapshot's ``refreshed_at`` into the past."""
     with repos["data"].engine.begin() as conn:
         conn.execute(
             sa.text(
                 "UPDATE artifact_data_snapshots SET refreshed_at = refreshed_at - CAST(:s AS INTERVAL) "
-                "WHERE publication_id = :pid"
+                "WHERE artifact_id = :pid"
             ),
-            {"s": f"{seconds} seconds", "pid": publication_id},
+            {"s": f"{seconds} seconds", "pid": artifact_id},
         )
 
 
@@ -414,9 +414,9 @@ def test_a_run_whose_generation_was_already_claimed_writes_nothing(svc, repos, l
 
     original = repos["data"].latest_generation
 
-    def racing(publication_id, *, conn=None):
+    def racing(artifact_id, *, conn=None):
         # Another worker landed generation 2 while ours was running.
-        return original(publication_id, conn=conn) + (1 if conn is not None else 0)
+        return original(artifact_id, conn=conn) + (1 if conn is not None else 0)
 
     repos["data"].latest_generation = racing  # type: ignore[assignment]
     try:
@@ -484,12 +484,12 @@ def test_an_artifact_with_no_queries_cannot_be_refreshed(svc, repos, live, limit
     from src.artifacts.live_data import shared_refresh_pending
 
     shared = _artifact(svc, repos, mode="shared", queries=[])
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         shared_refresh_pending(live, shared)
     assert exc.value.code == "data_disabled" and exc.value.status == 409
 
     viewer = _artifact(svc, repos, mode="viewer", queries=[])
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.refresh_viewer(viewer, viewer=VIEWER)
     assert exc.value.code == "data_disabled"
 
@@ -538,7 +538,7 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
     newer = {"refreshed_at": "2999-01-01T00:00:00+00:00", "results": {"revenue": {"rows": [[42]]}}}
     calls = {"n": 0}
 
-    def cached(publication, viewer):
+    def cached(artifact, viewer):
         calls["n"] += 1
         # First read (carry-forward) sees nothing; the re-read before the
         # write sees the newer run that finished meanwhile.
@@ -708,7 +708,7 @@ def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, liv
 
     repos["pub"].set_data_settings(pub["id"], remote_allowed=False)
     tightened = repos["pub"].get(pub["id"])
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.manifest(tightened)
     assert exc.value.code == "invalid_queries"
 
@@ -726,7 +726,7 @@ def test_the_daily_refresh_counter_is_charged_and_capped(svc, repos, live, limit
     pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
     live.refresh_shared(pub, actor_user_id="u1")
     _age_snapshots(repos, pub["id"], seconds=3600)
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.refresh_shared(pub, actor_user_id="u1")
     assert exc.value.code == "refresh_quota_exhausted"
 
@@ -738,7 +738,7 @@ def test_the_daily_refresh_cap_is_per_artifact_not_per_actor(svc, repos, live, l
     pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
     live.refresh_shared(pub, actor_user_id="u1")
     _age_snapshots(repos, pub["id"], seconds=3600)
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.refresh_shared(pub, actor_user_id="u2")
     assert exc.value.code == "refresh_quota_exhausted"
 
@@ -750,7 +750,7 @@ def _replace_head_queries(svc, repos, pub, queries) -> dict:
     """Publish a new head version with a different query set."""
     svc.submit_version(
         actor={"id": "u1"},
-        publication_id=pub["id"],
+        artifact_id=pub["id"],
         content={"html": "<p>b</p>"},
         note=None,
         base_version=pub["head_version"],
@@ -767,7 +767,7 @@ def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
     live.refresh_shared(pub, actor_user_id="u1")
     pub = _replace_head_queries(svc, repos, pub, [QUERIES[1]])
     assert repos["data"].get(pub["id"], "revenue") is not None  # still stored
-    with pytest.raises(PublicationError) as exc:
+    with pytest.raises(ArtifactError) as exc:
         live.snapshot(pub, "revenue")
     assert exc.value.code == "no_such_query" and exc.value.status == 404
 
@@ -790,9 +790,9 @@ def test_overlapping_runs_write_distinct_objects(svc, repos, live, store, monkey
     pub = _artifact(svc, repos, mode="shared")
     original = repos["data"].latest_generation
 
-    def racing(publication_id, *, conn=None):
+    def racing(artifact_id, *, conn=None):
         # Another worker commits generation 1 between our claim and our fence.
-        return original(publication_id, conn=conn) + (1 if conn is not None else 0)
+        return original(artifact_id, conn=conn) + (1 if conn is not None else 0)
 
     repos["data"].latest_generation = racing  # type: ignore[assignment]
     try:
@@ -800,7 +800,7 @@ def test_overlapping_runs_write_distinct_objects(svc, repos, live, store, monkey
     finally:
         del repos["data"].latest_generation
     assert loser.get("superseded") is True
-    loser_keys = set(store.objects) - {k for k in store.objects if k.startswith("publications/")}
+    loser_keys = set(store.objects) - {k for k in store.objects if k.startswith("artifacts/")}
     winner = live.refresh_shared(pub, actor_user_id="u1")
     assert winner["refreshed"] is True
     published = {r["object_key"] for r in repos["data"].list(pub["id"])}
@@ -895,7 +895,7 @@ def test_retrying_a_failed_query_is_still_bounded_by_the_daily_cap(svc, repos, l
     runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
     live.refresh_shared(pub, actor_user_id="u1")
     live.refresh_shared(pub, actor_user_id="u1")
-    with pytest.raises(PublicationError) as err:
+    with pytest.raises(ArtifactError) as err:
         live.refresh_shared(pub, actor_user_id="u1")
     assert err.value.code == "refresh_quota_exhausted"
 
@@ -918,8 +918,8 @@ def test_two_runs_claiming_the_same_generation_commit_exactly_once(svc, repos, l
     # holds it, so the wait times out and the first run proceeds alone.
     barrier = threading.Barrier(2)
 
-    def fenced(publication_id, *, conn=None):
-        value = original(publication_id, conn=conn)
+    def fenced(artifact_id, *, conn=None):
+        value = original(artifact_id, conn=conn)
         if conn is not None:
             try:
                 barrier.wait(timeout=2)

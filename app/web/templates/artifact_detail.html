@@ -10,20 +10,20 @@
    rule 6b), and the reason /library and /artifacts did not look like the
    same product.
 
-   Data comes from `PublicationsService`/the PG-only repos directly
-   (`app.web.router.publication_detail_page`) — `level` is resolved ONCE,
-   through the exact same `require_publication_level("read")` dependency the
+   Data comes from `ArtifactsService`/the PG-only repos directly
+   (`app.web.router.artifact_detail_page`) — `level` is resolved ONCE,
+   through the exact same `require_artifact_level("read")` dependency the
    REST API uses (`app.api.artifacts._require_read`), so this page and
    the API can never disagree about who sees what. Every action below is a
    `fetch` against the Task 6 REST API (`credentials: "same-origin"`, no
-   CSRF token needed — see `js/publications.js`); the page itself is a plain
+   CSRF token needed — see `js/artifacts.js`); the page itself is a plain
    server render, so a reload after any action always shows the current,
    authoritative state.
 
    `level` gates which sections/buttons render, mirroring spec §7's table
    (`can_manage` = manage/owner/admin, `can_owner` = owner/admin).
 
-   Times: every timestamp is a `<time data-rel>` — js/publications.js turns
+   Times: every timestamp is a `<time data-rel>` — js/artifacts.js turns
    it into "5m ago" / "in 10 minutes" with the full local time as the
    tooltip. `data-hydrated` keeps the global datetime.js hydrator from
    overwriting it with an absolute stamp. #}
@@ -44,7 +44,7 @@
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
 {# `.fbar-select` — the design system's one styled select, which
-   `ds.drawer_select` wraps its control in. See publications.html (the Artifacts list template). #}
+   `ds.drawer_select` wraps its control in. See artifacts.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
   /* Link block — the raw and review URLs, each copyable. Page-local because
@@ -247,7 +247,7 @@
   @media (max-width: 760px) { .pd-compare__side { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .pd-mode { transition: none; } }
 
-  /* ── "Who sees what" card (`_publication_reach.html`) ── */
+  /* ── "Who sees what" card (`_artifact_reach.html`) ── */
   .pd-reach { display: flex; flex-direction: column; gap: 12px; margin: 0; }
   .pd-reach__row { display: flex; flex-direction: column; gap: 3px; }
   .pd-reach__key { font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
@@ -394,10 +394,10 @@
   {% endif %}
 {% endcall %}
 
-<div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
+<div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
-{% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_publication_reach.html" %}{% endif %}
+{% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_artifact_reach.html" %}{% endif %}
 
 {# ── People & access (PO, 2026-09-23) ────────────────────────────────────
    Sharing lives on the page, not only behind a small dialog: the owner,
@@ -406,7 +406,7 @@
    the Lifecycle panel keeps only Draft/Final.
 
    Every write goes through the existing APIs, which validate everything:
-   groups + levels → `PUT /api/sharing/publication/{id}` (owner/admin),
+   groups + levels → `PUT /api/sharing/artifact/{id}` (owner/admin),
    the link → `PUT …/visibility` (owner) + `instance_audience` in
    `PATCH /api/artifacts/{id}` (manage), the two comment toggles and the
    reader menu → the same PATCH. So the owner edits all of it, an Editor
@@ -711,7 +711,7 @@
   </div>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
      "Report a problem" dialog with a prefilled title when it exists on this
-     instance (js/publications.js hides the link otherwise). #}
+     instance (js/artifacts.js hides the link otherwise). #}
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
@@ -960,7 +960,7 @@
 
 {{ detail.aside_open() }}
 {% if detail.redesign %}
-{% set reach_variant = 'side' %}{% include "_publication_reach.html" %}
+{% set reach_variant = 'side' %}{% include "_artifact_reach.html" %}
 
 {# Unlabelled, like every other facts block in the system: each row names
    its own value. #}
@@ -1062,7 +1062,7 @@
           <label class="pd-compare__sync"><input type="checkbox" id="pd-compare-scroll-sync" checked> Scroll both versions together</label>
           · A read-only preview: live data and the reader menu load only when a version is opened on its own.</p>
         {% else %}
-        {{ detail.empty('No publications host is configured, so the versions cannot be rendered here.', icon='file') }}
+        {{ detail.empty('No artifacts host is configured, so the versions cannot be rendered here.', icon='file') }}
         {% endif %}
       </div>
     </div>
@@ -1076,6 +1076,6 @@
    order — the Comments panel renders bodies with window.AgnesIssueMarkdown. #}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/detail_sections.js') }}" defer></script>
-<script src="{{ static_url('js/publications.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 {% endblock %}

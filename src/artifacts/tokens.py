@@ -1,7 +1,7 @@
 """KBC DTCG profile: parse, validate, merge, resolve and emit design tokens.
 
 Implements the subset of the W3C Design Tokens Community Group format
-(2025.10) that Publications supports (spec: docs/superpowers/specs/
+(2025.10) that Artifacts supports (spec: docs/superpowers/specs/
 2026-09-15-publications-design.md §12). Stdlib only. Nothing here touches
 Storage, settings or HTTP: callers pass limits in and get pure values out, so
 every function is safe to cache and trivial to test.

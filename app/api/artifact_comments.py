@@ -13,7 +13,7 @@ Every thread has a status — ``open`` / ``addressed`` (in vN) /
 ``dismissed`` — moved by an Editor (``PATCH .../comments/{thread_id}``); the
 author may withdraw their own open comment (``dismissed``).
 
-Same gating shape everywhere: ``require_publication_level("read")`` is the
+Same gating shape everywhere: ``require_artifact_level("read")`` is the
 coarse gate (404 for an artifact the caller cannot see at all), and the
 service decides the rest — ``may_comment`` (the ``comments_open`` toggle and
 the Commenter/Editor roles), ``may_see_all_comments`` (the
@@ -37,14 +37,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
-from app.artifacts.access import effective_level, human_id, require_publication_level
+from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
-from src.artifacts.errors import PublicationError
+from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
-_require_read = require_publication_level("read")
+_require_read = require_artifact_level("read")
 
 #: Pydantic's own bound, a little above the service's 200 KB byte limit (a
 #: character is at least one byte), so an absurd body is refused before it
@@ -87,7 +87,7 @@ async def resolve_share_id(share_id: str, user: Any = Depends(get_current_user),
     a reader link points at — only when the caller may read it."""
     pub = svc.repo.get_by_share_id(share_id)
     if pub is None or effective_level(user, pub) is None:
-        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return {
         "id": pub["id"],
         "share_id": pub["share_id"],
@@ -98,7 +98,7 @@ async def resolve_share_id(share_id: str, user: Any = Depends(get_current_user),
     }
 
 
-@router.get("/{publication_id}/comments")
+@router.get("/{artifact_id}/comments")
 async def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
@@ -112,34 +112,34 @@ async def list_comments(
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level), publication_id=pub["id"], version_number=version, status=status, kind=kind
+            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     uid = human_id(user)
     out["data"] = [_with_mine(row, uid) for row in out["data"]]
     return out
 
 
-@router.post("/{publication_id}/comments", status_code=201)
+@router.post("/{artifact_id}/comments", status_code=201)
 async def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         thread = svc.create_comment(
             actor=_actor(user, level=level),
-            publication_id=pub["id"],
+            artifact_id=pub["id"],
             body=body.body,
             selector=body.selector,
             version_number=body.version,
             title=body.title,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     # Says more than the middleware can: which thread, which kind, which
     # version and how big — never the body, the quote or the title.
     log_safe(
         user_id=human_id(user),
-        action="publication.comment.create",
+        action="artifact.comment.create",
         resource=pub["id"],
         params={
             "thread_id": thread["id"],
@@ -151,34 +151,32 @@ async def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read),
     return _with_mine(thread, human_id(user))
 
 
-@router.get("/{publication_id}/comments/{thread_id}")
+@router.get("/{artifact_id}/comments/{thread_id}")
 async def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        thread = svc.get_comment(actor=_actor(user, level=level), publication_id=pub["id"], thread_id=thread_id)
-    except PublicationError as exc:
+        thread = svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     return _with_mine(thread, human_id(user))
 
 
-@router.post("/{publication_id}/comments/{thread_id}/replies", status_code=201)
+@router.post("/{artifact_id}/comments/{thread_id}/replies", status_code=201)
 async def reply_to_thread(
     thread_id: str, body: ReplyCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
     try:
-        reply = svc.reply(
-            actor=_actor(user, level=level), publication_id=pub["id"], thread_id=thread_id, body=body.body
-        )
-    except PublicationError as exc:
+        reply = svc.reply(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id, body=body.body)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
-        user_id=human_id(user), action="publication.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
+        user_id=human_id(user), action="artifact.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
     )
     return reply
 
 
-@router.patch("/{publication_id}/comments/{thread_id}")
+@router.patch("/{artifact_id}/comments/{thread_id}")
 async def set_comment_status(
     thread_id: str, body: CommentStatusUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
@@ -189,17 +187,17 @@ async def set_comment_status(
     try:
         thread = svc.set_comment_status(
             actor=_actor(user, level=level),
-            publication_id=pub["id"],
+            artifact_id=pub["id"],
             thread_id=thread_id,
             status=body.status,
             addressed_in_version=body.addressed_in_version,
             note=body.note,
         )
-    except PublicationError as exc:
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="publication.comment.status",
+        action="artifact.comment.status",
         resource=pub["id"],
         params={
             "thread_id": thread_id,
@@ -210,15 +208,15 @@ async def set_comment_status(
     return _with_mine(thread, human_id(user))
 
 
-@router.delete("/{publication_id}/comments/{thread_id}", status_code=204)
+@router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)
 async def delete_thread(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.delete_thread(actor=_actor(user, level=level), publication_id=pub["id"], thread_id=thread_id)
-    except PublicationError as exc:
+        svc.delete_thread(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
+    except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
-        user_id=human_id(user), action="publication.comment.delete", resource=pub["id"], params={"thread_id": thread_id}
+        user_id=human_id(user), action="artifact.comment.delete", resource=pub["id"], params={"thread_id": thread_id}
     )
 
 

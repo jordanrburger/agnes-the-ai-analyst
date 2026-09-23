@@ -2431,9 +2431,6 @@ studio:
 # `object_store.bucket` are REQUIRED when `enabled: true` — the server
 # refuses to start otherwise. Full reference: docs/artifacts.md.
 #
-# Renamed from `publications:` (2026-09-22) — the old block name and
-# `AGNES_PUBLICATIONS_*` env vars still work as a deprecated alias.
-#
 # artifacts:
 #   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
 #   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
@@ -2452,12 +2449,12 @@ studio:
 #     suggest_per_minute: 10          # per-user calls per minute
 #     suggest_timeout_seconds: 60     # whole-call model budget
 #   object_store:
-#     bucket: my-agnes-publications
-#     prefix: agnes/publications
+#     bucket: my-agnes-artifacts
+#     prefix: agnes/artifacts
 #     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
 #     region: auto
-#     access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
-#     secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
+#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200

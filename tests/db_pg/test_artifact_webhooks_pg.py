@@ -24,9 +24,9 @@ def repos(pg_engine):
         )
 
     from src.repositories.artifact_webhooks_pg import ArtifactWebhooksPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return PublicationsPgRepository(pg_engine), ArtifactWebhooksPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine), ArtifactWebhooksPgRepository(pg_engine)
 
 
 def _add(hooks, pub_id, **over):

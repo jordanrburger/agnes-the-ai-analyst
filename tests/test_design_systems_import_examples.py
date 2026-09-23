@@ -21,8 +21,8 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch):
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
+def _artifacts_env(monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
 
 
 def test_example_bundles_are_shipped_and_well_formed():
@@ -39,10 +39,10 @@ def test_example_bundles_are_shipped_and_well_formed():
         assert example["name"] and isinstance(example["bundle"], dict)
         # Every one must survive the same validator the REST upload path runs,
         # or "import the starter systems" would 422 halfway through.
-        from app.instance_config import publications_limits
+        from app.instance_config import artifacts_limits
         from src.artifacts.designs import DesignLimits, validate_bundle
 
-        validate_bundle(example["bundle"], limits=DesignLimits.from_config(publications_limits()["design_systems"]))
+        validate_bundle(example["bundle"], limits=DesignLimits.from_config(artifacts_limits()["design_systems"]))
 
 
 def test_import_examples_requires_admin(seeded_app):

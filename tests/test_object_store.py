@@ -323,17 +323,17 @@ def test_s3_object_store_missing_boto3_raises_clean_runtime_error(monkeypatch):
         S3ObjectStore(bucket="b", prefix="p")
 
 
-# --- list_keys() / iter_bytes() (publications reconcile job) -------------
+# --- list_keys() / iter_bytes() (artifacts reconcile job) -------------
 
 
 def test_list_keys_strips_prefix(monkeypatch):
     client = _fake_client(monkeypatch)
     paginator = MagicMock()
-    paginator.paginate.return_value = [{"Contents": [{"Key": "agnes/publications/publications/p1/v1/index.html"}]}]
+    paginator.paginate.return_value = [{"Contents": [{"Key": "agnes/artifacts/artifacts/p1/v1/index.html"}]}]
     client.get_paginator.return_value = paginator
-    store = S3ObjectStore(bucket="b", prefix="agnes/publications")
-    assert list(store.list_keys("publications/p1/")) == ["publications/p1/v1/index.html"]
-    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/publications/publications/p1/")
+    store = S3ObjectStore(bucket="b", prefix="agnes/artifacts")
+    assert list(store.list_keys("artifacts/p1/")) == ["artifacts/p1/v1/index.html"]
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/artifacts/p1/")
 
 
 def test_iter_bytes_streams_chunks(monkeypatch):

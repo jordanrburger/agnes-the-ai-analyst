@@ -1,9 +1,9 @@
-"""Publications garbage collection (Task 8, spec §6 "Reconcile", §18).
+"""Artifacts garbage collection (Task 8, spec §6 "Reconcile", §18).
 
-PG-side by necessity (every ``publications*``/``design_system*`` table is
+PG-side by necessity (every ``artifacts*``/``design_system*`` table is
 Postgres-only, A3 PG-first ratchet) with a
 :class:`~tests.artifacts.fakes.FakeObjectStore` double for the object
-store — same pattern as ``tests/publications/test_service.py``.
+store — same pattern as ``tests/artifacts/test_service.py``.
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ def repos(pg_engine):
             )
         )
 
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return PublicationsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine)
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def _reserve(repo, pub_id, *, state=None):
     ``state`` when given (``None`` leaves it ``'reserved'``)."""
     with repo.engine.begin() as conn:
         n = repo.allocate_version_number(conn, pub_id)
-        html_key = f"publications/{pub_id}/v{n}/index.html"
+        html_key = f"artifacts/{pub_id}/v{n}/index.html"
         repo.reserve_version(
             conn,
             pub_id,
@@ -149,8 +149,8 @@ def test_expire_reserved_deletes_row_and_objects_past_grace(repos, store):
     with repos.engine.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE publication_versions SET reserved_at = now() - interval '1 hour' "
-                "WHERE publication_id = :pid AND number = :n"
+                "UPDATE artifact_versions SET reserved_at = now() - interval '1 hour' "
+                "WHERE artifact_id = :pid AND number = :n"
             ),
             {"pid": pid, "n": n},
         )
@@ -166,15 +166,15 @@ def test_expire_reserved_also_deletes_the_query_manifest(repos, store):
     pub = _mk(repos)
     pid = pub["id"]
     n, html_key = _reserve(repos, pid)
-    queries_key = f"publications/{pid}/v{n}/queries.json"
+    queries_key = f"artifacts/{pid}/v{n}/queries.json"
     store.objects[html_key] = b"partial"
     store.objects[queries_key] = b"[]"
     with repos.engine.begin() as conn:
         repos.set_version_queries(conn, pid, n, queries_key=queries_key, queries_hash="h")
         conn.execute(
             sa.text(
-                "UPDATE publication_versions SET reserved_at = now() - interval '1 hour' "
-                "WHERE publication_id = :pid AND number = :n"
+                "UPDATE artifact_versions SET reserved_at = now() - interval '1 hour' "
+                "WHERE artifact_id = :pid AND number = :n"
             ),
             {"pid": pid, "n": n},
         )
@@ -203,7 +203,7 @@ def test_expire_reserved_leaves_recent_rows_alone(repos, store):
 
 
 def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
-    store.objects["publications/zzz/v9/index.html"] = b"orphan"
+    store.objects["artifacts/zzz/v9/index.html"] = b"orphan"
     monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
     assert out["unknown_deleted"] == 1
@@ -260,7 +260,7 @@ def _head_with_queries_hash(repos, pid, queries_hash):
     n, _ = _reserve(repos, pid, state="live")
     with repos.engine.begin() as conn:
         conn.execute(
-            sa.text("UPDATE publication_versions SET queries_hash = :h WHERE publication_id = :pid AND number = :n"),
+            sa.text("UPDATE artifact_versions SET queries_hash = :h WHERE artifact_id = :pid AND number = :n"),
             {"h": queries_hash, "pid": pid, "n": n},
         )
     return n
@@ -274,7 +274,7 @@ def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(rep
     with repos.engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_data_snapshots (publication_id, query_name, generation, version_number, "
+                "INSERT INTO artifact_data_snapshots (artifact_id, query_name, generation, version_number, "
                 "queries_hash, object_key) VALUES (:pid, 'revenue', 2, 1, 'h', :key)"
             ),
             {"pid": pid, "key": current},
@@ -304,7 +304,7 @@ def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_
     with repos.engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_data_snapshots (publication_id, query_name, generation, version_number, "
+                "INSERT INTO artifact_data_snapshots (artifact_id, query_name, generation, version_number, "
                 "queries_hash, object_key) VALUES (:pid, 'revenue', 1, 1, 'h', :key)"
             ),
             {"pid": pid, "key": key},
@@ -315,7 +315,7 @@ def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_
 
     with repos.engine.connect() as conn:
         left = conn.execute(
-            sa.text("SELECT count(*) FROM artifact_data_snapshots WHERE publication_id = :pid"), {"pid": pid}
+            sa.text("SELECT count(*) FROM artifact_data_snapshots WHERE artifact_id = :pid"), {"pid": pid}
         ).scalar()
     assert left == 0
     assert key not in store.objects
@@ -359,14 +359,14 @@ def test_reconcile_keeps_design_system_bundle_keys(repos, store):
 def test_reconcile_skips_pending_outbox_keys(repos, store):
     """A key already queued for deletion is neither an "unknown orphan" (it
     IS accounted for) nor deleted a second time here -- drain owns it."""
-    store.objects["publications/p1/v1/index.html"] = b"pending"
+    store.objects["artifacts/p1/v1/index.html"] = b"pending"
     with repos.engine.begin() as conn:
-        repos.enqueue_blob_deletions(conn, "p1", ["publications/p1/v1/index.html"])
+        repos.enqueue_blob_deletions(conn, "p1", ["artifacts/p1/v1/index.html"])
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
     assert out == {"unknown_deleted": 0, "missing": []}
-    assert "publications/p1/v1/index.html" in store.objects
+    assert "artifacts/p1/v1/index.html" in store.objects
 
 
 def test_reconcile_reports_missing_referenced_key(repos, store):
@@ -383,12 +383,12 @@ def test_reconcile_reports_missing_referenced_key(repos, store):
 def test_reconcile_skips_when_lease_already_held(repos, store):
     from app.coordination.factory import coordination
 
-    store.objects["publications/zzz/v9/index.html"] = b"orphan"
+    store.objects["artifacts/zzz/v9/index.html"] = b"orphan"
     other_holder = "someone-else:1"
-    assert coordination().lease_acquire("publications-reconcile", other_holder, ttl_s=60)
+    assert coordination().lease_acquire("artifacts-reconcile", other_holder, ttl_s=60)
     try:
         out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
         assert out == {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
-        assert "publications/zzz/v9/index.html" in store.objects  # untouched
+        assert "artifacts/zzz/v9/index.html" in store.objects  # untouched
     finally:
-        coordination().lease_release("publications-reconcile", other_holder)
+        coordination().lease_release("artifacts-reconcile", other_holder)

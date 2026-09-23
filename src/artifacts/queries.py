@@ -35,7 +35,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from src.artifacts.errors import PublicationError
+from src.artifacts.errors import ArtifactError
 
 #: Schema version of the document itself. Only ``1`` exists; an unknown
 #: value is refused rather than guessed at, because guessing means running
@@ -82,7 +82,7 @@ _REFUSED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
-class InvalidQueries(PublicationError):
+class InvalidQueries(ArtifactError):
     """``queries.json`` does not validate — with one finding per query.
 
     Per-query findings rather than a single message because the author is

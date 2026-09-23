@@ -1,7 +1,7 @@
 """Readership recording — service-level (wave 2 Task 5, spec §3).
 
-Exercises ``PublicationsService.record_read``/``reads_summary`` against
-small in-memory fakes rather than the full ``FakePublicationsRepo`` used by
+Exercises ``ArtifactsService.record_read``/``reads_summary`` against
+small in-memory fakes rather than the full ``FakeArtifactsRepo`` used by
 ``tests/test_artifacts_api.py``: the surface under test here is the
 service's own readership logic (off by default, best-effort, notifies
 webhooks on a genuinely new read), not the REST routing/gating that file
@@ -16,15 +16,15 @@ from typing import Any
 import pytest
 
 from src.artifacts.errors import NotFound
-from src.artifacts.service import PublicationsService
+from src.artifacts.service import ArtifactsService
 
 
 class _FakeRepo:
-    def __init__(self, publication: dict) -> None:
-        self._pub = publication
+    def __init__(self, artifact: dict) -> None:
+        self._pub = artifact
 
-    def get(self, publication_id: str) -> dict | None:
-        return dict(self._pub) if publication_id == self._pub["id"] else None
+    def get(self, artifact_id: str) -> dict | None:
+        return dict(self._pub) if artifact_id == self._pub["id"] else None
 
 
 class _FakeReads:
@@ -36,13 +36,13 @@ class _FakeReads:
         self.calls.append(kwargs)
         return self._record_result
 
-    def summary(self, publication_id: str) -> dict:
+    def summary(self, artifact_id: str) -> dict:
         return {"readers": 1, "anonymous": 0, "last_read_at": "now", "by_version": {1: 1}}
 
-    def list(self, publication_id: str, *, limit: int = 200) -> list[dict]:
+    def list(self, artifact_id: str, *, limit: int = 200) -> list[dict]:
         return [{"id": "ard_1"}]
 
-    def readers(self, publication_id: str, *, limit: int = 200) -> list[dict]:
+    def readers(self, artifact_id: str, *, limit: int = 200) -> list[dict]:
         return [
             {
                 "user_id": "u1",
@@ -69,13 +69,13 @@ class _FakeReads:
 
 
 class _FakeWebhooks:
-    def list(self, publication_id: str) -> list[dict]:
+    def list(self, artifact_id: str) -> list[dict]:
         return []
 
 
-def _service(publication: dict, *, reads: _FakeReads | None = None) -> PublicationsService:
-    svc = PublicationsService(
-        repo=_FakeRepo(publication),
+def _service(artifact: dict, *, reads: _FakeReads | None = None) -> ArtifactsService:
+    svc = ArtifactsService(
+        repo=_FakeRepo(artifact),
         comments_repo=None,
         store=None,
         limits={"max_reads_listed": 200},
@@ -96,7 +96,7 @@ def test_record_read_is_off_by_default():
     reads = _FakeReads()
     svc = _service(_pub(readership_enabled=False), reads=reads)
 
-    recorded = svc.record_read(publication_id="pub_1", version_number=1, user_id="u1")
+    recorded = svc.record_read(artifact_id="pub_1", version_number=1, user_id="u1")
 
     assert recorded is False
     assert reads.calls == []
@@ -106,12 +106,12 @@ def test_record_read_records_when_enabled():
     reads = _FakeReads(record_result=True)
     svc = _service(_pub(readership_enabled=True), reads=reads)
 
-    recorded = svc.record_read(publication_id="pub_1", version_number=1, user_id="u1", source="page")
+    recorded = svc.record_read(artifact_id="pub_1", version_number=1, user_id="u1", source="page")
 
     assert recorded is True
     assert reads.calls == [
         {
-            "publication_id": "pub_1",
+            "artifact_id": "pub_1",
             "version_number": 1,
             "user_id": "u1",
             "anonymous": False,
@@ -129,7 +129,7 @@ def test_record_read_of_a_duplicate_in_the_window_does_not_notify(monkeypatch):
     notified: list[str] = []
     monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: notified.append(kind))
 
-    recorded = svc.record_read(publication_id="pub_1", version_number=1, user_id="u1")
+    recorded = svc.record_read(artifact_id="pub_1", version_number=1, user_id="u1")
 
     assert recorded is False
     assert notified == []
@@ -141,7 +141,7 @@ def test_record_read_of_a_new_read_notifies_the_read_kind(monkeypatch):
     notified: list[str] = []
     monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: notified.append(kind))
 
-    svc.record_read(publication_id="pub_1", version_number=1, user_id="u1")
+    svc.record_read(artifact_id="pub_1", version_number=1, user_id="u1")
 
     assert notified == ["read"]
 
@@ -150,7 +150,7 @@ def test_record_read_is_anonymous_for_a_caller_with_no_identity():
     reads = _FakeReads()
     svc = _service(_pub(readership_enabled=True), reads=reads)
 
-    svc.record_read(publication_id="pub_1", version_number=1, anonymous=True, source="raw")
+    svc.record_read(artifact_id="pub_1", version_number=1, anonymous=True, source="raw")
 
     assert reads.calls[0]["user_id"] is None
     assert "guest_id" not in reads.calls[0]
@@ -168,10 +168,10 @@ def test_record_read_swallows_repository_failures(monkeypatch):
 
     svc = _service(_pub(readership_enabled=True), reads=_BoomReads())
 
-    assert svc.record_read(publication_id="pub_1", version_number=1, user_id="u1") is False
+    assert svc.record_read(artifact_id="pub_1", version_number=1, user_id="u1") is False
 
 
-def test_reads_summary_requires_an_existing_publication():
+def test_reads_summary_requires_an_existing_artifact():
     svc = _service(_pub())
 
     with pytest.raises(NotFound):

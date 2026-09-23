@@ -24,7 +24,7 @@
         apiManifest = component "Manifest builder" "Per-user table list, md5 per table, optional signed URL — what agnes pull reads." "Python"
         apiRepoFactory = component "Repositories factory" "*_repo() dispatches on the configured backend; callsites never instantiate a repository class." "Python"
         apiAudit = component "Audit log" "Every action string cataloged in src/audit_events.py; every route declares its audit posture." "Python"
-        apiArtifacts = component "Artifacts API + reader host" "Main-origin /api/artifacts plus a second, host-routed router serving /p/{share_id} on publications.host under a sandboxed CSP." "FastAPI"
+        apiArtifacts = component "Artifacts API + reader host" "Main-origin /api/artifacts plus a second, host-routed router serving /p/{share_id} on artifacts.host under a sandboxed CSP." "FastAPI"
     }
 
     gateway = container "role: gateway" "Chat and agent sessions: spawns a sandbox per conversation, pumps the turn, streams frames back, and brokers every call out." "Python, FastAPI, Uvicorn" {

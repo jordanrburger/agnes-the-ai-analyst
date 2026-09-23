@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from src.artifacts.errors import PublicationError
+from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
 
 log = logging.getLogger(__name__)
@@ -64,16 +64,16 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _settings_fingerprint(publication: dict) -> tuple:
+def _settings_fingerprint(artifact: dict) -> tuple:
     """What a shared refresh ran under: a change to any of it between the
     run's start and its commit fences the run (see ``refresh_shared``).
     ``share_generation`` moves on every data-settings write; the explicit
     fields keep the fence honest even if a writer forgot to bump it."""
     return (
-        int(publication.get("share_generation") or 0),
-        publication.get("data_mode") or "none",
-        publication.get("data_identity_user_id"),
-        bool(publication.get("remote_allowed")),
+        int(artifact.get("share_generation") or 0),
+        artifact.get("data_mode") or "none",
+        artifact.get("data_identity_user_id"),
+        bool(artifact.get("remote_allowed")),
     )
 
 
@@ -142,26 +142,26 @@ class LiveDataService:
     # reading
     # ------------------------------------------------------------------
 
-    def manifest(self, publication: dict) -> Manifest:
+    def manifest(self, artifact: dict) -> Manifest:
         """The head version's validated query manifest.
 
         Re-validated here, not trusted from publish time: a table can turn
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
-        raw = self._stored_manifest(publication)
+        raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
 
             return EMPTY
-        return validate_manifest(raw, remote_allowed=bool(publication.get("remote_allowed")), catalog=self.catalog)
+        return validate_manifest(raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog)
 
-    def manifest_for(self, publication: dict, *, viewer: dict | None = None) -> dict:
+    def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
-        mode = publication.get("data_mode") or "none"
-        manifest = self.manifest(publication) if mode != "none" else parse_manifest(None)
-        rows = self._current_rows(publication, manifest) if mode == "shared" else {}
-        cached = self._viewer_cached(publication, viewer) if mode == "viewer" and viewer else None
+        mode = artifact.get("data_mode") or "none"
+        manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
+        rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
+        cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         now = datetime.now(UTC)
         queries = []
         for query in manifest.queries:
@@ -202,17 +202,17 @@ class LiveDataService:
                     last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
                 )
             queries.append(entry)
-        next_at = self.next_allowed_at(publication, viewer)
+        next_at = self.next_allowed_at(artifact, viewer)
         return {
             "mode": mode,
             "queries": queries,
-            "generation": self.data_repo.latest_generation(publication["id"]) if mode == "shared" else 0,
-            "refresh_min_interval_s": self._interval(publication),
-            "can_refresh": self.can_refresh(publication, viewer),
+            "generation": self.data_repo.latest_generation(artifact["id"]) if mode == "shared" else 0,
+            "refresh_min_interval_s": self._interval(artifact),
+            "can_refresh": self.can_refresh(artifact, viewer),
             "next_allowed_at": _iso(next_at),
         }
 
-    def snapshot(self, publication: dict, name: str, *, viewer: dict | None = None) -> dict | None:
+    def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None) -> dict | None:
         """One query's current result, or ``None`` when there is not one yet.
 
         ``shared`` reads the stored object; ``viewer`` reads that viewer's
@@ -220,7 +220,7 @@ class LiveDataService:
         ``viewer`` mode by design (§2.1), because the whole point of the mode
         is that one reader's rows are not another's.
         """
-        mode = publication.get("data_mode") or "none"
+        mode = artifact.get("data_mode") or "none"
         now = datetime.now(UTC)
         # Only a name in the HEAD version's manifest is servable. A row (or a
         # cache entry) for a query the author has since removed is still in
@@ -228,16 +228,16 @@ class LiveDataService:
         # this artifact" must not mean "every result this artifact ever
         # stored" -- a removed query is often removed because it showed too
         # much.
-        manifest = self.manifest(publication) if mode != "none" else parse_manifest(None)
+        manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         if name not in manifest.names:
-            raise PublicationError(
+            raise ArtifactError(
                 "no_such_query",
                 404,
                 f"this artifact has no query named {name!r}",
                 hint="GET /p/{share_id}/data lists the queries this artifact publishes",
             )
         if mode == "viewer":
-            cached = self._viewer_cached(publication, viewer) if viewer else None
+            cached = self._viewer_cached(artifact, viewer) if viewer else None
             if cached is None:
                 return None
             result = (cached.get("results") or {}).get(name)
@@ -255,7 +255,7 @@ class LiveDataService:
                 "generation": 0,
                 "last_error": result.get("error"),
             }
-        row = self._current_rows(publication, manifest).get(name)
+        row = self._current_rows(artifact, manifest).get(name)
         if row is None:
             return None
         refreshed = _aware(row.get("refreshed_at"))
@@ -290,10 +290,10 @@ class LiveDataService:
     # cadence
     # ------------------------------------------------------------------
 
-    def next_allowed_at(self, publication: dict, viewer: dict | None = None) -> datetime | None:
+    def next_allowed_at(self, artifact: dict, viewer: dict | None = None) -> datetime | None:
         """When the next refresh may run, or ``None`` when one may run now."""
-        mode = publication.get("data_mode") or "none"
-        interval = self._interval(publication)
+        mode = artifact.get("data_mode") or "none"
+        interval = self._interval(artifact)
         last: datetime | None = None
         # The cadence only throttles a manifest that is WHOLE. When any
         # current query has no successful result, or its last attempt failed,
@@ -302,8 +302,8 @@ class LiveDataService:
         # full interval. Such retries stay bounded by the daily refresh cap
         # (``_charge_daily``), which every run is charged against.
         if mode == "shared":
-            manifest = self.manifest(publication)
-            rows = self._current_rows(publication, manifest)
+            manifest = self.manifest(artifact)
+            rows = self._current_rows(artifact, manifest)
             if any(
                 (row := rows.get(name)) is None or row.get("last_error") or row.get("refreshed_at") is None
                 for name in manifest.names
@@ -313,10 +313,10 @@ class LiveDataService:
             stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
             last = max(stamps) if stamps else None
         elif mode == "viewer" and viewer:
-            cached = self._viewer_cached(publication, viewer)
+            cached = self._viewer_cached(artifact, viewer)
             results = (cached or {}).get("results") or {}
             if cached and any(
-                (res := results.get(name)) is None or res.get("error") for name in self.manifest(publication).names
+                (res := results.get(name)) is None or res.get("error") for name in self.manifest(artifact).names
             ):
                 return None
             last = _aware_iso((cached or {}).get("refreshed_at"))
@@ -325,37 +325,37 @@ class LiveDataService:
         nxt = last + timedelta(seconds=interval)
         return nxt if nxt > datetime.now(UTC) else None
 
-    def can_refresh(self, publication: dict, viewer: dict | None = None) -> bool:
-        if (publication.get("data_mode") or "none") == "none":
+    def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
+        if (artifact.get("data_mode") or "none") == "none":
             return False
-        return self.next_allowed_at(publication, viewer) is None
+        return self.next_allowed_at(artifact, viewer) is None
 
     # ------------------------------------------------------------------
     # refreshing
     # ------------------------------------------------------------------
 
-    def refresh_shared(self, publication: dict, *, actor_user_id: str | None) -> dict:
+    def refresh_shared(self, artifact: dict, *, actor_user_id: str | None) -> dict:
         """Run every query under the artifact's data identity and store it."""
-        self._require_mode(publication, "shared")
-        pid = publication["id"]
-        pending = self.next_allowed_at(publication)
+        self._require_mode(artifact, "shared")
+        pid = artifact["id"]
+        pending = self.next_allowed_at(artifact)
         if pending is not None:
-            return self._unchanged(publication, pending)
+            return self._unchanged(artifact, pending)
 
-        identity = self._identity(publication)
-        manifest = self.manifest(publication)
+        identity = self._identity(artifact)
+        manifest = self.manifest(artifact)
         if manifest.queries:
             # An empty manifest runs nothing, so it is not charged. Both
             # routes refuse to enqueue that case (``shared_refresh_pending``);
             # this covers a job queued before the head lost its queries,
             # which still goes through the fence below like any other run.
             self._charge_daily(pid)
-        head = publication.get("head_version")
-        settings_at_start = _settings_fingerprint(publication)
+        head = artifact.get("head_version")
+        settings_at_start = _settings_fingerprint(artifact)
         generation = self.data_repo.latest_generation(pid) + 1
         # Only a prior snapshot of the SAME query set may be carried over a
         # failure: rows from an earlier head ran different SQL.
-        previous = self._current_rows(publication, manifest)
+        previous = self._current_rows(artifact, manifest)
         # The run's start time rides in its keys so the reconcile pass can
         # tell a run still uploading from one whose commit failed long ago
         # (:func:`src.artifacts.gc.data_key_sweepable`).
@@ -441,31 +441,31 @@ class LiveDataService:
                 for write in writes:
                     self.data_repo.upsert(
                         conn,
-                        publication_id=pid,
+                        artifact_id=pid,
                         generation=generation,
                         version_number=head,
                         queries_hash=manifest.hash,
-                        refreshed_by=publication.get("data_identity_user_id"),
+                        refreshed_by=artifact.get("data_identity_user_id"),
                         **write,
                     )
         if superseded:
-            return self._unchanged(publication, self.next_allowed_at(publication), superseded=True)
+            return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
         return {
             "generation": generation,
             "results": results,
-            "next_allowed_at": _iso(self.next_allowed_at(publication)),
+            "next_allowed_at": _iso(self.next_allowed_at(artifact)),
             "refreshed": True,
         }
 
-    def refresh_viewer(self, publication: dict, *, viewer: dict) -> dict:
+    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
         """Run every query AS ``viewer`` and cache it for that viewer alone."""
-        self._require_mode(publication, "viewer")
-        if not self.manifest(publication).queries:
+        self._require_mode(artifact, "viewer")
+        if not self.manifest(artifact).queries:
             raise _no_queries()
-        pid = publication["id"]
-        pending = self.next_allowed_at(publication, viewer)
+        pid = artifact["id"]
+        pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
-            cached = self._viewer_cached(publication, viewer) or {}
+            cached = self._viewer_cached(artifact, viewer) or {}
             return {
                 "generation": 0,
                 "results": cached.get("results") or {},
@@ -473,12 +473,12 @@ class LiveDataService:
                 "next_allowed_at": _iso(pending),
                 "refreshed": False,
             }
-        manifest = self.manifest(publication)
+        manifest = self.manifest(artifact)
         self._charge_daily(pid)
         # The cache key carries the manifest hash, so this is always a prior
         # run of the SAME query set -- the only kind that may be carried
         # over a failure (same rule as shared mode's ``_current_rows``).
-        prior_cache = self._viewer_cached(publication, viewer) or {}
+        prior_cache = self._viewer_cached(artifact, viewer) or {}
         previous = prior_cache.get("results") or {}
         attempt = datetime.now(UTC).isoformat()
         results: dict[str, Any] = {}
@@ -516,13 +516,13 @@ class LiveDataService:
         # STARTED later. ISO-8601 UTC stamps compare correctly as strings. The
         # window between this read and the write is microseconds; the cache
         # is per reader, so the only racer is the same reader's second tab.
-        latest = self._viewer_cached(publication, viewer) or {}
+        latest = self._viewer_cached(artifact, viewer) or {}
         if str(latest.get("refreshed_at") or "") > attempt:
             return {
                 "generation": 0,
                 "results": latest.get("results") or {},
                 "refreshed_at": latest.get("refreshed_at"),
-                "next_allowed_at": _iso(self.next_allowed_at(publication, viewer)),
+                "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
                 "refreshed": False,
             }
         # Cached, never stored: a viewer-mode result belongs to one reader,
@@ -532,19 +532,19 @@ class LiveDataService:
         # last-good rows to carry forward. Freshness never reads the TTL --
         # cadence and ``stale_seconds`` both come from the stored stamps.
         self.cache.kv_set(
-            self._viewer_cache_key(publication, viewer),
+            self._viewer_cache_key(artifact, viewer),
             json.dumps(payload, allow_nan=False),
-            ttl_s=_VIEWER_CACHE_CADENCES * self._interval(publication),
+            ttl_s=_VIEWER_CACHE_CADENCES * self._interval(artifact),
         )
         return {
             "generation": 0,
             "results": results,
             "refreshed_at": payload["refreshed_at"],
-            "next_allowed_at": _iso(self.next_allowed_at(publication, viewer)),
+            "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
 
-    def enqueue_refresh(self, publication_id: str, actor_user_id: str | None) -> str:
+    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
 
         Deduplicated on the artifact, not on the caller: ten readers hitting
@@ -555,11 +555,11 @@ class LiveDataService:
         row = self.jobs.enqueue(
             REFRESH_JOB_KIND,
             {
-                "publication_id": publication_id,
+                "artifact_id": artifact_id,
                 "requested_by": actor_user_id,
-                "generation": self.data_repo.latest_generation(publication_id) + 1,
+                "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{publication_id}",
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}",
         )
         return str(row["id"])
 
@@ -601,17 +601,17 @@ class LiveDataService:
     def _assert_result_size(self, payload: bytes) -> None:
         cap = int(self.limits.get("max_result_bytes", 0) or 0)
         if cap and len(payload) > cap:
-            raise PublicationError(
+            raise ArtifactError(
                 "result_too_large",
                 413,
                 f"the result is {len(payload)} bytes, over the {cap} byte limit",
                 hint="narrow the query (fewer columns, a filter) or lower its max_rows",
             )
 
-    def _unchanged(self, publication: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
-        rows = self.data_repo.list(publication["id"])
+    def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
+        rows = self.data_repo.list(artifact["id"])
         return {
-            "generation": self.data_repo.latest_generation(publication["id"]),
+            "generation": self.data_repo.latest_generation(artifact["id"]),
             "results": {
                 r["query_name"]: {
                     "row_count": r.get("row_count") or 0,
@@ -625,17 +625,17 @@ class LiveDataService:
             **({"superseded": True} if superseded else {}),
         }
 
-    def _require_mode(self, publication: dict, expected: str) -> None:
-        mode = publication.get("data_mode") or "none"
+    def _require_mode(self, artifact: dict, expected: str) -> None:
+        mode = artifact.get("data_mode") or "none"
         if mode != expected:
-            raise PublicationError(
+            raise ArtifactError(
                 "data_mode_mismatch",
                 409,
                 f"this artifact's data mode is {mode!r}, not {expected!r}",
                 hint="change the artifact's data settings, or call the route for its actual mode",
             )
 
-    def _identity(self, publication: dict) -> dict:
+    def _identity(self, artifact: dict) -> dict:
         """The service account a ``shared`` refresh runs as.
 
         Refused — never silently downgraded to the caller — when the account
@@ -643,10 +643,10 @@ class LiveDataService:
         person who happened to press Refresh is exactly the confused-deputy
         the mode exists to avoid.
         """
-        user_id = publication.get("data_identity_user_id")
+        user_id = artifact.get("data_identity_user_id")
         user = self.users.get_by_id(user_id) if user_id else None
         if not user or not user.get("active", True):
-            raise PublicationError(
+            raise ArtifactError(
                 "data_identity_unavailable",
                 409,
                 "the account this artifact's data runs under is not available",
@@ -654,18 +654,18 @@ class LiveDataService:
             )
         return dict(user)
 
-    def _identity_still_active(self, publication: dict) -> bool:
+    def _identity_still_active(self, artifact: dict) -> bool:
         """Commit-time re-check of :meth:`_identity`: ``False`` when the
         backing account is gone or deactivated. A lookup that raises
         propagates out of the commit transaction, which rolls back — so an
         unknowable authority publishes nothing either."""
         try:
-            self._identity(publication)
-        except PublicationError:
+            self._identity(artifact)
+        except ArtifactError:
             return False
         return True
 
-    def _charge_daily(self, publication_id: str) -> None:
+    def _charge_daily(self, artifact_id: str) -> None:
         """Charge one run against the artifact's daily refresh cap.
 
         Keyed per ARTIFACT, not per actor: a ``shared`` refresh runs as the
@@ -677,23 +677,23 @@ class LiveDataService:
         if not cap:
             return
         with self.repo.engine.begin() as conn:
-            used = self.repo.bump_counter(conn, "refreshes", publication_id, day)
+            used = self.repo.bump_counter(conn, "refreshes", artifact_id, day)
             if used > cap:
                 # Raising rolls the bump back, so the counter rests AT the cap
                 # — same discipline as the version counter in the service.
-                raise PublicationError(
+                raise ArtifactError(
                     "refresh_quota_exhausted",
                     429,
                     f"this artifact reached its daily refresh limit ({cap})",
                     hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
                 )
 
-    def _interval(self, publication: dict) -> int:
+    def _interval(self, artifact: dict) -> int:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
         default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
-        return max(floor, int(publication.get("refresh_min_interval_s") or default))
+        return max(floor, int(artifact.get("refresh_min_interval_s") or default))
 
-    def _object_key(self, publication_id: str, name: str, *, generation: int, run: str) -> str:
+    def _object_key(self, artifact_id: str, name: str, *, generation: int, run: str) -> str:
         """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``,
         where ``run`` is ``{start_hex}.{nonce}``.
 
@@ -702,9 +702,9 @@ class LiveDataService:
         object; the run nonce does. Only the fenced transaction publishes a
         key (by pointing the row at it).
         """
-        return f"artifacts/{publication_id}/data/g{int(generation)}.{run}/{name}.json"
+        return f"artifacts/{artifact_id}/data/g{int(generation)}.{run}/{name}.json"
 
-    def _current_rows(self, publication: dict, manifest: Manifest | None = None) -> dict[str, dict]:
+    def _current_rows(self, artifact: dict, manifest: Manifest | None = None) -> dict[str, dict]:
         """This artifact's stored snapshots that belong to the head's query set.
 
         A row written under another ``queries_hash`` ran different SQL (or a
@@ -712,11 +712,11 @@ class LiveDataService:
         for the cadence.
         """
         if manifest is None:
-            manifest = self.manifest(publication)
+            manifest = self.manifest(artifact)
         names = set(manifest.names)
         return {
             r["query_name"]: r
-            for r in self.data_repo.list(publication["id"])
+            for r in self.data_repo.list(artifact["id"])
             if r["query_name"] in names and r.get("queries_hash") == manifest.hash
         }
 
@@ -736,8 +736,8 @@ class LiveDataService:
             log.warning("artifacts: snapshot object %s is not valid JSON", key)
             return None
 
-    def _stored_manifest(self, publication: dict) -> Any:
-        version = self._head_version(publication)
+    def _stored_manifest(self, artifact: dict) -> Any:
+        version = self._head_version(artifact)
         key = (version or {}).get("queries_key")
         if not key:
             return None
@@ -747,39 +747,39 @@ class LiveDataService:
         try:
             return json.loads(raw)
         except ValueError as exc:
-            raise PublicationError(
+            raise ArtifactError(
                 "invalid_queries",
                 422,
                 "this version's queries.json could not be read",
                 hint="publish a new version with a valid queries.json",
             ) from exc
 
-    def _head_version(self, publication: dict) -> dict | None:
-        number = publication.get("head_version")
+    def _head_version(self, artifact: dict) -> dict | None:
+        number = artifact.get("head_version")
         if number is None:
             return None
-        return self.repo.get_version(publication["id"], number)
+        return self.repo.get_version(artifact["id"], number)
 
     def _viewer_id(self, viewer: dict | None) -> str | None:
         if not isinstance(viewer, dict):
             return None
         return viewer.get("id") or viewer.get("email")
 
-    def _viewer_cache_key(self, publication: dict, viewer: dict) -> str:
+    def _viewer_cache_key(self, artifact: dict, viewer: dict) -> str:
         # ``share_generation`` and the mode are part of the key because a
         # data-settings write bumps the generation to retire every data
         # token minted before it; a cache keyed on the manifest alone would
         # hand the reader's NEW token their pre-change rows. A fresh key per
         # generation retires them too, with no delete to forget.
-        manifest = self.manifest(publication)
-        generation = int(publication.get("share_generation") or 0)
-        mode = publication.get("data_mode") or "none"
-        return f"artdata:{publication['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
+        manifest = self.manifest(artifact)
+        generation = int(artifact.get("share_generation") or 0)
+        mode = artifact.get("data_mode") or "none"
+        return f"artdata:{artifact['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
 
-    def _viewer_cached(self, publication: dict, viewer: dict | None) -> dict | None:
+    def _viewer_cached(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:
             return None
-        raw = self.cache.kv_get(self._viewer_cache_key(publication, viewer))
+        raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer))
         if not raw:
             return None
         try:
@@ -796,13 +796,13 @@ class LiveDataService:
         internals), and this string is rendered in a document's chrome, so it
         is truncated and kept to the exception's own message.
         """
-        if isinstance(exc, PublicationError):
+        if isinstance(exc, ArtifactError):
             return exc.message[:500]
         detail = getattr(exc, "detail", None)
         return str(detail if detail is not None else exc)[:500]
 
 
-def shared_refresh_pending(live: Any, publication: dict) -> str | None:
+def shared_refresh_pending(live: Any, artifact: dict) -> str | None:
     """The refresh gate both surfaces share — the reader host's
     ``POST /p/{s}/data/refresh`` and the main-origin
     ``POST /api/artifacts/{id}/data/refresh`` (CLI, MCP).
@@ -815,11 +815,11 @@ def shared_refresh_pending(live: Any, publication: dict) -> str | None:
     script-facing route a ``429``. The audience rule is checked before this
     (:func:`src.artifacts.audience.require_audience`), not here.
     """
-    mode = publication.get("data_mode") or "none"
+    mode = artifact.get("data_mode") or "none"
     if mode == "none":
-        raise PublicationError("data_disabled", 409, "this artifact does not have live data")
+        raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
     if mode != "shared":
-        raise PublicationError(
+        raise ArtifactError(
             "data_mode_mismatch",
             409,
             f"this artifact's data mode is {mode!r}, not 'shared'",
@@ -827,20 +827,20 @@ def shared_refresh_pending(live: Any, publication: dict) -> str | None:
         )
     # An empty manifest stores no result, so the cadence below never engages
     # and every request would enqueue another run that does nothing.
-    if not live.manifest(publication).queries:
+    if not live.manifest(artifact).queries:
         raise _no_queries()
-    pending = live.next_allowed_at(publication)
+    pending = live.next_allowed_at(artifact)
     return pending.isoformat() if pending is not None else None
 
 
-def _no_queries() -> PublicationError:
+def _no_queries() -> ArtifactError:
     """Refresh refused: the head version publishes no queries.
 
     ``data_disabled`` rather than a new code — to a caller it is the same
     situation (there is no live data to refresh), and the reader helper and
     CLI already know how to present it.
     """
-    return PublicationError(
+    return ArtifactError(
         "data_disabled",
         409,
         "this artifact's current version publishes no queries",
@@ -926,24 +926,24 @@ def live_data_service() -> LiveDataService:
     (``app.api.query.run_catalog_query``), the real object store, and the
     instance coordination backend as the viewer-mode cache.
 
-    Not cached — ``publications_limits()`` is editable in
+    Not cached — ``artifacts_limits()`` is editable in
     ``/admin/server-config`` and a service pinned at import time would keep
     serving yesterday's limits, same rationale as
     :func:`src.artifacts.service.service`.
     """
     from app.coordination.factory import coordination
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
     from src.artifacts.query_runner import CatalogRunner
-    from src.artifacts.store import publications_object_store
-    from src.repositories import artifact_data_repo, publications_repo
+    from src.artifacts.store import artifacts_object_store
+    from src.repositories import artifact_data_repo, artifacts_repo
 
     return LiveDataService(
-        repo=publications_repo(),
+        repo=artifacts_repo(),
         data_repo=artifact_data_repo(),
-        store=publications_object_store(),
+        store=artifacts_object_store(),
         runner=CatalogRunner(),
         cache=coordination(),
-        limits=publications_limits(),
+        limits=artifacts_limits(),
     )
 
 

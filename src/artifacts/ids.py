@@ -1,6 +1,6 @@
-"""Id generators for Publications (spec §5, §9-§12).
+"""Id generators for Artifacts (spec §5, §9-§12).
 
-Every id here is opaque and url-safe: publication/share ids and design-system
+Every id here is opaque and url-safe: artifact/share ids and design-system
 ids are ``secrets.token_urlsafe``-derived (unguessable, generated server-side
 only — see Global Constraints in the plan), while thread/reply/outbox ids
 use the shorter ``prefixed()`` form for readability in logs and
@@ -12,13 +12,13 @@ from __future__ import annotations
 import secrets
 import uuid
 
-#: Bytes of randomness handed to ``secrets.token_urlsafe`` for a publication
+#: Bytes of randomness handed to ``secrets.token_urlsafe`` for an artifact
 #: or design-system id — matches the plan's Global Constraints (`Ids`).
 _TOKEN_BYTES = 18
 
 
 def new_id() -> str:
-    """A fresh, unguessable id for a publication or its ``share_id``."""
+    """A fresh, unguessable id for an artifact or its ``share_id``."""
     return secrets.token_urlsafe(_TOKEN_BYTES)
 
 

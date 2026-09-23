@@ -1099,23 +1099,23 @@ variable "runtime_secret_env_multiline" {
   default     = {}
 }
 
-variable "publications_enabled" {
+variable "artifacts_enabled" {
   description = <<-EOT
-    Provision the Publications feature's infrastructure for this customer:
+    Provision the Artifacts feature's infrastructure for this customer:
     a dedicated GCS bucket (versioned, uniform access, 30-day soft delete,
     noncurrent versions purged after 30 days), an HMAC key on the VM
     service account for S3-compatible access, and the two Secret Manager
     secrets holding that key pair — auto-injected into every VM's
-    /opt/agnes/.env as AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY /
+    /opt/agnes/.env as AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY /
     _SECRET_KEY through the existing `runtime_secret_env` mechanism.
 
     This flag ONLY provisions storage + credentials. It does not itself turn
     the feature on or point a hostname at it — after applying, set
-    `publications.enabled: true` and `publications.host` (and the bucket
-    name from `publications_bucket_name` below) in `config/instance.yaml`,
-    and point `publications_host` at this deployment the same way `domain`
+    `artifacts.enabled: true` and `artifacts.host` (and the bucket
+    name from `artifacts_bucket_name` below) in `config/instance.yaml`,
+    and point `artifacts_host` at this deployment the same way `domain`
     already is (this module does not manage DNS for any hostname; see
-    docs/publications.md).
+    docs/artifacts.md).
 
     Off by default so existing customer-instance roots see no diff.
   EOT
@@ -1123,18 +1123,18 @@ variable "publications_enabled" {
   default     = false
 }
 
-variable "publications_host" {
+variable "artifacts_host" {
   description = <<-EOT
-    Hostname the Publications reader host will be served on (e.g.
+    Hostname the Artifacts reader host will be served on (e.g.
     hub.agnes.example.com) — informational only at the Terraform layer
-    (surfaced back via the `publications_host` output for the operator to
-    copy into `config/instance.yaml`'s `publications.host` and into DNS).
-    Required (non-empty) when `publications_enabled = true`.
+    (surfaced back via the `artifacts_host` output for the operator to
+    copy into `config/instance.yaml`'s `artifacts.host` and into DNS).
+    Required (non-empty) when `artifacts_enabled = true`.
   EOT
   type        = string
   default     = ""
-  # The "required when publications_enabled" rule lives as a lifecycle
-  # precondition on google_storage_bucket.publications (main.tf): a variable
+  # The "required when artifacts_enabled" rule lives as a lifecycle
+  # precondition on google_storage_bucket.artifacts (main.tf): a variable
   # validation block may only reference the variable itself.
 }
 
