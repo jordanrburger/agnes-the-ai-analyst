@@ -107,6 +107,30 @@ class TestFrameToAgui:
             "timeout_seconds": 300,
         }
 
+    def test_approval_request_forwards_a_plan_when_there_is_one(self):
+        # A plan exit's card is told apart from a command's by this FIELD,
+        # so it has to survive the mapping — the one-line `command` preview
+        # is not the plan and cannot stand in for it.
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        out = frame_to_agui(
+            {
+                "type": "approval_request",
+                "request_id": "appr-1-abc",
+                "tool": "ExitPlanMode",
+                "command": "Rename the widget",
+                "reason": "the agent has finished planning",
+                "timeout_seconds": 300,
+                "plan": plan,
+            }
+        )
+        assert out["plan"] == plan
+        assert out["tool"] == "ExitPlanMode"
+
+    def test_approval_request_omits_plan_when_there_is_none(self):
+        # Optional on the wire, not null-filled: a client checks presence.
+        out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
+        assert "plan" not in out
+
     def test_approval_request_never_forwards_attended(self):
         # `attended` is server-internal bookkeeping (ChatManager._approval_attended);
         # a client must never read it as a claim about itself.

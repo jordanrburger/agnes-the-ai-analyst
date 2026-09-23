@@ -3008,9 +3008,7 @@ def test_prepare_posts_to_the_engine_with_the_session_jwt():
     async def _run():
         transport = _PrepareTransport()
         mint_calls: list = []
-        provider = KaiEngineProvider(
-            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
-        )
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport)
         chat_id = str(uuid.uuid4())
         assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
         assert len(transport.calls) == 1
@@ -3283,9 +3281,7 @@ def test_prepare_reuses_one_session_token_per_chat():
     async def _run():
         transport = _PrepareTransport()
         mint_calls: list = []
-        provider = KaiEngineProvider(
-            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
-        )
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport)
         chat_id = str(uuid.uuid4())
         for _ in range(3):
             assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
@@ -3338,5 +3334,269 @@ def test_prepare_session_is_refused_once_the_drain_has_begun(tmp_path):
         for _ in range(3):
             await asyncio.sleep(0)
         assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
+    """The engine treats every tool alike, so an `ExitPlanMode` approval
+    arrived as 2 000 characters of pretty-printed JSON with "Allow for
+    session" on offer and HONOURED — the user deciding on a serialised blob,
+    and the next plan running unasked (#2693, Devin review on #2725).
+
+    Clients branch on the `plan` FIELD, so lifting it out of the engine's
+    captured tool args is what makes this provider draw the same plan card
+    the native runner does; and a plan is never cached, because the next
+    plan is a different plan.
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-plan-1",
+                        "toolName": "ExitPlanMode",
+                        "input": {"plan": plan},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-plan-1"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-plan-1", "output": "ok"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+
+        while True:
+            card = json.loads(await handle.stdout.readline())
+            if card.get("type") == "approval_request":
+                break
+        assert card["tool"] == "ExitPlanMode"
+        assert card["plan"] == plan, "the card must carry the plan, not only its JSON serialisation"
+
+        # Answer it the way a client that still offers the button would.
+        await _send(handle, {"type": "approval_decision", "request_id": "call-plan-1", "decision": "allow_session"})
+        for _ in range(50):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        # Nothing was remembered: the identical plan would ask again.
+        # (The cache lives on the handle, which owns the session.)
+        assert handle._session_approved == set()
+
+    asyncio.run(_run())
+
+
+def test_an_over_long_plan_is_refused_upstream_and_never_shown_truncated():
+    """The engine holds the WHOLE plan the moment it asks, so a card showing
+    the part that fit would have the user approve steps they never saw,
+    released the moment they click (Devin review on #2725). Same rule as the
+    native gate: no card, a deny upstream, and the model told to shorten it."""
+    from app.chat import runner
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        plan = "# Too long\n\n" + "step\n" * (runner._PLAN_MAX_CHARS // 5 + 10)
+        assert len(plan) > runner._PLAN_MAX_CHARS
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-plan-long",
+                        "toolName": "ExitPlanMode",
+                        "input": {"plan": plan},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-plan-long"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-plan-long", "output": "denied"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [
+            {
+                "toolUseId": "call-plan-long",
+                "approved": False,
+                "reason": runner.plan_too_long_message(len(plan)),
+            }
+        ]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f.get("type") == "approval_request"], "no card for a plan it cannot show whole"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "plan_input",
+    [{}, {"plan": ""}, {"plan": "   \n  "}, {"plan": ["not", "a", "string"]}, {"plan": None}],
+    ids=["absent", "empty", "blank", "not-a-string", "null"],
+)
+def test_a_plan_exit_without_a_plan_is_refused_and_draws_no_card(plan_input):
+    """The plan IS the subject of the approval. Without one the call fell
+    through to an ordinary command card with "allow" on it — leaving plan
+    mode approved without a plan ever shown (Devin review on #2725). Same
+    rule and same words as the native gate."""
+    from app.chat import runner
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-plan-empty",
+                        "toolName": "ExitPlanMode",
+                        "input": plan_input,
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-plan-empty"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-plan-empty", "output": "denied"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [
+            {"toolUseId": "call-plan-empty", "approved": False, "reason": runner.PLAN_MISSING_MESSAGE}
+        ]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f.get("type") == "approval_request"], "no card for a plan nobody can see"
+
+    asyncio.run(_run())
+
+
+def test_the_engine_provider_bounds_a_plan_with_the_native_cap():
+    """Both providers draw the same plan card, so they must put the same
+    bound on it. The engine provider used to carry its own copy of the
+    number, which is exactly how the two would drift the next time one
+    changed — it is read from the native gate now, and pinned to be the
+    same value."""
+    import app.chat.kai_engine_provider as kai
+    from app.chat import runner
+
+    assert kai._PLAN_MAX_CHARS == runner._PLAN_MAX_CHARS
+    assert runner._PLAN_MAX_CHARS >= 32_000, "a real engineering plan runs well past 16k"
+
+
+def test_an_ordinary_engine_card_carries_no_plan_field():
+    """`plan` is optional on the wire — a client tells a plan card from a
+    command card by its presence, so it must be absent everywhere else."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-11",
+                        "toolName": "create_config",
+                        "input": {"name": "x"},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-11"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-11", "output": "ok"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while True:
+            card = json.loads(await handle.stdout.readline())
+            if card.get("type") == "approval_request":
+                break
+        assert "plan" not in card
+        await _send(handle, {"type": "approval_decision", "request_id": "call-11", "decision": "allow"})
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
+    """Clients branch on the `plan` FIELD, so lifting it from any tool's
+    arguments would turn an ordinary call into a plan card — its real
+    arguments hidden, "allow for session" gone, the user deciding on a card
+    that does not describe the call. Only the plan exit carries one (Devin
+    review on #2725)."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-12",
+                        "toolName": "create_config",
+                        "input": {"name": "x", "plan": "a deployment plan, not plan mode"},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-12"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-12", "output": "ok"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while True:
+            card = json.loads(await handle.stdout.readline())
+            if card.get("type") == "approval_request":
+                break
+        assert "plan" not in card
+        await _send(handle, {"type": "approval_decision", "request_id": "call-12", "decision": "allow"})
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
 
     asyncio.run(_run())

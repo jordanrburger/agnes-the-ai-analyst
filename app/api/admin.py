@@ -1479,6 +1479,39 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
     return fallback
 
 
+def _renamed_knob_default(config_keys: tuple[str, ...], fallback: Any) -> Any:
+    """The value a RENAMED knob currently resolves to, for the editor's
+    "unset" display.
+
+    The panel renders the writable overlay where a value exists and this
+    declared default where it does not, and SAVING a section materializes
+    what it rendered. For a knob whose config key was renamed, those two
+    facts combine badly: an instance upgraded with `facts.enabled: true` in
+    `instance.yaml` and no `graph.enabled` runs with the graph ON (the
+    runtime falls back through `get_value_with_legacy`), while the editor
+    shows the registry default — off. Saving the section for any unrelated
+    reason then writes `graph.enabled: false` into the overlay, which now
+    OUTRANKS the legacy key, and the graph silently goes dark. The same
+    shape on `visibility_mode` would silently widen visibility from
+    `all_evidence` to `any_evidence`, which is worse: a vocabulary rename
+    must not be able to change who sees what.
+
+    So for these knobs the displayed default is the value the runtime would
+    resolve right now, legacy key included — saving then re-materializes what
+    was already in effect instead of overwriting it. Falls back to the
+    registry default when neither spelling is set.
+
+    Retire this with `LEGACY_CONFIG_KEYS` itself.
+    """
+    from app.instance_config import LEGACY_CONFIG_KEYS, get_value_with_legacy
+
+    if tuple(config_keys) in LEGACY_CONFIG_KEYS:
+        current = get_value_with_legacy(*config_keys, default=None)
+        if current is not None:
+            return current
+    return _switch_default_path(config_keys, fallback)
+
+
 def _session_analysis_default(key: str) -> int:
     """The default `get_session_analysis_config()` actually applies.
 
@@ -1779,7 +1812,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "graph": {
         "enabled": {
             "kind": "bool",
-            "default": _flag_default("graph", "enabled", False),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
             "hint": (
                 "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
@@ -1795,7 +1828,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "visibility_mode": {
             "kind": "select",
             "options": ["any_evidence", "all_evidence"],
-            "default": _switch_default_path(("graph", "visibility_mode"), "any_evidence"),
+            "default": _renamed_knob_default(("graph", "visibility_mode"), "any_evidence"),
             "hint": (
                 "Node-graph subject existence rule. any_evidence (default): a subject "
                 "is visible if at least one of its claims is in a readable collection. "
