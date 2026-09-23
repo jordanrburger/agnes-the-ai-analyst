@@ -448,6 +448,10 @@ class LiveDataService:
                         refreshed_by=publication.get("data_identity_user_id"),
                         **write,
                     )
+                # A query the head no longer publishes (removed or renamed)
+                # must not keep its row, or its object stays referenced and
+                # the reconcile pass never collects it.
+                self.data_repo.prune_except(conn, pid, [q.name for q in manifest.queries])
         if superseded:
             return self._unchanged(publication, self.next_allowed_at(publication), superseded=True)
         return {

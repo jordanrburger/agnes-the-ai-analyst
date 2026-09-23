@@ -763,6 +763,17 @@ def _replace_head_queries(svc, repos, pub, queries) -> dict:
     return repos["pub"].get(pub["id"])
 
 
+def test_a_refresh_drops_snapshot_rows_of_queries_the_head_no_longer_has(svc, repos, live):
+    """A removed or renamed query must not keep its row, or its object stays
+    referenced forever and the reconcile pass never collects it."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    pub = _replace_head_queries(svc, repos, pub, [QUERIES[1]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert repos["data"].get(pub["id"], "revenue") is None
+    assert repos["data"].get(pub["id"], QUERIES[1]["name"]) is not None
+
+
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
     """A stored snapshot outlives its query; the token must not reach it."""
     pub = _artifact(svc, repos, mode="shared")
