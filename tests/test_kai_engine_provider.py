@@ -3453,6 +3453,57 @@ def test_an_over_long_plan_is_refused_upstream_and_never_shown_truncated():
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize(
+    "plan_input",
+    [{}, {"plan": ""}, {"plan": "   \n  "}, {"plan": ["not", "a", "string"]}, {"plan": None}],
+    ids=["absent", "empty", "blank", "not-a-string", "null"],
+)
+def test_a_plan_exit_without_a_plan_is_refused_and_draws_no_card(plan_input):
+    """The plan IS the subject of the approval. Without one the call fell
+    through to an ordinary command card with "allow" on it — leaving plan
+    mode approved without a plan ever shown (Devin review on #2725). Same
+    rule and same words as the native gate."""
+    from app.chat import runner
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-plan-empty",
+                        "toolName": "ExitPlanMode",
+                        "input": plan_input,
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-plan-empty"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-plan-empty", "output": "denied"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [
+            {"toolUseId": "call-plan-empty", "approved": False, "reason": runner.PLAN_MISSING_MESSAGE}
+        ]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f.get("type") == "approval_request"], "no card for a plan nobody can see"
+
+    asyncio.run(_run())
+
+
 def test_the_engine_provider_bounds_a_plan_with_the_native_cap():
     """Both providers draw the same plan card, so they must put the same
     bound on it. The engine provider used to carry its own copy of the
