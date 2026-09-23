@@ -70,7 +70,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
-from src.artifacts.secrets import hash_secret, new_guest_secret, password_active, verify_secret
+from src.artifacts.secrets import hash_secret, new_guest_secret, new_signing_key, password_active, verify_secret
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -130,11 +130,12 @@ FEEDBACK_STATUSES = ("open", "addressed", "dismissed")
 #: ``dismissed`` — the owner's list keeps the history, nothing is deleted).
 WITHDRAWN_NOTE = "withdrawn by the author"
 
-#: Webhook row fields that never leave the service. ``secret_hash`` is not a
-#: verifier here — it IS the HMAC signing key (``sha256(secret)``, see
-#: :meth:`PublicationsService.create_webhook`), so returning it would let any
-#: manager forge deliveries long after the one-time secret was shown.
-_WEBHOOK_PRIVATE_FIELDS = frozenset({"secret_hash"})
+#: Webhook row fields that never leave the service. ``signing_key`` is the
+#: HMAC key every delivery is signed with — shown to the owner exactly once,
+#: at creation, as ``secret`` — so returning it later would let anyone who can
+#: list the webhooks forge deliveries. ``secret_hash`` is the column's
+#: pre-0128 name, stripped too so an older row shape can never leak it.
+_WEBHOOK_PRIVATE_FIELDS = frozenset({"signing_key", "secret_hash"})
 
 
 def public_webhook(row: dict) -> dict:
@@ -243,6 +244,14 @@ class PublicationsService:
 
             self._webhooks = artifact_webhooks_repo()
         return self._webhooks
+
+    @property
+    def watches(self) -> Any:
+        if getattr(self, "_watches", None) is None:
+            from src.repositories import artifact_watches_repo
+
+            self._watches = artifact_watches_repo()
+        return self._watches
 
     @property
     def feedback(self) -> Any:
@@ -1650,19 +1659,15 @@ class PublicationsService:
     # ------------------------------------------------------------------
 
     def create_webhook(self, *, actor: Any, publication_id: str, url: str, events: list[str]) -> dict:
-        """Register one change webhook. Returns the plaintext ``secret`` —
-        shown here and never again (the row stores only its hash).
+        """Register one change webhook. Returns ``secret`` — shown here and
+        never again.
 
-        The signing KEY the delivery worker uses is ``sha256(secret)`` (hex),
-        i.e. the same value stored as ``secret_hash`` — not the secret
-        itself, which this service never persists past this call. A
-        receiver verifies a delivery by independently computing
-        ``sha256(secret)`` from the value shown here, then HMAC-SHA256-ing
-        the raw request body with THAT as the key and comparing it to the
-        ``x-agnes-signature`` header. This is deliberately the simplest
-        design that still lets Agnes forget the plaintext immediately: no
-        second secret column, no at-rest encryption key to manage, and the
-        derivation is one hash the receiver can perform in any language.
+        ``secret`` IS the signing key: every delivery carries
+        ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
+        receiver verifies with the standard recipe and nothing else. It is
+        stored (``signing_key``) because signing needs it — like
+        ``agent_webhooks.secret`` — and :func:`public_webhook` strips it from
+        every row that leaves the service.
         """
         self._require(publication_id)
         if not isinstance(url, str) or not url.strip():
@@ -1677,12 +1682,11 @@ class PublicationsService:
         cap = int(self.limits.get("max_webhooks_per_publication", 5) or 5)
         if len(self.webhooks.list(publication_id)) >= cap:
             raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
-        secret = new_guest_secret()
-        secret_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()
+        secret = new_signing_key()
         row = self.webhooks.create(
             publication_id,
             url=url.strip(),
-            secret_hash=secret_hash,
+            signing_key=secret,
             events=list(dict.fromkeys(events)),
             created_by=self._user_id(actor),
             # The check above is the cheap early answer; the repo re-checks
@@ -1749,7 +1753,7 @@ class PublicationsService:
         status_code: int | None = None
         error: str | None = None
         try:
-            status_code = int(send(webhook["url"], webhook["secret_hash"], body))
+            status_code = int(send(webhook["url"], webhook["signing_key"], body))
         except ValueError as exc:
             error = f"webhook url refused: {exc}"
         except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer, never a 500
@@ -1759,6 +1763,59 @@ class PublicationsService:
         if status_code is not None and not ok:
             error = f"the receiver answered HTTP {status_code}"
         return {"status_code": status_code, "ok": ok, "error": error, "duration_ms": duration_ms}
+
+    def send_test_url(self, *, actor: Any, publication_id: str, url: str) -> dict:
+        """Deliver ONE ``kinds: ["test"]`` notification to a URL that is not a
+        webhook yet — the "Send test" next to the URL field, before saving.
+
+        Same SSRF validation, address pinning and signed body as a real
+        delivery, but signed with a THROWAWAY secret nobody ever sees: the
+        point is whether the receiver is reachable and answers 2xx, not
+        whether it verifies a key it does not have yet. Charged against an
+        hourly per-caller counter (``max_webhook_tests_per_hour``) because,
+        unlike the per-row test, the URL here is arbitrary — without a cap
+        this would be an outbound-request primitive.
+        """
+        publication = self._require(publication_id)
+        if not isinstance(url, str) or not url.strip():
+            raise InvalidContent("url must be a non-empty string")
+        url = url.strip()
+        try:
+            self._webhook_url_validator()(url)
+        except ValueError as exc:
+            raise InvalidContent(f"webhook url refused: {exc}") from None
+        cap = int(self.limits.get("max_webhook_tests_per_hour", 20) or 20)
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "webhook_tests", self._actor_key(actor), _utc_hour())
+        if used > cap:
+            raise QuotaExceeded(f"hourly webhook test limit ({cap}) reached", hint="try again within the hour")
+        body = {
+            "event": "artifact.changed",
+            "artifact_id": publication_id,
+            "url": self.reader_urls(publication).get("url"),
+            "kinds": ["test"],
+            "ts": datetime.now(UTC).isoformat(),
+            "event_id": prefixed("evt"),
+        }
+        key = new_signing_key()  # throwaway: nobody will ever verify with it
+        started = time.monotonic()
+        status_code: int | None = None
+        error: str | None = None
+        try:
+            status_code = int(self._webhook_sender()(url, key, body))
+        except ValueError as exc:
+            error = f"webhook url refused: {exc}"
+        except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer, never a 500
+            error = str(exc) or type(exc).__name__
+        ok = status_code is not None and 200 <= status_code < 300
+        if status_code is not None and not ok:
+            error = f"the receiver answered HTTP {status_code}"
+        return {
+            "status_code": status_code,
+            "ok": ok,
+            "error": error,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        }
 
     def notify_changed(self, publication_id: str, kind: str) -> None:
         """Fan out one ``artifact.changed`` notification to every active
@@ -1772,6 +1829,7 @@ class PublicationsService:
         """
         if kind not in WEBHOOK_EVENTS:
             return
+        self._fan_out_watches(publication_id, kind)
         try:
             webhooks = [
                 w for w in self.webhooks.list(publication_id) if w.get("active") and kind in (w.get("events") or [])
@@ -1800,6 +1858,80 @@ class PublicationsService:
                 jobs.enqueue("artifact-webhook-deliver", {"webhook_id": webhook["id"], "body": body})
             except Exception:
                 log.exception("notify_changed: failed to enqueue delivery for webhook=%s", webhook.get("id"))
+
+    # ------------------------------------------------------------------
+    # readers' watches (a watch routes one artifact into one of the
+    # reader's own channels — see src/artifacts/watches.py)
+    # ------------------------------------------------------------------
+
+    def create_watch(self, *, actor: Any, publication_id: str, channel: str, events: list[str] | None = None) -> dict:
+        """Watch this artifact through one of the caller's channels.
+
+        Anyone who may READ the artifact may watch it — the same gate the
+        detail page uses. The channel must be the caller's own (by id or
+        name). One watch per (artifact, channel); ``events`` defaults to
+        new versions.
+        """
+        import sqlalchemy as sa
+
+        from src.artifacts.watches import check_events
+
+        publication = self._require(publication_id)
+        if self._level(actor, publication) is None:
+            raise NotFound("no such artifact")
+        self._refuse_if_trashed(publication)
+        user_id = self._user_id(actor)
+        assert user_id is not None  # required=True raises instead
+        chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
+        if chosen is None:
+            raise NotFound("no such watch channel", hint="create one first with 'agnes artifact channel add'")
+        wanted = check_events(events)
+        try:
+            row = self.watches.create_watch(publication_id, user_id, channel_id=chosen["id"], events=wanted)
+        except sa.exc.IntegrityError:
+            raise PublicationError(
+                "watch_exists",
+                409,
+                f"you already watch this artifact through '{chosen['name']}'",
+                hint="remove that watch first to change its events",
+            ) from None
+        return {**row, "channel_name": chosen["name"], "target_kind": chosen["target_kind"]}
+
+    def list_watches(self, *, actor: Any, publication_id: str) -> list[dict]:
+        """The caller's OWN watches on this artifact — an owner or manager
+        never sees who watches their artifact or how."""
+        self._require(publication_id)
+        user_id = self._user_id(actor)
+        assert user_id is not None
+        return self.watches.list_watches_for_user(user_id, publication_id=publication_id)
+
+    def list_all_watches(self, publication_id: str) -> list[dict]:
+        """Every user's watches on this artifact — an admin's support view
+        only; the route enforces that."""
+        self._require(publication_id)
+        return self.watches.list_watches_for_publication(publication_id)
+
+    def delete_watch(self, *, actor: Any, publication_id: str, watch_id: str) -> None:
+        self._require(publication_id)
+        user_id = self._user_id(actor)
+        assert user_id is not None
+        row = self.watches.get_watch(watch_id)
+        if row is None or row.get("publication_id") != publication_id or row.get("user_id") != user_id:
+            raise NotFound("no such watch")
+        self.watches.delete_watch(watch_id, user_id=user_id)
+
+    def _fan_out_watches(self, publication_id: str, kind: str) -> None:
+        """Queue this change into every reader channel watching it — as
+        best-effort as the owner-webhook fan-out beside it."""
+        try:
+            publication = self.repo.get(publication_id)
+            if publication is None:
+                return
+            from src.artifacts.watches import fan_out
+
+            fan_out(publication, kind, repo=self.watches)
+        except Exception:
+            log.exception("notify_changed: watch fan-out failed for publication=%s", publication_id)
 
     def usage(self) -> dict:
         """Stored bytes and counts per owner and for the instance (spec §16).

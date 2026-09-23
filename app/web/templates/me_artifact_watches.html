@@ -1,0 +1,48 @@
+{#
+  /me/artifact-watches — a reader's watches on artifacts.
+
+  Channels are where changes are delivered (one of your agents with a
+  standing instruction, whose answer reaches you in Agnes, Telegram or Slack;
+  or a URL). Watches route artifacts into channels. A static shell: everything
+  is fetched and driven by js/artifact_watch.js. Route:
+  app/web/router.py::me_artifact_watches_page.
+#}
+{% extends "base_page.html" %}
+
+{% block title %}My watches — {{ instance_brand or 'Agnes' }}{% endblock %}
+
+{% set page_hero_eyebrow = "Account" %}
+{% set page_hero_title = "My watches" %}
+{% set page_hero_subtitle = "Artifacts you follow, and where their changes reach you. One channel can carry many artifacts — changes arrive bundled." %}
+{% set page_hero_plain = True %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+{% endblock %}
+
+{% block page %}
+<div id="aw-page">
+  <section class="aw-section">
+    <h2>Channels</h2>
+    <ul class="aw-list" data-aw-channels><li class="aw-note">Loading…</li></ul>
+  </section>
+  <section class="aw-section">
+    <h2>Watched artifacts</h2>
+    <ul class="aw-list" data-aw-watches><li class="aw-note">Loading…</li></ul>
+  </section>
+  <section class="aw-section">
+    <h2>New channel</h2>
+    <p class="aw-intro">Example: one agent for every policy you follow — "When an artifact changes, assess what
+      changed and tell me whether it affects my team" — delivered to Telegram once an hour.</p>
+    {% set aw_mode = 'channel' %}
+    {% include "_artifact_watch_form.html" %}
+  </section>
+</div>
+{% include "_webhook_guide.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script defer src="{{ static_url('js/artifact_watch.js') }}"></script>
+{% endblock %}

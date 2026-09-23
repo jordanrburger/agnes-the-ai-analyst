@@ -124,6 +124,23 @@ and *Dismiss* buttons.
 
 ---
 
+## Watching an artifact (your user wants to hear when it changes)
+
+If your user asks to be told when an artifact changes — including one only
+shared with them — set up a watch instead of promising to check back:
+
+1. `artifact_watch_channel_list` — reuse a channel if one fits. Otherwise
+   `artifact_watch_channel_add` with `target_kind="agent"`, one of the user's
+   agents and a general instruction ("When an artifact changes, assess the
+   change and tell me whether it affects my team"), `deliver_to` one of the
+   `surfaces` that list says is available. One channel serves many artifacts.
+2. `artifact_watch_add(<link>, channel=<name>)` — events default to new
+   versions.
+
+The owner never sees the watch. The agent runs as your user. A channel or
+watch must be created by the user (their personal access token), not from
+inside an agent sandbox.
+
 ## Rules of thumb
 
 - One reviewer, one round, one feedback. A second round after a new version

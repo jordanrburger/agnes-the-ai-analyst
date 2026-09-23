@@ -902,6 +902,17 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_transfer",
+    # Readers' watches: your own delivery channels (a URL, or your agent whose
+    # answer reaches Agnes/Telegram/Slack) and the artifacts routed into them.
+    "artifact_webhook_test_url",
+    "artifact_watch_channel_add",
+    "artifact_watch_channel_list",
+    "artifact_watch_channel_update",
+    "artifact_watch_channel_remove",
+    "artifact_watch_channel_test",
+    "artifact_watch_add",
+    "artifact_watch_list",
+    "artifact_watch_remove",
     # Deprecated aliases of the twelve `artifact_*`/`admin_artifacts_gc`
     # names above — same handlers, kept registered so an existing agent
     # calling the old `publication_*` name is not broken by the rename.
@@ -7385,10 +7396,9 @@ def register_foundation_tools(
         """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
 
         Up to 5 webhooks per artifact. The response's ``secret`` is shown
-        ONCE — the receiver derives its verification key as
-        ``sha256(secret)`` and HMAC-SHA256s the raw delivery body with it,
-        comparing against the ``x-agnes-signature`` header; Agnes never
-        stores the plaintext beyond this call.
+        ONCE and is the signing key: the receiver HMAC-SHA256s the raw
+        delivery body with it and compares the result against the
+        ``x-agnes-signature`` header (``sha256=<hex>``).
 
         Args:
             publication_id: The artifact's id, share id, or reader link.
@@ -7593,6 +7603,259 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    # -----------------------------------------------------------------
+    # Readers' watches — any reader subscribes to an artifact's changes
+    # through a channel of their own. Five watched artifacts through one
+    # agent channel cost one agent run per digest window, not five.
+    # -----------------------------------------------------------------
+    _WATCH_CHANNELS = "/api/me/artifact-watch-channels"
+
+    def _channel_path(channel: str) -> str:
+        from urllib.parse import quote
+
+        return f"{base_url}{_WATCH_CHANNELS}/{quote(channel, safe='')}"
+
+    @tool(read_only=False, title="Test Artifact Webhook URL")
+    async def artifact_webhook_test_url(publication_id: str, url: str) -> dict:
+        """Send one signed test delivery to a URL BEFORE adding it as a webhook — owner or manager only.
+
+        Same SSRF rules and body shape as a real delivery (``kinds:
+        ["test"]``), signed with a throwaway key: it answers whether the
+        receiver is reachable and returns 2xx. Rate-limited per caller per
+        hour.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            url:            The receiver to try.
+
+        Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
+        ``POST /api/artifacts/{id}/webhooks/test-url`` and
+        ``agnes artifact webhook test-url``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/webhooks/test-url",
+                json={"url": url},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Add Artifact Watch Channel")
+    async def artifact_watch_channel_add(
+        name: str,
+        target_kind: Literal["url", "agent"],
+        url: str | None = None,
+        agent: str | None = None,
+        instruction: str | None = None,
+        deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
+        digest_minutes: int = 15,
+    ) -> dict:
+        """Create one of YOUR watch channels — where changes to artifacts you watch are delivered.
+
+        Set it up once and reuse it for every artifact you watch
+        (``artifact_watch_add``). Changes arriving within ``digest_minutes``
+        are coalesced into ONE delivery listing every changed artifact.
+
+        Args:
+            name:           Your label, unique among your channels.
+            target_kind:    ``"agent"`` — run one of your agents with
+                             ``instruction`` under your identity and send its
+                             answer to ``deliver_to``; ``"url"`` — a signed
+                             ``artifacts.changed`` POST to ``url``.
+            url:            url channels: the receiver.
+            agent:          agent channels: your agent's slug, or the id of an
+                             agent shared with you.
+            instruction:    agent channels: what to do with each digest, e.g.
+                             "When an artifact changes, assess the change and
+                             tell me whether it affects my team." (max 4000).
+            deliver_to:     agent channels: ``agnes`` (in-app notification;
+                             the answer is in your session history),
+                             ``telegram`` or ``slack`` — only one you have
+                             linked (``artifact_watch_channel_list`` →
+                             ``surfaces``).
+            digest_minutes: 0-1440; 0 delivers every change on its own.
+
+        Returns the channel; a url channel's ``secret`` is shown ONCE.
+        Mirrors ``POST /api/me/artifact-watch-channels`` and
+        ``agnes artifact channel add``.
+        """
+        payload: dict[str, Any] = {
+            "name": name,
+            "target_kind": target_kind,
+            "deliver_to": deliver_to,
+            "digest_minutes": digest_minutes,
+        }
+        for key, value in (("url", url), ("agent", agent), ("instruction", instruction)):
+            if value is not None:
+                payload[key] = value
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}{_WATCH_CHANNELS}", json=payload, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Artifact Watch Channels")
+    async def artifact_watch_channel_list() -> dict:
+        """List YOUR watch channels, with each one's last delivery status.
+
+        Returns ``{"data": [{"id", "name", "target_kind", "agent_slug",
+        "deliver_to", "digest_minutes", "active", "watch_count",
+        "last_status", "last_error", ...}], "surfaces": {"agnes", "telegram",
+        "slack"}, "max_channels"}`` — ``surfaces`` says where an agent
+        channel can reach you right now. Mirrors
+        ``GET /api/me/artifact-watch-channels`` and ``agnes artifact channel list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}{_WATCH_CHANNELS}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch Channel")
+    async def artifact_watch_channel_update(
+        channel: str,
+        name: str | None = None,
+        instruction: str | None = None,
+        deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
+        digest_minutes: int | None = None,
+        active: bool | None = None,
+    ) -> dict:
+        """Rename, retune or switch one of your watch channels on/off.
+
+        Args:
+            channel:        The channel's name or id.
+            name, instruction, deliver_to, digest_minutes: as in
+                             ``artifact_watch_channel_add``; omit to keep.
+            active:         ``false`` pauses it; ``true`` resumes it and
+                             clears a failure streak that disabled it.
+
+        Mirrors ``PATCH /api/me/artifact-watch-channels/{channel_id}`` and
+        ``agnes artifact channel update``.
+        """
+        payload = {
+            k: v
+            for k, v in {
+                "name": name,
+                "instruction": instruction,
+                "deliver_to": deliver_to,
+                "digest_minutes": digest_minutes,
+                "active": active,
+            }.items()
+            if v is not None
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.patch(_channel_path(channel), json=payload, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, title="Remove Artifact Watch Channel")
+    async def artifact_watch_channel_remove(channel: str) -> dict:
+        """Delete one of your watch channels and every watch that uses it.
+
+        Args:
+            channel: The channel's name or id.
+
+        Mirrors ``DELETE /api/me/artifact-watch-channels/{channel_id}`` and
+        ``agnes artifact channel remove``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(_channel_path(channel), headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return {"ok": True, "removed": channel}
+
+    @tool(read_only=False, title="Test Artifact Watch Channel")
+    async def artifact_watch_channel_test(channel: str) -> dict:
+        """Send one test through one of your watch channels.
+
+        A url channel gets one signed POST now (``{ok, status_code, error,
+        duration_ms}``); an agent channel runs your agent once with a test
+        notice (``{ok, job_id, run_id}``) and its answer reaches you like a
+        real one. Never counts toward the channel's auto-disable.
+
+        Args:
+            channel: The channel's name or id.
+
+        Mirrors ``POST /api/me/artifact-watch-channels/{channel_id}/test`` and
+        ``agnes artifact channel test``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{_channel_path(channel)}/test", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Add Artifact Watch")
+    async def artifact_watch_add(
+        publication_id: str,
+        channel: str,
+        events: list[Literal["read", "version", "comment", "proposal", "feedback"]] | None = None,
+    ) -> dict:
+        """Watch an artifact you can read through one of your channels — e.g. a travel policy shared with you.
+
+        The artifact's owner never sees your watch. Before each delivery Agnes
+        re-checks that you can still read the artifact.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            channel:        One of your watch channels, by name or id
+                             (``artifact_watch_channel_list``).
+            events:         Change kinds to deliver; defaults to ``["version"]``.
+
+        Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        payload: dict[str, Any] = {"channel": channel}
+        if events is not None:
+            payload["events"] = events
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/watches", json=payload, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Artifact Watches")
+    async def artifact_watch_list(publication_id: str | None = None) -> dict:
+        """List what you watch — everything, or your watches on one artifact.
+
+        Args:
+            publication_id: Optional artifact id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "publication_id", "artifact_title"?,
+        "channel_name", "events", "last_status", "last_error", ...}]}``.
+        Mirrors ``GET /api/me/artifact-watches`` /
+        ``GET /api/artifacts/{id}/watches`` and ``agnes artifact watch list``.
+        """
+        async with httpx.AsyncClient() as c:
+            if publication_id:
+                publication_id = await _artifact_id(publication_id)
+                r = await c.get(
+                    f"{base_url}/api/artifacts/{publication_id}/watches", headers=headers_fn(), timeout=30
+                )
+            else:
+                r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, title="Remove Artifact Watch")
+    async def artifact_watch_remove(publication_id: str, watch_id: str) -> dict:
+        """Stop one of your watches (ids from ``artifact_watch_list``).
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id.
+
+        Mirrors ``DELETE /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch remove``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/artifacts/{publication_id}/watches/{watch_id}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return {"ok": True, "removed": watch_id}
 
     @tool(read_only=True)
     async def design_system_list() -> dict:

@@ -302,3 +302,10 @@ def _payload(value: str, expected_typ: str) -> dict[str, Any] | None:
     if not payload or payload.get("typ") != expected_typ:
         return None
     return payload
+
+
+def new_signing_key() -> str:
+    """A fresh HMAC key for a webhook or watch channel — shown to its owner
+    once and used as-is: ``HMAC-SHA256(key, raw body)``. The ``whsec_`` prefix
+    only makes it recognisable in a secrets manager."""
+    return "whsec_" + _secrets.token_urlsafe(32)

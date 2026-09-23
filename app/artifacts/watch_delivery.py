@@ -1,0 +1,388 @@
+"""Delivering readers' artifact watches — the worker side.
+
+Two job kinds (registered in ``app/worker/kinds.py``):
+
+- ``artifact-watch-deliver`` — one digest for one channel. Takes the
+  channel's open window (``pending_changes``), keeps only the artifacts the
+  user can STILL read (sharing may have been revoked, the artifact trashed —
+  each held-back artifact is recorded on its watch), and delivers the rest
+  in ONE go: a signed ``artifacts.changed`` POST for a URL channel, or ONE
+  run of the user's agent for an agent channel.
+- ``artifact-watch-relay`` — when that agent run finishes, hands its answer
+  to where the channel says: an in-app notification (the answer itself is in
+  the user's session history either way), or the user's linked Telegram or
+  Slack, through the senders those bots already use.
+
+An agent run is dispatched exactly like a scheduled one
+(``app/api/agent_schedules.py``): an ``agent_response`` job whose
+``owner_user_id``/``owner_email`` are the WATCHING USER — never the
+artifact's owner — so the run holds that user's identity and the agent's
+own scope (the restricted ``AgentPrincipal``) and budget
+(``token_budget_monthly``) apply as for any run. An ``agent_runs`` row
+records it (``trigger_kind='webhook'``, ``trigger_ref`` = the channel).
+
+A channel is disabled after ``webhook_max_failures()`` (default 5)
+consecutive failures, like an owner webhook. A skip — nothing the user can
+still read changed, agent profiles turned off — is not a failure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from src.artifacts import watches as w
+from src.artifacts.ids import prefixed
+
+logger = logging.getLogger(__name__)
+
+#: The job kind an agent run rides — the same one schedules and
+#: ``POST /agents/{slug}/responses`` enqueue.
+AGENT_JOB_KIND = "agent_response"
+#: The ``metadata.trigger`` an agent run carries so the worker's completion
+#: seam knows to relay its answer.
+TRIGGER = "artifact_watch"
+#: What one relayed message may carry. Telegram's hard limit is 4096; Slack
+#: renders far more but a digest answer longer than this belongs in the app.
+MAX_RELAY_CHARS = 3500
+
+
+def _repo() -> Any:
+    from src.repositories import artifact_watches_repo
+
+    return artifact_watches_repo()
+
+
+def _max_failures() -> int:
+    from app.chat.webhook_delivery import webhook_max_failures
+
+    return webhook_max_failures()
+
+
+def _fail(channel_id: str, error: str) -> None:
+    repo = _repo()
+    if repo.record_failure(channel_id, error) >= _max_failures():
+        repo.disable_channel(channel_id)
+        logger.warning("artifact-watch channel %s disabled after repeated delivery failures", channel_id)
+
+
+# ---------------------------------------------------------------------------
+# agent runs
+# ---------------------------------------------------------------------------
+
+
+def dispatch_agent_run(channel: dict, user: dict, prompt: str, *, metadata: dict) -> dict:
+    """Queue ONE run of the channel's agent as ``user``; ``{job_id, run_id}``.
+
+    Raises :class:`src.artifacts.watches.WatchDeliveryError` — ``skip`` when
+    agent profiles are off on the instance, a plain failure when the agent is
+    gone or no longer runnable by this user, or the user lost chat access.
+    """
+    from app.auth.access import can_access
+    from src.repositories import jobs_repo
+
+    if not w.agent_profiles_enabled():
+        raise w.WatchDeliveryError("agent profiles are turned off on this instance", skip=True)
+    agent = w.runnable_agent(user["id"], channel["agent_id"])
+    if agent is None:
+        raise w.WatchDeliveryError(f"the agent '{channel.get('agent_slug')}' is no longer available to you")
+    if not can_access(user["id"], "chat", "chat"):
+        raise w.WatchDeliveryError("you no longer have access to chat, so your agent cannot run")
+    if not user.get("email"):
+        raise w.WatchDeliveryError("your account has no email to run the agent as")
+    job = jobs_repo().enqueue(
+        AGENT_JOB_KIND,
+        {
+            "mode": "fresh",
+            # The WATCHING user's identity — never the artifact owner's.
+            "owner_user_id": user["id"],
+            "owner_email": user["email"],
+            "agent_id": agent["id"],
+            "prompt": prompt,
+            "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
+            "response_format": None,
+        },
+    )
+    run_id = _open_run(agent, user, channel, prompt, job["id"])
+    return {"job_id": job["id"], "run_id": run_id}
+
+
+def _open_run(agent: dict, user: dict, channel: dict, prompt: str, job_id: str) -> str | None:
+    """Record the run, opened at dispatch — best-effort, exactly like
+    ``app.api.agent_schedules._open_run_for_schedule``: bookkeeping must
+    never stop a run that is already queued."""
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    try:
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id=run_id,
+            agent_id=agent["id"],
+            owner_user_id=agent["owner_user_id"],
+            trigger_kind="webhook",
+            prompt=prompt,
+            trigger_ref=channel["id"],
+            triggered_by_user_id=user["id"],
+            job_id=job_id,
+            started_at=datetime.now(UTC),
+        )
+    except Exception:
+        logger.warning("artifact-watch channel %s: could not open an agent_runs row", channel.get("id"), exc_info=True)
+        return None
+    try:
+        from app.chat.agent_run_close import reconcile_run_with_job
+
+        reconcile_run_with_job(job_id)
+    except Exception:
+        logger.warning("artifact-watch: run reconcile failed for job %s", job_id, exc_info=True)
+    return run_id
+
+
+# ---------------------------------------------------------------------------
+# the digest
+# ---------------------------------------------------------------------------
+
+
+def _subscriber_level(user: dict, publication: dict) -> str | None:
+    """The same read gate the detail page uses, evaluated for the user now."""
+    from app.artifacts.access import effective_level
+    from app.auth.access import is_user_admin
+
+    return effective_level({**user, "is_admin": is_user_admin(user["id"])}, publication)
+
+
+def _diff(svc: Any, publication_id: str, head: int | None) -> tuple[str | None, int | None]:
+    """The unified diff from the previous live version to ``head`` — best
+    effort; ``(None, None)`` when there is nothing to compare."""
+    if svc is None or not head:
+        return None, None
+    try:
+        older = [v["number"] for v in svc.repo.list_versions(publication_id, states=("live",)) if v["number"] < head]
+        if not older:
+            return None, None
+        previous = max(older)
+        _ctype, body = svc.diff(publication_id, previous, head, "unified")
+        return body, previous
+    except Exception:
+        logger.warning("artifact-watch: diff failed for %s v%s", publication_id, head, exc_info=True)
+        return None, None
+
+
+def _service() -> Any:
+    try:
+        from src.artifacts.service import service
+
+        return service()
+    except Exception:
+        logger.warning("artifact-watch: artifacts service unavailable; delivering without links/diffs", exc_info=True)
+        return None
+
+
+def collect(changes: list[dict], user: dict) -> list[dict]:
+    """Merge a window's changes per artifact and keep the ones ``user`` can
+    still read; each held-back artifact is recorded on its watch."""
+    from src.repositories import publications_repo
+
+    repo = _repo()
+    svc = _service()
+    entries: list[dict] = []
+    for change in w.merge_changes(changes):
+        pid = change["publication_id"]
+        pub = publications_repo().get(pid)
+        reason = None
+        if pub is None:
+            reason = "the artifact no longer exists"
+        elif pub.get("status") == "trashed":
+            reason = "the artifact is in the trash"
+        elif _subscriber_level(user, pub) is None:
+            reason = "you can no longer read this artifact"
+        if reason is not None:
+            if change.get("watch_id"):
+                repo.record_watch_status(change["watch_id"], "skipped", reason)
+            continue
+        head = change.get("head_version") or pub.get("head_version")
+        diff, previous = _diff(svc, pid, head) if "version" in change["kinds"] else (None, None)
+        entries.append(
+            {
+                "watch_id": change.get("watch_id"),
+                "artifact_id": pid,
+                "title": pub.get("title"),
+                "url": (svc.reader_urls(pub).get("url") if svc is not None else None),
+                "kinds": change["kinds"],
+                "head_version": head,
+                "previous_version": previous,
+                "diff": diff,
+            }
+        )
+    return entries
+
+
+def deliver_digest(payload: dict) -> None:
+    """``artifact-watch-deliver`` — see the module docstring."""
+    from src.repositories import users_repo
+
+    channel_id = payload.get("channel_id")
+    if not channel_id:
+        raise RuntimeError("artifact-watch-deliver: payload missing channel_id")
+    repo = _repo()
+    channel = repo.get_channel(channel_id)
+    if channel is None:
+        return
+    changes = repo.take_pending(channel_id)
+    if not channel.get("active"):
+        return  # a disabled channel delivers nothing; its window is dropped
+    if not changes:
+        return
+    user = users_repo().get_by_id(channel["user_id"])
+    if user is None or user.get("active") is False:
+        repo.record_skip(channel_id, "the account is deactivated")
+        return
+    entries = collect(changes, user)
+    if not entries:
+        repo.record_skip(channel_id, "nothing you can still read changed")
+        return
+    event_id = prefixed("evt")
+    try:
+        if channel["target_kind"] == "url":
+            _post_digest(channel, entries, event_id)
+            status = "delivered"
+        else:
+            prompt = w.compose_agent_prompt(channel["instruction"], entries, event_id=event_id)
+            w.dispatch_agent_run(channel, user, prompt, metadata={"artifact_ids": [e["artifact_id"] for e in entries]})
+            status = "dispatched"
+    except w.WatchDeliveryError as exc:
+        if exc.skip:
+            repo.record_skip(channel_id, str(exc))
+            return
+        _fail(channel_id, str(exc))
+        if exc.retry:
+            repo.restore_pending(channel_id, changes)
+            raise RuntimeError(f"artifact-watch-deliver: channel {channel_id} failed: {exc}") from exc
+        return
+    for entry in entries:
+        if entry.get("watch_id"):
+            repo.record_watch_status(entry["watch_id"], "delivered")
+    repo.record_success(channel_id, status)
+
+
+def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
+    """One signed POST for the whole window. Metadata only — which artifacts
+    changed and how — never their content; the receiver fetches what it needs."""
+    from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve
+
+    body = {
+        "event": "artifacts.changed",
+        "event_id": event_id,
+        "ts": datetime.now(UTC).isoformat(),
+        "channel_id": channel["id"],
+        "changes": [{k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries],
+    }
+    try:
+        pinned_ip = validate_and_resolve(channel["url"])
+    except ValueError as exc:
+        raise w.WatchDeliveryError(f"url refused at send time: {exc}") from None
+    try:
+        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body)
+    except Exception as exc:  # noqa: BLE001 — a transport error is a failed delivery
+        raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
+    if not ok:
+        raise w.WatchDeliveryError("the receiver did not answer 2xx", retry=True)
+
+
+# ---------------------------------------------------------------------------
+# relaying an agent run's answer
+# ---------------------------------------------------------------------------
+
+
+def enqueue_relay(job: dict, status: str) -> None:
+    """Called from the worker's ``agent_response`` completion seam
+    (``app/worker/runtime.py``): if this run came from an artifact watch,
+    queue the relay of its answer. Best-effort — never raises."""
+    try:
+        metadata = (job.get("payload_json") or {}).get("metadata") or {}
+        if metadata.get("trigger") != TRIGGER or not metadata.get("channel_id"):
+            return
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(
+            w.RELAY_JOB_KIND,
+            {"channel_id": metadata["channel_id"], "job_id": job["id"], "status": status},
+            idempotency_key=f"{w.RELAY_JOB_KIND}:{job['id']}",
+        )
+    except Exception:
+        logger.warning("artifact-watch: could not queue the relay for job %s", job.get("id"), exc_info=True)
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= MAX_RELAY_CHARS else text[: MAX_RELAY_CHARS - 1] + "…"
+
+
+def send_telegram(user_id: str, text: str) -> bool:
+    from services.telegram_bot.sender import send_message
+
+    chat_id = w.telegram_chat_id(user_id)
+    if chat_id is None or not w.telegram_token():
+        return False
+    return bool(asyncio.run(send_message(chat_id, text, parse_mode="")))
+
+
+def send_slack(user_id: str, text: str) -> bool:
+    from services.slack_bot.sender import open_im, post_channel_message
+
+    slack_uid = w.slack_user_id(user_id)
+    if not slack_uid or not w.slack_token():
+        return False
+    channel = asyncio.run(open_im(slack_uid))
+    if not channel:
+        return False
+    asyncio.run(post_channel_message(channel, text))
+    return True
+
+
+def notify_in_app(user_id: str, payload: dict) -> None:
+    from app.notifications import publish_notification
+
+    publish_notification(user_id, payload)
+
+
+def relay_agent_result(payload: dict) -> None:
+    """``artifact-watch-relay`` — see the module docstring."""
+    from src.repositories import jobs_repo
+
+    channel = _repo().get_channel(payload.get("channel_id") or "")
+    if channel is None:
+        return
+    job = jobs_repo().get(payload.get("job_id") or "") or {}
+    result = (job.get("payload_json") or {}).get("result") or {}
+    completed = payload.get("status") == "completed"
+    answer = str(result.get("answer") or "").strip() if completed else ""
+    if completed and not answer:
+        answer = "(your agent finished without an answer — open the session in Agnes)"
+    if not completed:
+        answer = "Your watch agent could not finish this run — open Agnes to see why."
+    text = _clip(f"Artifact watch — {channel['name']}\n\n{answer}")
+    deliver_to = channel.get("deliver_to") or "agnes"
+    user_id = channel["user_id"]
+    if deliver_to == "agnes":
+        notify_in_app(
+            user_id,
+            {
+                "kind": "artifact_watch",
+                "channel_id": channel["id"],
+                "channel_name": channel["name"],
+                "status": payload.get("status"),
+                "session_id": result.get("session_id"),
+                "summary": _clip(answer)[:500],
+            },
+        )
+        return
+    try:
+        sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
+    except Exception:
+        logger.warning("artifact-watch: relay to %s failed for channel %s", deliver_to, channel["id"], exc_info=True)
+        sent = False
+    if not sent:
+        _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")

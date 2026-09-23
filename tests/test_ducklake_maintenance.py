@@ -150,6 +150,8 @@ class TestRegistration:
             "publications-reconcile",
             "artifacts-refresh",
             "artifact-webhook-deliver",
+            "artifact-watch-deliver",
+            "artifact-watch-relay",
             "artifacts-summarize",
             "knowledge-packaging",
             "conversation-export",

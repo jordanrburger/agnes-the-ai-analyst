@@ -32,7 +32,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -382,8 +394,9 @@ class ArtifactRead(Base):
 class ArtifactWebhook(Base):
     """A per-artifact change webhook (max 5, enforced by the service).
 
-    Only the secret's HASH is stored: the signing secret is shown once at
-    creation and never readable again, exactly like a guest invitation's.
+    ``signing_key`` is the HMAC-SHA256 key deliveries are signed with — shown
+    to the owner once at creation (as ``secret``) and never returned again.
+    It is stored because signing needs it, like ``agent_webhooks.secret``.
     ``failures`` is a plain counter the delivery worker bumps; deactivating a
     persistently failing endpoint is a decision for the owner, so nothing
     here flips ``active`` on its own.
@@ -396,7 +409,7 @@ class ArtifactWebhook(Base):
         String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
     )
     url: Mapped[str] = mapped_column(Text, nullable=False)
-    secret_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    signing_key: Mapped[str] = mapped_column(Text, nullable=False)
     events: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_by: Mapped[str] = mapped_column(String, nullable=False)
@@ -474,4 +487,90 @@ class ArtifactFeedback(Base):
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_artifact_feedback_addressed"
         ),
         Index("ix_artifact_feedback_pub_status_created", "publication_id", "status", "created_at"),
+    )
+
+
+
+class ArtifactWatchChannel(Base):
+    """Where a user's artifact watches deliver (migration ``0128``).
+
+    Owned by one user and reused across every artifact they watch, so many
+    watched artifacts share one agent run or one URL POST per digest window.
+    ``target_kind='url'`` POSTs a digest signed with ``signing_key`` (shown
+    once, like :class:`ArtifactWebhook`'s); ``target_kind='agent'`` runs the
+    user's agent with ``instruction`` under the user's own identity and
+    relays the answer to ``deliver_to``. ``pending_changes`` is the open
+    digest window. The 20-per-user cap, the vocabularies and the surface
+    availability checks live in ``src/artifacts/watches.py``.
+    """
+
+    __tablename__ = "artifact_watch_channels"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    target_kind: Mapped[str] = mapped_column(String, nullable=False)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signing_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deliver_to: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    digest_minutes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("15"))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    last_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_changes: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("target_kind IN ('url', 'agent')", name="ck_artifact_watch_channels_kind"),
+        CheckConstraint(
+            "(target_kind = 'url' AND url IS NOT NULL AND signing_key IS NOT NULL) OR "
+            "(target_kind = 'agent' AND agent_id IS NOT NULL AND agent_slug IS NOT NULL "
+            "AND instruction IS NOT NULL)",
+            name="ck_artifact_watch_channels_target",
+        ),
+        CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
+        CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
+        UniqueConstraint("user_id", "name", name="uq_artifact_watch_channels_name"),
+        Index("ix_artifact_watch_channels_user", "user_id"),
+    )
+
+
+class ArtifactWatch(Base):
+    """One user's subscription to one artifact through one channel (``0128``).
+
+    Created by anyone who may READ the artifact, visible only to that user
+    (and an admin, for support) — never to the artifact's owner.
+    ``last_status``/``last_error`` record a change deliberately not
+    delivered for this artifact (access revoked, artifact trashed).
+    """
+
+    __tablename__ = "artifact_watches"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    channel_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_watch_channels.id", ondelete="CASCADE"), nullable=False
+    )
+    events: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    last_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("publication_id", "channel_id", name="uq_artifact_watches_pub_channel"),
+        Index("ix_artifact_watches_pub", "publication_id"),
+        Index("ix_artifact_watches_user", "user_id"),
     )

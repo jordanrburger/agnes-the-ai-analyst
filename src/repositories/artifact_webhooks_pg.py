@@ -8,9 +8,9 @@ the API). Schema: migration ``0123_artifacts_live_data``, model
 ``src.models.publications.ArtifactWebhook``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
-Only the signing secret's HASH is stored — the secret itself is shown once
-at creation and is never readable again, exactly like a guest invitation's.
-Nothing in this module returns or reconstructs it.
+``signing_key`` is the HMAC key deliveries are signed with. It is shown to
+the owner once at creation and must never leave the service again — the
+service's ``public_webhook`` strips it from every row it returns.
 
 :meth:`record_failure` bumps a counter and deliberately does NOT flip
 ``active``: an endpoint that has been down for an hour and one that is gone
@@ -53,7 +53,7 @@ class ArtifactWebhooksPgRepository:
         publication_id: str,
         *,
         url: str,
-        secret_hash: str,
+        signing_key: str,
         events: list[str],
         created_by: str,
         cap: int | None = None,
@@ -84,7 +84,7 @@ class ArtifactWebhooksPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_webhooks
-                          (id, publication_id, url, secret_hash, events, created_by)
+                          (id, publication_id, url, signing_key, events, created_by)
                         VALUES (:id, :pid, :url, :hash, CAST(:events AS JSONB), :by)
                         RETURNING *
                         """
@@ -93,7 +93,7 @@ class ArtifactWebhooksPgRepository:
                         "id": webhook_id,
                         "pid": publication_id,
                         "url": url,
-                        "hash": secret_hash,
+                        "hash": signing_key,
                         "events": json.dumps(list(events)),
                         "by": created_by,
                     },

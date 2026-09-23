@@ -90,6 +90,8 @@ class TestRegisterAllKinds:
         "collections-purge",
         "webhook-deliver",
         "artifact-webhook-deliver",
+        "artifact-watch-deliver",
+        "artifact-watch-relay",
         "artifacts-summarize",
         "knowledge-packaging",
         "corpus-extraction",

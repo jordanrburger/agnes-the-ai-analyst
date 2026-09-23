@@ -287,6 +287,8 @@ data*.
 | `max_invitations_per_publication` | 20 |
 | `diff_max_bytes` | 2 MiB (`2097152`) |
 | `max_webhooks_per_publication` | 5 |
+| `max_watch_channels_per_user` | 20 |
+| `max_webhook_tests_per_hour` | 20 |
 | `max_reads_listed` | 200 |
 | `max_rows_per_query` (live data) | 5000 |
 | `query_timeout_s` (live data) | 60 |

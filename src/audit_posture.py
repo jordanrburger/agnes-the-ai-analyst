@@ -844,6 +844,15 @@ POSTURE: dict[str, str] = {
     # the row itself (feedback id, version, size -- never the body).
     "POST /api/artifacts/{publication_id}/feedback": "artifact.feedback.submit",
     "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}": "artifact.feedback.status",
+    # Readers' watches: a user's own channels and the artifacts routed into
+    # them (app.api.artifact_watches). Each handler writes its own row.
+    "POST /api/artifacts/{publication_id}/webhooks/test-url": "artifact.webhook.test_url",
+    "POST /api/me/artifact-watch-channels": "artifact.watch_channel.create",
+    "PATCH /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.update",
+    "DELETE /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.delete",
+    "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
+    "POST /api/artifacts/{publication_id}/watches": "artifact.watch.create",
+    "DELETE /api/artifacts/{publication_id}/watches/{watch_id}": "artifact.watch.delete",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{publication_id}/versions/{number}/summary": "artifact.version.summary.update",
@@ -1744,6 +1753,7 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -1787,6 +1797,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/feedback": "publication.read",
     "GET /api/artifacts/{publication_id}/feedback/{feedback_id}": "publication.read",
     "GET /api/artifacts/by-share/{share_id}": "publication.read",
+    # Readers' watches: the caller's own channels and watches. The admin-only
+    # `?all=true` branch of the per-artifact list writes its own
+    # `artifact.watch.list_all` row (another user's data).
+    "GET /api/me/artifact-watch-channels": "exempt:self",
+    "GET /api/me/artifact-watches": "exempt:self",
+    "GET /api/artifacts/{publication_id}/watches": "exempt:self",
     "GET /api/artifacts/{publication_id}/invitations": "publication.read",
     # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
     # this is specifically the readership panel, not the document.
@@ -2066,6 +2082,9 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    # Readers' watch digests and the relay of a watch agent's answer.
+    "artifact-watch-deliver": "job.run",
+    "artifact-watch-relay": "job.run",
     # Wave 3: the optional LLM summary of a version published without one.
     # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
     # nothing beyond the generic `job.run` row.
@@ -2408,6 +2427,16 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "publication.usage",
     "admin_artifacts_transfer": "publication.ownership.transfer",
+    # Readers' watches: the caller's own channels and watches.
+    "artifact_webhook_test_url": "artifact.webhook.test_url",
+    "artifact_watch_channel_add": "artifact.watch_channel.create",
+    "artifact_watch_channel_list": "exempt:self",
+    "artifact_watch_channel_update": "artifact.watch_channel.update",
+    "artifact_watch_channel_remove": "artifact.watch_channel.delete",
+    "artifact_watch_channel_test": "artifact.watch_channel.test",
+    "artifact_watch_add": "artifact.watch.create",
+    "artifact_watch_list": "exempt:self",
+    "artifact_watch_remove": "artifact.watch.delete",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",
     "publication_propose": "publication.version.submit",

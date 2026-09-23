@@ -727,17 +727,17 @@ def test_webhook_test_route_answers_200_when_the_receiver_fails(client, auth_hea
 
 
 def test_webhook_routes_never_return_the_signing_key(client, auth_headers, fake_service, monkeypatch):
-    """``secret_hash`` is the HMAC signing key (sha256 of the one-time
+    """``signing_key`` is the HMAC signing key (the one-time
     secret) — neither list nor create may return it, even if a service
     implementation hands it up."""
     pid = client.post("/api/artifacts", json={"markdown": "# Hooked"}, headers=auth_headers).json()["id"]
-    leaky = {"id": "awh_1", "url": "https://example.com/hook", "events": ["read"], "secret_hash": "k" * 64}
+    leaky = {"id": "awh_1", "url": "https://example.com/hook", "events": ["read"], "signing_key": "k" * 64}
     monkeypatch.setattr(fake_service, "list_webhooks", lambda _pid: [dict(leaky)])
     monkeypatch.setattr(fake_service, "create_webhook", lambda **_: {**leaky, "secret": "plain"})
 
     listed = client.get(f"/api/artifacts/{pid}/webhooks", headers=auth_headers)
     assert listed.status_code == 200, listed.text
-    assert listed.json()["data"] and all("secret_hash" not in w for w in listed.json()["data"])
+    assert listed.json()["data"] and all("signing_key" not in w for w in listed.json()["data"])
 
     created = client.post(
         f"/api/artifacts/{pid}/webhooks",
@@ -745,7 +745,7 @@ def test_webhook_routes_never_return_the_signing_key(client, auth_headers, fake_
         headers=auth_headers,
     )
     assert created.status_code == 201, created.text
-    assert "secret_hash" not in created.json()
+    assert "signing_key" not in created.json()
     assert created.json()["secret"] == "plain"  # the one-time plaintext stays
 
 

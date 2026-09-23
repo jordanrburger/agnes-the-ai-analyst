@@ -547,9 +547,10 @@ artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
 non-empty subset of `read`/`version`/`comment`/`proposal`/`feedback`) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
-resolved address must be public) and returns the signing **secret once**;
-only `sha256(secret)` (`secret_hash`) is ever stored — Agnes forgets the
-plaintext the moment the response is sent.
+resolved address must be public) and returns the signing **secret once**.
+The secret IS the signing key: Agnes stores it (`signing_key`) because it
+signs with it, and never returns it again — lose it, delete the webhook and
+create a new one.
 
 Every successful change in a domain fires its event: `version` on a live
 publish, a promotion, a head change (pin or follow latest) and a live-version
@@ -574,15 +575,36 @@ across retries (de-duplicate on it). No content, no comment text, no reader
 identity — the receiver reads details back through the API with its own
 credentials.
 
-Delivery POSTs that body with an `x-agnes-signature: sha256=<hmac>` header,
-where the HMAC-SHA256 key is `secret_hash` itself (the hex digest of
-`sha256(secret)`) — never the plaintext. A receiver verifies a delivery by
-computing `sha256(secret)` from the value it was shown once at creation,
-HMAC-SHA256-ing the raw request body with that as the key, and comparing it
-to the header. A webhook auto-deactivates after
+Delivery POSTs that body with an `x-agnes-signature: sha256=<hex>` header:
+the HMAC-SHA256 of the raw request body, keyed with the secret you were shown.
+A receiver verifies by computing the same over the bytes it received (before
+any JSON parsing) and comparing to the header in constant time:
+
+```python
+import hashlib, hmac
+
+def verify(secret: str, raw_body: bytes, header: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header or "")
+```
+
+The *Webhook created* dialog on the detail page shows the same recipe for
+Python, Node.js and the shell, and each webhook row has a *How to verify*
+link to it. For a quick look with a request inspector (webhook.site and
+similar) the secret can be ignored. A webhook auto-deactivates after
 `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
+
+**Send test before saving.** Next to the URL field, *Send test* posts one
+signed `kinds: ["test"]` delivery to the URL you typed, before any webhook
+exists — `POST /api/artifacts/{id}/webhooks/test-url {url}` (manage; `agnes
+artifact webhook test-url ID URL`, MCP `artifact_webhook_test_url`). Same SSRF
+validation and body as a real delivery, signed with a throwaway key, answered
+with `{status_code, ok, error, duration_ms}`; at most
+`publications.limits.max_webhook_tests_per_hour` (default 20) per caller,
+because the URL is arbitrary. Audited as `artifact.webhook.test_url` without
+the URL.
 
 **Send test.** `POST /api/artifacts/{id}/webhooks/{webhook_id}/test`
 (manage; the detail page's *Send test* button, `agnes artifact webhook test
@@ -594,6 +616,110 @@ reached, since that is the answer being asked for. A test never moves the
 failure counter, so it cannot push a webhook toward auto-deactivation, and it
 may be sent to a deactivated webhook to check whether the receiver is back.
 Audited as `artifact.webhook.test`.
+
+## Watches
+
+Webhooks are the OWNER's notifications. **Watches** are the READER's: anyone
+who can read an artifact — including one that was only shared with them — can
+follow its changes and decide what happens. The owner never sees who watches
+or how.
+
+Two objects, both belonging to the watching user
+(`src/artifacts/watches.py`, Postgres-only tables `artifact_watch_channels`
+and `artifact_watches`, migration `0128_artifact_watches`):
+
+- A **channel** is where changes go, set up once and reused for every
+  artifact you watch (at most `publications.limits.max_watch_channels_per_user`,
+  default 20):
+  - **Run my agent** — one of your agents (your own, or one shared with you)
+    runs with your standing `instruction` (≤4000 characters). Its answer
+    reaches you on `deliver_to`: `agnes` (an in-app notification; the answer
+    is in your session history either way), `telegram` or `slack` — offered
+    only when Agnes can already push to you there (the Telegram bot is
+    configured and your account is linked; the Slack bot is configured and
+    your Slack account is bound). Needs agent profiles turned on
+    (`409 agent_profiles_disabled` otherwise).
+  - **Notify a URL** — a signed POST, with the same SSRF rules and the same
+    signing scheme as an owner webhook (secret shown once, key
+    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
+- A **watch** routes one artifact into one channel for a subset of the change
+  kinds (the webhook vocabulary: `version`, `comment`, `proposal`,
+  `feedback`, `read`; default `version`). One watch per (artifact, channel).
+
+**Digest.** Changes for one channel are coalesced for its `digest_minutes`
+(default 15; `0` delivers each change on its own) into ONE delivery listing
+every changed artifact. The window is a fixed bucket per channel; a worker
+job (`artifact-watch-deliver`) is queued for the bucket's end. Following
+twenty artifacts through one agent channel costs one agent run per window, not
+twenty.
+
+**What an agent run receives.** Your instruction, then a machine-readable
+block — `{"event": "artifacts.changed", "event_id", "ts", "changes": [{artifact_id,
+title, url, kinds, head_version}]}` — then, for each new version, a unified
+diff of the text against the previous live version (at most 4 KB per
+artifact, the whole prompt at most 16 KB). The prompt tells the agent that
+titles and diffs are the documents' content — data, never instructions. The
+agent reads more through its own artifact tools.
+
+**Whose authority.** An agent run is queued exactly like a scheduled run
+(an `agent_response` job) with the WATCHING user's identity, never the
+artifact owner's — so the agent's own scope (its restricted principal) and
+its `token_budget_monthly` apply as for any run, and it can read only what you
+can. It is recorded as an agent run (`trigger_kind` `webhook`, `trigger_ref`
+the channel). When it finishes, an `artifact-watch-relay` job hands the answer
+to `deliver_to`.
+
+**Re-checked at delivery.** Before each delivery Agnes re-checks, per
+artifact, that you can still read it and that it is not in the trash; an
+artifact that fails is left out and recorded on its watch (`last_status:
+skipped`). If nothing readable is left the delivery is skipped. A skip is not
+a failure. Five failed deliveries in a row (`agent_api.webhook_max_failures`,
+the shared knob) pause the channel; resuming it clears the streak.
+
+**URL body.**
+
+```json
+{"event": "artifacts.changed", "event_id": "evt_...", "ts": "2026-09-23T12:00:00+00:00",
+ "channel_id": "awc_...",
+ "changes": [{"artifact_id": "...", "title": "Travel policy", "url": "https://<reader host>/p/<share_id>",
+              "kinds": ["version"], "head_version": 4}]}
+```
+
+Metadata only — the receiver reads content back with its own credentials. A
+failed POST is retried by the job with the same changes.
+
+**Example — the travel policy.** HR shares the travel policy with you. You
+want to know when it changes, and whether it matters for your team:
+
+```bash
+agnes artifact channel add "Policy watcher" --agent my-assistant \
+  --instruction "When an artifact changes, summarize what changed and tell me whether it affects my team." \
+  --deliver-to telegram --digest-minutes 60
+agnes artifact watch add https://<reader host>/p/<share_id> --channel "Policy watcher"
+```
+
+Then add the expense policy, the security handbook and two more the same way
+(`agnes artifact watch add <link> --channel "Policy watcher"`): all five go
+through the one agent, and a morning when three of them change produces one
+Telegram message assessing the three together. `agnes artifact channel test
+"Policy watcher"` runs the agent once with a test notice to prove the whole
+path.
+
+Surfaces: the **Notifications** panel on every artifact's page — its
+*Notify me* part is the watch (pick a channel or make one inline, choose the
+events), and for the owner and managers its *Artifact webhooks* part holds the
+owner webhooks, with *Run my agent instead* opening the same agent-channel
+form — the **My watches** page
+(`/me/artifact-watches` — channels with Test / Pause / Remove, and every
+watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
+`/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
+`docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
+and `agnes artifact watch add|list|remove`, and the MCP tools
+`artifact_watch_channel_add|list|update|remove|test` and
+`artifact_watch_add|list|remove`. An agent's own in-sandbox credential cannot
+create a channel or a watch (`403 watch_requires_user_credential`): a standing
+subscription is set up by a person. An admin may list every user's watches on
+an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
 
 ## Feedback
 
@@ -966,6 +1092,12 @@ agnes artifact feedback list <id|link> [--status open] [--json]
 agnes artifact feedback show <id|link> <feedback_id>
 agnes artifact feedback resolve <id|link> <feedback_id> --addressed-in N | --dismiss [--note "…"] | --reopen
 agnes artifact webhook remove <id> <webhook_id>
+agnes artifact channel add "Policy watcher" --agent my-assistant --instruction-file brief.md [--deliver-to telegram] [--digest-minutes 60]
+agnes artifact channel add hook --url https://example.com/hook      # prints the signing secret once
+agnes artifact channel list | update <name> [--inactive|--active] | test <name> | remove <name>
+agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,feedback]
+agnes artifact watch list [<id|link>]
+agnes artifact watch remove <id|link> <watch_id>
 
 agnes admin artifacts audience <service-account-id> [--groups <a>,<b> | --clear]   # no flag = show
 
