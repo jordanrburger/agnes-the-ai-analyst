@@ -167,13 +167,11 @@ def _print_policy_disclosure(row: dict) -> None:
         return
     typer.echo("")
     plural = "s" if len(ids) != 1 else ""
-    typer.echo(f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy.")
     typer.echo(
-        "  A Slack channel bound to this agent, or a scheduled run, answers everyone with the"
+        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
     )
-    typer.echo(
-        "  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,"
-    )
+    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
+    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
     typer.echo("  chat, or a delegated turn) sees its own slice instead.")
     for t in row.get("policied_tables") or []:
         p = t.get("policy") or {}
@@ -477,7 +475,7 @@ def _print_run_row(row: dict) -> None:
     trigger = f"{trigger}:{ref}" if ref else trigger
     started = (row.get("started_at") or "")[:19].replace("T", " ")
     typer.echo(
-        f"{marker} {started:<19}  {row.get('status',''):<12} {trigger:<28} "
+        f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
         f"{row.get('summary') or row.get('attention_reason') or ''}"
     )
@@ -486,9 +484,7 @@ def _print_run_row(row: dict) -> None:
 @agent_app.command("runs")
 def agent_runs(
     slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
-    attention: bool = typer.Option(
-        False, "--attention", help="Only runs waiting on you, across every agent you own"
-    ),
+    attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
     status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
     trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
@@ -565,7 +561,9 @@ def agent_run_show(
     typer.echo("[scope] server — run history is server-side only", err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
-    typer.echo(f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}")
+    typer.echo(
+        f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}"
+    )
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
@@ -1104,3 +1102,134 @@ def schedule_disable(
 ):
     """Disable a scheduled run."""
     _set_schedule_enabled(slug, name, False)
+
+
+# ---------------------------------------------------------------------------
+# approvals — unattended tool approvals (§B of
+# docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+# `GET|PUT /api/v1/agents/{id}/tool-approvals`. The server stores the whole
+# set and PUT replaces it, so `add`/`remove` are a read-modify-write of the
+# list the server just returned. Writes need an interactive session token —
+# a standing grant of unattended write power is set by a person, never by a
+# PAT an agent could hold.
+# ---------------------------------------------------------------------------
+
+approvals_app = typer.Typer(
+    help=(
+        "Manage which tools an agent may run without asking in unattended runs "
+        "(keys: tool:<id>, source:<id>, agnes:<tool>)"
+    )
+)
+agent_app.add_typer(approvals_app, name="approvals")
+
+
+def _approvals_url(agent_id: str) -> str:
+    return f"/api/v1/agents/{agent_id}/tool-approvals"
+
+
+def _get_approvals(agent_id: str) -> dict:
+    resp = api_get(_approvals_url(agent_id))
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _put_approvals(agent_id: str, keys: list[str]) -> dict:
+    resp = api_put(_approvals_url(agent_id), json={"approvals": keys})
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _print_approvals(body: dict, *, show_available: bool) -> None:
+    approved = list(body.get("approvals") or [])
+    typer.echo(f"Approved for unattended runs: {len(approved)}")
+    for key in approved:
+        typer.echo(f"  {key}")
+    if not approved:
+        typer.echo("  (none — every tool that asks is denied in unattended runs)")
+    if not show_available:
+        return
+    available = body.get("available") or []
+    typer.echo("")
+    typer.echo(f"Available: {len(available)}")
+    held = set(approved)
+    for item in available:
+        mark = "x" if item.get("key") in held else " "
+        flags = " mutating" if item.get("mutating") else ""
+        typer.echo(f"  [{mark}] {item.get('key')}  ({item.get('source')}: {item.get('label')}{flags})")
+    if any(i.get("mutating") and i.get("kind") == "passthrough" for i in available):
+        typer.echo("")
+        typer.echo(
+            "Note: a mutating MCP tool still needs `allow_mutating` on the owner's tool grant — "
+            "an approval skips the question, never that check."
+        )
+
+
+@approvals_app.command("list")
+def approvals_list(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    available: bool = typer.Option(False, "--available", help="Also list every tool the agent could be approved for"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the tools an agent may run without asking in unattended runs."""
+    row = _resolve_agent(slug)
+    body = _get_approvals(row["id"])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=available)
+
+
+@approvals_app.command("set")
+def approvals_set(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace the agent's unattended approvals with exactly KEYS."""
+    row = _resolve_agent(slug)
+    body = _put_approvals(row["id"], list(keys or []))
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)
+
+
+@approvals_app.command("add")
+def approvals_add(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: list[str] = typer.Argument(..., help="Grant keys to approve (see `approvals list --available`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Approve more tools for unattended runs."""
+    row = _resolve_agent(slug)
+    current = list(_get_approvals(row["id"]).get("approvals") or [])
+    body = _put_approvals(row["id"], current + [k for k in keys if k not in current])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)
+
+
+@approvals_app.command("remove")
+def approvals_remove(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: list[str] = typer.Argument(..., help="Grant keys to withdraw"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Withdraw unattended approvals."""
+    row = _resolve_agent(slug)
+    current = list(_get_approvals(row["id"]).get("approvals") or [])
+    missing = [k for k in keys if k not in current]
+    if missing:
+        typer.echo(
+            f"Not approved: {', '.join(missing)}. See what is with: agnes agent approvals list {slug}",
+            err=True,
+        )
+        raise typer.Exit(1)
+    body = _put_approvals(row["id"], [k for k in current if k not in keys])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)

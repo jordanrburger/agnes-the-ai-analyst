@@ -535,6 +535,25 @@ by construction and a program, not a person, on the other end, so its
 requests resolve immediately to a deny that explains why rather than
 stalling the caller for 300 s.
 
+**Unattended tool approvals.** That deny makes an unattended agent run
+unable to call any write tool at all, so an agent's owner can pre-approve
+specific tools for it (`agnes agent approvals add <slug> <key>`, `PUT
+/api/v1/agents/{agent_id}/tool-approvals`; keys `tool:<tool_id>`,
+`source:<mcp_source_id>`, `agnes:<foundation_tool>`). The one seam is
+`ChatManager._resolve_if_unattended`, so both providers get it: before the
+deny, `app/chat/tool_approvals.py` maps the card's tool name back to the
+grant keys that could cover it — `mcp__agnes__<source>.<tool>` /
+`mcp__agnes__<tool>` on the native runner (only the `agnes` server, so a
+plugin's same-named tool never inherits the approval), the last `__`
+segment on the kai engine — and, if the owner approved one, answers
+`allow` and audits `chat.approval_auto_allowed`. A segment that could mean
+two tools matches neither. Plan cards and questions are never
+auto-approved, attended sessions never reach this path, and the approval
+skips the card only: `tool_grants`, `allow_mutating` and the agent's
+connection scope are still enforced where the call is forwarded. On the
+DuckDB app-state backend the table does not exist, and the lookup quietly
+finds nothing.
+
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
 the runner through the SDK's `can_use_tool` control channel: the tool's

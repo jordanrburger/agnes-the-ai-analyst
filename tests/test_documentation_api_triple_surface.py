@@ -1421,6 +1421,19 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
+    # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
+    # no MCP analogue, permanently: an approval lets the agent run a write
+    # tool with nobody watching, so it is a human-witnessed owner action —
+    # an agent's own tool call must never be able to grant itself one.
+    "/api/v1/agents/{agent_id}/tool-approvals": (
+        "owner-facing unattended tool approvals — which tools an agent may run "
+        "without asking in runs nobody is watching. Reachable via `agnes agent "
+        "approvals list/set/add/remove`; deliberately no MCP analogue: granting "
+        "an agent unattended write power must stay a human-witnessed action, "
+        "never something an agent's own tool call can reach (same posture as "
+        "_AGENT_SCOPE_REASON and _AGENT_MEMORY_ADMIN_REASON)"
+    ),
     # Outbound MCP OAuth sources (2026-07-30 spec §2, PR 1): CLI-reachable
     # (`agnes admin mcp source oauth-register` / `oauth-client`) but no MCP
     # analogue — one-time admin provisioning of Agnes's own OAuth client at

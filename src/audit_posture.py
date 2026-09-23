@@ -360,6 +360,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     # -- app.api.authoring_suggestions -----------------------------------------
     "POST /api/admin/authoring-suggestions/{sid}/approve": "authoring_suggestion.approved",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "authoring_suggestion.dynamic",
@@ -1097,6 +1098,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
     # -- app.api.attachments --
     "GET /api/attachments/{source}/{attachment_id}/download": "attachment.download",
     # -- app.api.authoring_suggestions --

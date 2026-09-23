@@ -241,6 +241,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.approval_decision": AuditEvent(
         "chat.approval_decision", "mutation", "A chat tool-call approval was decided."
     ),
+    "chat.approval_auto_allowed": AuditEvent(
+        "chat.approval_auto_allowed",
+        "mutation",
+        "An unattended agent run's tool-call approval was answered allow by an owner's pre-approval.",
+    ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
@@ -884,6 +889,11 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.tool_approvals.update": AuditEvent(
+        "agent.tool_approvals.update",
+        "mutation",
+        "An agent owner changed which tools the agent may run without asking in unattended runs.",
+    ),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
     ),
