@@ -63,6 +63,51 @@
     if (window.appToast) window.appToast({ kind: kind, msg: msg });
   }
 
+  // ── Trash: Restore ───────────────────────────────────────────────────
+  // Each trashed row an Editor may restore carries a Restore button
+  // (`POST /api/artifacts/{id}/restore`, the same call as the detail
+  // page's). On success every row for that artifact leaves the Trash view
+  // (it can sit under several groups) and a toast confirms it; the restored
+  // artifact comes back as a draft.
+  page.addEventListener("click", async function (e) {
+    const btn = e.target.closest("[data-restore-artifact]");
+    if (!btn) return;
+    const id = btn.dataset.restoreArtifact;
+    const title = btn.dataset.restoreTitle || "the artifact";
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Restoring…";
+    try {
+      const res = await fetch("/api/artifacts/" + encodeURIComponent(id) + "/restore", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) {
+        let msg = "Could not restore it (HTTP " + res.status + ")";
+        try {
+          const body = await res.json();
+          const d = body && body.detail;
+          if (d && typeof d === "object") msg = d.message || d.error || msg;
+          else if (typeof d === "string" && d) msg = d;
+        } catch (_) { /* non-JSON body */ }
+        toast("error", msg);
+        btn.disabled = false;
+        btn.textContent = label;
+        return;
+      }
+      page.querySelectorAll("tr[data-artifact-id]").forEach(function (tr) {
+        if (tr.dataset.artifactId === id) tr.remove();
+      });
+      toast("success", "Restored “" + title + "” as a draft");
+    } catch (err) {
+      toast("error", "Could not restore it: " + (err && err.message ? err.message : err));
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
+
   /** This page's URL filtered to one tag (or to none), from page one. */
   function tagUrl(tag) {
     const url = new URL(window.location.href);

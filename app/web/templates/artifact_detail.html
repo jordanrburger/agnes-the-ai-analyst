@@ -72,6 +72,13 @@
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
+  .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
+  .pd-comments__scope[hidden] { display: none; }
+  .pd-sections-bar { display: flex; justify-content: flex-end; gap: 4px; margin: 0 0 -6px; }
+  .pd-sections-bar__btn { padding: 2px 8px; border: 0; border-radius: var(--ds-radius-btn); background: none; font: inherit; font-size: 12.5px; color: var(--ds-text-muted); cursor: pointer; }
+  .pd-sections-bar__btn:hover { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
+  .pd-sections-bar__btn:focus { outline: none; }
+  .pd-sections-bar__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-summary { margin: 0 0 10px; font-size: 14px; line-height: 1.55; color: var(--ds-text-primary); white-space: pre-line; }
   .pd-keywords { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
   .pd-summary__source { margin-top: -4px; }
@@ -373,7 +380,8 @@
 {% if can_manage %}
   {% if _menu_items %}{% set _ = _menu_items.append({'sep': True}) %}{% endif %}
   {% if pub.status == 'trashed' %}
-    {% set _ = _menu_items.append({'label': 'Restore', 'icon': 'history', 'attrs': 'id="pd-restore"'}) %}
+    {# Restore is a labelled button in the header (below), not a menu
+       entry: on a trashed artifact it is THE action the page is for. #}
     {% if can_owner %}{% set _ = _menu_items.append({'label': 'Purge permanently', 'icon': 'trash', 'danger': True, 'attrs': 'id="pd-purge"'}) %}{% endif %}
   {% else %}
     {% set _ = _menu_items.append({'label': 'Move to trash', 'icon': 'trash', 'danger': True, 'attrs': 'id="pd-trash"'}) %}
@@ -394,6 +402,9 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
+  {% if can_manage and pub.status == 'trashed' %}
+  <button type="button" class="btn btn-primary" id="pd-restore">Restore from trash</button>
+  {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
   {# A shortcut, not a second editing path: sharing is edited in the People
      & access section below, and this jumps there (js focuses its picker). #}
@@ -405,6 +416,12 @@
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
 {% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_artifact_reach.html" %}{% endif %}
+{# Open or fold every section at once; each section remembers the choice
+   exactly as a click on its own title does (js/detail_sections.js). #}
+<div class="pd-sections-bar" role="group" aria-label="All sections">
+  <button type="button" class="pd-sections-bar__btn" data-sections-all="open">Expand all</button>
+  <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
+</div>
 
 {# ── People & access (PO, 2026-09-23) ────────────────────────────────────
    Sharing lives on the page, not only behind a small dialog: the owner,
@@ -656,11 +673,23 @@
   <div id="pd-comments" data-can-manage="{{ 'true' if can_manage else 'false' }}"
        data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
        data-review-url="{{ pub.review_url or '' }}">
-    <p class="pd-note">{% if can_manage %}Readers comment on passages on the review page, or send a document comment
-      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% else %}Comments
-      from everyone who works on this artifact. <span data-pd-comment-invite hidden>Comment on a passage on the review
+    {# Three audiences, three intros. An Editor sees every thread. Anyone
+       else sees every thread only while "Comments are visible to everyone"
+       is on (`comments_scope == 'all'`); otherwise only their own — and
+       says so up front, not only when the list is empty. Whether they may
+       write at all is `may_comment` (JS re-applies both from the API). #}
+    {% if can_manage %}
+    <p class="pd-note">Readers comment on passages on the review page, or send a document comment
+      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% if not pub.comments_visible %}
+      Comments are private to their authors: only Editors see every comment.{% endif %}</p>
+    {% else %}
+    <p class="pd-comments__scope" data-pd-comment-scope-own{% if comments_scope != 'own' %} hidden{% endif %}>Only Editors see every comment here; you see your own.</p>
+    <p class="pd-note"><span data-pd-comment-scope-all{% if comments_scope == 'own' %} hidden{% endif %}>Comments from everyone who works on this artifact.</span>
+      <span data-pd-comment-invite{% if not may_comment %} hidden{% endif %}>Comment on a passage on the review
       page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
-      Only Editors publish new versions.{% endif %}</p>
+      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'final' %}This artifact is final, so it takes no new comments.{% elif pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
+      Only Editors publish new versions.</p>
+    {% endif %}
     <div class="pd-form-row pd-comments__filter">
       {{ ds.drawer_select(id='pd-comments-status', label='Show', selected='open', options=[
            {'value': 'open', 'label': 'Open'},

@@ -2469,7 +2469,10 @@ html[data-theme="paper"] .detail--panels .detail-aside {
    inside the first. */
 html[data-theme="paper"] .detail--panels .detail-main > .detail-section + .detail-section {
     padding-top: 22px;
-    border-top: 0;
+    /* Restates the panel's own edge: the editorial layout's
+       `+ .detail-section` rule strips `border-top`, and a panel left with
+       three sides read as a raised, "3D" card with a heavy bottom edge. */
+    border-top: 1px solid var(--ds-border);
 }
 
 html[data-theme="paper"] .detail--panels .detail-main > .detail-section:hover {

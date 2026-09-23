@@ -47,6 +47,7 @@ def env(state_backend, monkeypatch, pg_engine):
 
     monkeypatch.setattr(w, "validate_url", lambda url: None)
     monkeypatch.setattr(w, "agent_profiles_enabled", lambda: True)
+    monkeypatch.setattr(w, "agent_runs_available", lambda: True)
     monkeypatch.setattr(w, "telegram_token", lambda: "")
     monkeypatch.setattr(w, "slack_token", lambda: "")
     from src.artifacts.service import service
@@ -502,6 +503,58 @@ def test_agent_digest_with_agent_profiles_off_is_skipped(env, monkeypatch, pg_en
     assert _jobs(pg_engine, "agent_response") == []
     row = artifact_watches_repo().get_channel(ch["id"])
     assert row["last_status"] == "skipped" and row["failure_count"] == 0
+
+
+def test_agent_digest_with_chat_off_is_skipped_with_a_reason(env, monkeypatch, pg_engine):
+    """No LLM / chat off: nothing would ever claim the run, so none is
+    queued and the channel says why instead of reading "dispatched"."""
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    _agent(pg_engine)
+    pub = _artifact(env)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="policy")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    monkeypatch.setattr(w, "agent_runs_available", lambda: False)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert _jobs(pg_engine, "agent_response") == []
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_status"] == "skipped" and row["failure_count"] == 0
+    assert row["last_error"] == w.AGENT_RUNS_UNAVAILABLE
+    listed = w.list_channels(READER)
+    assert listed["agent_runs_available"] is False
+    # The test button says the same thing.
+    assert w.test_channel(READER, ch["id"])["error"] == w.AGENT_RUNS_UNAVAILABLE
+
+
+def test_an_agent_channel_lists_its_last_run(env, monkeypatch, pg_engine):
+    """"dispatched" only says a run was queued; the channel list carries the
+    run itself so the page can say how it went and link the answer."""
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import agent_runs_repo
+
+    _agent(pg_engine)
+    pub = _artifact(env)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="policy")
+    before = {c["id"]: c for c in w.list_channels(READER)["data"]}
+    assert before[ch["id"]]["last_run"] is None
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    listed = w.list_channels(READER)
+    assert listed["agent_runs_available"] is True
+    run = {c["id"]: c for c in listed["data"]}[ch["id"]]["last_run"]
+    assert run["status"] == "queued" and run["id"].startswith("run_")
+    agent_runs_repo().close_run(run["id"], status="failed", error_message="the model refused")
+    run = {c["id"]: c for c in w.list_channels(READER)["data"]}[ch["id"]]["last_run"]
+    assert run["status"] == "failed" and run["error_message"] == "the model refused"
 
 
 def test_an_agent_no_longer_runnable_counts_as_a_failure(env, monkeypatch, pg_engine):

@@ -757,7 +757,37 @@
     var wList = page.querySelector("[data-aw-watches]");
     var form = channelForm(page.querySelector("[data-aw-form]"), function () { return refresh(); });
 
-    function channelItem(c) {
+    // An agent channel's delivery is a run of the agent: "dispatched" only
+    // says it was queued. Its last run says how it went and links the
+    // conversation holding the agent's answer (the in-app notification it
+    // also sends has no web surface) — or says plainly why nothing can run.
+    var RUN_LABELS = { queued: "waiting to run", running: "running", succeeded: "answered", failed: "failed", needs_input: "needs your input", cancelled: "cancelled", expired: "expired" };
+    function runLine(c, agentsAvailable) {
+      if (c.target_kind !== "agent") return null;
+      var line = el("span", "aw-item__meta");
+      if (!agentsAvailable) {
+        line.className += " is-failed";
+        line.textContent = "Your agent cannot run here: chat is turned off on this instance, so changes are not delivered. Ask an admin to turn chat on.";
+        return line;
+      }
+      var run = c.last_run;
+      if (!run) return null;
+      var when = run.finished_at || run.started_at;
+      line.textContent = "Last run: " + (RUN_LABELS[run.status] || run.status) + (when ? " · " + new Date(when).toLocaleString() : "");
+      if (run.status === "failed" || run.status === "expired" || run.status === "cancelled") {
+        line.className += " is-failed";
+        if (run.error_message) line.textContent += " — " + run.error_message;
+      }
+      if (run.session_id) {
+        line.appendChild(document.createTextNode(" · "));
+        var open = el("a", "", "Open the agent's answer");
+        open.href = "/chat?session=" + encodeURIComponent(run.session_id);
+        line.appendChild(open);
+      }
+      return line;
+    }
+
+    function channelItem(c, agentsAvailable) {
       var li = el("li", "aw-item");
       var main = el("div", "aw-item__main");
       main.appendChild(el("span", "aw-item__title", c.name + (c.active ? "" : " (paused)")));
@@ -769,6 +799,8 @@
       main.appendChild(document.createTextNode(" — " + describeChannel(c) + " · " + (c.watch_count || 0) + " watched"));
       var st = statusLine(c);
       main.appendChild(el("span", "aw-item__meta" + (st.failed ? " is-failed" : ""), st.text));
+      var run = runLine(c, agentsAvailable);
+      if (run) main.appendChild(run);
       var result = el("span", "aw-result", "");
       main.appendChild(result);
       li.appendChild(main);
@@ -784,7 +816,7 @@
           var out = await r.json();
           result.classList.add(out.ok ? "is-ok" : "is-failed");
           result.textContent = !out.ok ? "Test failed — " + (out.error || "no answer")
-            : out.job_id ? "Your agent is running — its answer will reach you like a real one."
+            : out.job_id ? "Your agent is running — its last run below links its answer once it finishes."
             : "Delivered — HTTP " + out.status_code + " in " + out.duration_ms + " ms";
         } catch (e) {
           result.classList.add("is-failed");
@@ -849,7 +881,8 @@
       try {
         var channels = await refreshForm(form);
         chList.replaceChildren();
-        (channels.data || []).forEach(function (c) { chList.appendChild(channelItem(c)); });
+        var agentsAvailable = channels.agent_runs_available !== false;
+        (channels.data || []).forEach(function (c) { chList.appendChild(channelItem(c, agentsAvailable)); });
         if (!(channels.data || []).length) chList.appendChild(el("li", "aw-note", "No channels yet — create one below."));
         var res = await api("GET", "/api/me/artifact-watches");
         if (!res.ok) throw new Error(await errorOf(res, "Could not load your watches"));

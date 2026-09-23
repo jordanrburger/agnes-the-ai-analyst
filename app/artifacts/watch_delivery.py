@@ -86,6 +86,12 @@ def dispatch_agent_run(channel: dict, user: dict, prompt: str, *, metadata: dict
 
     if not w.agent_profiles_enabled():
         raise w.WatchDeliveryError("agent profiles are turned off on this instance", skip=True)
+    # With chat off no process ever claims an `agent_response` job, so the
+    # run would sit queued forever while the channel read "dispatched". A
+    # skip (not a failure: the channel is fine, the instance is not set up
+    # for agents) — recorded on the channel so the user sees why.
+    if not w.agent_runs_available():
+        raise w.WatchDeliveryError(w.AGENT_RUNS_UNAVAILABLE, skip=True)
     agent = w.runnable_agent(user["id"], channel["agent_id"])
     if agent is None:
         raise w.WatchDeliveryError(f"the agent '{channel.get('agent_slug')}' is no longer available to you")

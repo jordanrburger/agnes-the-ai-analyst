@@ -84,6 +84,46 @@ def agent_profiles_enabled() -> bool:
     return bool(get_agent_profiles_enabled())
 
 
+def agent_runs_available() -> bool:
+    """Whether this instance runs agents at all. An agent run is a chat turn
+    in the user's sandbox, so it needs chat turned on (``chat.enabled``);
+    with chat off nothing ever claims the run and it would sit queued
+    forever. Read from the same file CHAT-INIT reads, so every process — a
+    worker-only one included — answers alike."""
+    from app.chat.config import load_chat_config
+    from app.secrets import _state_dir
+
+    return bool(load_chat_config(_state_dir() / "instance.yaml").enabled)
+
+
+#: What an agent channel says when agents cannot run here — shown as the
+#: channel's status and as a failed test, never swallowed.
+AGENT_RUNS_UNAVAILABLE = "agents cannot run on this instance: chat is turned off (an admin can turn it on)"
+
+
+def last_agent_run(channel: dict) -> dict | None:
+    """The newest run this agent channel started, trimmed to what the
+    channel's owner needs to see how it went: its status, the error when it
+    failed, and the chat session holding the agent's answer. ``None`` for a
+    URL channel, a channel that never ran, or an unreadable run log."""
+    if channel.get("target_kind") != "agent" or not channel.get("agent_id"):
+        return None
+    try:
+        from src.repositories import agent_runs_repo
+
+        rows = agent_runs_repo().list_for_agent(channel["agent_id"], trigger_kind="webhook", limit=50)
+    except Exception:  # noqa: BLE001 — the run log only decorates the channel
+        return None
+    run = next((r for r in rows if r.get("trigger_ref") == channel.get("id")), None)
+    if run is None:
+        return None
+    return {
+        k: (v.isoformat() if isinstance(v, datetime) else v)
+        for k, v in run.items()
+        if k in ("id", "status", "error_code", "error_message", "session_id", "started_at", "finished_at")
+    }
+
+
 def runnable_agent(user_id: str, ref: str) -> dict | None:
     """The agent ``user_id`` may run — their own (by slug or id) or one
     shared to them (by id): the same owned-or-granted resolution the agent
@@ -353,14 +393,28 @@ def create_channel(
 
 def list_channels(user_id: str) -> dict:
     rows = [public_channel(r) for r in _repo().list_channels(user_id)]
+    for row in rows:
+        # "dispatched" only says a run was queued — how it went, and where
+        # its answer is, is the run's own record.
+        row["last_run"] = last_agent_run(row)
     status = surface_status(user_id)
     return {
         "data": rows,
+        # False: an agent channel cannot deliver here at all (chat is off) —
+        # the page says so instead of letting a watch fail silently.
+        "agent_runs_available": _agent_runs_available_safe(),
         "default_channel_id": next((r["id"] for r in rows if r.get("is_default")), None),
         "surfaces": {name: state == "ready" for name, state in status.items()},
         "surface_status": status,
         "max_channels": max_channels_per_user(),
     }
+
+
+def _agent_runs_available_safe() -> bool:
+    try:
+        return agent_runs_available()
+    except Exception:  # noqa: BLE001 — an unreadable config must not break the page
+        return True
 
 
 def default_channel(user_id: str) -> dict | None:
