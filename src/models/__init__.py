@@ -97,6 +97,7 @@ from src.models.semantic import DataPackageSemanticModel, SemanticModel, Semanti
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
+from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.share_requests import ShareRequest
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
@@ -217,6 +218,7 @@ __all__ = [
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
+    "SessionAnnotation",
     "SessionFacet",
     "SessionProcessorState",
     "SetupToken",

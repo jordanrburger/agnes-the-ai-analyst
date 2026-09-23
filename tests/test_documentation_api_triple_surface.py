@@ -1007,6 +1007,21 @@ _EXEMPT: dict[str, str] = {
     # viewer and the download) is grandfathered CLI-only for the same reason;
     # exposing the text search alone would be the one MCP door into a surface
     # whose own listing has none.
+    # Human annotations on a session (stage 4 of #2649). CLI-reachable
+    # (`agnes admin sessions annotate`), deliberately never MCP-exposed: this
+    # is a judgment a person makes WHILE READING the session in the console —
+    # "I looked at this, it is fine" — and an agent-invokable "mark reviewed"
+    # is the rubber-stamping the review queue exists to prevent. A queue every
+    # caller can empty is not a queue. The reads are equally admin-console:
+    # they ride the listing that is itself grandfathered CLI-only.
+    "/api/admin/sessions/{username}/{session_file}/annotation": (
+        "admin-console review workflow behind /admin/sessions: a human's own "
+        "tags, note, review state and good/bad call on someone else's session. "
+        "Reachable from the CLI like the rest of the `agnes admin sessions` "
+        "family; no MCP tool, because an agent that can mark a session "
+        "reviewed can empty the review queue without anybody reading anything "
+        "(same reasoning as the store's publish/verify verbs)"
+    ),
     "/api/admin/sessions/search": (
         "admin-console cross-user transcript search behind /admin/sessions: "
         "returns snippets of other users' conversation text for a "
