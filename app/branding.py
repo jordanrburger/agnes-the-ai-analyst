@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -179,5 +180,172 @@ def is_operator_brand_active() -> bool:
     return get_brand().path != DEFAULT_BRAND_PATH
 
 
-def check_brand_contrast(brand: Brand) -> list[str]:  # completed in Task 4
-    return []
+# --------------------------------------------------------------------------
+# Colour conversion
+# --------------------------------------------------------------------------
+
+_HEX_RE: Final = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def hex_to_rgb_triplet(value: str) -> str:
+    """``#0284c7`` → ``"2 132 199"``; ``#abc`` expands to ``#aabbcc``."""
+    if not _HEX_RE.match(value):
+        raise ValueError(f"not a plain hex colour: {value!r}")
+    digits = value[1:]
+    if len(digits) == 3:
+        digits = "".join(ch * 2 for ch in digits)
+    r, g, b = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
+    return f"{r} {g} {b}"
+
+
+def rgb_triplet_to_hex(triplet: str) -> str:
+    """``"2 132 199"`` → ``#0284c7`` (lower-case)."""
+    r, g, b = (int(p) for p in triplet.split())
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+# --------------------------------------------------------------------------
+# Jinja chrome: --ds-* / legacy overrides
+# --------------------------------------------------------------------------
+
+# Registry colour → the operator `theme:` key it corresponds to. Expanded through
+# instance_config.THEME_CSS_VAR_MAP so a brand recolors exactly the legacy `--*`
+# + `--ds-*` pairs an operator `theme:` block would — one mapping, not two.
+BRAND_TO_THEME_KEY: Final[dict[str, str]] = {
+    "primary": "primary",
+    "accentForeground": "primary_dark",
+    "accent": "primary_light",
+    "background": "background",
+    "card": "surface",
+    "border": "border",
+    "foreground": "text_primary",
+    "mutedForeground": "text_secondary",
+    "success": "success",
+    "warning": "warning",
+    "destructive": "error",
+}
+# Registry colours with a `--ds-*` home but no operator `theme:` key.
+BRAND_TO_DS_EXTRA: Final[dict[str, tuple[str, ...]]] = {
+    "muted": ("--ds-surface-dim",),
+    "secondary": ("--ds-surface-sunken",),
+    "info": ("--ds-info-ink",),
+}
+
+
+def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
+    """Every CSS variable ``brand`` recolors in the Jinja chrome, as ``{var: value}``.
+
+    Pure: does not consult which brand is active. Registry colours go through
+    THEME_CSS_VAR_MAP first, then ``extensions.agnes.tokens`` overlays verbatim
+    so a per-token value always wins over a derived one.
+    """
+    out: dict[str, str] = {}
+    for color, theme_key in BRAND_TO_THEME_KEY.items():
+        triplet = brand.colors.get(color)
+        if triplet is None:
+            continue
+        for css_var in _cfg.THEME_CSS_VAR_MAP.get(theme_key, ()):
+            out[css_var] = rgb_triplet_to_hex(triplet)
+    for color, css_vars in BRAND_TO_DS_EXTRA.items():
+        triplet = brand.colors.get(color)
+        if triplet is None:
+            continue
+        for css_var in css_vars:
+            out[css_var] = rgb_triplet_to_hex(triplet)
+    out.update(brand.tokens)
+    return out
+
+
+def brand_css_overrides() -> dict[str, str]:
+    """Overrides for ``_theme.html`` — ``{}`` unless an operator brand is active.
+
+    The bundled default is an identity over the paper theme, but ``_theme.html``'s
+    selector matches every ``data-theme`` value, so emitting it would repaint the
+    blue/navy/dark palettes with paper colours. Hence the gate.
+    """
+    if not is_operator_brand_active():
+        return {}
+    return brand_to_ds_overrides(get_brand())
+
+
+# --------------------------------------------------------------------------
+# SPA mount: scoped "R G B" tokens (Plan C consumes these)
+# --------------------------------------------------------------------------
+
+SPA_TOKEN_SELECTOR: Final = "#agnes-spa, [data-agnes-spa-portal]"
+
+
+def _kebab(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def brand_spa_tokens(brand: Brand) -> dict[str, str]:
+    """``{"--background": "243 246 250", ...}`` — the custom properties the React
+    design system's theme layer reads as ``rgb(var(--background))``, one per
+    registry colour, camelCase → kebab-case."""
+    return {f"--{_kebab(name)}": triplet for name, triplet in brand.colors.items()}
+
+
+def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> str:
+    """One CSS rule scoping the SPA tokens to ``selector`` — never ``:root``, so the
+    Jinja chrome's own variables are untouched."""
+    tokens = brand_spa_tokens(brand)
+    if not tokens:
+        return ""
+    body = " ".join(f"{name}: {value};" for name, value in tokens.items())
+    return f"{selector} {{ {body} }}"
+
+
+# --------------------------------------------------------------------------
+# Chrome shell → nav style
+# --------------------------------------------------------------------------
+
+SHELL_TO_NAV_STYLE: Final[dict[str, str]] = {"sidebar": "rail", "topnav": "topbar"}
+
+
+def brand_nav_style() -> str | None:
+    """``"rail"``/``"topbar"`` implied by the operator brand's ``shell``; ``None``
+    when no operator brand is active (the caller then uses the switch default)."""
+    if not is_operator_brand_active():
+        return None
+    return SHELL_TO_NAV_STYLE.get(get_brand().shell)
+
+
+# --------------------------------------------------------------------------
+# WCAG contrast (warnings only)
+# --------------------------------------------------------------------------
+
+AA_CONTRAST_MIN: Final = 4.5  # mirrors AA_CONTRAST_MIN in @keboola/brand-registry
+_CONTRAST_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("foreground", "background"),
+    ("primaryForeground", "primary"),
+    ("destructiveForeground", "destructive"),
+)
+
+
+def _relative_luminance(triplet: str) -> float:
+    def channel(c: int) -> float:
+        s = c / 255
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (int(p) for p in triplet.split())
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast_ratio(a: str, b: str) -> float:
+    """WCAG 2.x contrast ratio between two ``"R G B"`` colours (1.0 … 21.0)."""
+    la, lb = _relative_luminance(a), _relative_luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def check_brand_contrast(brand: Brand) -> list[str]:
+    """Human-readable AA findings for the text/background pairs a brand defines.
+    Pure; ``get_brand()`` logs them once for an operator brand."""
+    findings: list[str] = []
+    for fg, bg in _CONTRAST_PAIRS:
+        if fg in brand.colors and bg in brand.colors:
+            ratio = contrast_ratio(brand.colors[fg], brand.colors[bg])
+            if ratio < AA_CONTRAST_MIN:
+                findings.append(f"{fg} on {bg} is {ratio:.2f}:1, below WCAG AA {AA_CONTRAST_MIN}:1")
+    return findings

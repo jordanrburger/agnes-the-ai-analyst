@@ -125,3 +125,99 @@ def test_cache_invalidates_on_mtime_change(tmp_path, monkeypatch):
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert branding.get_brand().id == "example-brand-v2"
+
+
+# append to tests/test_branding.py
+import re
+
+
+def _paper_tokens() -> dict[str, str]:
+    css = (Path(__file__).parent.parent / "app/web/static/css/design-tokens.css").read_text(encoding="utf-8")
+    stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    block = re.search(r':root\[data-theme="paper"\]\s*\{(.*?)\}', stripped, re.DOTALL).group(1)
+    return {k: v.lower() for k, v in re.findall(r"(--ds-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", block)}
+
+
+def test_hex_triplet_round_trip():
+    assert branding.hex_to_rgb_triplet("#0284c7") == "2 132 199"
+    assert branding.rgb_triplet_to_hex("2 132 199") == "#0284c7"
+
+
+def test_default_brand_is_identity_over_paper_tokens():
+    """The one property that makes the default brand safe: every --ds-* variable it
+    would emit already has that exact value in the paper theme."""
+    overrides = branding.brand_to_ds_overrides(branding.get_brand())
+    paper = _paper_tokens()
+    ds_vars = {k: v.lower() for k, v in overrides.items() if k.startswith("--ds-")}
+    assert ds_vars, "the default brand derives no --ds-* variables at all"
+    diverging = {k: (v, paper.get(k)) for k, v in ds_vars.items() if paper.get(k) != v}
+    assert diverging == {}, f"default brand would repaint the paper theme: {diverging}"
+
+
+def test_brand_css_overrides_is_empty_without_an_operator_brand():
+    assert branding.brand_css_overrides() == {}
+
+
+def test_brand_css_overrides_uses_theme_map_and_token_overlay(tmp_path, monkeypatch):
+    path = _write(tmp_path, VALID)
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    overrides = branding.brand_css_overrides()
+    # primary "17 24 39" → both the legacy and the design-system variable, like theme.primary would
+    assert overrides["--primary"] == "#111827"
+    assert overrides["--ds-primary"] == "#111827"
+    assert overrides["--ds-bg"] == "#ffffff"
+    assert overrides["--ds-accent-danger-ink"] == "#b91c1c"
+    assert overrides["--ds-surface-dim"] == "#f5f7fb"
+    # extensions.agnes.tokens is overlaid verbatim
+    assert overrides["--ds-hero-bg"] == "#111827"
+
+
+def test_token_overlay_wins_over_derived_colour(tmp_path, monkeypatch):
+    doc = json.loads(json.dumps(VALID))
+    doc["extensions"]["agnes"]["tokens"]["--ds-primary"] = "#000000"
+    path = _write(tmp_path, doc)
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    assert branding.brand_css_overrides()["--ds-primary"] == "#000000"
+
+
+def test_spa_tokens_are_kebab_case_rgb_triplets():
+    tokens = branding.brand_spa_tokens(branding.get_brand())
+    assert tokens["--background"] == "243 246 250"
+    assert tokens["--primary"] == "2 132 199"
+    assert tokens["--muted-foreground"] == "71 85 105"
+    assert tokens["--primary-foreground"] == "255 255 255"
+    css = branding.brand_spa_tokens_css(branding.get_brand())
+    assert css.startswith("#agnes-spa, [data-agnes-spa-portal] { ")
+    assert "--background: 243 246 250;" in css
+    assert css.endswith(" }")
+
+
+def test_brand_nav_style_only_from_an_operator_brand(tmp_path, monkeypatch):
+    assert branding.brand_nav_style() is None
+    path = _write(tmp_path, VALID)  # shell: topnav
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    branding.reset_brand_cache()
+    assert branding.brand_nav_style() == "topbar"
+
+
+def test_contrast_ratio_matches_wcag_reference_values():
+    assert round(branding.contrast_ratio("0 0 0", "255 255 255"), 2) == 21.0
+    assert round(branding.contrast_ratio("255 255 255", "255 255 255"), 2) == 1.0
+    assert 4.0 < branding.contrast_ratio("255 255 255", "2 132 199") < 4.5
+
+
+def test_default_brand_has_exactly_the_known_primary_contrast_gap():
+    findings = branding.check_brand_contrast(branding.get_brand())
+    assert len(findings) == 1 and findings[0].startswith("primaryForeground on primary"), findings
+
+
+def test_operator_brand_low_contrast_is_warned_once(tmp_path, monkeypatch, caplog):
+    doc = json.loads(json.dumps(VALID))
+    doc["theme"]["colors"]["foreground"] = "200 200 200"  # light grey on white
+    path = _write(tmp_path, doc)
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    with caplog.at_level(logging.WARNING, logger="app.branding"):
+        branding.get_brand()
+        branding.get_brand()
+    warnings = [r.message for r in caplog.records if "below WCAG AA" in r.message]
+    assert len(warnings) == 1 and "foreground on background" in warnings[0]
