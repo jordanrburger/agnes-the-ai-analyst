@@ -639,6 +639,10 @@
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
+    // After the panes are blank and `currentId` is this agent: the restore
+    // checks both, and a reply arriving for an agent the owner has already
+    // left must not paint over the one they are looking at.
+    restoreConversation(id);
     renderBuilder();
     window.scrollTo(0, 0);
   }
@@ -1591,6 +1595,7 @@
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
   var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
   var turnProposed = false;     // ...and did it reach the panel before it did
+  var convResumed = false;      // this conversation came back from the server (see handEditNote)
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
   var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
   /* The merge baseline for the turn in flight: what was dispatched, updated
@@ -1686,6 +1691,131 @@
     });
   }
 
+  /* Reopening a draft continues its conversation.
+
+     A builder session is now marked with the agent it is building
+     (`chat_sessions.profile` / `profile_subject_id`), which is what makes
+     this lookup possible — and what takes these conversations out of the
+     chat rail, where they used to be the only way back to one. Before, a
+     reload or a trip through "All agents" started a second conversation on
+     the same draft and stranded the first.
+
+     Failures are silent on purpose: no session, an older server, a DuckDB
+     app-state backend that stores no marker, a 404 on a session the engine
+     has forgotten. Each one leaves exactly what the page did before — a
+     fresh conversation, with the panel's saved configuration intact. */
+  /* The prose the owner actually read. A reply's protocol fences — the patch
+     channel, and the page's own next_actions/sources blocks — are stripped
+     SERVER-side on the live path (`engine-reply`), but what gets STORED is
+     the raw model output. Restoring it verbatim would show the payload the
+     live pane hid. Mirrors the three fences in app/api/agent_builder.py,
+     pinned by tests/test_agent_builder_engine_transport.py so the two lists
+     cannot drift apart. A fence the turn died inside is half-open and goes
+     the same way — the live path never renders one either. */
+  var PROTOCOL_FENCES = ['builder_patch', 'next_actions', 'sources'];
+  function readerProse(text) {
+    PROTOCOL_FENCES.forEach(function (f) {
+      text = text.replace(new RegExp('```' + f + '[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n?```', 'gi'), '');
+      text = text.replace(new RegExp('```' + f + '[ \\t]*\\r?\\n[\\s\\S]*$', 'i'), '');
+    });
+    return text.trim();
+  }
+
+  /* What the owner actually typed. The page appends to what it SENDS — the
+     hand-edit note, the resumed-conversation relay, the opening directive —
+     so the stored row holds more than their sentence, and a restore read it
+     back to them as their own (Devin Review, #2736; the relay can carry the
+     whole configuration). Cut at the FIRST marker rather than matched with a
+     regex: a note's values contain parentheses of their own, and a turn can
+     carry two of these at once. */
+  function ownWords(text) {
+    var cut = -1;
+    ['\n\n(Builder:', '\n\n(' + HAND_EDIT_NOTE, '\n\n(' + RESUMED_NOTE].forEach(function (mark) {
+      var i = text.indexOf(mark);
+      if (i !== -1 && (cut === -1 || i < cut)) cut = i;
+    });
+    return (cut === -1 ? text : text.slice(0, cut)).trim();
+  }
+
+  /* Whether a restore may still land. The composer stays live while the two
+     fetches below run, and `adopt` closes whatever socket it finds — so an
+     owner quick enough to send first would have their turn silently moved
+     into a hidden session and its answer lost. Anything that has started
+     since wins; the stored transcript is one reload away. (Devin Review.) */
+  function restorable(agentId) {
+    return currentId === agentId && !convBusy && !be.session && !conv.length;
+  }
+
+  /* Every message, not the first page of them. The bare listing is a bounded
+     read of the OLDEST rows (500), so a long conversation restored from it
+     was missing exactly the turns the owner remembers — the most recent ones.
+
+     The pages are oldest-first, so a cap on how many to FETCH keeps the
+     wrong end (Devin Review, #2736: stopping at 2000 preserved messages
+     1-2000 of 2100). The walk runs to the end and the window slides, so what
+     survives is the newest. The page count is what bounds it — a cursor that
+     never advances must not spin — not the size of what is kept. */
+  var RESTORE_WINDOW = 2000;    // messages kept, counted from the NEWEST
+  var RESTORE_MAX_PAGES = 200;  // ...and the walk's own stop, 40k messages in
+  function fetchAllMessages(sid, acc, cursor, pages) {
+    var url = '/api/chat/sessions/' + encodeURIComponent(sid) + '/messages?limit=200' +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    return window.fetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) {
+        if (!body) return null;
+        var page = (body && body.messages) || [];
+        acc = acc.concat(page);
+        if (acc.length > RESTORE_WINDOW) acc = acc.slice(acc.length - RESTORE_WINDOW);
+        if (body.next_cursor && page.length && (pages || 0) < RESTORE_MAX_PAGES) {
+          return fetchAllMessages(sid, acc, body.next_cursor, (pages || 0) + 1);
+        }
+        return acc;
+      });
+  }
+
+  function restoreConversation(agentId) {
+    if (!engineTransport || !agentId) return;
+    fetch('/api/chat/sessions?profile=agent-builder&subject=' + encodeURIComponent(agentId),
+      { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length || !restorable(agentId)) return null;
+        var sid = rows[0].id;
+        return fetchAllMessages(sid, [], null).then(function (msgs) {
+          if (!Array.isArray(msgs) || !restorable(agentId)) return;
+          var restored = [];
+          msgs.forEach(function (m) {
+            var text = String((m && m.content) || '');
+            /* What the page appends to a turn rides on what was SENT, so the
+               stored message carries it and a restore would read it back to
+               the owner as their own sentence. Matched on shape rather than
+               on the constant, so this holds whatever the opening directive
+               happens to say. */
+            if (m.role === 'user') text = ownWords(text);
+            if (m.role === 'assistant') text = readerProse(text);
+            /* Only what a reader wrote or read. A tool call carries no prose
+               of its own, and the patch it proposed is already in the
+               configuration panel — replaying it as a message would show the
+               same change twice, once as text nobody wrote. */
+            if (text && (m.role === 'user' || m.role === 'assistant')) {
+              restored.push({ role: m.role, text: text });
+            }
+          });
+          if (!restored.length) return;
+          conv = restored;
+          /* This session last saw the draft when it was created, and the
+             owner may have saved changes by hand in between — so the next
+             turn relays the whole configuration once rather than nothing.
+             See handEditNote. */
+          convResumed = true;
+          builderEngine.adopt({ id: sid });
+          renderConvPane();
+        });
+      })
+      .catch(function (err) { console.warn('agents: could not restore the builder conversation', err); });
+  }
+
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = '';
     builderTab = 'create'; touched = {};
@@ -1693,7 +1823,7 @@
     pv = preview.state;
     builderEngine.reset();
     be = builderEngine.state;
-    engineTransport = true; fallbackShown = false;
+    engineTransport = true; fallbackShown = false; convResumed = false;
     qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {}; turnSent = null;
     patchQueue = Promise.resolve();   // a request still pending for the previous agent must not hold this one
   }
@@ -2080,16 +2210,26 @@
     'Never answer with where to click.)';
 
   var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
+  /* The lead-in for the FIRST turn of a resumed conversation. That session
+     was told the draft when it was created and has heard nothing since — the
+     owner may have saved changes by hand, or from another tab, between then
+     and reopening. With no baseline the note said nothing at all and the
+     model answered from a stale picture, free to propose over newer values
+     (Devin Review, #2736). So the first turn back relays the configuration
+     as it stands, under a lead-in that does not claim the owner typed it. */
+  var RESUMED_NOTE = 'Picking this conversation up again; the configuration now holds';
   /* A value the note relays in FULL is one the model can preserve; a value
      it cannot (longer than this) is not relayed at all and the field is
      kept as the owner wrote it on the next merge — a prefix would have let
      the model "update" text it never saw. */
   var HAND_EDIT_RELAY_MAX = 2000;
   function handEditNote(a) {
-    if (!lastSentCfg) return '';
+    if (!lastSentCfg && !convResumed) return '';
+    // A resumed conversation has no baseline: everything is news to it.
+    var seen = lastSentCfg || {};
     var now = agentPayload(a), changed = [];
     EDITABLE.forEach(function (k) {
-      var cur = now[k] === undefined ? null : now[k], was = lastSentCfg[k] === undefined ? null : lastSentCfg[k];
+      var cur = now[k] === undefined ? null : now[k], was = seen[k] === undefined ? null : seen[k];
       if (JSON.stringify(cur) === JSON.stringify(was)) return;
       var v = String(typeof cur === 'string' ? cur : JSON.stringify(cur));
       if (v.length > HAND_EDIT_RELAY_MAX) {
@@ -2099,7 +2239,8 @@
         changed.push(k + ' → "' + v + '"');
       }
     });
-    return changed.length ? '\n\n(' + HAND_EDIT_NOTE + ': ' + changed.join('; ') + ')' : '';
+    var lead = lastSentCfg ? HAND_EDIT_NOTE : RESUMED_NOTE;
+    return changed.length ? '\n\n(' + lead + ': ' + changed.join('; ') + ')' : '';
   }
 
   /* Which failures to fall back on: the ones a retry cannot fix from this

@@ -181,6 +181,8 @@ class ChatRepository:
         title: Optional[str] = None,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -198,7 +200,14 @@ class ChatRepository:
                 title=title,
                 agent_id=agent_id,
                 session_id=session_id,
+                profile=profile,
+                profile_subject_id=profile_subject_id,
             )
+        # DuckDB app-state is frozen (A3): `chat_sessions` there has no
+        # `profile` column and gains none, so the marker is accepted and
+        # dropped. Everything it drives — the rail's exclusion, the builder
+        # finding its conversation again — then reads as "not a builder
+        # session", which is this backend's behaviour before 0145.
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
@@ -229,8 +238,18 @@ class ChatRepository:
         archived_only: bool = False,
         after: tuple | None = None,
         limit: int | None = None,
+        include_profiled: bool = False,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
+
+        A builder conversation (``profile`` set, 0145) is NOT one of them: it
+        belongs to the agent or package it is building, which is where it is
+        reachable from, and listing it here put four "Agent builder · Untitled"
+        rows in one user's rail. ``include_profiled=True`` is for the callers
+        that enumerate SESSIONS rather than show a history — cross-gateway
+        ownership, which must see every live session or it routes a builder
+        turn to the wrong gateway. The DuckDB backend has no marker to filter
+        on and lists everything, as before.
 
         `archived_only`, `after` and `limit` are the paging contract
         `GET /api/chat/sessions` needs (Devin Review on #2529, round 9): one
@@ -250,6 +269,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.list_sessions(
                 user_email,
+                include_profiled=include_profiled,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -1164,6 +1184,28 @@ class ChatRepository:
             "UPDATE chat_session_participants SET role = ? WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
             [role, session_id, user_email],
         )
+
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building this subject — see the
+        Postgres sibling. Always 0 on the frozen DuckDB app-state backend,
+        which stores no marker and therefore hides nothing to begin with.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.release_profile_subject(profile_subject_id)
+        return 0
+
+    def find_profile_session(
+        self, user_email: str, profile: str, profile_subject_id: str
+    ) -> Optional[ChatSession]:
+        """The caller's live builder conversation for this subject, or None.
+
+        Always None on the frozen DuckDB app-state backend, which stores no
+        marker: the builder then opens a fresh session exactly as it did
+        before 0145 — degraded, not broken.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id)
+        return None
 
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""

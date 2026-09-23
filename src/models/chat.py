@@ -96,6 +96,13 @@ class ChatSession(Base):
     # is only read as part of one user's list (idx_chat_sessions_user covers it).
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # 0145: which authoring builder this conversation belongs to, and what it
+    # is building (today an `agents.id`). NULL for an ordinary conversation.
+    # Un-indexed for the same reason as the columns above: every read of these
+    # is already inside one user's rows, which idx_chat_sessions_user covers.
+    profile: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_subject_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
         # Partial unique indexes — the per-surface Slack uniqueness that the

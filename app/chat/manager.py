@@ -1655,6 +1655,39 @@ class ChatManager:
             self._session_profile_contexts[chat_id] = ctx
         return slug
 
+    def _rebuild_profile_context(self, session: ChatSession, profile: str) -> str | None:
+        """Re-render a profiled session's context from the row that names it.
+
+        A context is DERIVED state — the agent being built, its saved
+        configuration, the knowledge sources its owner can reach — so a
+        respawn rebuilds it instead of restoring a copy, and gets a fresher
+        one than the session was created with. That is also why no column
+        stores it: ``profile_subject_id`` plus the owner is the whole input.
+
+        Never raises. Without a context the session keeps the persona alone,
+        which is exactly what it had before this existed.
+        """
+        subject = getattr(session, "profile_subject_id", None)
+        if not subject:
+            return None
+        try:
+            from app.chat.profile_context import profile_takes_context, render_profile_context
+            from src.repositories import users_repo
+
+            if not profile_takes_context(profile):
+                return None
+            owner = users_repo().get_by_email(session.user_email)
+            if not owner:
+                return None
+            return render_profile_context(profile, {"agent_id": subject}, owner)
+        except Exception:
+            logger.warning(
+                "chat: could not rebuild the profile context of session %s — it respawns with the persona alone",
+                session.id,
+                exc_info=True,
+            )
+            return None
+
     def _forget_profile(self, chat_id: str) -> None:
         try:
             coordination().kv_delete(self._PROFILE_KV_PREFIX + chat_id)
@@ -1670,6 +1703,7 @@ class ChatManager:
         slack_thread_ts: str | None = None,
         title: str | None = None,
         profile: str | None = None,
+        profile_subject_id: str | None = None,
         agent_id: str | None = None,
         preview_skill: dict | None = None,
         profile_context: str | None = None,
@@ -1717,6 +1751,22 @@ class ChatManager:
                 # as two different facts.
                 session_ids=tuple(sorted(open_ids)),
             )
+        if profile and profile_subject_id:
+            # One live builder conversation per draft. Two tabs on the same
+            # one each create a session, both leave the rail, and the lookup
+            # hands back only the newest — so the older transcript was
+            # reachable from nowhere (Devin Review, #2736). Releasing before
+            # the insert hands it back to the archive, where its owner can
+            # still read it, and leaves exactly one conversation current.
+            # Best-effort: a failure here must not refuse a conversation.
+            try:
+                self._repo.release_profile_subject(profile_subject_id)
+            except Exception:
+                logger.warning(
+                    "chat: could not release the earlier builder conversations of %s",
+                    profile_subject_id,
+                    exc_info=True,
+                )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -1726,6 +1776,11 @@ class ChatManager:
             agent_id=agent_id,
             # uuid-shaped on engine instances — see engine_session_id.
             session_id=engine_session_id(self._config),
+            # Persisted, unlike the spawn-time profile state below: this is
+            # what keeps a builder conversation out of the rail and findable
+            # from the thing it builds, across a reload and a restart (0145).
+            profile=profile,
+            profile_subject_id=profile_subject_id,
         )
         if profile is not None:
             self._session_profiles[created.id] = profile
@@ -2496,8 +2551,18 @@ class ChatManager:
                 # Created on another gateway: the profile lives in the shared
                 # KV, not in this process's dictionaries.
                 prof_slug = self._recall_profile(session.id)
+            if prof_slug is None:
+                # ...and the ROW outlives both. The shared entry has a 24h TTL
+                # and teardown deletes it, while a builder conversation is now
+                # resumable for as long as it exists (0145) — so a respawn
+                # after either came back as a plain analyst chat wearing the
+                # builder's name, with no persona and no draft to configure
+                # (Devin Review, #2736).
+                prof_slug = getattr(session, "profile", None)
             prof = get_profile(prof_slug) if prof_slug else None
             ctx = self._session_profile_contexts.get(session.id)
+            if prof is not None and not ctx and prof_slug:
+                ctx = self._rebuild_profile_context(session, prof_slug)
             if prof is not None and ctx:
                 # The session's own context rides under the persona. A copy,
                 # not a mutation: profiles are shared module constants.
@@ -7811,7 +7876,10 @@ def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_cha
     """
     out: set[str] = set()
     this_gw = routing.this_gateway_id()
-    candidates = {s.id for s in repo.list_sessions(user_email)}
+    # include_profiled: this enumerates SESSIONS, not history. A builder
+    # conversation held by another gateway is as live as any other and must
+    # count here, or its turns route to a gateway that is not holding it.
+    candidates = {s.id for s in repo.list_sessions(user_email, include_profiled=True)}
     for s in repo.list_sessions_for_participant(user_email):
         candidates.add(s.id)
     for chat_id in candidates:
