@@ -508,12 +508,11 @@ is not offered and is not remembered, because the next plan is a different
 plan. A deny leaves the session IN plan mode (the CLI switches back inside
 the tool's own `call()`, which a PreToolUse deny never reaches), so the
 agent is told to ask what to change and present a revised plan. A plan card
-also gets a longer clock than a command card: the window is
-`chat.approval_timeout_seconds` raised to a two-minute floor
-(`_PLAN_MIN_TIMEOUT_SECONDS`), because confirming `rm -rf x` is a glance
-while a plan is prose the reader has to get through before they have an
-opinion. It only ever raises the window, so a deployment configured more
-generously keeps its own value. When the gate is not armed at all,
+waits on the same `chat.approval_timeout_seconds` window as any other card
+(300 s by default). A plan longer than 32 000 characters is refused rather
+than shown truncated — approving the half of a plan that fit on the card
+would authorise steps nobody saw — and the agent is told to shorten it or
+split the work. When the gate is not armed at all,
 `EnterPlanMode` is refused at the door rather than the exit being
 auto-allowed: with no one able to approve the exit the agent would be
 trapped in a mode it could never leave, and auto-allowing the exit would be

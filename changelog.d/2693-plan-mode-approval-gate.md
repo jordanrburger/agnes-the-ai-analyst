@@ -5,13 +5,11 @@
   the agent revises and asks again. Under `permission_mode="bypassPermissions"`
   the CLI answered that tool's built-in "ask" with "yes", so the agent heard
   "User has approved your plan" milliseconds after proposing one, with no card
-  ever drawn. A plan too long for the card is refused rather than shown
+  ever drawn. A plan longer than 32 000 characters is refused rather than shown
   truncated — approving half a plan is not approving it. "Allow for this
   session" is deliberately not offered for a plan and is never reported as
-  though it were, and a plan card gets a longer clock than a command card
-  (`chat.approval_timeout_seconds` raised to a two-minute floor), since a plan
-  has to be read before it can be judged. The `kai-agent` engine raises its own
-  approval events and is unchanged.
+  though it were. The `kai-agent` engine raises its own approval events and is
+  unchanged.
 
 ### Changed
 - **The chat approval gate now sees every tool call.** One catch-all
