@@ -419,3 +419,61 @@ def test_both_forks_honour_an_explicit_session_id(tmp_path):
         invitee_user_id="u-c2",
     )
     assert plain.id.startswith("chat_")
+
+
+def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
+    """The A3 degradation, pinned from the frozen side.
+
+    `chat_sessions.profile` / `profile_subject_id` arrive with migration 0145
+    and are Postgres-only, so this backend must take the two arguments without
+    complaint and answer "not a builder session" to everything they drive.
+    That is the pre-0145 behaviour — a builder conversation shows in the rail
+    and reopening a draft starts a fresh one — which is degraded, not broken,
+    and never a 500 in the middle of someone's turn.
+    """
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    created = repo.create_session(
+        user_email="o@x.com",
+        surface=Surface.WEB,
+        title="Agent builder · Untitled",
+        profile="agent-builder",
+        profile_subject_id="agent-1",
+    )
+
+    assert created.profile is None
+    assert created.profile_subject_id is None
+    # Listed like any other conversation, because nothing marks it.
+    assert [s.id for s in repo.list_sessions("o@x.com")] == [created.id]
+    assert repo.find_profile_session("o@x.com", "agent-builder", "agent-1") is None
+
+
+def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
+    """The A3 degradation for the release path: the frozen backend stores no
+    marker, so it hides nothing and has nothing to hand back. It must answer
+    0 rather than raise — `delete_agent` calls this on every delete."""
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    repo.create_session(
+        user_email="o@x.com",
+        surface=Surface.WEB,
+        profile="agent-builder",
+        profile_subject_id="agent-1",
+    )
+
+    assert repo.release_profile_subject("agent-1") == 0

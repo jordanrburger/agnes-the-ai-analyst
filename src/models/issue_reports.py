@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -89,9 +89,7 @@ OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
 #: one by the time Postgres reads it, which is the point: one source, four
 #: identical texts (this file's index, two queries, and migration 0135's own
 #: frozen copy).
-OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(
-    ", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS)
-)
+OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS))
 
 #: What an external tracker's attachment id may look like.
 #:
@@ -106,6 +104,15 @@ OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(
 #: Wider than Jira's numeric ids on purpose (the receiver is vendor-neutral),
 #: and still narrow enough that nothing here can traverse a path.
 ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
+
+#: The narrower grammar of the ids the support tracker's intake speaks in
+#: both directions: ``comment.attachment_ids`` on an outbound comment and
+#: ``removed_attachments`` on an inbound push. 1 to 128 ASCII digits.
+#:
+#: ``[0-9]``, not ``\d``: Python's ``\d`` also matches every other script's
+#: digits, and the intake's JavaScript ``\d`` matches ASCII only, so an id in
+#: Arabic-Indic digits would pass here and be refused there.
+TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
@@ -211,6 +218,11 @@ class IssueReport(Base):
     #: `support_sender._SCREENSHOT_GIVE_UP_SECONDS` so a capture that never
     #: arrives costs a delay, never the report.
     screenshot_expected: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    #: Every tracker attachment id support removed from this ticket, as the
+    #: pushes named them: a union, never replaced. Read when an upload records
+    #: its tracker id, so a removal that arrived first still applies.
+    #: Migration ``0143``.
+    removed_attachment_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),
@@ -287,6 +299,20 @@ class IssueComment(Base):
     #: attribution. A synced comment has no ``author_email`` and no
     #: ``author_id``, so without this the page shows no author at all.
     author_display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: How many files the client said it is about to upload (migration 0137).
+    #:
+    #: The exact counterpart of ``IssueReport.screenshot_expected``, for the
+    #: same gap: the uploads ride requests the client cannot start until it
+    #: holds this comment's 201, so a send in between reaches the tracker
+    #: naming pictures that are not there — and ``external_comment_id`` takes
+    #: the row out of the send queue for good. Only the client knows, so only
+    #: the client can say; ``0`` is what every non-web caller sends and means
+    #: "send it now".
+    attachments_expected: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: The delivery claim (migration 0139): while in the future, one delivery
+    #: of this comment is running and every other defers. A lease, so a
+    #: delivery that dies without releasing it stops blocking once it lapses.
+    delivery_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
@@ -385,6 +411,11 @@ class IssueCommentAttachment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: Set when support removed the file in the tracker (a push's
+    #: ``removed_attachments``). The bytes are unlinked and the row kept, so
+    #: the thread can say a file was there. A removed row leaves the fetch
+    #: queue and the serve route answers 404 for it. Migration ``0140``.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # Per COMMENT, not per issue: one file can legitimately be referenced
@@ -400,4 +431,93 @@ class IssueCommentAttachment(Base):
             postgresql_where=text("stored_path IS NULL AND fetch_error IS NULL"),
         ),
         Index("idx_issue_comment_attachments_lookup", "issue_id", "external_attachment_id"),
+    )
+
+
+class IssueCommentUpload(Base):
+    """A file the REPORTER (or an admin) attached to a comment they wrote.
+
+    The mirror image of :class:`IssueCommentAttachment`, and deliberately a
+    separate table: the two lifecycles are inverted. Inbound, the tracker
+    names a file first and the bytes are fetched afterwards, so
+    ``external_attachment_id`` is known from the start and ``stored_path IS
+    NULL`` is the fetch queue. Here the bytes originate on this instance and
+    land BEFORE the row exists, so ``stored_path`` is NOT NULL and the
+    absence of ``external_attachment_id`` is the **send** queue. Folding both
+    into one table would give its indexes two meanings each.
+
+    The bytes are kept for the life of the report, which is the one place
+    this does not mirror inbound: Agnes is the only place they ever were, so
+    deleting after delivery would leave a broken image on the reporter's own
+    thread.
+    """
+
+    __tablename__ = "issue_comment_uploads"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    comment_id: Mapped[str] = mapped_column(String, ForeignKey("issue_comments.id", ondelete="CASCADE"), nullable=False)
+    #: Denormalized from the comment so the serve route authorizes against the
+    #: report it has already read, exactly as ``IssueCommentAttachment`` does.
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    #: All three are the browser's word about a file a person picked, so all
+    #: three are untrusted. ``filename`` is a column and never part of a path;
+    #: it leaves only through ``_content_disposition``.
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Decides two allowlist questions and nothing else: served inline or as a
+    #: download, and (in step 3) a media node or a link on the ticket.
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: NOT NULL, unlike inbound's: the row is written after the bytes land.
+    stored_path: Mapped[str] = mapped_column(Text, nullable=False)
+    #: The tracker's own (numeric) id for the file, NULL until it holds it.
+    #: **The absence IS the send queue**, exactly as a NULL
+    #: ``external_comment_id`` is for comments.
+    external_attachment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Non-retryable only, the rule the outbound columns on ``IssueReport``
+    #: already state: set on a blip and this file is stranded for ever.
+    #:
+    #: One meaning whatever wrote it: **this file is not in the tracker's
+    #: thread**, with the reason. The tracker refused it; its comment went
+    #: without it after the hold gave up; or the tracker holds it but left it
+    #: out of the comment (``dropped_attachment_ids``) — the one case where
+    #: ``external_attachment_id`` is set as well.
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    #: Set when the file was removed; the bytes are unlinked and the row
+    #: kept. Two writers, told apart by ``external_attachment_id`` rather
+    #: than a second column: support removing it in the tracker (a push's
+    #: ``removed_attachments``, which can only name a file the tracker holds,
+    #: so the id is set) and the uploader deleting a file that never left
+    #: this instance (allowed only while the id is NULL). Migration ``0140``.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The lease a send holds while this file's bytes are on the wire; the
+    #: uploader's delete is refused under it. Migration ``0141``.
+    send_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Stamped right before a send's request goes out and never cleared by it:
+    #: the durable record that the file may be on the tracker, which the
+    #: uploader's delete refuses on. Migration ``0142``.
+    send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        # The send queue (migration 0139, beside its reader
+        # `list_pending_uploads`). Partial, so it holds only the files still
+        # on their way: a row leaves for good once the tracker has it or it
+        # is stamped.
+        Index(
+            "idx_issue_comment_uploads_pending",
+            "next_attempt_at",
+            "created_at",
+            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+        ),
+        Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
+        Index("idx_issue_comment_uploads_comment", "comment_id"),
+        # No uniqueness beyond the primary key: two files with one name on one
+        # comment is a thing a person legitimately does, and the id is minted
+        # here rather than supplied by anyone.
     )

@@ -2,10 +2,10 @@
 
 > Maintained alongside the code — CI checks that every public endpoint is listed here
 > (`tests/test_api_docs_coverage.py`). For the always-current interactive reference, see
-> [Swagger UI](/docs) and [ReDoc](/redoc) (login required).
+> Swagger UI at `/docs` and ReDoc at `/redoc` on your instance (login required).
 
 > **Three surfaces, one source.** This guide is reachable from
-> [`/documentation/api`](/documentation/api) (web), `agnes docs api` (CLI), and the
+> `/documentation/api` (web), `agnes docs api` (CLI), and the
 > `documentation_api` MCP tool (agent / Claude Desktop). All three render the same
 > `docs/api-reference.md` so a public endpoint is documented in lockstep across
 > the surfaces an analyst or agent might reach for.
@@ -733,9 +733,13 @@ Platform-wide settings live here, including the data source connection configura
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
-(`instance`, `data_source`, `email`, `telegram`, `jira`, `theme`, `server`, `auth`,
-`ai`, `desktop`, `corporate_memory`, `materialize`, `guardrails`,
-`marketplace`). Sections outside this allowlist are rejected with 400.
+(`instance`, `data_source`, `email`, `telegram`, `theme`, `server`, `auth`,
+`ai`, `corporate_memory`, `materialize`, `marketplace`, `connectors`,
+`extraction`, plus the config section of every editable feature switch —
+`access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
+`library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
+`_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
+rejected with 400.
 
 Sections `auth` and `server` are "danger zones" — mutating them requires sending
 `confirm_danger: true` in the request body, since incorrect values can lock
@@ -1346,10 +1350,30 @@ exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
 
+`PUT`/`DELETE …/{username}/{session_file}/annotation` carry the one thing on
+the page a person writes rather than a machine: tags, a note, a review state
+and a good/bad call, with who/when. The PUT is **partial** — only the fields
+in the body are written, and `null` clears a field where leaving it out
+leaves it alone — so rating a session never drops somebody else's tags.
+Postgres-only (`session_annotations`, 0138); a DuckDB instance answers the
+typed `501`.
+
+`GET`/`POST /views` and `DELETE /views/{view_id}` keep one admin's named
+filter sets for this page. Saving a name that already exists **replaces**
+that view. A view stores only the filters the page can apply (never the page
+offset), and applying one lands on exactly what was saved — a key the view
+omits goes back to its default, not to whatever the operator had open. Its
+own table rather than a scope inside the audit page's saved views, whose one
+`UNIQUE (user_id, name)` cannot tell the two pages apart. Postgres-only
+(`session_saved_views`, 0144); a DuckDB instance answers the typed `501`.
+
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
 - /api/admin/sessions/list
 - /api/admin/sessions/search
+- /api/admin/sessions/views
+- /api/admin/sessions/views/{view_id}
+- /api/admin/sessions/{username}/{session_file}/annotation
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 
@@ -1384,6 +1408,17 @@ as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
 conversation processed.
 
+The `topics` routes (design 2026-09-16) read/drive the clustering tier built
+on top of `session_facets`. `GET topics` reports the active run, its topic
+mix, drift, and the pending-embedding backlog with `available: false` and
+zeroed fields — never an error — behind any of five gates (session analysis
+off, clustering off, a degraded embedder, the `agnes[embeddings]` extra
+missing, or a DuckDB app-state backend). `GET topics/{topic_id}` lists one
+topic's member conversations, nearest-centroid first. `POST topics/refit`
+enqueues a whole-corpus refit under the same idempotency key the automatic
+assign job uses, so clicking it during an in-flight fit joins that run
+rather than racing a second one.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
@@ -1391,6 +1426,9 @@ conversation processed.
 - /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
+- /api/admin/session-analysis/topics
+- /api/admin/session-analysis/topics/{topic_id}
+- /api/admin/session-analysis/topics/refit
 
 ### `/api/admin/activity` — Activity feed
 
@@ -3165,7 +3203,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}
 - /api/issues/{issue_id}/screenshot
 - /api/issues/{issue_id}/attachments/{attachment_id}
+- /api/issues/{issue_id}/uploads/{upload_id}
 - /api/issues/{issue_id}/comments
+- /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
@@ -3237,6 +3277,52 @@ and the thread says which by naming the file in the picture's place. Only
 allowlisted image types are served with their own media type and shown
 inline — everything else, `image/svg+xml` included, is handed back as
 `application/octet-stream` with a download disposition.
+
+`POST /api/issues/{issue_id}/comments/{comment_id}/uploads?filename=&media_type=`
+(reporter or admin, on a comment they wrote themselves) attaches one file to
+a comment that already exists. The body is the raw file and the
+`Content-Type` must be `application/octet-stream` — not
+`multipart/form-data`, and that is what stands in for a CSRF token: a
+cross-origin HTML form cannot set that type or send a raw binary body, so the
+request is preflighted rather than simple. The file's own type travels as the
+`media_type` query parameter, where it is data rather than a transport
+instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
+allowlist on the way in (a log or a zip is the commonest attachment after a
+screenshot), `413 upload_too_large` pointing at email for anything over.
+`GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
+one back with the same allowlist, headers and 404 posture as the inbound
+attachment route above. **A separate route segment from `/attachments/` on
+purpose**: the two read different tables, and an id minted here may equal a
+tracker's, so one route trying both would authorize a file with the other
+direction's rules.
+
+`DELETE /api/issues/{issue_id}/uploads/{upload_id}` (the comment's author
+only; an admin reading the thread may not) deletes a file that has not left
+this instance: the bytes are unlinked, the row is kept and the thread stops
+listing it. `204` on success; `409 already_sent` once the file may have
+reached the support tracker (it holds an id, or a send was attempted and its
+answer lost), with a hint to ask support to remove it there (which reaches
+this instance as a tombstone, below); `409 upload_in_flight` while the file
+is being sent; `503 delete_failed` when the bytes could not be removed (nothing changed; retry); `404` for anything that is not the caller's own live upload.
+`DELETE` is outside what a cross-origin form can send, which is the same
+CSRF reasoning as the upload's fixed content type.
+
+**Files support removed.** A push may name tracker attachment ids in
+`removed_attachments` (see `/api/support/changes`). For each one, on that
+report only and in both directions, the bytes are unlinked and the row is
+stamped `removed_at` and kept: both serve routes answer 404, an inbound file
+not fetched yet leaves the fetch queue, and `GET /api/issues/{issue_id}`
+carries the gap for the thread to draw "Removed by support" with the
+filename. Each comment carries the thread's `removed_attachments: [{id, filename}]`
+(inbound files support removed, which a body may still link to, from any
+comment), and each upload `sent` (it may have reached the tracker),
+`removed` and `deletable` (whether the caller may delete it now).
+
+`POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
+(default `0`) saying how many uploads are coming on follow-up requests. It is
+what stops the outbound mirror sending the comment before its files exist —
+the same deferral, and the same deadline, as `expect_screenshot` on the
+report.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -3390,8 +3476,17 @@ administrator of this instance. `"support"` is accepted as itself too: no
 sender says it today, and accepting it is what lets the translation be
 retired rather than making one wire word mean opposite parties by direction.
 
+A change may carry `removed_attachments`: tracker attachment ids support
+removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).
+Absent or empty means none; an id this instance does not hold is a no-op,
+never a refusal, because the sender repeats a ticket's whole removal history
+on every push. A malformed id refuses the batch like any other bad field.
+Removals apply even when the change itself is stale: a tracker never gives a
+deleted id back, so there is no ordering to protect. What a removal does to
+the thread is described under `/api/issues` above.
+
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
-comments_added}`; `401 unauthorized`; `400 invalid_payload` /
+comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `400 invalid_payload` /
 `unsupported_version`; `409 apply_conflict` when a concurrent push won a
 comment insert (retryable — re-push); `413` past 5 MiB; and `503
 not_configured` when no push secret is set, which is also what an instance
@@ -4622,7 +4717,7 @@ Linked rows come from two places, and which one a row came from is the
    enabled tool registered with `mode='materialize'` and that tool must be
    *explicitly designated as the app lister*, and the projection runs from
    what that run actually wrote. Concretely,
-   `POST /api/admin/mcp/sources/{id}/materialize` with
+   `POST /api/admin/mcp-sources/{source_id}/materialize` with
    `{"tool_id": "<tool>", "lister": true}` — the `/admin/linked-apps` wizard's
    path — projects the table that tool materialized; a full-source materialize
    (no `tool_id`) projects only a table literally named `keboola_data_apps`. A
@@ -4780,7 +4875,7 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 Read/search over `glossary_terms`, populated by the Keboola semantic-layer
 importer (on the `semantic-sources-refresh` sweep) — see
-`docs/superpowers/specs/2026-07-17-keboola-glossary-import-design.md`.
+`docs/semantic-layer.md`.
 Relevance-ranked search uses DuckDB FTS BM25 with an ILIKE fallback.
 
 - /api/glossary
@@ -5565,7 +5660,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args` | no |
 | `TOOL_CALL_END` | `result` | no |
-| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |

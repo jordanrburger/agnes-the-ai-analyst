@@ -51,10 +51,15 @@ import pytest
 
 DURATIONS_PATH = Path(__file__).parent / ".test_durations"
 
-# Default threshold in milliseconds of RECORDED duration. 250 ms sits just
-# above the ~150 ms a fresh `get_system_db()` spends building the schema, so
-# the lane splits almost exactly along "does this test create a database".
-DEFAULT_LANE_BUDGET_MS = 250.0
+# Default threshold in milliseconds of RECORDED duration, tuned to the scale
+# `.test_durations` was last measured on: the lane splits almost exactly along
+# "does this test create a database", so the threshold sits in the valley
+# between the plain tests and the ones that pay for a fresh `get_system_db()`
+# schema build. The 2026-09-20 regeneration measured everything ~1.35x slower
+# than the previous one and put that valley at 180-200 ms (it was 200-260 ms,
+# hence the old 250). A regeneration that moves the scale again moves this
+# number too; `tests/test_test_lanes.py` says when.
+DEFAULT_LANE_BUDGET_MS = 200.0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

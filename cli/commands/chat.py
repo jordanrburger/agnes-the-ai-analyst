@@ -1537,30 +1537,50 @@ def _send_turn(
                 timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else _CARD_DEADLINE_FALLBACK_S
                 tool = event.get("tool") or "a tool"
                 command = event.get("command") or ""
-                sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
-                if command:
-                    sys.stdout.write(f"  {command}\n")
-                sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
+                # A plan exit is told apart by the FIELD, not the tool name.
+                plan = event.get("plan") if isinstance(event.get("plan"), str) else ""
+                if plan:
+                    sys.stdout.write("\n⚠ Agnes asks to leave plan mode and implement this plan:\n")
+                    sys.stdout.write(plan.rstrip() + "\n")
+                    # No [s]ession: the runner never remembers a plan, so
+                    # offering it would promise something that never happens.
+                    sys.stdout.write(f"  [a]pprove / [d]eny (deny in {int(timeout_s)}s) > ")
+                else:
+                    sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
+                    if command:
+                        sys.stdout.write(f"  {command}\n")
+                    sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
                 sys.stdout.flush()
 
                 approval_submitted = threading.Event()
 
-                def _answer_approval(line: str | None, rid=owner_request_id, marker=approval_submitted) -> str:
+                def _answer_approval(
+                    line: str | None,
+                    rid=owner_request_id,
+                    marker=approval_submitted,
+                    is_plan=bool(plan),
+                ) -> str:
                     decision = {
                         "a": "allow",
                         "allow": "allow",
+                        "approve": "allow",
                         "s": "allow_session",
                         "session": "allow_session",
                         "d": "deny",
                         "deny": "deny",
                     }.get((line or "").strip().lower())
+                    if is_plan and decision == "allow_session":
+                        # The plan card never offered it, and the runner
+                        # would not remember it anyway — re-prompt rather
+                        # than quietly turning it into a plain approval.
+                        decision = None
                     if line is None or (line or "").strip() == "":
                         # EOF or a bare Enter: the safe answer is the one that
                         # cannot run anything the user did not ask for.
                         decision = "deny"
                     if decision is None:
-                        # Not a/s/d at all.
-                        sys.stdout.write("  please type a, s or d > ")
+                        # Not one of the offered letters.
+                        sys.stdout.write("  please type a or d > " if is_plan else "  please type a, s or d > ")
                         sys.stdout.flush()
                         return _ANSWER_RETRY
                     # Marked BEFORE the request leaves, so a supersede that
@@ -2476,6 +2496,8 @@ _TOOL_LABELS: dict[str, str] = {
     "WebSearch": "Searching the web",
     "WebFetch": "Fetching a page",
     "TodoWrite": "Planning steps",
+    "EnterPlanMode": "Entering plan mode",
+    "ExitPlanMode": "Presenting a plan",
     "fact_search": "Searched the knowledge graph",
     "fact_neighbors": "Walked related facts",
     "fact_edges": "Listed relationships",

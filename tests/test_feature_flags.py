@@ -99,6 +99,7 @@ class TestFeatureFlagsRegistry:
             "chat_broker_admin_reads",
             "data_apps",
             "session_analysis",
+            "session_analysis_clustering",
             "data_apps_allow_same_origin",
             "artifacts",
             "library_show_unverified_trust",
@@ -125,6 +126,7 @@ class TestFeatureFlagsRegistry:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
+            "keboola_skip_unchanged",
             "rail_library_bands",
         }
 
@@ -319,6 +321,7 @@ class TestServerConfigFeatureFlagsInventory:
             "chat_broker_admin_reads",
             "data_apps",
             "session_analysis",
+            "session_analysis_clustering",
             "data_apps_allow_same_origin",
             "artifacts",
             "library_show_unverified_trust",
@@ -345,6 +348,7 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
+            "keboola_skip_unchanged",
             "rail_library_bands",
         }
         # The retired `instance.experience` preset no longer leads the

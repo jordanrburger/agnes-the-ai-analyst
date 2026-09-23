@@ -558,7 +558,7 @@ Both modes converge: once the CA publishes the signed chain at `TLS_FULLCHAIN_UR
 
 Changing `DOMAIN` alone makes the old hostname fail the TLS handshake the
 moment Caddy reloads — old bookmarks, `agnes` CLI configs (the `server` key in
-`~/.config/agnes/config.json`), and MCP connector URLs break with a
+`~/.config/agnes/config.yaml`), and MCP connector URLs break with a
 certificate error rather than landing on the new address. Set `DOMAIN_ALIAS`
 to the hostname you are leaving and Caddy serves it too, with its own cert:
 
@@ -1102,7 +1102,7 @@ multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
 own runs' footprint rather than assuming this example holds.
 
 `extraction.schedule` and `extraction.timeout_s` are editable from
-`/admin/server-config` (or `agnes admin server-config`), reversing the
+`/admin/server-config` (or `agnes admin config export` / `apply`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
 (`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
@@ -1904,4 +1904,4 @@ url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
 - [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
-- [`superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model
+- [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

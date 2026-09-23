@@ -107,6 +107,8 @@ class TestRegisterAllKinds:
         "session-facets",
         "next-action-mining",
         "support-sync",
+        "session-topics-assign",
+        "session-topics-fit",
     }
 
     def test_registers_unconditional_kinds_without_chat_manager(self):

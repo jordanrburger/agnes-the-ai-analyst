@@ -73,6 +73,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "POST /api/admin/sessions/views": "admin.session_view_saved",
+    "DELETE /api/admin/sessions/views/{view_id}": "admin.session_view_deleted",
+    "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
+    "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
     "POST /api/admin/register-table/precheck": "table_registry.register_precheck",
     "POST /api/admin/registry/rebuild": "rebuild_registry",
@@ -184,6 +188,10 @@ POSTURE: dict[str, str] = {
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
+    # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
+    # The handler writes nothing itself — AuditFallbackMiddleware emits this
+    # action on its behalf, same shape as `run` immediately above.
+    "POST /api/admin/session-analysis/topics/refit": "session_topics_refit",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -796,6 +804,8 @@ POSTURE: dict[str, str] = {
     "POST /api/issues": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
+    "DELETE /api/issues/{issue_id}/uploads/{upload_id}": "issue.comment_upload_delete",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
@@ -1040,11 +1050,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
     "GET /api/admin/sessions/search": "admin.sessions_search",
+    "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
@@ -1879,6 +1892,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
+    "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2086,6 +2100,13 @@ JOB_POSTURE: dict[str, str] = {
     # one, so there is nothing more specific to name (same reasoning as
     # `corporate-memory` and `session-facets` above).
     "next-action-mining": "job.run",
+    # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
+    # -- same posture as session-facets directly above: neither
+    # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
+    # its own `log_safe` row, so the generic `job.run` row `dispatch_job`
+    # already writes is the only one.
+    "session-topics-assign": "job.run",
+    "session-topics-fit": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",

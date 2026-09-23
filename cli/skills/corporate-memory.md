@@ -19,11 +19,13 @@ and makes it available to everyone through a curated catalog.
 
 ## Admin Commands
 ```bash
-# View pending items (via web UI or API)
-agnes query "SELECT id, title, status FROM system.knowledge_items WHERE status='pending'" --remote
+# View pending items (web UI at /admin/corporate-memory, CLI, or API)
+agnes admin memory tree
+curl http://server:8000/api/memory/admin/pending -H "Authorization: Bearer $TOKEN"
 
-# Approve/reject via API
-curl -X PUT http://server:8000/api/memory/<id>/status?new_status=approved -H "Authorization: Bearer $TOKEN"
+# Approve/reject (REST: POST /api/memory/admin/approve?item_id=<id>, POST /api/memory/admin/reject?item_id=<id>)
+agnes admin memory approve <id>
+agnes admin memory reject <id>
 ```
 
 ## Voting

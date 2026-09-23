@@ -31,6 +31,9 @@ import json
 import logging
 import os
 import re
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -75,6 +78,46 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
 
 
+#: The largest file a reporter may attach to a comment.
+#:
+#: The number is the SUPPORT TRANSPORT's, not this instance's and not the
+#: browser's: the outbound push carries a file base64-encoded inside a JSON
+#: envelope behind a 5 MiB request cap, and base64 inflates by four thirds.
+#: Enforced here although nothing sends yet (the sender is step 3) because a
+#: file accepted now that can never cross later is worse than a refusal at
+#: the moment the person picked it — they still have the file open.
+_MAX_UPLOAD_BYTES = 3_500_000
+
+#: How many files may hang off one comment. A person clicking, not a tracker
+#: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
+#: (25) in ``app/api/support.py``: that one bounds what a tracker may NAME in
+#: one push, a different question with a different adversary.
+_MAX_UPLOADS_PER_COMMENT = 5
+
+#: The only ``Content-Type`` the upload route accepts, and the whole reason it
+#: needs no CSRF token. See :func:`post_comment_upload`.
+_UPLOAD_CONTENT_TYPE = "application/octet-stream"
+
+#: What a refused upload says. The cap is named in neither string, on
+#: purpose: the number is a transport detail nobody can act on, and the thing
+#: they CAN do is send the file the way that has always worked and reaches the
+#: same ticket. No address is named either — this file ships to every
+#: customer and the address is theirs, not this repository's.
+#:
+#: And no claim about how large a file email WOULD take. The obvious sentence
+#: to write there cites a ceiling nobody has measured: it is a per-site
+#: setting no API reports, and the largest anybody has actually put through is
+#: an order of magnitude below the figure that was being repeated.
+_TOO_LARGE_MESSAGE = "that file is too large to attach here"
+_TOO_LARGE_HINT = "email it to support instead — it reaches the same ticket"
+
+#: A media type this instance is willing to record. Deliberately narrow: the
+#: value is a query parameter chosen by whoever is uploading, it is stored,
+#: and it is later handed back to a browser as a ``Content-Type``. Anything
+#: outside this shape becomes the generic type rather than being refused — a
+#: file the reporter can still download beats a refusal over a label.
+_MEDIA_TYPE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}/[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}\Z")
+
 #: How long the operator mirror waits for a screenshot the client said it is
 #: about to upload, before posting the summary without one. Comfortably longer
 #: than a page capture (measured ~10 s on a heavy page) and far shorter than a
@@ -118,6 +161,21 @@ class IssueCreate(BaseModel):
 
 class CommentCreate(BaseModel):
     body: str = Field(max_length=8000)
+    #: "This many files are coming on follow-up uploads." Only the client
+    #: knows — it holds the picked files — and the outbound send queue is the
+    #: reader: without it a worker tick cannot tell a comment awaiting its
+    #: uploads from any other and mirrors it naming pictures the tracker does
+    #: not have, permanently, because ``external_comment_id`` takes the row
+    #: out of the queue for good. The same mechanism as ``expect_screenshot``
+    #: above, counted rather than boolean.
+    #:
+    #: **The default of 0 is load-bearing**: three non-web callers post
+    #: ``{body}`` alone (``cli/commands/issue.py``, ``cli/commands/
+    #: admin_issue.py``, ``cli/mcp/server.py``), and a required field would
+    #: break every one of them. Capped at the per-comment ceiling so a client
+    #: cannot announce a number no upload route would ever satisfy and park
+    #: its own comment until the deadline.
+    attachment_count: int = Field(default=0, ge=0, le=_MAX_UPLOADS_PER_COMMENT)
 
 
 class IssueResolve(BaseModel):
@@ -341,6 +399,19 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     return row
 
 
+def _is_comment_author(comment: dict | None, user: Any) -> bool:
+    """Whether ``user`` wrote ``comment``: whose its files are.
+
+    One rule for three places — attaching a file, deleting one, and whether
+    the thread offers the delete — so the page cannot offer what the route
+    refuses.
+    """
+    if not comment:
+        return False
+    author_id, _ = _reporter(user)
+    return str(comment.get("author_id") or "") == str(author_id)
+
+
 def attachment_dir(issue_id: str) -> Path:
     """Where one report's fetched support attachments live.
 
@@ -360,6 +431,192 @@ def attachment_rel_path(issue_id: str, attachment_id: str) -> str:
     into disagreeing about the same file.
     """
     return f"issues/{issue_id}/attachments/{attachment_id}"
+
+
+def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_type: Any) -> FileResponse:
+    """Stream one stored file on an issue, or refuse with a 404.
+
+    **One security contract, one copy.** The id re-validation, the path
+    containment, the ``_INLINE_MEDIA_TYPES`` allowlist that decides inline
+    versus download, and the four headers below are a single decision about
+    files chosen by people outside this instance — a tracker's user in one
+    direction, the reporter in the other. They were written out twice, and the
+    next hardening (a ``Cross-Origin-Resource-Policy``, an added or removed
+    inline type) would have had to find both copies with no test tying them
+    together.
+
+    What the two callers keep is everything above this line: which table they
+    read, which report they authorized against, and which directory the bytes
+    are in. That is where their difference actually lives.
+
+    **The id is re-validated HERE**, at the point where an outside-chosen
+    string is appended to a directory, although both callers store only ids
+    their own writer produced. That is the implicit coupling the security
+    playbook says not to rely on ("validate AND realpath-contain"), and it
+    costs one regex.
+
+    404 covers three states on purpose — no such file, bytes not here yet, and
+    a file that could not be fetched at all. They are one answer to a reader
+    (the picture is not here), and the page says which by rendering the
+    filename in the image's place rather than by reading a status code.
+    """
+    if not ATTACHMENT_ID_RE.match(file_id):
+        raise _err(404, "issue_not_found", "no such attachment on this issue")
+    # The directory helpers already resolve and contain; appending a name the
+    # shared pattern has just cleared cannot leave that directory.
+    path = directory / file_id
+    if not path.is_file():
+        raise _err(404, "issue_not_found", "attachment file is missing")
+
+    # Never the stored string verbatim: an allowlisted image type, or the
+    # generic one. A media type is a browser instruction, and this one was
+    # chosen by whoever uploaded the file.
+    resolved = _declared_media_type(media_type)
+    inline = resolved in _INLINE_MEDIA_TYPES
+    return FileResponse(
+        path,
+        media_type=resolved if inline else "application/octet-stream",
+        headers={
+            "Content-Disposition": _content_disposition(filename, inline=inline),
+            # The load-bearing one: the media type is a string somebody
+            # outside this instance chose about a file they uploaded, so a
+            # browser must not be free to decide it knows better.
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            # **`no-cache`, not `no-store`, and the difference is one fetch per
+            # image per drawer open.** These bytes are immutable: each file is
+            # written once under an id nothing rewrites. `no-store` would
+            # re-download every screenshot in a thread every time it is
+            # opened. `no-cache` still revalidates on each view — the response
+            # stays private and the check still runs — and `FileResponse`
+            # answers a matching `If-None-Match` with a 304. `get_screenshot`
+            # keeps `no-store` correctly: it serves a fixed filename that a
+            # re-upload really does replace.
+            "Cache-Control": "private, no-cache",
+            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+        },
+    )
+
+
+@contextmanager
+def publishing(directory: Path, name: str) -> Iterator[Path]:
+    """Put one file in place so no reader ever sees half of it.
+
+    Yields a uniquely-named neighbour to write into, then renames it over the
+    live name. ``os.replace`` is atomic within a filesystem, so a reader
+    holding the final path open — the serve routes below, or an operator
+    following a webhook link — sees the whole old file or the whole new one,
+    never the half-written bytes a direct overwrite exposes when a replacement
+    lands mid-read (#2402). Anything raised inside unlinks the partial file
+    and propagates.
+
+    **Exported, and this module owns it**, for the reason ``attachment_dir``
+    is: the temp-name scheme and the "never leave a ``.part`` behind" contract
+    had three copies — ``put_screenshot``, the upload route, and
+    ``support_sender._store_attachment_bytes``. A hardening applied to one of
+    them (an ``fsync`` before the rename, say) reached neither of the other
+    two, and both of those hold customer files.
+
+    A context manager rather than a ``write(data)`` function because one
+    caller does not have the bytes: the upload route spills a request stream
+    into the temporary path chunk by chunk, and a bytes-shaped API would have
+    forced it to buffer the whole file first — which is the thing it exists
+    not to do.
+
+    Deliberately NOT ``src/parquet_publish.py::atomic_publish``: that one
+    ``chmod``s to 0644, which is wrong for a file one reporter uploaded, and
+    names its temporary per PROCESS — the wrong collision domain for two
+    uploads running in one worker.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / f".{name}.{uuid4().hex}.part"
+    try:
+        yield tmp
+        os.replace(tmp, directory / name)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+
+
+def publish_bytes(directory: Path, name: str, data: bytes) -> None:
+    """:func:`publishing` for a caller that already holds the whole file."""
+    with publishing(directory, name) as tmp:
+        tmp.write_bytes(data)
+
+
+def _declared_media_type(raw: str | None) -> str:
+    """The browser's word about a file's type, reduced to something storable.
+
+    Never trusted beyond the allowlist tests it later feeds: the serve route
+    compares it against ``_INLINE_MEDIA_TYPES`` to decide inline versus
+    download, and step 3 will compare it against the same set to decide a
+    media node versus a link. Both are allowlist decisions, so a value
+    outside this shape can safely become the generic type instead of
+    refusing the upload — the reporter keeps a file they can download, and a
+    label nobody can parse was never going to be the reason they uploaded it.
+
+    Parameters (``; charset=…``) are dropped rather than stored: the two
+    readers only ever compare the bare type, and keeping the tail would mean
+    every comparison has to strip it again.
+    """
+    token = (raw or "").split(";", 1)[0].strip().lower()
+    return token if _MEDIA_TYPE_RE.match(token) else "application/octet-stream"
+
+
+#: What a normalized name falls back to when nothing printable is left. The
+#: route never reaches it (a blank name is refused before this runs); a row
+#: written before normalization existed might.
+_FALLBACK_UPLOAD_FILENAME = "attachment"
+
+
+def normalize_upload_filename(raw: str | None) -> str:
+    """The one rule for what a reporter's file is called, everywhere.
+
+    Applied by the upload route before the row is written, so what is stored,
+    what the thread strip shows, what the download is named and what the
+    support tracker receives are one string. The sender applies it again,
+    which changes nothing on a normalized name and repairs a row step 2's
+    route wrote before this rule existed.
+
+    **Replaces, never refuses.** A refusal here costs the reporter their file
+    over a character they may not have typed. Each rule below is aimed at
+    something the tracker's receiver refuses permanently (``invalid_payload``,
+    which leaves the file stranded behind ``external_error``) or builds a
+    header from:
+
+    * ``/`` and ``\\`` become ``_`` — the receiver refuses a path separator.
+    * Every control character (Unicode ``Cc``: NUL, tab, CR, LF, DEL, …)
+      becomes ``_`` — the receiver puts the name in a multipart header and
+      strips only CR and LF itself, so anything else is a header the tracker
+      may reject.
+    * Surrounding whitespace is trimmed, and a name with nothing left becomes
+      ``attachment`` — the receiver refuses a blank one.
+
+    **Length is not this function's rule**: the route refuses a name over 255
+    characters before storing it, far inside the receiver's 1,000, so no row
+    can carry one.
+    """
+    name = "".join("_" if ch in "/\\" or unicodedata.category(ch) == "Cc" else ch for ch in str(raw or "")).strip()
+    return name or _FALLBACK_UPLOAD_FILENAME
+
+
+def upload_dir(issue_id: str) -> Path:
+    """Where one report's REPORTER-uploaded comment files live.
+
+    A sibling of :func:`attachment_dir`, never the same directory, and the
+    separation is the point rather than tidiness. Inbound names its files by
+    the TRACKER's id; these are named by an id minted here. Sharing one
+    directory would let a locally minted id collide with a tracker id and
+    serve the wrong file under the right authorization — the two would
+    authorize identically and disagree about which bytes they meant.
+    """
+    return _screenshot_dir(issue_id) / "uploads"
+
+
+def upload_rel_path(issue_id: str, upload_id: str) -> str:
+    """What goes in ``issue_comment_uploads.stored_path``. Beside the
+    directory it describes, so the string and the path cannot drift."""
+    return f"issues/{issue_id}/uploads/{upload_id}"
 
 
 def _screenshot_dir(issue_id: str) -> Path:
@@ -580,32 +837,37 @@ async def put_screenshot(
     row = _owned_or_admin(repo, issue_id, user)
     if row["created_by"] != _reporter(user)[0]:
         raise _err(404, "issue_not_found", "only the reporter can attach the screenshot")
-    data = await request.body()
-    if len(data) > _MAX_SCREENSHOT_BYTES:
-        raise _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
-    if not data.startswith(_PNG_MAGIC):
-        raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
-    target = _screenshot_dir(row["id"])
-    target.mkdir(parents=True, exist_ok=True)
-    # Publish atomically: write a uniquely-named neighbour, then rename over
-    # the live file. `os.replace` is atomic within a filesystem, so a reader
-    # holding `screenshot.png` open (the GET route below, or an operator
-    # following the webhook link) sees either the whole old image or the whole
-    # new one — never the half-written bytes a direct overwrite exposes when a
-    # replacement upload lands mid-read (#2402).
-    final = target / "screenshot.png"
-    tmp = target / f".screenshot.{uuid4().hex}.part"
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, final)
-    except BaseException:
-        tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
-        raise
+    # **Streamed, for the same reason the comment upload is.** This route read
+    # the whole body into memory before it could check a single byte against
+    # the cap — so the refusal cost exactly as much as an accepted capture, per
+    # concurrent request, and the cap bounded what was STORED rather than what
+    # was held. The counter is the check, which is also the honest one: a
+    # `Content-Length` guard is skipped entirely by a chunked body.
+    #
+    # The magic-byte test still runs on the first bytes that arrive, so a
+    # non-PNG is refused after one chunk instead of after a whole file.
+    size = 0
+    header = b""
+    with publishing(_screenshot_dir(row["id"]), "screenshot.png") as tmp:
+        with tmp.open("wb") as fh:
+            async for chunk in request.stream():
+                if len(header) < len(_PNG_MAGIC):
+                    header += chunk[: len(_PNG_MAGIC) - len(header)]
+                    if len(header) >= len(_PNG_MAGIC) and not header.startswith(_PNG_MAGIC):
+                        raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
+                size += len(chunk)
+                if size > _MAX_SCREENSHOT_BYTES:
+                    raise _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+                fh.write(chunk)
+        # A body shorter than the magic number never tripped the test above,
+        # and an empty one is not a PNG either.
+        if not header.startswith(_PNG_MAGIC):
+            raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
     repo.set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
 
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=_reporter(user)[0], action="issue.screenshot", resource=row["id"], params={"bytes": len(data)})
+    log_safe(user_id=_reporter(user)[0], action="issue.screenshot", resource=row["id"], params={"bytes": size})
     return Response(status_code=204)
 
 
@@ -663,55 +925,322 @@ async def get_comment_attachment(
     """
     row = _owned_or_admin(repo, issue_id, user)
     attachment = repo.get_attachment(row["id"], attachment_id)
-    if not attachment or not attachment.get("stored_path"):
+    # Removed by support is the same answer: the bytes are already unlinked,
+    # and the row alone must not be enough to reach a file that is not there.
+    if not attachment or not attachment.get("stored_path") or attachment.get("removed_at"):
         raise _err(404, "issue_not_found", "no such attachment on this issue")
 
-    # Rebuilt from the containment helper rather than joined onto the stored
-    # path: `stored_path` is a record of where the bytes went, and treating a
-    # database string as a filesystem path is how a path check gets skipped.
-    #
-    # **Re-validated here even though nothing can store an unsafe id.** The
-    # fetch refuses one before it ever builds a path
-    # (`support_sender._SAFE_ATTACHMENT_ID`), so a row with `stored_path` set
-    # has already passed. That is an argument about another module's behaviour,
-    # made at the point where this one appends an outside-chosen string to a
-    # directory — which is exactly the implicit coupling the security playbook
-    # says not to rely on ("validate AND realpath-contain"). It costs one
-    # regex.
-    name = str(attachment["external_attachment_id"])
-    if not ATTACHMENT_ID_RE.match(name):
-        raise _err(404, "issue_not_found", "no such attachment on this issue")
-    # `attachment_dir` already resolves and contains; appending a name the
-    # shared pattern has just cleared cannot leave that directory.
-    path = attachment_dir(row["id"]) / name
-    if not path.is_file():
-        raise _err(404, "issue_not_found", "attachment file is missing")
+    # `stored_path` is a record of where the bytes went; the path is rebuilt
+    # from the containment helper instead, because treating a database string
+    # as a filesystem path is how a path check gets skipped.
+    return _serve_stored_file(
+        attachment_dir(row["id"]),
+        str(attachment["external_attachment_id"]),
+        filename=attachment["filename"],
+        media_type=attachment["media_type"],
+    )
 
-    media_type = str(attachment["media_type"] or "").split(";", 1)[0].strip().lower()
-    inline = media_type in _INLINE_MEDIA_TYPES
-    return FileResponse(
-        path,
-        # Never the tracker's string verbatim: an allowlisted image type, or
-        # the generic one. A media type is a browser instruction, and this
-        # one is chosen by whoever uploaded the file.
-        media_type=media_type if inline else "application/octet-stream",
-        headers={
-            "Content-Disposition": _content_disposition(attachment["filename"], inline=inline),
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "SAMEORIGIN",
-            # **`no-cache`, not `no-store`, and the difference is one fetch per
-            # image per drawer open.** These bytes are immutable: the file is
-            # written once, named by the tracker's own id, and a row leaves the
-            # fetch queue when it lands, so nothing rewrites that URL.
-            # `no-store` would re-download every screenshot in a thread every
-            # time it is opened. `no-cache` still revalidates on each view —
-            # the response stays private and the check still runs — and
-            # `FileResponse` answers a matching `If-None-Match` with a 304.
-            # `get_screenshot` keeps `no-store` correctly: it serves a fixed
-            # filename that a re-upload really does replace.
-            "Cache-Control": "private, no-cache",
-            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
-        },
+
+@router.post("/api/issues/{issue_id}/comments/{comment_id}/uploads", status_code=201)
+async def post_comment_upload(
+    issue_id: str,
+    comment_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    filename: str,
+    media_type: str | None = None,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Attach one file to a comment that already exists.
+
+    **A raw-body POST with an explicit content type, NOT a
+    ``multipart/form-data`` form post, and that is what stands in for a CSRF
+    token.** A cross-origin HTML form can only produce a *simple* request:
+    its ``Content-Type`` is one of ``application/x-www-form-urlencoded``,
+    ``multipart/form-data`` or ``text/plain``, and it cannot send a raw
+    binary body at all. Requiring ``application/octet-stream`` therefore puts
+    this request outside what a form can forge — the browser preflights it,
+    and a cross-origin preflight this app does not answer never reaches the
+    handler. It is the same reason ``put_screenshot`` needs no token, written
+    down here because it is the whole justification and none of it is visible
+    in the code.
+
+    The content type is FIXED rather than "the file's own type" for one
+    concrete reason: ``text/plain`` IS form-encodable, so accepting the
+    browser's declared type would hand a plain-text log upload the exact
+    shape the paragraph above rules out. The file's real type travels as the
+    ``media_type`` query parameter, where it is data rather than a transport
+    instruction, and the filename travels the same way.
+
+    **RBAC: whoever may comment on a report may attach to that comment** —
+    ``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT
+    ``put_screenshot``'s owner-only rule. That rule does not generalise: a
+    screenshot of the page the reporter saw is a claim about their session
+    and an admin cannot make it on their behalf, while a file chosen from a
+    picker carries no such claim. The admin comment gate widened on
+    2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an
+    admin's words already travel under their own name; a file is not a
+    different question from the words it accompanies.
+
+    **The comment must be one the CALLER wrote**, which is narrower than the
+    gate and follows from the same sentence: a comment's ``author_kind`` is
+    what says whose its files are, so putting a file on somebody else's
+    comment would attribute it to them. Nothing legitimate does it — a client
+    uploads onto the comment it has just been handed a 201 for — and the
+    answer is 404 rather than 403, like every other ownership refusal here.
+    """
+    # **The free guards first, before a single database round trip.** The
+    # content type and the filename are a string compare each, and they are
+    # the two refusals a misconfigured client repeats; paying three queries to
+    # reach them made the cheapest answer the slowest. `get_current_user` has
+    # already run as a dependency, so nothing here is reachable unsigned and
+    # nothing leaks about a report the caller cannot see: every branch below
+    # is about the REQUEST, not about what it names.
+    declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if declared != _UPLOAD_CONTENT_TYPE:
+        raise _err(
+            415,
+            "unsupported_content_type",
+            f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
+            "the file's own type goes in the media_type query parameter",
+        )
+
+    name = _clean(filename)
+    if not name:
+        raise _err(400, "missing_filename", "filename is required")
+    # Normalized BEFORE anything is written, so the row, the strip, the
+    # download and the tracker all carry this one string. See the helper for
+    # the rule and why it replaces rather than refuses.
+    name = normalize_upload_filename(name)
+    if len(name) > 255:
+        raise _err(400, "filename_too_long", "filename must be under 256 characters")
+
+    row = _owned_or_admin(repo, issue_id, user)
+    author_id, _ = _reporter(user)
+    comment = repo.get_comment(comment_id)
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
+        raise _err(404, "comment_not_found", "No comment you can attach to.")
+
+    # Minted here, never taken from the caller: it names the file on disk, and
+    # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
+    # by construction, which is what lets the serve route re-validate the
+    # string a URL supplied and mean something by it.
+    upload_id = uuid4().hex
+    # **Streamed to disk, never buffered whole.** `await request.body()`
+    # accumulates every chunk in a list and then joins them, so an upload at
+    # the cap held about twice its own size in memory, per concurrent request,
+    # before a single byte could be refused. Spilling into the `.part` file
+    # with a running count caps resident bytes at one chunk — and makes the
+    # count itself the only size check there is, which is the honest one: a
+    # `Content-Length` guard is skipped entirely by a chunked body, so a
+    # client that does not declare a length walked past it.
+    size = 0
+    with publishing(upload_dir(row["id"]), upload_id) as tmp:
+        with tmp.open("wb") as fh:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > _MAX_UPLOAD_BYTES:
+                    # Raised INSIDE the context manager, so the partial file
+                    # is unlinked on the way out and a refused upload leaves
+                    # nothing behind.
+                    raise _err(413, "upload_too_large", _TOO_LARGE_MESSAGE, _TOO_LARGE_HINT)
+                fh.write(chunk)
+        if not size:
+            raise _err(400, "empty_upload", "the upload body is empty")
+
+    upload = repo.create_upload(
+        upload_id=upload_id,
+        comment_id=comment_id,
+        issue_id=row["id"],
+        filename=name,
+        media_type=_declared_media_type(media_type),
+        size_bytes=size,
+        stored_path=upload_rel_path(row["id"], upload_id),
+        max_uploads=_MAX_UPLOADS_PER_COMMENT,
+    )
+    if upload is None:
+        # The cap, decided under the comment's own row lock rather than by a
+        # count this route took a moment earlier: two concurrent uploads both
+        # read four and both inserted a fifth and sixth. The bytes are already
+        # on disk, so they come back off.
+        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
+        raise _err(
+            400,
+            "too_many_uploads",
+            f"a comment may carry at most {_MAX_UPLOADS_PER_COMMENT} files",
+            "post another comment for the rest",
+        )
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=author_id,
+        action="issue.comment_upload",
+        resource=row["id"],
+        params={"comment_id": comment_id, "bytes": size},
+    )
+
+    # **An upload is what sends its comment.** The comment's own 201 scheduled
+    # a send that deferred — its files were still coming — so without this a
+    # reply carrying a picture would wait a whole worker interval to reach
+    # support. Scheduled for every upload: whether the set is complete is
+    # `_uploads_still_coming`'s question, and every upload but the last is
+    # answered "not yet" by it at the cost of one count. By id, so the send
+    # reads the comment as it is now rather than as this route found it.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, comment_id)
+    # The caller's own file, and not sent yet: what `get_issue` would say about
+    # it, so the chip the page paints from this answer offers the same delete.
+    return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+#: The refusal for a file that is, or may already be, on the tracker.
+_ALREADY_SENT = (
+    409,
+    "already_sent",
+    "this file has been sent to support, or may have been, so deleting it here would not remove their copy",
+    "ask support to remove it from the ticket; it then disappears here too",
+)
+
+
+@router.delete("/api/issues/{issue_id}/uploads/{upload_id}", status_code=204)
+async def delete_comment_upload(
+    issue_id: str,
+    upload_id: str,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Delete a file the caller attached, while it has not left this instance.
+
+    **Only while no send has been attempted.** Not merely "the tracker holds
+    no id": a send that timed out leaves the id NULL, and the tracker may
+    have stored the file anyway. Once one may have crossed, deleting the
+    local copy would remove nothing support can see and leave the reporter
+    believing it gone; the answer is ``409 already_sent`` with a hint to ask
+    support, who can remove it in the tracker — which then reaches this
+    instance as a tombstone (``removed_attachments`` on the push).
+
+    **CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so
+    a forged request must come from ``fetch``, which the browser preflights
+    and this app does not answer cross-origin — the reasoning
+    :func:`post_comment_upload` gives for its fixed content type, reached here
+    by the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne
+    cross-site one as well.
+
+    **Whose file**: the comment's author only, the rule the upload route
+    applies, and narrower than ``_owned_or_admin``. An admin reads the thread
+    and may not take a reporter's file off it. Every refusal about WHICH file
+    is a 404, like every other ownership refusal here.
+
+    **Never under a send.** The file's claim (``claim_upload_send``) is what
+    the sender holds while its bytes are on the wire, and the guarded UPDATE
+    refuses while it is held: ``409 upload_in_flight``, because a delete that
+    won would tell the reporter a file was gone that support is about to
+    receive. Once a send has been attempted at all (``send_attempted_at``,
+    stamped before the request) the answer is ``already_sent``, even if that
+    send crashed with no answer recorded. That UPDATE decides, not the reads
+    above it. A failed unlink answers ``503 delete_failed`` with the row
+    already removed, and repeating the delete finishes it.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    author_id, _ = _reporter(user)
+    upload = repo.get_upload(row["id"], upload_id) if ATTACHMENT_ID_RE.match(upload_id) else None
+    if not upload or not _is_comment_author(repo.get_comment(str(upload["comment_id"])), user):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    if upload.get("removed_at") and (
+        # Already deleted. Repeating the delete of one's OWN upload (no
+        # tracker id: support's removal always has one) finishes an unlink
+        # that failed the first time; with the bytes gone it is not found.
+        upload.get("external_attachment_id") or not (upload_dir(row["id"]) / upload_id).exists()
+    ):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    try:
+        if upload.get("removed_at"):
+            # A retry: the row is already removed, so only the unlink is left,
+            # and the rest of a successful delete (audit, re-send) follows.
+            repo.finish_local_removal(row["id"], upload_id)
+            removed = True
+        else:
+            removed = repo.remove_local_upload(row["id"], upload_id)
+    except OSError:
+        # The row is removed (nothing serves or sends it); only the bytes are
+        # left, and the same delete again is the retry.
+        logger.warning("upload %s on %s could not be unlinked", upload_id, row["id"], exc_info=True)
+        raise _err(503, "delete_failed", "the file could not be deleted right now", "try again in a moment") from None
+    if not removed:
+        # The guarded UPDATE decided; this read only says why.
+        fresh = repo.get_upload(row["id"], upload_id)
+        if not fresh or fresh.get("removed_at"):
+            raise _err(404, "issue_not_found", "no such upload on this issue")
+        if fresh.get("sending") and not fresh.get("external_attachment_id"):
+            raise _err(
+                409,
+                "upload_in_flight",
+                "this file is being sent to support right now",
+                "try again in a moment; if it has gone, ask support to remove it",
+            )
+        # Sent, or a send was attempted: either may have put the file on the
+        # tracker.
+        raise _err(*_ALREADY_SENT)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=author_id,
+        action="issue.comment_upload_delete",
+        resource=row["id"],
+        params={"comment_id": str(upload["comment_id"]), "upload_id": upload_id},
+    )
+    # The comment may have been waiting on this very file (backing off, and
+    # still entitled to hold); nothing holds it now, so try it again rather
+    # than leave the words to the next worker tick.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, str(upload["comment_id"]))
+    return Response(status_code=204)
+
+
+@router.get("/api/issues/{issue_id}/uploads/{upload_id}")
+async def get_comment_upload(
+    issue_id: str,
+    upload_id: str,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Stream a file the reporter attached to one of their own comments.
+
+    **A separate route segment from inbound's ``/attachments/``, and it has
+    to be.** The two read different tables, and an id minted here can equal a
+    tracker's id — one route trying both would authorize a file with the
+    other direction's rules and serve the wrong bytes to a caller who is
+    genuinely allowed to see *a* file with that id. Staying off
+    ``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,
+    which is correct: a reporter's own upload is never referenced from a
+    markdown body.
+
+    Everything below the authorization is :func:`_serve_stored_file`, the
+    same function :func:`get_comment_attachment` calls — the id
+    re-validation, the containment, the inline allowlist and the headers are
+    one security contract and they get one copy. What is left here is the
+    part that genuinely differs: which table the row comes from, and that the
+    file on disk is named by its own primary key rather than by a tracker's
+    id. The media type it carries was chosen by the person who picked the
+    file rather than by a tracker — a different author, the same trust level.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    upload = repo.get_upload(row["id"], upload_id)
+    if not upload or not upload.get("stored_path") or upload.get("removed_at"):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    # Named on disk by its own primary key, which is the one difference from
+    # the inbound route above — that one is named by the TRACKER's id.
+    return _serve_stored_file(
+        upload_dir(row["id"]),
+        str(upload["id"]),
+        filename=upload["filename"],
+        media_type=upload["media_type"],
     )
 
 
@@ -735,9 +1264,22 @@ async def get_issue(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """One report and its comment thread — the reporter's own, or any as admin."""
+    """One report and its comment thread — the reporter's own, or any as admin.
+
+    Each upload carries ``deletable``: whether THIS caller may delete it
+    (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
+    removed). Decided here rather than in the page, which does not know who
+    is looking; the route still decides again on the request itself.
+    """
     row = _owned_or_admin(repo, issue_id, user)
-    return {**row, "comments": repo.list_comments(row["id"])}
+    comments = repo.list_comments(row["id"])
+    for comment in comments:
+        own = _is_comment_author(comment, user)
+        for upload in comment["uploads"]:
+            # A removed upload that is still listed was sent (support removed
+            # it), so `sent` alone decides.
+            upload["deletable"] = own and not upload["sent"]
+    return {**row, "comments": comments}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201)
@@ -761,7 +1303,17 @@ async def add_comment(
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
-    comment = repo.add_comment(row["id"], author_id=author_id, author_email=author_email, author_kind=kind, body=text)
+    comment = repo.add_comment(
+        row["id"],
+        author_id=author_id,
+        author_email=author_email,
+        author_kind=kind,
+        body=text,
+        # Persisted for the same reason `screenshot_expected` is on the
+        # report: the send queue is the other reader, and without it a worker
+        # tick cannot tell a comment awaiting its uploads from any other.
+        attachments_expected=body.attachment_count,
+    )
 
     from src.audit_helpers import log_safe
 
@@ -786,7 +1338,11 @@ async def add_comment(
     # framework. Same idiom as `app/api/upload.py`. (The report path above is
     # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
     background.add_task(deliver_comment, comment)
-    return comment
+    # `uploads` is always a list, empty here because the files arrive on later
+    # requests. `list_comments` shapes every comment the same way, and the
+    # page appends this response straight into the thread — a key that exists
+    # on one path and not the other is how a renderer acquires a branch.
+    return {**comment, "uploads": []}
 
 
 @router.get("/api/admin/issues")

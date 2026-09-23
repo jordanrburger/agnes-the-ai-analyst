@@ -1573,6 +1573,11 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/sessions/facets",
         "GET /api/admin/sessions/search",
+        "PUT /api/admin/sessions/{username}/{session_file}/annotation",
+        "DELETE /api/admin/sessions/{username}/{session_file}/annotation",
+        "GET /api/admin/sessions/views",
+        "POST /api/admin/sessions/views",
+        "DELETE /api/admin/sessions/views/{view_id}",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1586,6 +1591,50 @@ class TestAdminSessionsSmoke:
     def test_sessions_facets(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/sessions/facets", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_sessions_annotation_write(self, seeded_app_both):
+        """PG stores it; the frozen DuckDB backend refuses with a typed 501
+        rather than a crash — both are a clean answer, neither is a 500."""
+        r = seeded_app_both["client"].put(
+            "/api/admin/sessions/d/s.jsonl/annotation",
+            headers=_admin_headers(seeded_app_both),
+            json={"rating": "good"},
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_annotation_delete(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/api/admin/sessions/d/s.jsonl/annotation", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (204, 501), r.text
+
+    def test_sessions_saved_views_list(self, seeded_app_both):
+        """PG answers with the caller's views; the frozen DuckDB backend
+        refuses with a typed 501 rather than a crash."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_saved_view_save(self, seeded_app_both):
+        r = seeded_app_both["client"].post(
+            "/api/admin/sessions/views",
+            headers=_admin_headers(seeded_app_both),
+            json={"name": "smoke", "query": {"window": 1440}},
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_saved_view_delete(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/api/admin/sessions/views/does-not-exist", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (204, 501), r.text
 
     def test_sessions_search(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -2641,6 +2690,9 @@ class TestIssueReportsSmoke:
         "PUT /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/attachments/{attachment_id}",
+        "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
+        "GET /api/issues/{issue_id}/uploads/{upload_id}",
+        "DELETE /api/issues/{issue_id}/uploads/{upload_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2725,6 +2777,56 @@ class TestIssueReportsSmoke:
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
         assert got.status_code == 404, got.text
+
+    def test_comment_upload_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        """A reporter attaches a file to their own comment and reads it back.
+
+        The whole of step 2 in one pass on Postgres, and the typed 501 on
+        DuckDB. Depth — the content-type refusal, the caps, another
+        reporter's comment, the inline/download split — is in
+        tests/db_pg/test_issue_comment_uploads_pg.py.
+        """
+        s = seeded_app_both
+        octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].post(
+                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
+                )
+            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
+            _assert_issue_501(s["client"].delete("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
+            return
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        row = self._file(s).json()
+        comment = s["client"].post(
+            f"/api/issues/{row['id']}/comments",
+            json={"body": "here it is", "attachment_count": 1},
+            headers=_analyst_headers(s),
+        )
+        assert comment.status_code == 201, comment.text
+        assert comment.json()["uploads"] == []
+
+        up = s["client"].post(
+            f"/api/issues/{row['id']}/comments/{comment.json()['id']}/uploads"
+            "?filename=console.png&media_type=image/png",
+            content=_ISSUE_PNG,
+            headers=octet,
+        )
+        assert up.status_code == 201, up.text
+        got = s["client"].get(f"/api/issues/{row['id']}/uploads/{up.json()['id']}", headers=_analyst_headers(s))
+        assert got.status_code == 200, got.text
+        assert got.content == _ISSUE_PNG
+        assert got.headers["x-content-type-options"] == "nosniff"
+
+        # And the thread carries it, which is what the strip is built from.
+        thread = s["client"].get(f"/api/issues/{row['id']}", headers=_analyst_headers(s))
+        assert thread.status_code == 200, thread.text
+        assert [u["filename"] for u in thread.json()["comments"][0]["uploads"]] == ["console.png"]
+
+        # Unsent, so its uploader may take it back.
+        gone = s["client"].delete(f"/api/issues/{row['id']}/uploads/{up.json()['id']}", headers=_analyst_headers(s))
+        assert gone.status_code == 204, gone.text
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both
@@ -5328,12 +5430,28 @@ class TestSemanticLayerSmoke:
 class TestSessionAnalysisSmoke:
     """Session-facet analysis (design 2026-09-14) — PG-only surface.
 
-    ``session_facets`` is Postgres-only under the A3 ratchet, so the API
-    routes must answer a typed ``501 requires_postgres_backend`` on a
-    DuckDB app-state instance rather than a raw 500. The page route is
+    ``session_facets`` is Postgres-only under the A3 ratchet, so the facet
+    API routes must answer a typed ``501 requires_postgres_backend`` on a
+    DuckDB app-state instance rather than a raw 500. (The newer clustering
+    ``topics`` routes are different: they gate closed before resolving a
+    PG-only repo, so they answer an identical 200 on both backends — see
+    their own tests below.) The page route is
     template-only and renders on both backends — it fetches its data
     client-side, so a DuckDB instance gets the page plus a failing fetch,
     not a broken render.
+
+    The three ``topics`` routes (design 2026-09-16, Task 9) are a different
+    shape: they gate on ``get_session_analysis_clustering_config()`` BEFORE
+    ever resolving ``session_topics_repo()`` / ``session_facet_embeddings_
+    repo()`` (both PG-only). With clustering off by default in this seeded
+    environment, the gate closes on both backends before the PG-only repos
+    are ever reached, so DuckDB and Postgres answer IDENTICALLY here — a
+    200 ``available: false`` / ``status: skipped`` empty state, never the
+    501-on-DuckDB-vs-200-on-PG split the routes above exhibit. That split is
+    exercised on the PG side (a real active run, real topic membership) by
+    ``tests/db_pg/test_session_topics_repo.py`` and the gate-state fan-out by
+    ``tests/db_pg/test_session_topics_api.py`` — this smoke class only proves
+    the two backends agree on the happy path a fresh instance actually sees.
     """
 
     COVERED_ROUTES = {
@@ -5345,6 +5463,9 @@ class TestSessionAnalysisSmoke:
         "GET /api/admin/session-analysis/audit",
         "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
+        "GET /api/admin/session-analysis/topics",
+        "GET /api/admin/session-analysis/topics/{topic_id}",
+        "POST /api/admin/session-analysis/topics/refit",
     }
 
     @staticmethod
@@ -5422,6 +5543,7 @@ class TestSessionAnalysisSmoke:
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
 
+
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/status", headers=self._headers(env))
@@ -5443,3 +5565,36 @@ class TestSessionAnalysisSmoke:
             assert r.status_code in (409, 501), r.text
             return
         assert r.status_code == 409, r.text
+
+    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+        """Clustering off closes the gate before session_topics_repo() (PG-only)
+        is ever resolved, so DuckDB and Postgres answer identically here —
+        unlike the summary/facets/status/run routes above, which reach a
+        PG-only repo unconditionally and so split 501-vs-200."""
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/topics", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["available"] is False
+        assert "not enabled" in body["reason"]
+        assert body["topics"] == []
+        assert body["drift"] == {"total": 0, "incremental": 0}
+        assert body["pending_embeddings"] == 0
+
+    def test_topic_conversations_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/topics/1", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["topic_id"] == 1
+        assert body["conversations"] == []
+        assert body["reason"] is not None
+
+    def test_topics_refit_is_skipped_while_clustering_is_off(self, seeded_app_both):
+        """Enqueuing a fit costs a KMeans pass; it must not be scheduled when off."""
+        env = seeded_app_both
+        r = env["client"].post("/api/admin/session-analysis/topics/refit", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "skipped"
+        assert body["reason"] is not None

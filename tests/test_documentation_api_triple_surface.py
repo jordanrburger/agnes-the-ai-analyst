@@ -660,6 +660,19 @@ _ISSUE_ATTACHMENT_REASON = (
 )
 
 
+_ISSUE_UPLOAD_REASON = (
+    "a file a reporter attached to their own comment: POST takes the raw bytes with an explicit "
+    "content type (which is what stands in for a CSRF token — see the route's docstring) and GET "
+    "streams them back for the browser to draw in the thread, so neither has a JSON analogue for "
+    "MCP. Nor is there anything for a CLI to do with it: the surface that picks the files is the "
+    "reply box, the id is minted by the POST, and the thread that carries them is already "
+    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON). "
+    "DELETE is the uploader taking back a file that has not left the instance, a control on the "
+    "strip the same reply box painted; with no CLI or MCP way to attach a file there is none to "
+    "take one back either"
+)
+
+
 _AUTHORING_SUGGESTIONS_REASON = (
     "Authoring-studio suggestion queue (v80) — web-form/admin-moderation flow. "
     "Non-admins submit a proposed create payload from the /admin/studio/{domain} "
@@ -1090,6 +1103,36 @@ _EXEMPT: dict[str, str] = {
     # viewer and the download) is grandfathered CLI-only for the same reason;
     # exposing the text search alone would be the one MCP door into a surface
     # whose own listing has none.
+    # Human annotations on a session (stage 4 of #2649). CLI-reachable
+    # (`agnes admin sessions annotate`), deliberately never MCP-exposed: this
+    # is a judgment a person makes WHILE READING the session in the console —
+    # "I looked at this, it is fine" — and an agent-invokable "mark reviewed"
+    # is the rubber-stamping the review queue exists to prevent. A queue every
+    # caller can empty is not a queue. The reads are equally admin-console:
+    # they ride the listing that is itself grandfathered CLI-only.
+    "/api/admin/sessions/{username}/{session_file}/annotation": (
+        "admin-console review workflow behind /admin/sessions: a human's own "
+        "tags, note, review state and good/bad call on someone else's session. "
+        "Reachable from the CLI like the rest of the `agnes admin sessions` "
+        "family; no MCP tool, because an agent that can mark a session "
+        "reviewed can empty the review queue without anybody reading anything "
+        "(same reasoning as the store's publish/verify verbs)"
+    ),
+    # Saved views on the sessions browser (stage 4 of #2649, second half).
+    # A named filter set is a habit of ONE person working in ONE console —
+    # it holds nothing an analyst or an agent could act on elsewhere, and
+    # the filters it names are on a page neither can reach.
+    "/api/admin/sessions/views": (
+        "admin-console convenience behind /admin/sessions: one admin's own "
+        "named filter sets for a page only admins can open. Nothing to script "
+        "and nothing for an agent to invoke — the state it stores is which "
+        "filters a person likes, and applying it needs the page"
+    ),
+    "/api/admin/sessions/views/{view_id}": (
+        "admin-console convenience behind /admin/sessions: deletes one of the "
+        "caller's own saved filter sets (same reasoning as the collection "
+        "above)"
+    ),
     "/api/admin/sessions/search": (
         "admin-console cross-user transcript search behind /admin/sessions: "
         "returns snippets of other users' conversation text for a "
@@ -1146,6 +1189,19 @@ _EXEMPT: dict[str, str] = {
         "real runner -- this is the impatience button beside the toggle, not "
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
         "must not hold that lever"
+    ),
+    "/api/admin/session-analysis/topics": (
+        "admin-console read behind /admin/session-analysis: the topic mix for "
+        "the active clustering run, same posture as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/topics/{topic_id}": (
+        "admin-console read behind /admin/session-analysis: per-topic "
+        "drill-through, same posture as /api/admin/session-analysis/facets above"
+    ),
+    "/api/admin/session-analysis/topics/refit": (
+        "admin-console action behind /admin/session-analysis: enqueues the "
+        "clustering fit job, same posture as the backfill estimate above"
     ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
@@ -2557,6 +2613,8 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
     "/api/issues/{issue_id}/attachments/{attachment_id}": _ISSUE_ATTACHMENT_REASON,
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": _ISSUE_UPLOAD_REASON,
+    "/api/issues/{issue_id}/uploads/{upload_id}": _ISSUE_UPLOAD_REASON,
     # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
     # (`agnes admin conversations export`), MCP-exempt by design: it is a
     # bulk, admin-only pull of OTHER users' full conversation content (every

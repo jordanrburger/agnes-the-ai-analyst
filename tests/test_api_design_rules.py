@@ -305,6 +305,10 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/auth/logout",
         # Subscription upsert — sets per-table enabled flags, not a pure create
         "/api/sync/table-subscriptions",
+        # Saved-view upsert — saving a name that already exists REPLACES that
+        # view (two identical names in a dropdown are worse than an
+        # overwrite), so the same call is as often an edit as a create.
+        "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
         "/auth/password/reset",

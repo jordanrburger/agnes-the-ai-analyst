@@ -274,7 +274,25 @@ def _pairs(seen: list[dict]) -> list[tuple]:
 
 
 async def _run_pump(mgr, live, emit: list[dict], *, until):
-    """Emit ``emit`` through the runner's stdout and pump until ``until()``."""
+    """Emit ``emit`` through the runner's stdout and pump until ``until()``.
+
+    Waits for the pump to go quiescent before cancelling it. ``until()``
+    alone is not a safe stopping point: every predicate these tests pass
+    observes session state that ``ChatManager._pump_frames`` sets EARLY in
+    its loop body — a card is registered in ``pending_approvals`` /
+    ``pending_questions`` before the fan-out it then awaits ("REGISTER
+    BEFORE PUBLISH", app/chat/manager.py) — while the status publish this
+    module asserts on is the LAST thing that body does. So the predicate
+    goes true with the publish still pending, and cancelling right there
+    can pre-empt it: the subscriber sees nothing and the test fails
+    ``assert [] == [(...)]``. On an unloaded machine the pump happens to
+    finish the body within one 0.01s poll tick and the window never opens,
+    which is why this only ever failed on a contended CI runner.
+
+    ``pump_parked`` closes it by describing the pump's actual position —
+    queue drained and the loop back to awaiting its next line — rather than
+    waiting a guessed amount of time for it to get there.
+    """
     import asyncio
 
     from tests.chat_fakes import _wait_until
@@ -283,6 +301,7 @@ async def _run_pump(mgr, live, emit: list[dict], *, until):
     for frame in emit:
         live.handle.emit(frame)
     await _wait_until(until)
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump

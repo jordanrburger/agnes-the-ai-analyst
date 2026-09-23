@@ -21,6 +21,8 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
+- [`api-reference.md`](api-reference.md) — REST API reference by area, with the gates and error codes each endpoint uses
+- [`cli-library.md`](cli-library.md) — `agnes library …`: one derivation behind the `/library` page, `GET /api/library*` and the CLI
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
   web dialog attaches automatically, privacy, `agnes issue …` /
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
@@ -40,6 +42,11 @@ Deploying, configuring, and running an Agnes instance.
 - [`on-prem-deployment.md`](on-prem-deployment.md) — the ordered runbook for the Docker Compose path on infrastructure you own: phases, the silent-failure traps, and an egress inventory for a security review
 - [`CONFIGURATION.md`](CONFIGURATION.md) — `instance.yaml`, env vars, per-instance options
 - [`state-dir.md`](state-dir.md) — persistent data layout (`data` + `state` tiers, mount layouts, migration)
+- [`postgres-cutover-runbook.md`](postgres-cutover-runbook.md) — moving app-state from DuckDB to Postgres on a live instance: preflight, cutover, rollback
+- [`migrations.md`](migrations.md) — Alembic revisions, the frozen DuckDB ladder, and the recipe for a Postgres-only feature
+- [`jobs-classification.md`](jobs-classification.md) — every scheduler row and whether it runs through the job queue or as a synchronous HTTP call
+- [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
+- [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
@@ -87,7 +94,6 @@ Working on the Agnes codebase.
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
-- [`testing/`](testing/) — test plans (clean-analyst bootstrap, VM test)
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox

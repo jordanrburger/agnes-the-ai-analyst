@@ -141,6 +141,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."
     ),
+    "admin_elevation_resumed": AuditEvent(
+        "admin_elevation_resumed", "system", "An admin resumed their elevated (god-mode) authority."
+    ),
     "agent_schedules.run_due.tick": AuditEvent(
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
     ),
@@ -191,6 +194,11 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin triggered a conversation-facet pass from /admin/session-analysis. "
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
+    ),
+    "session_topics_refit": AuditEvent(
+        "session_topics_refit",
+        "mutation",
+        "An admin enqueued a session-analysis topic refit from /admin/session-analysis.",
     ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
@@ -1177,6 +1185,27 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.session_annotated": AuditEvent(
+        "admin.session_annotated",
+        "mutation",
+        "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_view_saved": AuditEvent(
+        "admin.session_view_saved",
+        "mutation",
+        "An admin saved a named filter set on the sessions browser.",
+    ),
+    "admin.session_view_deleted": AuditEvent(
+        "admin.session_view_deleted",
+        "mutation",
+        "An admin deleted a saved sessions-browser view.",
+    ),
+    "admin.session_annotation_cleared": AuditEvent(
+        "admin.session_annotation_cleared",
+        "mutation",
+        "An admin removed a session's annotation entirely — distinct from clearing its fields, "
+        "which leaves a row saying somebody looked and decided nothing.",
+    ),
     "admin.sessions_search": AuditEvent(
         "admin.sessions_search",
         "read",
@@ -1676,6 +1705,14 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment_upload": AuditEvent(
+        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
+    ),
+    "issue.comment_upload_delete": AuditEvent(
+        "issue.comment_upload_delete",
+        "mutation",
+        "The uploader deleted a file on their own issue comment before it reached the support tracker",
+    ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",

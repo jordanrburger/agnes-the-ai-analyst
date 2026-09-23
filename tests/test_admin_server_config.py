@@ -1486,3 +1486,41 @@ def test_a_masked_name_is_never_also_declared_unmaskable_elsewhere():
         f"_is_secret_key unmasks BOTH: {conflicts}. Rename one, or make the "
         "carve-out section-aware."
     )
+
+
+class TestServerConfigCopyMatchesReality:
+    """TCRD-347 item 18: two settings hints on this page contradicted the
+    code they describe."""
+
+    def test_stack_auto_membership_hint_names_the_true_default(self, seeded_app):
+        c = seeded_app["client"]
+        c.cookies.set("access_token", seeded_app["admin_token"])
+        try:
+            resp = c.get("/admin/server-config")
+        finally:
+            c.cookies.clear()
+        assert resp.status_code == 200
+        body = resp.text
+        # `stack_auto_membership` has been on by default since Wave 0
+        # (2026-08, see app/instance_config.py) — the copy used to call the
+        # off/classic mode the default.
+        assert "on (default since Wave 0" in body
+        assert "off (default): the subscribe model" not in body
+
+    def test_feature_flags_hint_does_not_undercount_editable_sections(self, seeded_app):
+        from app.api.admin import _EDITABLE_SECTIONS
+
+        c = seeded_app["client"]
+        c.cookies.set("access_token", seeded_app["admin_token"])
+        try:
+            resp = c.get("/admin/server-config")
+        finally:
+            c.cookies.clear()
+        assert resp.status_code == 200
+        body = resp.text
+        # ~20 sections are actually editable (app/api/admin.py
+        # _EDITABLE_SECTIONS) — the copy used to claim only two
+        # ("guardrails and library").
+        assert len(_EDITABLE_SECTIONS) > 10
+        assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
+        assert "_EDITABLE_SECTIONS" in body

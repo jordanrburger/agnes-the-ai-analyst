@@ -207,6 +207,13 @@
 .iss-comment--right {
   align-self: flex-end;
 }
+/* Support's replies, told apart from this instance's own admin on the same
+   side. An inset ring rather than a border keeps the card the size of its
+   neighbours. The badge still says "Support". */
+.iss-comment--support {
+  background: var(--ds-support-soft);
+  box-shadow: inset 0 0 0 1px var(--ds-support-line);
+}
 .iss-comment-meta {
   display: flex;
   align-items: center;
@@ -517,4 +524,190 @@
 .iss-editor .cm-content {
   min-height: calc(4.65em + 2 * var(--ds-field-pad-y));
   min-height: calc(3lh + 2 * var(--ds-field-pad-y));
+}
+
+/* ── Attaching files to a comment ───────────────────────────────────────
+ *
+ * The strip under a comment and the chips above the Post button are built
+ * with createElement in js/issue_pages.js — this sheet only has to make them
+ * look like the rest of the drawer. `--ds-*` tokens only, so every theme
+ * gets them for free.
+ */
+.iss-attach {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+/* Visually hidden rather than `hidden`: a `hidden` input is not reliably
+   openable from its label, and the label is the control people see. */
+.iss-attach-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.iss-attach-btn {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.iss-attach-btn:hover {
+  border-color: var(--ds-primary);
+}
+/* The keyboard path: the input is off-screen, so its own focus ring is not
+   visible and the label has to show one. */
+.iss-attach-input:focus-visible + .iss-attach-btn {
+  outline: 2px solid var(--ds-primary);
+  outline-offset: 2px;
+}
+.iss-attach-hint {
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+/* The whole reply area while a file is over it. */
+.iss-reply.is-dropping {
+  outline: 2px dashed var(--ds-primary);
+  outline-offset: var(--space-2);
+}
+
+.iss-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.iss-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-sunken);
+  font-size: var(--text-xs);
+  color: var(--ds-text-primary);
+}
+.iss-chip--error {
+  border-color: var(--ds-accent-danger-line);
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+.iss-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 18rem;
+}
+/* Offered only on a chip whose upload failed, where it is the one useful
+   control — so it has to read as a control rather than inherit whatever the
+   browser draws by default inside a themed chip. */
+.iss-chip-retry {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  cursor: pointer;
+}
+.iss-chip-retry:hover {
+  background: var(--ds-surface);
+}
+.iss-chip-drop {
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--text-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* The strip under a posted comment. An allowlisted image renders as a
+   picture; everything else is a download link that NAMES the file — a
+   non-image drawn as a media node shows a tile with no filename and no way
+   to fetch it, measured on the tracker side. */
+.iss-uploads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.iss-upload-img {
+  max-width: 100%;
+  max-height: 18rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ds-border-light);
+}
+.iss-upload-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--radius-md);
+  color: var(--ds-primary);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+.iss-upload-link:hover {
+  border-color: var(--ds-primary);
+}
+
+/* A file the uploader may still delete (it has not left this instance):
+   the file and a small × beside it, as one item in the strip. */
+.iss-upload {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.iss-upload-delete {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.iss-upload-delete:hover:not(:disabled) {
+  border-color: var(--ds-accent-danger-ink);
+  color: var(--ds-accent-danger-ink);
+}
+.iss-upload-delete:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* The slot a file support removed used to fill, in the strip or in a synced
+   comment's body: the name, then who took it. Muted and dashed, so it reads
+   as the gap it is and not as something to click. */
+.iss-file-removed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--ds-border-light);
+  border-radius: var(--radius-md);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+.iss-file-removed-name {
+  text-decoration: line-through;
+}
+.iss-file-removed-note {
+  font-style: italic;
 }

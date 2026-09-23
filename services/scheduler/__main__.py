@@ -182,6 +182,16 @@ _DEFAULTS = {
     # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
     # a DuckDB-backed instance; see `_next_action_mining_schedule`.
     "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
+    # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
+    # Only ONE scheduler row (`session-topics-assign`) — the fit is
+    # job-chained off the assign tick, not cron'd (see
+    # `_session_topics_schedule`), so this interval alone drives both the
+    # embed/assign work AND how promptly a refit trigger (no active run, a
+    # stale run, or drift over threshold) gets noticed. Hourly by default,
+    # same cadence class as session-facets — every tick can spend real
+    # embedding-model time. Omitted entirely when clustering is off; see
+    # `_session_topics_schedule`.
+    "SCHEDULER_SESSION_TOPICS_INTERVAL": 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -571,6 +581,40 @@ def _next_action_mining_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+def _session_topics_schedule() -> "str | None":
+    """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
+    (design 2026-09-16), or ``None`` when clustering is off.
+
+    Only ONE row, for the assign kind. The fit (``session-topics-fit``) is
+    job-chained from the assign tick (``app.worker.kinds_session_topics
+    .run_assign`` enqueues it under a fixed idempotency key once it decides a
+    refit is due — no active run, a stale run, or drift over threshold)
+    rather than cron'd on its own cadence: the refit trigger is measured
+    state, not a schedule guessed in advance. Mirrors ``distribution-mirror``
+    's event-chained shape (``app/worker/kinds.py``).
+
+    Returns ``None`` — the row OMITTED rather than emitted-and-no-oped — when
+    ``session_analysis.clustering`` is off, same off-by-default registration
+    discipline as :func:`_session_facets_schedule` and
+    :func:`_conversation_export_schedule`. The handler itself
+    (``app/worker/kinds_session_topics.py``) also re-checks the same config
+    before doing any work, belt-and-braces against a stray/manual enqueue,
+    exactly as those two features' handlers do.
+
+    Cadence is ``SCHEDULER_SESSION_TOPICS_INTERVAL`` (default hourly) — a
+    dedicated knob, not ``session_analysis.interval_minutes``, which paces a
+    different job (facet extraction) over a different read of the corpus.
+    """
+    try:
+        from app.instance_config import get_session_analysis_clustering_config
+
+        cfg = get_session_analysis_clustering_config()
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.clustering config")
+        return None
+    if cfg is None:
+        return None
+    return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -807,6 +851,16 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "next-action-mining": {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
+    },
+    # design 2026-09-16: conversation-topic clustering, assign half. The
+    # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
+    # session_analysis.clustering is off, the embeddings extra is absent, or
+    # on a DuckDB-backed instance. Like session-facets above, this row is
+    # registered only when clustering IS on (see _session_topics_schedule)
+    # rather than enqueued unconditionally.
+    "session-topics-assign": {
+        "kind": "session-topics-assign",
+        "idempotency_key": "session-topics-assign",
     },
 }
 
@@ -1296,6 +1350,24 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["next-action-mining"],
+            )
+        )
+
+    # design 2026-09-16: conversation-topic clustering. Only ONE row — the
+    # fit is job-chained off the assign tick, not cron'd (see
+    # _session_topics_schedule) — omitted entirely when
+    # session_analysis.clustering is off, same registration discipline as
+    # the two facets rows above.
+    topics_assign_sched = _session_topics_schedule()
+    if topics_assign_sched is not None:
+        jobs.append(
+            (
+                "session-topics-assign",
+                topics_assign_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topics-assign"],
             )
         )
 
