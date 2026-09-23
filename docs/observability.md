@@ -66,7 +66,7 @@ Retention, per trail:
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
-| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/usage/prune` (`agnes admin usage prune`) |
+| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`; `agnes admin usage …` is a deprecated alias of `telemetry`) |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
 | Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
@@ -142,9 +142,9 @@ remains what separates one user's rows from another's.
 ## Chat cost — measured, not modelled
 
 ```bash
-agnes admin usage chat-cost                      # last 7 days
-agnes admin usage chat-cost --window 30d --json
-agnes admin usage chat-cost --user someone@example.com
+agnes admin telemetry chat-cost                      # last 7 days
+agnes admin telemetry chat-cost --window 30d --json
+agnes admin telemetry chat-cost --user someone@example.com
 ```
 
 Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
@@ -429,19 +429,19 @@ re-derived rather than taken on trust. An unknown model prices at the same
 ### Reading it
 
 ```bash
-agnes admin usage llm-cost                          # last 7 days, by workload
-agnes admin usage llm-cost --by model --window 30d --json
-agnes admin usage llm-calls --turn-id <turn-id>      # every call one turn made
-agnes admin usage feedback --verdict down            # the thumbs-down queue
+agnes admin telemetry llm-cost                          # last 7 days, by workload
+agnes admin telemetry llm-cost --by model --window 30d --json
+agnes admin telemetry llm-calls --turn-id <turn-id>      # every call one turn made
+agnes admin telemetry feedback --verdict down            # the thumbs-down queue
 ```
 
 - `GET /api/admin/telemetry/llm-cost?window=1d|7d|30d|all&by=workload|agent|user|model|purpose`
-  (`agnes admin usage llm-cost`) — grouped totals: calls, the four token
+  (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
   taken on trust).
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
-  (`agnes admin usage llm-calls`) — the detail rows for one turn, session,
+  (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
   four ids is required — this is a drill-down into one unit of work, never
   an unbounded dump of every call the instance ever made.
@@ -475,7 +475,7 @@ user_id)` — a second submit updates it rather than piling up a second
 opinion. Audited as `chat.feedback` (session, turn, verdict — never the
 comment). The web chat renders thumbs on every completed assistant bubble
 (the frame carries `turn_id`) and a short optional comment on thumbs-down;
-read the queue with `agnes admin usage feedback` (never prints the comment
+read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that).
 
 ### Suggested actions
@@ -487,7 +487,7 @@ when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
 memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
 The reader's own words are never recorded — only whether the chip text was
 edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
-(`agnes admin usage next-actions`); the daily `next-action-mining` job turns
+(`agnes admin telemetry next-actions`); the daily `next-action-mining` job turns
 the accepts into pending knowledge items. Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.

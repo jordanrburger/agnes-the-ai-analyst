@@ -617,7 +617,22 @@ class WorkdirManager:
     @staticmethod
     def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
-        persona + knowledge skill, without mutating the shared workspace."""
+        persona + knowledge skill, without mutating the shared workspace.
+
+        The workspace's own ``skills/`` is left behind. A profile replaces the
+        persona but used to inherit every skill the analyst workspace ships,
+        and those are written for a chat USER, not for an author: the
+        `agnes-web-guide` skill advertises itself as the thing to load
+        "whenever a chat user asks ... how to do something in the UI", which
+        is the exact shape of the sentence an owner opens a builder with. Seen
+        live on the agent builder — "I need an agent that writes hi to me
+        every day" was answered with directions to the Agents page, a list of
+        the owner's other empty drafts and a mermaid diagram, with
+        `agent_builder_propose` never called and the configuration panel left
+        empty. The persona's "You LEAD" lost to a guide whose whole job is to
+        send the reader somewhere else. A profiled session therefore carries
+        exactly one skill: its own.
+        """
         import shutil
 
         claude_dst = sdir / ".claude"
@@ -627,7 +642,12 @@ class WorkdirManager:
             shutil.rmtree(claude_dst)
         claude_src = ws / ".claude"
         if claude_src.exists():
-            shutil.copytree(claude_src, claude_dst)
+            # Only the top-level `skills/` is dropped — settings, hooks and the
+            # session's memory rules are configuration, not a competing voice.
+            def _skip_workspace_skills(src: str, names: list[str]) -> set[str]:
+                return {"skills"} if Path(src) == claude_src else set()
+
+            shutil.copytree(claude_src, claude_dst, ignore=_skip_workspace_skills)
         else:
             claude_dst.mkdir(parents=True, exist_ok=True)
         (sdir / "CLAUDE.md").write_text(profile.claude_md, encoding="utf-8")

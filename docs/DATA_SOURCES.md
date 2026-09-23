@@ -234,8 +234,9 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 
 In `config/instance.yaml`:
 ```yaml
-bigquery:
-  project_id: "your-gcp-project"
+data_source:
+  bigquery:
+    project: "your-gcp-project"
 ```
 
 ## BigQuery Adapter
@@ -251,9 +252,10 @@ filtered subsets locally.
 - A GCP service account with `bigquery.metadata.get` on the dataset and
   `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
   billing project for views and `agnes snapshot create` queries.
-- Credentials resolution: GCE metadata server first, then Application Default
-  Credentials (`gcloud auth application-default login` or
-  `GOOGLE_APPLICATION_CREDENTIALS`). See `connectors/bigquery/auth.py`.
+- Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
+  Application Default Credentials (`gcloud auth application-default login`).
+  See `connectors/bigquery/auth.py`.
 
 ### Configuration
 
@@ -329,7 +331,7 @@ Real-time webhook-based connector that updates parquet files incrementally.
 
 ### How it works
 
-1. Jira webhooks hit `/api/jira/webhook` endpoint
+1. Jira webhooks hit the `POST /webhooks/jira` endpoint (`app/api/jira_webhooks.py`)
 2. The connector (`connectors/jira/`) processes webhook events and updates parquet files
 3. Produces `extract.duckdb` with `_meta` table + incremental parquet data
 
@@ -378,12 +380,12 @@ rows come in two shapes:
 
 ```bash
 # Custom SQL — this is where semantic-layer queries live:
-agnes admin register-table --name revenue_by_day --source-type databricks \
+agnes admin register-table revenue_by_day --source-type databricks \
     --query-mode materialized \
-    --source-query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
+    --query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
 
 # Full-table dump — server generates SELECT * FROM `catalog`.`schema`.`table`:
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode materialized --bucket sales --source-table orders
 ```
 
@@ -401,11 +403,11 @@ rejected with a structured error — never written as data.
 ### Remote rows (`query_mode='remote'`)
 
 ```bash
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode remote --bucket sales --source-table orders_raw
 ```
 
-No `--source-query`: the statement that runs is the analyst's.
+No `--query`: the statement that runs is the analyst's.
 `bucket`+`source_table` are what a bare reference to the row gets rewritten
 into.
 

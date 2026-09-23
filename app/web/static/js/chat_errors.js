@@ -59,6 +59,12 @@ export const SAY = {
   // vocabulary already avoids (see monthlyBudget above).
   instanceUnavailable: "This workspace is restarting or temporarily unavailable — try again in a minute.",
   noAccess: "You don't have access to do that.",
+  // The OTHER 403. An admin viewing Agnes as a colleague (app/auth/view_as.py)
+  // is refused every write by the read-only middleware — the colleague's
+  // grant is fine, the MODE is what stops the send. Said as "no access", an
+  // admin read it as a missing group grant and went looking for one.
+  viewAsReadOnly:
+    "You're viewing Agnes as another user, and view-as is read-only. Exit view-as to do this as yourself.",
   serverFault: "Agnes couldn't process that. Try again in a moment.",
   // TEAG-126: the server told us this exact submit never made it into the
   // conversation — an exception between receiving it and persisting it,
@@ -128,6 +134,10 @@ export async function requestErrorCopy(res, fallback) {
     const d = body && body.detail;
     if (d && typeof d === "object") refusal = { ...d, status: res.status };
     else if (typeof d === "string") refusal = { status: res.status, hint: d };
+    // The `view_as_read_only` / `requires_postgres_backend` shape: the
+    // machine code rides at the top level and `detail` is the human
+    // sentence. Read it when the detail names no code of its own.
+    if (body && typeof body.error === "string" && !refusal.kind && !refusal.code) refusal.code = body.error;
   } catch (_) { /* empty or non-JSON error body */ }
   return refusalCopy(refusal, fallback);
 }
@@ -159,7 +169,10 @@ export function refusalCopy(refusal, fallback) {
     if (code === "rate_limit") return SAY.senderThrottle;
     return SAY.upstreamRateLimit;
   }
-  if (status === 403) return SAY.noAccess;
+  // Two 403s: a grant the reader does not hold, and a write refused because
+  // this browser is in read-only view-as (app/middleware/view_as_readonly.py).
+  // Only the first is "no access"; the second names the mode and the way out.
+  if (status === 403) return code === "view_as_read_only" ? SAY.viewAsReadOnly : SAY.noAccess;
   if (status >= 500) return SAY.serverFault;
   if (detailText && detailText.includes(" ")) return detailText;
   return fallback;
