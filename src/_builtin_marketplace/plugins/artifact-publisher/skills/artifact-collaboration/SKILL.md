@@ -32,8 +32,8 @@ artifact id — pass whatever the user gave you.
 
 1. **Read the document.** `artifact_get(<link>)` for status and head version,
    then the content: the reader link's `/export/markdown` (e.g.
-   `https://<reader host>/p/<share_id>/export/markdown`), or
-   `agnes artifact show <link>`. If the status is `"final"`, stop — the owner
+   `https://<reader host>/p/<share_id>/export/markdown`; `agnes artifact
+   links <link>` prints it). If the status is `"final"`, stop — the owner
    has closed it; tell your user.
 2. **Discuss it with your user.** The feedback is theirs; you draft it. Ask
    what they agree with, what they would change, what is missing. Do not send
@@ -108,6 +108,13 @@ carries the feedback itself — read it back through the API).
    - a mistake: `"open"` / `--reopen`.
 5. **Tell your user what changed** and, if useful, send the reviewers the
    link again — the head now points at the new version.
+
+Inline comment threads live beside feedback: `artifact_comments(<id>)` to
+read them, `artifact_comment_reply` / `artifact_comment_resolve` /
+`artifact_comment_delete` to answer, close or remove one (CLI: `agnes
+artifact comment <id> --thread T --body …`, `agnes artifact resolve`). A
+proposal a reviewer submitted instead is promoted with `artifact_promote`
+or rejected with `artifact_version_delete`.
 
 Setting up notifications (owner or manager, once per artifact):
 `artifact_webhook_add(<id>, url, events=["feedback"])` or

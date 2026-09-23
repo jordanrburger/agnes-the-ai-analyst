@@ -99,6 +99,51 @@ def show(
         )
 
 
+@design_system_app.command("create")
+def create(
+    slug: str = typer.Option(..., "--slug", help="Lower-case letters, digits and hyphens"),
+    name: str = typer.Option(..., "--name"),
+    description: str | None = typer.Option(None, "--description"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Create an empty design system (the page's "New design system" dialog).
+
+    Nothing renders against it until it has a version: push one with
+    `agnes design-system version <slug> <bundle.json>`, or use `register`
+    to create and push a starter file in one go.
+    """
+    body = {"slug": slug, "name": name}
+    if description is not None:
+        body["description"] = description
+    resp = api_post(_BASE, json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(
+        f"created {row.get('id')} (slug={row.get('slug')}). Add a bundle with: agnes design-system version {slug} <bundle.json>"
+    )
+
+
+@design_system_app.command("import-examples")
+def import_examples(as_json: bool = typer.Option(False, "--json")):
+    """Admin: install the starter design systems Agnes ships with.
+
+    Idempotent by slug: a starter that already exists is skipped, never overwritten.
+    """
+    resp = api_post("/api/admin/design-systems/import-examples", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"imported: {', '.join(row.get('imported') or []) or '(none)'}")
+    typer.echo(f"skipped (already present): {', '.join(row.get('skipped') or []) or '(none)'}")
+
+
 @design_system_app.command("register")
 def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help="starter bundle JSON")):
     """Register a new design system from a starter file (`{slug, name, description?, bundle}`)."""

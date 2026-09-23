@@ -404,6 +404,7 @@ def list_publications(
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
     keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
+    live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
     sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
     limit: int = typer.Option(50, "--limit"),
     offset: int = typer.Option(0, "--offset", help="Skip this many rows (page with --limit)"),
@@ -428,6 +429,8 @@ def list_publications(
         params["keyword"] = keyword
     if status is not None:
         params["status"] = status
+    if live:
+        params["has_live_data"] = True
     resp = api_get(_BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -437,8 +440,8 @@ def list_publications(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or keyword or status:
-            typer.echo("No artifacts match. Drop the search term, --tag, --keyword or --status to see more.")
+        if query or tag or keyword or status or live:
+            typer.echo("No artifacts match. Drop the search term, --tag, --keyword, --status or --live to see more.")
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
         else:
@@ -719,7 +722,22 @@ def share(
     level: str | None = typer.Option(None, "--level", help="read | contribute | manage"),
     remove: str | None = typer.Option(None, "--remove", help="Group id to revoke"),
 ):
-    """Grant or revoke a group's read/contribute/manage level."""
+    """Grant or revoke a group's read/contribute/manage level; no flags shows the current sharing."""
+    if not group and not remove and level is None:
+        resp = api_get(f"/api/sharing/publication/{publication_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        state = resp.json()
+        levels = state.get("levels") or {}
+        group_ids = state.get("group_ids") or []
+        typer.echo(f"visibility={state.get('visibility')}")
+        if not group_ids:
+            typer.echo(
+                "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level read"
+            )
+        for gid in group_ids:
+            typer.echo(f"  {gid}  {levels.get(gid, 'read')}")
+        return
     if bool(group) == bool(remove):
         typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
         raise typer.Exit(2)
@@ -749,6 +767,128 @@ def share(
         _fail(resp, ref=publication_id)
     result = resp.json()
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
+
+
+_SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
+    "--status": ("draft", "final"),
+    "--visibility": ("instance", "public"),
+    "--audience": ("everyone", "shared"),
+    "--accept-versions": ("off", "anyone", "shared"),
+    "--comments": ("anyone", "shared", "off"),
+}
+
+
+@artifact_app.command("settings")
+def settings(
+    publication_id: str = _ARTIFACT_REF,
+    title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
+    status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions and comments)"),
+    visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
+    audience: str | None = typer.Option(
+        None, "--audience", help="everyone | shared: which signed-in users may open an instance link"
+    ),
+    accept_versions: str | None = typer.Option(None, "--accept-versions", help="off | anyone | shared"),
+    comments: str | None = typer.Option(None, "--comments", help="anyone | shared | off"),
+    reader_menu: bool | None = typer.Option(
+        None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
+    ),
+    readership: bool | None = typer.Option(
+        None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or change an artifact's settings (the detail page's Settings section).
+
+    With no option it prints the current settings. --visibility goes through
+    its own owner-only route first, exactly like the page's single Save.
+    """
+    for flag, value in (
+        ("--status", status),
+        ("--visibility", visibility),
+        ("--audience", audience),
+        ("--accept-versions", accept_versions),
+        ("--comments", comments),
+    ):
+        if value is not None and value not in _SETTINGS_CHOICES[flag]:
+            typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
+            raise typer.Exit(2)
+    fields = {
+        k: v
+        for k, v in (
+            ("title", title),
+            ("status", status),
+            ("instance_audience", audience),
+            ("accept_versions_mode", accept_versions),
+            ("comments_mode", comments),
+            ("reader_menu", reader_menu),
+            ("readership_enabled", readership),
+        )
+        if v is not None
+    }
+    row: dict | None = None
+    if visibility is not None:
+        resp = api_put(f"{_BASE}/{publication_id}/visibility", json={"visibility": visibility})
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        row = resp.json()
+    if fields:
+        resp = api_patch(f"{_BASE}/{publication_id}", json=fields)
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        row = resp.json()
+    if row is None:
+        resp = api_get(f"{_BASE}/{publication_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    for key in (
+        "title",
+        "status",
+        "visibility",
+        "instance_audience",
+        "accept_versions_mode",
+        "comments_mode",
+        "reader_menu",
+        "readership_enabled",
+        "has_password",
+    ):
+        if key in row:
+            typer.echo(f"{key}={row[key]}")
+
+
+@artifact_app.command("links")
+def links(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Print every link to an artifact (the detail page's Open / Copy link buttons).
+
+    The reader-host links also answer a request carrying
+    `Authorization: Bearer <PAT>`, so a script can fetch the Markdown export
+    with the same token the CLI uses.
+    """
+    resp = api_get(f"{_BASE}/{publication_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    row = resp.json()
+    url = row.get("url")
+    out = {
+        "url": url,
+        "raw_url": row.get("raw_url"),
+        "review_url": row.get("review_url"),
+        "meta_url": row.get("meta_url"),
+        "versions_url": row.get("versions_url"),
+        "export_markdown": f"{url}/export/markdown" if url else None,
+        "api": f"{_BASE}/{row.get('id') or publication_id}",
+    }
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    if not url:
+        typer.echo("This artifact has no reader link (no reader host is configured, or it is in the trash).")
+    for key, value in out.items():
+        if value:
+            typer.echo(f"{key:<16}{value}")
 
 
 @artifact_app.command("visibility")

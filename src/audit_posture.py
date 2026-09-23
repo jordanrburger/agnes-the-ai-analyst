@@ -2370,6 +2370,40 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_feedback_resolve": "artifact.feedback.status",
     "artifact_set_summary": "artifact.version.summary.update",
     "admin_artifacts_audience": "artifact.audience.update",
+    # UI parity (wave 3, item 3) -- each tool self-calls the one REST route
+    # the web UI's own control calls, so it declares that route's posture.
+    # `artifact_settings` may also PUT `/visibility` first (its own
+    # `publication.visibility.update` row); `artifact_password(clear=True)`
+    # writes `publication.password.clear`; `artifact_version_delete` on a
+    # LIVE version writes `publication.version.delete` -- the route itself
+    # emits the precise action in each case, these name the primary one.
+    "artifact_settings": "publication.settings.update",
+    "artifact_share_get": "exempt:ui_support",
+    "artifact_unshare": "publication.share.update",
+    "artifact_password": "publication.password.set",
+    "artifact_rotate_link": "publication.link.rotate",
+    "artifact_trash": "publication.trash",
+    "artifact_restore": "publication.restore",
+    "artifact_purge": "publication.purge",
+    "artifact_version_delete": "publication.version.reject",
+    "artifact_pin_head": "publication.head.pin",
+    "artifact_comment_reply": "publication.comment.reply",
+    "artifact_comment_resolve": "publication.comment.resolve",
+    "artifact_comment_delete": "publication.comment.delete",
+    "artifact_invitation_list": "publication.read",
+    "artifact_invitation_create": "publication.invitation.create",
+    "artifact_invitation_update": "publication.invitation.update",
+    "artifact_invitation_revoke": "publication.invitation.revoke",
+    "artifact_webhook_list": "exempt:ui_support",
+    "artifact_webhook_remove": "artifact.webhook.delete",
+    "artifact_tag_list": "exempt:self",
+    "design_system_create": "design_system.create",
+    "design_system_version_add": "design_system.version",
+    "design_system_fork": "design_system.fork",
+    "design_system_delete": "design_system.delete",
+    "design_system_import_examples": "design_system.create",
+    "admin_artifacts_usage": "publication.usage",
+    "admin_artifacts_transfer": "publication.ownership.transfer",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",
     "publication_propose": "publication.version.submit",

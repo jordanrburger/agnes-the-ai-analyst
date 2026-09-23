@@ -384,7 +384,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `feedback list`, MCP `artifact_feedback_send`/`_list`); the item path is
     # show + resolve (`feedback show`/`resolve`, `artifact_feedback_get`/`_resolve`).
     "/api/artifacts/{publication_id}/feedback": ("artifact feedback send", "artifact_feedback_send"),
-    "/api/artifacts/{publication_id}/feedback/{feedback_id}": ("artifact feedback resolve", "artifact_feedback_resolve"),
+    "/api/artifacts/{publication_id}/feedback/{feedback_id}": (
+        "artifact feedback resolve",
+        "artifact_feedback_resolve",
+    ),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
@@ -393,6 +396,38 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{publication_id}/tags": ("artifact tag", "artifact_tag"),
     "/api/design-systems": ("design-system list", "design_system_list"),
     "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
+    # Wave 3 item 3: every Artifacts web-UI action is on CLI and MCP too.
+    # These rows were `_EXEMPT` ("CLI only, no MCP tool") until the MCP half
+    # landed. One row per PATH; the other verbs on a path ride the same row
+    # (e.g. DELETE .../password is `artifact password --clear` /
+    # `artifact_password(clear=True)`; DELETE /{id} is `artifact trash` /
+    # `artifact_trash`; PATCH /{id} is `artifact settings` / `artifact_settings`).
+    "/api/artifacts/{publication_id}/visibility": ("artifact visibility", "artifact_settings"),
+    "/api/artifacts/{publication_id}/password": ("artifact password", "artifact_password"),
+    "/api/artifacts/{publication_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
+    "/api/artifacts/{publication_id}/restore": ("artifact restore", "artifact_restore"),
+    "/api/artifacts/{publication_id}/purge": ("artifact purge", "artifact_purge"),
+    "/api/artifacts/{publication_id}/versions/{number}": ("artifact reject", "artifact_version_delete"),
+    "/api/artifacts/{publication_id}/head": ("artifact head", "artifact_pin_head"),
+    "/api/artifacts/{publication_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/{publication_id}/comments/{thread_id}/resolve": ("artifact resolve", "artifact_comment_resolve"),
+    "/api/artifacts/{publication_id}/comments/{thread_id}": ("artifact comment", "artifact_comment_delete"),
+    "/api/artifacts/{publication_id}/invitations": ("artifact invitations", "artifact_invitation_list"),
+    "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
+        "artifact revoke-invite",
+        "artifact_invitation_revoke",
+    ),
+    "/api/artifacts/{publication_id}/webhooks/{webhook_id}": ("artifact webhook remove", "artifact_webhook_remove"),
+    "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
+    "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
+    "/api/admin/artifacts/{publication_id}/transfer-ownership": (
+        "admin artifacts transfer",
+        "admin_artifacts_transfer",
+    ),
+    "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
+    "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
+    "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
+    "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
     # 2026-09-22) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
@@ -2521,33 +2556,9 @@ _EXEMPT: dict[str, str] = {
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
     ),
-    # Publications (spec 2026-09-15, plan Task 6) — the write/admin/guest
-    # verbs spec §14 gives a CLI subcommand but spec §15 does NOT give a
-    # matching MCP foundation tool (the 13-tool list is read/propose/share
-    # only). REST-only for classification purposes until Task 9's CLI
-    # lands; no agent-facing MCP lever is planned for any of these.
-    "/api/artifacts/{publication_id}/visibility": (
-        "agnes artifact visibility (Task 9 CLI); no MCP tool — spec §15's foundation "
-        "tools cover read/propose/share only, not the owner-only settings"
-    ),
-    "/api/artifacts/{publication_id}/password": (
-        "agnes artifact password (Task 9 CLI); no MCP tool, same reasoning as visibility above"
-    ),
-    "/api/artifacts/{publication_id}/rotate-link": (
-        "agnes artifact rotate-link (Task 9 CLI); no MCP tool — burning a public link is "
-        "an owner action, not something an agent should be able to trigger"
-    ),
-    "/api/artifacts/{publication_id}/restore": (
-        "agnes artifact restore (Task 9 CLI); no MCP tool for the trash/restore lifecycle"
-    ),
-    "/api/artifacts/{publication_id}/purge": (
-        "agnes artifact purge (Task 9 CLI); irreversible delete, deliberately no MCP tool"
-    ),
-    "/api/artifacts/{publication_id}/versions/{number}": (
-        "agnes artifact show <n> / reject (Task 9 CLI); no MCP tool for a single version or "
-        "for reject — artifact_versions (the /versions list path, already in _COHORT) "
-        "is the MCP-visible read"
-    ),
+    # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
+    # and sits in _COHORT above. What stays here is not an action a user
+    # takes: the compare modal's frame credential and link resolution.
     "/api/artifacts/{publication_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames: mints single-use "
         "codes the reader host redeems instead of its session cookie, which a "
@@ -2555,62 +2566,10 @@ _EXEMPT: dict[str, str] = {
         "or MCP caller reads a version through artifact show / the reader host with its "
         "own credentials, so there is nothing to wrap"
     ),
-    "/api/artifacts/{publication_id}/head": (
-        "agnes artifact head (Task 9 CLI); no MCP tool — pinning the head is a manager setting"
-    ),
-    "/api/artifacts/{publication_id}/comments/{thread_id}/replies": (
-        "agnes artifact comment --thread <id> (Task 9 CLI); no separate MCP tool — "
-        "artifact_comment (spec §15) covers opening a new thread only"
-    ),
-    "/api/artifacts/{publication_id}/comments/{thread_id}/resolve": (
-        "agnes artifact resolve (Task 9 CLI); no MCP tool for resolving a thread"
-    ),
-    "/api/artifacts/{publication_id}/comments/{thread_id}": (
-        "agnes artifact comment delete (Task 9 CLI); no MCP tool for deleting a thread"
-    ),
-    "/api/artifacts/{publication_id}/invitations": (
-        "agnes artifact invite (Task 9 CLI); guest invitations are a human workflow, deliberately no MCP tool"
-    ),
-    "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
-        "agnes artifact invite --revoke / invitation-update --may-propose (Task 9/7 CLI); "
-        "same reasoning as the invitations list above — no MCP tool"
-    ),
-    "/api/artifacts/{publication_id}/webhooks/{webhook_id}": (
-        "agnes artifact webhook remove (Task 7 CLI); no MCP tool for removing a webhook — "
-        "artifact_webhook_add (the collection path, already in _COHORT) is the MCP-visible write"
-    ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "
         "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
         "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
-    ),
-    "/api/artifacts/tags": (
-        "agnes artifact tags (CLI); no separate MCP tool — an agent sees the caller's tags on every "
-        "row of artifact_list (`my_tags`) and filters with artifact_list(tag=...); the tag cloud with "
-        "counts exists to draw the list page's folder sidebar"
-    ),
-    "/api/admin/artifacts/usage": (
-        "agnes admin artifacts usage (Task 9 CLI, admin-only); no MCP tool — storage "
-        "visibility is an operator surface, not an agent one"
-    ),
-    "/api/admin/artifacts/{publication_id}/transfer-ownership": (
-        "agnes admin artifacts transfer-ownership (Task 9 CLI, admin-only); no MCP tool, same reasoning as usage above"
-    ),
-    "/api/design-systems/{ref}/versions": (
-        "agnes design-system version (Task 9 CLI); design_system_list/get (spec §15) "
-        "are read-only, no MCP write tool for a new bundle version"
-    ),
-    "/api/design-systems/{ref}/fork": (
-        "agnes design-system fork (Task 9 CLI); no MCP tool, same reasoning as versions above"
-    ),
-    "/api/design-systems/{ref}/versions/{number}": (
-        "agnes design-system delete (Task 9 CLI, covers one version or the whole system); no MCP tool"
-    ),
-    "/api/admin/design-systems/import-examples": (
-        "admin one-shot bootstrap, web-only: the Import-starter-systems button on "
-        "/publications/design-systems. No CLI or MCP surface — an agent has no reason "
-        "to seed an instance's catalogue, and `agnes design-system version` already "
-        "covers pushing any single bundle"
     ),
     # The chat/Library "Publish" actions reuse publication_create's shape
     # once it exists (spec §15) but the file-selection step itself is a

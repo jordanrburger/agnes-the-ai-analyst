@@ -73,7 +73,25 @@ only when the tools are not loaded.
 | `design_system_list` | `GET /api/design-systems` | List design systems |
 | `design_system_get` | `GET /api/design-systems/{ref}` | Read one design system |
 | `admin_artifacts_gc` | `POST /api/admin/artifacts/gc` | Trigger GC now (admin only) |
-| `admin_artifacts_audience` | `PUT /api/admin/service-accounts/{id}/artifact-audience` | Set/clear a service account's live-data audience (admin only) |
+| `admin_artifacts_audience` | `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience` | Read, set or clear a service account's live-data audience (admin only) |
+| `artifact_settings` | `PATCH /api/artifacts/{id}` (+ `PUT .../visibility`) | Title, status draft/final, visibility, instance audience, accept-versions, comments, reader menu, readership |
+| `artifact_share_get` | `GET /api/sharing/publication/{id}` | Who it is shared with, and at what level |
+| `artifact_unshare` | `PUT /api/sharing/publication/{id}` | Stop sharing with one group |
+| `artifact_password` | `PUT`/`DELETE /api/artifacts/{id}/password` | Set or clear the public-link password |
+| `artifact_rotate_link` | `POST /api/artifacts/{id}/rotate-link` | Burn the link, mint a new one |
+| `artifact_trash` / `artifact_restore` | `DELETE /api/artifacts/{id}` / `POST .../restore` | Move to trash / take back out |
+| `artifact_purge` | `DELETE /api/artifacts/{id}/purge` | Erase for good (`confirm=True`) |
+| `artifact_version_delete` | `DELETE /api/artifacts/{id}/versions/{n}` | Reject / withdraw a proposal, or delete a live version |
+| `artifact_pin_head` | `PUT /api/artifacts/{id}/head` | Pin the served version, or back to latest |
+| `artifact_comment_reply` | `POST .../comments/{tid}/replies` | Reply to a thread |
+| `artifact_comment_resolve` | `POST .../comments/{tid}/resolve` | Resolve or reopen a thread |
+| `artifact_comment_delete` | `DELETE .../comments/{tid}` | Delete a thread |
+| `artifact_invitation_list` / `_create` / `_update` / `_revoke` | `.../invitations[/{iid}]` | Guest invitations |
+| `artifact_webhook_list` / `artifact_webhook_test` / `artifact_webhook_remove` | `.../webhooks[/{wid}[/test]]` | Manage change webhooks |
+| `artifact_tag` / `artifact_tag_list` | `PUT .../tags` / `GET /api/artifacts/tags` | Your private tags |
+| `design_system_create` / `_version_add` / `_fork` / `_delete` | `/api/design-systems*` | Manage design systems you own |
+| `design_system_import_examples` | `POST /api/admin/design-systems/import-examples` | Install the shipped starters (admin only) |
+| `admin_artifacts_usage` / `admin_artifacts_transfer` | `/api/admin/artifacts/usage`, `.../transfer-ownership` | Storage usage, ownership transfer (admin only) |
 
 `artifact_create`/`artifact_update`/`artifact_propose` also accept an
 optional `queries` argument — the live-data bundle for that version. See
@@ -81,13 +99,12 @@ the **artifact-live-data** skill for how to write it, wire up
 `Agnes.data`/`Agnes.refresh`/`Agnes.onData` in the document, and choose
 `shared` versus `viewer` mode.
 
-A few operations have no MCP tool by design and stay REST/CLI-only: sharing
-`visibility`/`password`/`rotate-link` changes, trash/restore/purge, pinning
-the head, deleting a version, guest invitations (including flipping
-`may_propose`), removing a webhook, and the admin `usage`/
-`transfer-ownership` routes. Use `curl`/`httpx` (or `agnes artifact ...`/
-`agnes design-system ...`/`agnes admin artifacts ...` on the CLI) for
-those.
+Every action the web UI offers has a tool above, and an `agnes artifact
+...` / `agnes design-system ...` / `agnes admin artifacts ...` command. The
+only browser-only piece is the compare modal's visual side-by-side; the text
+diff is `artifact_diff`. Ask the user before anything that changes who can
+open the document (visibility, sharing, password, rotating the link),
+freezes it (`status="final"`), or cannot be undone (`artifact_purge`).
 
 ## Authentication
 
@@ -144,11 +161,11 @@ reference.
    `note` (`artifact_propose`) when the change is substantive.
 5. The owner reviews proposals as diffs (`artifact_diff`, or the reader
    host's `/p/{share_id}/review` page) and promotes (`artifact_promote`)
-   or rejects (`DELETE /api/artifacts/{id}/versions/{n}` — no MCP tool,
-   see *Delete a version*) each one. Discussion continues in the comment
-   threads — replies and resolution via the REST comment routes.
+   or rejects (`artifact_version_delete`, see *Delete a version*) each
+   one. Discussion continues in the comment threads —
+   `artifact_comment_reply` and `artifact_comment_resolve`.
 6. When the team reaches consensus, the owner sets
-   `PATCH /api/artifacts/{id}` with `{"status": "final"}`, freezing
+   `artifact_settings(id, status="final")`, freezing
    further versions and comments for everyone. Readers pull
    `GET /p/{share_id}/export/markdown` for the settled document outside
    Agnes.
@@ -279,27 +296,25 @@ light/dark mode.
 
 ### Password protection
 
-There is no `password` field on `artifact_create` in the MCP tool
-signature; set it over REST or the CLI:
+Set it after publishing, on a public artifact only, with the password
+the user gave you (never invent one, never repeat it back):
 
-```bash
-curl -s -X PUT "$AGNES/api/artifacts/$ID/password" \
-  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
-  -d '{"password": "secret"}'
+```python
+artifact_password("aBcD...", password="secret")
+artifact_password("aBcD...", clear=True)
 ```
 
 Human visitors on the reader host get an unlock form; machine clients
 authenticate reads by sending `X-Publication-Password: secret`. You do not
 need the password for your **own** artifacts — a read carrying your
 usual `Authorization` header passes the gate whenever your level is
-`manage` or above. Clear it with `DELETE /api/artifacts/{id}/password`.
+`manage` or above.
 
 ### Project-brain settings
 
-Four settings on `PATCH /api/artifacts/{id}` govern who may contribute
-and whether the document is still open at all — there is no single MCP tool
-for this (the settings are usually set once, at creation, via
-`artifact_create`'s `visibility`/`design_system`, or rarely afterward):
+These settings govern who may contribute and whether the document is
+still open at all — change any of them with `artifact_settings` (only the
+fields you pass change; `PATCH /api/artifacts/{id}` underneath):
 
 | Field | Values | Meaning |
 |---|---|---|
@@ -309,10 +324,8 @@ for this (the settings are usually set once, at creation, via
 | `status` | `"draft"` \| `"final"` | `"final"` freezes new versions **and** new comments for everyone, the owner included. Reopen with `{"status": "draft"}` (owner/manager only). |
 | `reader_menu` | `true` \| `false` | Show the reader-host corner menu (comment/propose/history how-to) on the artifact page. Default follows the instance's `publications.reader_menu_default`. |
 
-```bash
-curl -s -X PATCH "$AGNES/api/artifacts/$ID" \
-  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
-  -d '{"accept_versions_mode": "shared", "comments_mode": "shared", "status": "draft"}'
+```python
+artifact_settings("aBcD...", accept_versions_mode="shared", comments_mode="shared", status="draft")
 ```
 
 Sharing a group at `contribute` or `manage` (`artifact_share`) is the
@@ -321,15 +334,10 @@ maintain; the sharing grant IS the allowlist entry.
 
 ### Update, trash, restore, and permanently erase
 
-```bash
-# Trash (soft delete, reversible)
-curl -s -X DELETE "$AGNES/api/artifacts/$ID" -H "Authorization: Bearer $AGNES_TOKEN"
-
-# Restore, on the same share id
-curl -s -X POST "$AGNES/api/artifacts/$ID/restore" -H "Authorization: Bearer $AGNES_TOKEN"
-
-# Erase for good — no undo
-curl -s -X DELETE "$AGNES/api/artifacts/$ID/purge" -H "Authorization: Bearer $AGNES_TOKEN"
+```python
+artifact_trash("aBcD...")                  # soft delete, reversible
+artifact_restore("aBcD...")                # back, on the same share id
+artifact_purge("aBcD...", confirm=True)    # erase for good — no undo
 ```
 
 `DELETE /api/artifacts/{id}` is a *soft* delete: `status` becomes
@@ -340,8 +348,8 @@ trash-then-purge path and only purge once nothing should ever come back.
 
 ### Rotate the public link (revoke a shared URL)
 
-```bash
-curl -s -X POST "$AGNES/api/artifacts/$ID/rotate-link" -H "Authorization: Bearer $AGNES_TOKEN"
+```python
+artifact_rotate_link("aBcD...")
 ```
 
 Owner-only. Mints a fresh `share_id` and returns every reader-host URL
@@ -411,11 +419,11 @@ version is a 409; a stale `expected_head` is a 409 `stale_head`.
 
 ### Delete a version
 
-```bash
-curl -s -X DELETE "$AGNES/api/artifacts/$ID/versions/2" -H "Authorization: Bearer $AGNES_TOKEN"
+```python
+artifact_version_delete("aBcD...", 2)
 ```
 
-No MCP tool. The owner/manager may delete any version except the last live
+The owner/manager may delete any version except the last live
 one (409 — an artifact must keep one) and the version the head is
 currently pinned to. A contributor may delete only their own proposal —
 that is how you withdraw a submission; against a *live* version this same
@@ -423,14 +431,12 @@ route is how an owner rejects one.
 
 ### Pin the head
 
-```bash
-curl -s -X PUT "$AGNES/api/artifacts/$ID/head" -H "Authorization: Bearer $AGNES_TOKEN" \
-  -H "Content-Type: application/json" -d '{"mode": "latest"}'
-curl -s -X PUT "$AGNES/api/artifacts/$ID/head" -H "Authorization: Bearer $AGNES_TOKEN" \
-  -H "Content-Type: application/json" -d '{"mode": "pinned", "number": 1}'
+```python
+artifact_pin_head("aBcD...", version=1)   # pin v1
+artifact_pin_head("aBcD...")              # back to the latest live version
 ```
 
-Owner/manager only. No MCP tool. The pinned version must exist and be live.
+Owner/manager only. The pinned version must exist and be live.
 
 ### Limits
 
@@ -477,17 +483,10 @@ rendered output, not retyped from memory. Response carries the new thread's
 
 ### Reply, resolve, delete
 
-No MCP tools for these three — use REST:
-
-```bash
-curl -s -X POST "$AGNES/api/artifacts/$ID/comments/$TID/replies" \
-  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
-  -d '{"body": "Fixed in v3 — see the diff for the corrected totals."}'
-
-curl -s -X POST "$AGNES/api/artifacts/$ID/comments/$TID/resolve" \
-  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" -d '{"resolved": true}'
-
-curl -s -X DELETE "$AGNES/api/artifacts/$ID/comments/$TID" -H "Authorization: Bearer $AGNES_TOKEN"
+```python
+artifact_comment_reply("aBcD...", "<thread id>", "Fixed in v3 — see the diff for the corrected totals.")
+artifact_comment_resolve("aBcD...", "<thread id>")               # reopen=True to reopen
+artifact_comment_delete("aBcD...", "<thread id>")
 ```
 
 Anyone allowed to comment may reply to an existing thread, not only its
@@ -516,10 +515,8 @@ on one artifact — for the reviewer who has no Agnes login and never will
 
 ### Invite a guest (owner/manager only)
 
-```bash
-curl -s -X POST "$AGNES/api/artifacts/$ID/invitations" \
-  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name": "Jana (legal)"}'
+```python
+artifact_invitation_create("aBcD...", "Jana (legal)")   # may_propose=False for comment-only
 ```
 
 Response:
@@ -582,8 +579,8 @@ only comment — pass `--no-propose` (CLI) or `may_propose: false` (REST,
 `POST /api/artifacts/{id}/invitations`) to invite a comment-only guest.
 Flip it later with `agnes artifact invitation-update ID INVITATION_ID
 --no-may-propose` / `--may-propose`, or `PATCH .../invitations/{id}` with
-`{"may_propose": bool}` — no MCP tool for either, same reasoning as the rest
-of the invitations surface. A guest's proposal never executes its own
+`{"may_propose": bool}` (MCP `artifact_invitation_update`; list and revoke
+with `artifact_invitation_list` / `artifact_invitation_revoke`). A guest's proposal never executes its own
 queries and inherits none of the artifact's live-data snapshot; it is inert
 — reviewable and promotable like any proposal — until a manager promotes it.
 
@@ -604,8 +601,9 @@ whenever something happens; the receiver reads details back through the
 API. `event_id` is stable across delivery retries, so de-duplicate on it. The response's
 `secret` is shown exactly once: the receiver verifies a delivery by hashing
 it (`sha256(secret)`) and HMAC-SHA256-ing the raw body with that as the key,
-comparing against the `x-agnes-signature` header. `agnes artifact webhook
-list|remove` manage the rest — no MCP tool for either.
+comparing against the `x-agnes-signature` header. `artifact_webhook_list`
+/ `artifact_webhook_remove` (`agnes artifact webhook list|remove`) manage
+the rest.
 
 ## Export
 

@@ -84,16 +84,19 @@ def audience(
     clear: bool = typer.Option(False, "--clear", help="Clear the audience — the account backs no shared artifact"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set or clear the groups a service account may serve artifact live
-    data to (spec §2.1) — `PUT /api/admin/service-accounts/{id}/artifact-audience`."""
-    if bool(groups) == clear:
-        typer.echo("Pass exactly one of --groups or --clear.", err=True)
-        raise typer.Exit(2)
-    group_ids = None if clear else [g.strip() for g in groups.split(",") if g.strip()]
-    resp = api_put(
-        f"/api/admin/service-accounts/{service_account_id}/artifact-audience",
-        json={"group_ids": group_ids},
-    )
+    """Show, set or clear the groups a service account may serve artifact
+    live data to (spec §2.1) — `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience`.
+
+    With neither --groups nor --clear it shows the current audience."""
+    path = f"/api/admin/service-accounts/{service_account_id}/artifact-audience"
+    if groups is None and not clear:
+        resp = api_get(path)
+    else:
+        if groups is not None and clear:
+            typer.echo("Pass only one of --groups or --clear.", err=True)
+            raise typer.Exit(2)
+        group_ids = None if clear else [g.strip() for g in (groups or "").split(",") if g.strip()]
+        resp = api_put(path, json={"group_ids": group_ids})
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

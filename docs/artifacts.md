@@ -777,23 +777,32 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 Foundation tools, defined once in `app/api/mcp/foundation_tools.py`
 and available over both transports (streamable HTTP and stdio):
 
-`artifact_create`, `artifact_update`, `artifact_propose`,
-`artifact_promote`, `artifact_get`, `artifact_list`,
-`artifact_versions`, `artifact_diff`, `artifact_comments`,
-`artifact_comment`, `artifact_share`, `artifact_data`, `artifact_refresh`,
-`artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`, `artifact_tag`,
-`artifact_feedback_send`, `artifact_feedback_list`, `artifact_feedback_get`,
-`artifact_feedback_resolve`,
-`artifact_set_summary`, `design_system_list`, `design_system_get`, `admin_artifacts_gc`,
-`admin_artifacts_audience`.
+Every action the web UI offers has a tool (and a CLI command, below) —
+the only UI-only piece is the compare modal's visual side-by-side, which
+frames two rendered pages; the text diff is `artifact_diff`.
+
+| Area | Tools |
+|---|---|
+| Publish and read | `artifact_create`, `artifact_update`, `artifact_propose`, `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
+| Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_promote`, `artifact_version_delete` (reject / withdraw a proposal, delete a live version), `artifact_pin_head` |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, accept-versions, comments, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Sharing | `artifact_share_get`, `artifact_share`, `artifact_unshare` |
+| Comments | `artifact_comments`, `artifact_comment`, `artifact_comment_reply`, `artifact_comment_resolve` (`reopen=`), `artifact_comment_delete` |
+| Feedback | `artifact_feedback_send`, `artifact_feedback_list`, `artifact_feedback_get`, `artifact_feedback_resolve` |
+| Guests | `artifact_invitation_list`, `artifact_invitation_create`, `artifact_invitation_update`, `artifact_invitation_revoke` |
+| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_reads` |
+| Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
+| Personal tags | `artifact_tag`, `artifact_tag_list` |
+| Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
 reads or writes `data_mode`/`data_identity_user_id`/
 `refresh_min_interval_s`/`remote_allowed`; `artifact_reads` is the
 readership summary; `artifact_webhook_add` registers a change webhook and
-returns its signing secret once; `admin_artifacts_audience` sets or clears
-a service account's live-data audience. `artifact_create`/`artifact_update`/
+returns its signing secret once; `admin_artifacts_audience` reads, sets or
+clears a service account's live-data audience. `artifact_create`/`artifact_update`/
 `artifact_propose` also accept a `queries` argument for the `queries.json`
 bundle (see [Live data](#live-data)). The four `artifact_feedback_*` tools
 send, list, read and resolve [feedback](#feedback). Every tool that names
@@ -848,23 +857,31 @@ agnes artifact promote <id> 6
 agnes artifact reject <id> 6
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
-agnes artifact list "board pack" --view shared --tag q3 --sort opens
+agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags
-agnes artifact show <id>
+agnes artifact show <id> [--version N]
+agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
-agnes artifact diff <id> 3 6 --format unified
+agnes artifact diff <id> 3..6 --format unified
 agnes artifact comments <id>
-agnes artifact comment <id> --version 6 --text "typo in the second paragraph"
-agnes artifact resolve <id> <thread_id>
-agnes artifact share <id> --level contribute --group Analysts
-agnes artifact visibility <id> --public
-agnes artifact password <id> --set "…" | --clear
+agnes artifact comment <id> --version 6 --quote "exact text" --body "typo here"
+agnes artifact comment <id> --thread <thread_id> --body "fixed in v7"
+agnes artifact comment <id> --thread <thread_id> --delete
+agnes artifact resolve <id> <thread_id> [--reopen]
+agnes artifact share <id>                                  # who it is shared with
+agnes artifact share <id> --group Analysts --level contribute
+agnes artifact share <id> --remove <group_id>
+agnes artifact settings <id>                               # show
+agnes artifact settings <id> --status final --accept-versions off --comments shared \
+    --audience everyone --reader-menu --readership --title "Q3 review"
+agnes artifact visibility <id> public
+agnes artifact password <id> [--clear]                     # prompts, hidden
 agnes artifact rotate-link <id>
 agnes artifact trash <id>
 agnes artifact restore <id>
-agnes artifact purge <id>
-agnes artifact invite <id>
+agnes artifact purge <id> --yes
+agnes artifact invite <id> --name "Jana"
 agnes artifact invitations <id>
 agnes artifact invitation-update <id> <invitation_id> --may-propose | --no-may-propose
 agnes artifact revoke-invite <id> <invitation_id>
@@ -882,14 +899,16 @@ agnes artifact feedback show <id|link> <feedback_id>
 agnes artifact feedback resolve <id|link> <feedback_id> --addressed-in N | --dismiss [--note "…"] | --reopen
 agnes artifact webhook remove <id> <webhook_id>
 
-agnes admin artifacts audience <service-account-id> --groups <a>,<b> | --clear
+agnes admin artifacts audience <service-account-id> [--groups <a>,<b> | --clear]   # no flag = show
 
 agnes design-system list
 agnes design-system show <ref>
+agnes design-system create --slug acme --name "Acme" [--description "…"]
 agnes design-system register starter-bundle.json
 agnes design-system version <ref> bundle.json
-agnes design-system fork <ref> --name "My variant"
-agnes design-system delete <ref>
+agnes design-system fork <ref> --slug acme-dark --name "My variant"
+agnes design-system delete <ref> [--version N]
+agnes design-system import-examples                        # admin: the shipped starters
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>
