@@ -14472,6 +14472,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
         decorated["is_mine"] = row.get("owner_user_id") == uid
         decorated["i_watch"] = bool(row.get("i_watch"))
+        decorated["webhook_count"] = int(row.get("webhook_count") or 0)
         decorated["age_label"] = _relative_time(row.get("created_at"), now)
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and

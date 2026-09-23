@@ -1392,3 +1392,16 @@ def test_admin_on_someone_elses_artifact_gets_watch_not_webhooks(web_client, see
     headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=headers).text)
     assert 'id="aw-panel"' in body and 'id="pd-webhooks-part"' not in body
+
+
+def test_own_rows_show_their_active_webhooks(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    mine = _make_pub(fake_service, "Board pack")  # owned by analyst1
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        return [{**r, "webhook_count": 2 if r["id"] == mine["id"] else 0} for r in rows], total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    body = web_client.get("/artifacts?view=mine", headers=owner_headers).text
+    assert "2 webhooks ✓" in body and f'href="/artifacts/{mine["id"]}#pd-notifications"' in body

@@ -403,6 +403,12 @@
             {#- Watching is for someone else's artifact — on your own you made the
                 change and know about it (its Webhooks section is the tool
                 there). js/artifact_watch.js drives the toggle. -#}
+            {#- Your own artifact: a read-out of its active webhooks (the tool
+                that tells a system or your agent), linking to the section. -#}
+            {% if p.is_mine and p.webhook_count %}
+            <a class="aw-toggle is-on" href="/artifacts/{{ p.id }}#pd-notifications"
+               title="Active webhooks tell a system or your agent when this changes">{{ p.webhook_count }} webhook{{ '' if p.webhook_count == 1 else 's' }} ✓</a>
+            {% endif %}
             {% if not p.is_mine and p.status != 'trashed' %}
             <button type="button" class="aw-toggle{{ ' is-on' if p.i_watch }}" data-watch-toggle="{{ p.id }}" data-watch-title="{{ p.title }}"
                     aria-pressed="{{ 'true' if p.i_watch else 'false' }}"

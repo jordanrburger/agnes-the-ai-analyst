@@ -430,6 +430,7 @@ class ArtifactsPgRepository:
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
                    {_I_WATCH} AS i_watch,
+                   (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
                    COUNT(*) OVER () AS total_count
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
