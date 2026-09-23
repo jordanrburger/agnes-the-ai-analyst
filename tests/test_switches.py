@@ -287,6 +287,30 @@ class TestAclCadenceSwitches:
         assert sw.switch_value("acl_sync_interval_hours") == 2
 
 
+class TestActivityLeaderboardSwitch:
+    """/me/activity's cross-user leaderboard — off by default because it
+    names colleagues and teams (design 2026-09-23 §3.6)."""
+
+    def test_identity_and_default(self):
+        s = get_switch("activity_leaderboard")
+        assert s.config_keys == ("instance", "activity_leaderboard")
+        assert s.env_var == "AGNES_ACTIVITY_LEADERBOARD"
+        assert s.kind == "bool"
+        assert s.default is False
+        assert s.effect == "live"
+        assert s.editable is True
+        assert not s.lock_reason.strip()
+
+    def test_resolves_through_the_registry(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+        assert sw.switch_value("activity_leaderboard") is False
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        assert sw.switch_value("activity_leaderboard") is True
+
+
 class TestGetSwitch:
     def test_returns_the_entry(self):
         assert get_switch("chat").name == "chat"

@@ -2377,6 +2377,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "value hides the block."
             ),
         },
+        # /me/activity's cross-user leaderboard + team roll-up. Off by
+        # default — see the `activity_leaderboard` switch in
+        # app/switches.py for why. Resolved via `switch_value()`, not a
+        # dedicated get_*() accessor.
+        "activity_leaderboard": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a top-10 leaderboard and per-team participation panel to the "
+                "bottom of /me/activity, ranked by active days in the selected "
+                "period. Off by default: it names colleagues and their teams."
+            ),
+        },
     },
     "data_source": {
         "type": {
