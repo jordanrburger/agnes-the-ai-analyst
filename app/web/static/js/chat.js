@@ -7210,10 +7210,15 @@ const _TOOL_LABELS = {
   graph_neighbors: "Walked related nodes",
   graph_edges: "Listed relationships",
   graph_claims: "Read the evidence",
-  // Retired `fact_*` names (2026-09-22 vocabulary alignment). Still callable
-  // over MCP for one release, so a turn replayed from history — or an agent
-  // sandbox that learned the old name — must still get a human-readable head
-  // rather than falling through to the raw tool name.
+  // TRANSCRIPT COMPATIBILITY — not missed migration sites. These are the
+  // `fact_*` names the 2026-09-22 vocabulary alignment retired. They are kept
+  // deliberately: the tools stay callable over MCP for one release, and a turn
+  // REPLAYED FROM HISTORY carries whichever name was recorded at the time, so
+  // a stored transcript would otherwise render the raw tool id forever —
+  // outliving the alias window. Remove the MCP aliases with the legacy router;
+  // revisit these labels only once no stored transcript can still contain the
+  // old names. Mirrored in cli/commands/chat.py::_TOOL_LABELS, which a drift
+  // guard pins equal.
   fact_search: "Searched the knowledge graph",
   fact_neighbors: "Walked related nodes",
   fact_edges: "Listed relationships",

@@ -2480,9 +2480,11 @@ _TOOL_LABELS: dict[str, str] = {
     "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
     "graph_claims": "Read the evidence",
-    # Retired `fact_*` names (2026-09-22 vocabulary alignment). Still callable
-    # over MCP for one release, so a replayed transcript must still get a
-    # human-readable head rather than the raw tool name.
+    # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
+    # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a
+    # transcript REPLAYED FROM HISTORY carries whichever name was recorded at
+    # the time, which outlives the one-release alias window. Twin of chat.js's
+    # `_TOOL_LABELS`; a drift guard pins the two equal.
     "fact_search": "Searched the knowledge graph",
     "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
