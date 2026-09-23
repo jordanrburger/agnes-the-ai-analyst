@@ -418,7 +418,7 @@
     function html() {
       var fetchBtn = '<button type="button" class="ag-addrow" data-la-read' +
         (st.fetching || st.savingMap || !o.sourceId ? ' disabled' : '') + '>' +
-        (liveFetching() ? 'Reading…' : (draining() ? 'Finishing the previous read…'
+        (liveFetching() ? 'Reading…' : (draining() ? 'Finishing the previous request…'
           : (st.fetched ? 'Read again' : '+ Read the app list'))) + '</button>';
       /* Said, not offered: there is no refresh switch because there is no
          refresher. Reading again is the whole update mechanism. */

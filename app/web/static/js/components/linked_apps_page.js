@@ -291,7 +291,7 @@
     if (progress.fetching) return previewNothing('Reading…', 'Asking ' + picked.name + ' what apps it has.');
     // The previous server's read is still running; nothing new starts until it settles.
     if (progress.draining) {
-      return previewNothing('One moment', 'Finishing the previous read before ' + picked.name + ' can be read.');
+      return previewNothing('One moment', 'Finishing the previous request before ' + picked.name + ' can be read.');
     }
     if (progress.err) {
       /* The panel already shows the error, with the retry next to it. Saying it

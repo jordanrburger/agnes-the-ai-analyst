@@ -174,9 +174,10 @@ def test_the_standalone_pages_preview_does_not_call_a_fully_skipped_read_empty()
     assert "keptWords(progress.total)" in emptied.group(1) and "return previewNothing(" in emptied.group(1)
     assert body.index("if (progress.emptied) {") < body.index("if (!progress.total) {")
     assert body.index("if (progress.emptied) {") < body.index("thePanel().chosen()")
-    # while an old read drains, the pane says so instead of claiming the new server is being read
-    draining = re.search(r"if \(progress\.draining\) \{?(.*?)(?:\n    \}\n|\n)", body, re.DOTALL)
-    assert draining and "return previewNothing(" in body[body.index("if (progress.draining)") :][:260]
+    # while an old request drains, the pane says so instead of claiming the new server is being
+    # read. Matched on the BLOCK, so a return belonging to the next check cannot satisfy it.
+    draining = re.search(r"if \(progress\.draining\) \{(.*?)\n    \}\n", body, re.DOTALL)
+    assert draining and "return previewNothing(" in draining.group(1), "the draining verdict does not return"
     assert body.index("if (progress.draining)") < body.index("if (!progress.fetched)")
 
 

@@ -239,14 +239,14 @@ _HOLD_HARNESS = """
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
   const count = (pred) => calls.filter(pred).length;
   (async () => {
-    panel.handle(READ); await settle();          // a first read that skipped rows: the controls are up
+    %(first_read)s
     %(tail)s
     console.log(JSON.stringify(Object.assign({ calls, html: panel.html() }, globalThis.extra || {})));
   })();
 """
 
 
-def _run_held(tail: str, apps: list | None = None) -> dict:
+def _run_held(tail: str, apps: list | None = None, first_read: bool = True) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -254,6 +254,7 @@ def _run_held(tail: str, apps: list | None = None) -> dict:
         "materialize": json.dumps(_materialize(1, None)),
         "panel": repr(str(PANEL)),
         "apps": json.dumps(apps if apps is not None else []),
+        "first_read": "panel.handle(READ); await settle();" if first_read else "",
         "tail": tail,
     }
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
@@ -373,14 +374,18 @@ def test_a_save_that_lands_after_the_source_changed_does_not_re_read_the_new_one
     global.hold['put-map'] = true;
     panel.handle(SAVE); await settle();                 // PUT for A's tool pending
     panel.setSource('src2', 'src2__get_data_apps', []);
-    const busyDuring = panel.state().busy;
+    const busyDuring = panel.state().busy, drainingDuring = panel.state().draining;
+    const htmlDuring = panel.html();
     panel.handle(READ); await settle();                 // a dead save is still a request: refused
     const readsDuring = count((c) => c.url.endsWith('/src2/materialize'));
     held['put-map'](); await settle();
-    globalThis.extra = { state: panel.state(), busyDuring, readsDuring };
+    globalThis.extra = { state: panel.state(), busyDuring, drainingDuring, htmlDuring, readsDuring };
 """,
     )
     assert got["busyDuring"] is True, "the panel forgot a save that is still on its way"
+    assert got["drainingDuring"] is True, "a dead save is not reported as draining"
+    assert "Finishing the previous request" in got["htmlDuring"], "the disabled Read button gives no reason"
+    assert "Finishing the previous read" not in got["htmlDuring"], "a save is not a read"
     assert got["readsDuring"] == 0, "a read started on top of a dead save"
     assert [c for c in got["calls"] if c["url"].endswith("/src2/materialize")] == []
     assert got["state"]["busy"] is False
@@ -522,9 +527,9 @@ def test_the_new_source_is_not_told_it_is_being_read_while_the_old_read_drains()
     assert during["state"]["draining"] is True
     assert during["state"]["fetching"] is False, "the new source is reported as being read"
     assert "Reading…" not in during["html"]
-    assert "Finishing the previous read" in during["html"]
+    assert "Finishing the previous request" in during["html"]
     assert (got["after"]["busy"], got["after"]["draining"]) == (False, False)
-    assert "Finishing the previous read" not in got["htmlAfter"]
+    assert "Finishing the previous request" not in got["htmlAfter"]
 
 
 def test_a_read_or_save_started_after_a_context_change_is_live_not_draining():
@@ -532,7 +537,7 @@ def test_a_read_or_save_started_after_a_context_change_is_live_not_draining():
     one. In a fresh panel both are 0, so a request that never recorded its own
     generation looks live by accident until the FIRST context change. After it, a
     perfectly live read of the new source must still be "Reading…" and not
-    "Finishing the previous read…", and the same for a live save."""
+    "Finishing the previous request…", and the same for a live save."""
     got = _run_held(
         """
     panel.setSource('src2', 'src2__get_data_apps', []);           // the context changed once already
@@ -549,5 +554,24 @@ def test_a_read_or_save_started_after_a_context_change_is_live_not_draining():
 """,
     )
     assert got["read"]["state"]["fetching"] is True and got["read"]["state"]["draining"] is False
-    assert "Reading…" in got["read"]["html"] and "Finishing the previous read" not in got["read"]["html"]
+    assert "Reading…" in got["read"]["html"] and "Finishing the previous request" not in got["read"]["html"]
     assert got["save"]["state"]["busy"] is True and got["save"]["state"]["draining"] is False
+
+
+def test_a_fresh_or_finished_panel_is_not_reading():
+    """An idle panel must never say it is reading. ``liveFetching`` written as a bare
+    generation comparison is true whenever the two generations happen to be equal,
+    which is exactly a panel that has never been touched — its enabled Read button
+    would say "Reading…" and the preview "Asking <server> what apps it has"."""
+    got = _run_held(
+        """
+    const fresh = { state: panel.state(), html: panel.html() };
+    panel.handle(READ); await settle();
+    globalThis.extra = { fresh, done: { state: panel.state(), html: panel.html() } };
+""",
+        first_read=False,
+    )
+    for phase in (got["fresh"], got["done"]):
+        assert phase["state"]["fetching"] is False and phase["state"]["draining"] is False
+        assert "Reading…" not in phase["html"] and "Finishing the previous" not in phase["html"]
+    assert "+ Read the app list" in got["fresh"]["html"]
