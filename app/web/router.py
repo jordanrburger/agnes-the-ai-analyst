@@ -74,6 +74,12 @@ from app.library_model import (
     _library_child_row,
     _library_type_map,
 )
+from app.services.activity_summary import (
+    PERIOD_DAYS_CHOICES,
+    build_activity_leaderboard,
+    build_activity_strip,
+    resolve_period_days,
+)
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -1876,6 +1882,17 @@ async def me_activity_page(
     from "pushed, not processed yet", and the tokens API cannot see the audit
     trail. Best-effort — a failing audit read must not take the page down.
     """
+    # Kept out of the docstring above deliberately: FastAPI folds a route's
+    # docstring into its OpenAPI `description`, and this comment's content
+    # would make tests/snapshots/openapi.json stale for no schema change —
+    # the strip and leaderboard are template-only additions, not new fields
+    # on this response.
+    #
+    # The "Your activity" strip and the (switch-gated) community leaderboard
+    # are server-rendered too, from ``app.services.activity_summary`` — no
+    # new ``/api/*`` endpoint backs them (design 2026-09-23 §3.6): both read
+    # data the existing tabs already read for this user (sessions, query
+    # events) or a per-user aggregate mirrored on both repository backends.
     last_session_upload_at = None
     try:
         rows, _ = audit_repo().query(user_id=user["id"], action="session.upload", limit=1)
@@ -1885,12 +1902,19 @@ async def me_activity_page(
     except Exception:
         logger.debug("could not read last session.upload for %s", user["id"], exc_info=True)
 
+    period_days = resolve_period_days(request.query_params.get("days"))
+    activity_strip = build_activity_strip(user["id"], period_days)
+    activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
         last_session_upload_at=last_session_upload_at,
+        activity_strip=activity_strip,
+        activity_leaderboard=activity_leaderboard,
+        period_days_choices=PERIOD_DAYS_CHOICES,
     )
     return templates.TemplateResponse(request, "me_activity.html", ctx)
 

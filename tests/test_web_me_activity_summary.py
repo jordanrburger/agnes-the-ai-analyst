@@ -1,0 +1,351 @@
+"""``/me/activity``'s "Your activity" strip and the switch-gated "A little
+friendly competition" community section (design 2026-09-23 §3.6, Task C).
+
+Both are server-rendered from ``app.services.activity_summary`` — no new
+``/api/*`` endpoint. This file covers the module's pure logic directly
+(fast, no HTTP) and the page's actual rendering through ``seeded_app``
+(the four scenarios that only show up in the template: switch-off means no
+section at all, no email/prompt-text leakage for another user, the period
+selector, and the real HTML shape of the leaderboard + team roll-up).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import duckdb
+import pytest
+
+from app.services import activity_summary as act
+from src.db import _SYSTEM_SCHEMA
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ---------------------------------------------------------------------------
+# Direct module tests — a real DuckDB connection seeded by hand, factories
+# pointed at it via monkeypatch (same technique as tests/test_home_stats.py).
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def conn(tmp_path, monkeypatch):
+    db_path = tmp_path / "system.duckdb"
+    c = duckdb.connect(str(db_path))
+    c.execute(_SYSTEM_SCHEMA)
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: c)
+    yield c
+    c.close()
+
+
+def _seed_user(conn, uid, email, name=None):
+    conn.execute(
+        "INSERT INTO users (id, email, name, active, onboarded) VALUES (?, ?, ?, TRUE, TRUE)",
+        [uid, email, name],
+    )
+
+
+def _seed_session(conn, *, session_file, username, user_id, started_at, user_messages=0, distinct_tools=0):
+    conn.execute(
+        """
+        INSERT INTO usage_session_summary
+          (session_file, session_id, username, user_id, started_at, ended_at,
+           user_messages, distinct_tools, processor_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2)
+        """,
+        [session_file, session_file, username, user_id, started_at, started_at, user_messages, distinct_tools],
+    )
+
+
+def _seed_group(conn, gid, name, is_system=False):
+    conn.execute("INSERT INTO user_groups (id, name, is_system) VALUES (?, ?, ?)", [gid, name, is_system])
+
+
+def _seed_membership(conn, user_id, group_id, source="admin"):
+    conn.execute(
+        "INSERT INTO user_group_members (user_id, group_id, source) VALUES (?, ?, ?)",
+        [user_id, group_id, source],
+    )
+
+
+class TestResolvePeriodDays:
+    def test_missing_defaults_to_thirty(self):
+        assert act.resolve_period_days(None) == 30
+
+    def test_valid_choices_pass_through(self):
+        assert act.resolve_period_days("7") == 7
+        assert act.resolve_period_days("90") == 90
+
+    def test_unrecognised_value_falls_back_to_default(self):
+        assert act.resolve_period_days("14") == 30
+        assert act.resolve_period_days("not-a-number") == 30
+        assert act.resolve_period_days("-5") == 30
+
+
+class TestMilestones:
+    def test_reached_when_active_days_meets_threshold(self):
+        rows = act._milestone_rows(active_days=10, period_days=30)
+        by_threshold = {r["threshold"]: r for r in rows}
+        assert by_threshold[5]["state"] == "reached"
+        assert by_threshold[10]["state"] == "reached"
+        assert by_threshold[20]["state"] == "remaining"
+        assert by_threshold[20]["remaining"] == 10
+
+    def test_threshold_exceeding_the_period_is_too_far(self):
+        """10 and 20 active days cannot happen inside a 7-day window; 5
+        still can, so it stays a normal countdown."""
+        rows = act._milestone_rows(active_days=3, period_days=7)
+        by_threshold = {r["threshold"]: r for r in rows}
+        assert by_threshold[5]["state"] == "remaining"
+        assert by_threshold[10]["state"] == "too_far"
+        assert by_threshold[20]["state"] == "too_far"
+
+    def test_remaining_counts_down_to_the_threshold(self):
+        rows = act._milestone_rows(active_days=2, period_days=30)
+        by_threshold = {r["threshold"]: r for r in rows}
+        assert by_threshold[5]["state"] == "remaining"
+        assert by_threshold[5]["remaining"] == 3
+
+
+class TestBuildActivityStrip:
+    def test_strip_reports_the_seeded_users_own_numbers(self, conn):
+        _seed_user(conn, "u1", "dev@example.com", "Dev")
+        now = datetime.now(UTC)
+        _seed_session(
+            conn,
+            session_file="a.jsonl",
+            username="dev@example.com",
+            user_id="u1",
+            started_at=now,
+            user_messages=5,
+            distinct_tools=2,
+        )
+        _seed_session(
+            conn,
+            session_file="b.jsonl",
+            username="dev@example.com",
+            user_id="u1",
+            started_at=now,
+            user_messages=0,
+            distinct_tools=0,
+        )
+
+        strip = act.build_activity_strip("u1", 30)
+        assert strip["days"] == 30
+        assert strip["active_days"] == 1
+        assert strip["sessions"] == 2
+        assert strip["distinct_tools"] == 2
+        assert strip["prompts"]["total"] == 5
+        assert strip["prompts"]["prompted_sessions"] == 1
+        assert strip["prompts"]["per_session"] == 2.5
+
+    def test_a_user_with_no_sessions_gets_the_zero_shape_not_an_error(self, conn):
+        strip = act.build_activity_strip("nobody", 30)
+        assert strip["active_days"] == 0
+        assert strip["sessions"] == 0
+        assert strip["prompts"]["total"] == 0
+        assert strip["prompts"]["per_session"] is None
+
+    def test_distinct_resources_counts_distinct_query_targets(self, conn):
+        from src.repositories import audit_repo
+
+        _seed_user(conn, "u1", "dev@example.com")
+        audit_repo().log(user_id="u1", action="query.local", resource="orders")
+        audit_repo().log(user_id="u1", action="query.local", resource="orders")
+        audit_repo().log(user_id="u1", action="query.remote", resource="events")
+
+        strip = act.build_activity_strip("u1", 30)
+        assert strip["distinct_resources"] == 2
+
+    def test_a_repository_failure_degrades_to_zeros_rather_than_raising(self, monkeypatch):
+        monkeypatch.setattr(act, "usage_repo", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        strip = act.build_activity_strip("u1", 30)
+        assert strip["active_days"] == 0
+        assert strip["sessions"] == 0
+
+
+class TestBuildActivityLeaderboard:
+    def test_returns_none_when_the_switch_is_off(self, monkeypatch):
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        assert act.build_activity_leaderboard("u1", 30) is None
+
+    def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        result = act.build_activity_leaderboard("u1", 30)
+        assert result == {"state": "empty", "rows": [], "teams": []}
+
+    def test_unavailable_state_on_a_read_failure(self, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        monkeypatch.setattr(act, "usage_repo", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        result = act.build_activity_leaderboard("u1", 30)
+        assert result["state"] == "unavailable"
+        assert result["rows"] == []
+        assert result["teams"] == []
+
+    def test_ranking_ties_share_a_rank_and_the_next_rank_skips(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid, days_active in [("u1", 3), ("u2", 3), ("u3", 1)]:
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        # u1 and u2 tie at 3 active days (3 distinct session dates each);
+        # u3 has 1.
+        for i in range(3):
+            day = datetime(2026, 9, 1 + i, tzinfo=UTC)
+            _seed_session(conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day)
+            _seed_session(conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day)
+        _seed_session(conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now)
+
+        result = act.build_activity_leaderboard("u3", 30)
+        assert result["state"] == "ready"
+        ranks = {r["user_id"]: r["rank"] for r in result["rows"]}
+        assert ranks["u1"] == 1
+        assert ranks["u2"] == 1
+        assert ranks["u3"] == 3  # next distinct value skips to its position
+
+    def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        for i in range(11):
+            uid = f"u{i}"
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+            for d in range(10 - i if i < 10 else 1):
+                day = datetime(2026, 9, 1 + d, tzinfo=UTC)
+                _seed_session(
+                    conn, session_file=f"{uid}-{d}.jsonl", username=f"{uid}@example.com", user_id=uid, started_at=day
+                )
+
+        caller = "u10"  # the least active — falls outside the top 10
+        result = act.build_activity_leaderboard(caller, 30)
+        assert result["state"] == "ready"
+        assert len(result["rows"]) == 11  # top 10 + the caller appended
+        mine = [r for r in result["rows"] if r["user_id"] == caller]
+        assert len(mine) == 1
+        assert mine[0]["is_me"] is True
+
+    def test_display_name_falls_back_to_email_local_part_never_raw_email(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _seed_user(conn, "u1", "nomeaname@example.com", name=None)
+        _seed_session(
+            conn, session_file="a.jsonl", username="nomeaname@example.com", user_id="u1", started_at=datetime.now(UTC)
+        )
+
+        result = act.build_activity_leaderboard("someone-else", 30)
+        row = result["rows"][0]
+        assert row["display_name"] == "nomeaname"
+        assert "@" not in row["display_name"]
+
+    def test_team_rollup_covers_named_groups_and_a_no_team_bucket(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _seed_user(conn, "u1", "u1@example.com", "U1")
+        _seed_user(conn, "u2", "u2@example.com", "U2")  # in the team, inactive
+        _seed_user(conn, "u3", "u3@example.com", "U3")  # no team
+        _seed_group(conn, "g1", "Data Team")
+        _seed_group(conn, "gsys", "Admin", is_system=True)
+        _seed_membership(conn, "u1", "g1")
+        _seed_membership(conn, "u2", "g1")
+        _seed_session(
+            conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=datetime.now(UTC)
+        )
+        _seed_session(
+            conn, session_file="u3.jsonl", username="u3@example.com", user_id="u3", started_at=datetime.now(UTC)
+        )
+
+        result = act.build_activity_leaderboard("u1", 30)
+        teams = {t["name"]: t for t in result["teams"]}
+        assert "Admin" not in teams  # system groups are excluded
+        assert teams["Data Team"]["members"] == 2
+        assert teams["Data Team"]["active_members"] == 1  # u2 never showed up
+        assert teams["Data Team"]["participation_pct"] == 50
+        assert teams["No team"]["members"] == 1
+        assert teams["No team"]["active_members"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Page-level rendering — through the real route.
+# ---------------------------------------------------------------------------
+
+
+class TestMeActivityPageRendering:
+    def test_the_strip_renders_for_a_seeded_user(self, seeded_app):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        now = datetime.now(UTC)
+        _seed_session(
+            conn,
+            session_file="p.jsonl",
+            username="analyst@test.com",
+            user_id="analyst1",
+            started_at=now,
+            user_messages=4,
+            distinct_tools=2,
+        )
+        conn.close()
+
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        text = resp.text
+        assert "Your activity" in text
+        assert 'class="stat-card__value">1<' in text  # active days
+        assert "4</strong> prompts across" in text
+
+    def test_days_query_param_validation(self, seeded_app):
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["analyst_token"])
+        resp = client.get("/me/activity?days=999", headers=headers)
+        assert resp.status_code == 200
+        # An invalid value falls back to the default (30d marked active),
+        # rather than 500ing or silently accepting an arbitrary window.
+        assert "30d</a>" in resp.text
+
+        for days in (7, 30, 90):
+            resp = client.get(f"/me/activity?days={days}", headers=headers)
+            assert resp.status_code == 200
+            assert f"{days}d</a>" in resp.text
+
+    def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        assert "A little friendly competition" not in resp.text
+        assert "Better together" not in resp.text
+
+    def test_community_section_shows_no_email_or_prompt_text_for_another_user(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        now = datetime.now(UTC)
+        _seed_session(
+            conn, session_file="v.jsonl", username="viewer@test.com", user_id="viewer1", started_at=now, user_messages=1
+        )
+        conn.close()
+
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        text = resp.text
+        assert "A little friendly competition" in text
+        # The other person's identity is a display name, never their raw email.
+        assert "viewer@test.com" not in text
+        assert "Viewer" in text
+        # The community payload carries only aggregate counts — no per-session
+        # row (and therefore no session identifier) for anyone but the caller.
+        assert "v.jsonl" not in text
+
+    def test_ready_leaderboard_marks_the_caller_you_and_shows_team_roll_up(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        now = datetime.now(UTC)
+        _seed_session(conn, session_file="a.jsonl", username="analyst@test.com", user_id="analyst1", started_at=now)
+        _seed_group(conn, "g1", "Data Team")
+        _seed_membership(conn, "analyst1", "g1")
+        conn.close()
+
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        text = resp.text
+        assert "act-lb-you-badge" in text
+        assert "Data Team" in text
+        assert "Better together" in text

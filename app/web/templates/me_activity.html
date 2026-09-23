@@ -93,6 +93,59 @@
     border-color: var(--ds-primary);
     color: var(--ds-primary);
 }
+
+/* ── "Your activity" strip (page head, above the tab strip) ── */
+.act-strip { margin: 16px 0 0; }
+.act-strip-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+}
+.act-period { display: inline-flex; gap: 4px; }
+.act-period__item {
+    padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
+    text-decoration: none; background: var(--ds-surface);
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.act-period__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-period__item.is-active {
+    background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse);
+}
+.act-strip-stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 14px 0;
+}
+@media (max-width: 720px) { .act-strip-stats { grid-template-columns: repeat(2, 1fr); } }
+.act-milestones { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.act-milestone {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
+    background: var(--ds-surface-sunken);
+}
+.act-milestone svg { width: 13px; height: 13px; }
+.act-milestone--reached {
+    background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink);
+    border-color: var(--ds-accent-success-line);
+}
+.act-milestone--too_far { color: var(--ds-text-muted); }
+.act-prompts { font-size: 13px; color: var(--ds-text-secondary); margin: 0; }
+.act-prompts strong { color: var(--ds-text-primary); }
+
+/* ── Community leaderboard (bottom of the page, activity_leaderboard switch) ── */
+.act-lb-you { background: var(--ds-primary-light); }
+.act-lb-rank { font-variant-numeric: tabular-nums; color: var(--ds-text-muted); }
+.act-lb-you-badge {
+    display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase;
+    background: var(--ds-primary); color: var(--ds-text-inverse);
+}
+.act-team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.act-team-card {
+    border: 1px solid var(--ds-border); border-radius: 10px; padding: 12px 14px;
+    background: var(--ds-surface-sunken);
+}
+.act-team-card__name { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); margin: 0 0 6px; }
+.act-team-card__row { font-size: 12.5px; color: var(--ds-text-secondary); display: flex; justify-content: space-between; }
 </style>
 {% endblock %}
 
@@ -105,6 +158,45 @@
   </div>
   <div class="act-head-acts">
     <a class="cc-btn" href="/me/profile">Profile</a>
+  </div>
+</div>
+
+{# "Your activity" strip — server-rendered from app.services.activity_summary,
+   no client-side fetch. Sits above the tab strip because it summarises the
+   whole page rather than belonging to any one tab. #}
+<div class="act-strip dsec" aria-label="Your activity">
+  <div class="dsec-body">
+    <div class="act-strip-head">
+      <h3>Your activity</h3>
+      <nav class="act-period" aria-label="Time range">
+        {% for d in period_days_choices %}
+        <a class="act-period__item{% if d == activity_strip.days %} is-active{% endif %}"
+           href="/me/activity?days={{ d }}"
+           aria-current="{{ 'true' if d == activity_strip.days else 'false' }}">{{ d }}d</a>
+        {% endfor %}
+      </nav>
+    </div>
+    <div class="act-strip-stats">
+      <div class="stat-card"><div class="stat-card__label">Active days</div><div class="stat-card__value">{{ activity_strip.active_days }}</div></div>
+      <div class="stat-card"><div class="stat-card__label">Sessions</div><div class="stat-card__value">{{ activity_strip.sessions }}</div></div>
+      <div class="stat-card"><div class="stat-card__label">Distinct tools</div><div class="stat-card__value">{{ activity_strip.distinct_tools }}</div></div>
+      <div class="stat-card"><div class="stat-card__label">Data read</div><div class="stat-card__value">{{ activity_strip.distinct_resources }}</div></div>
+    </div>
+    <div class="act-milestones" aria-label="Active-day milestones">
+      {% for m in activity_strip.milestones %}
+      <span class="act-milestone act-milestone--{{ m.state }}">
+        {% if m.state == 'reached' %}{{ ico.icon('check-circle', 13) }}<span>{{ m.threshold }} active days — reached</span>
+        {% elif m.state == 'remaining' %}<span>{{ m.threshold }} active days — {{ m.remaining }} to go</span>
+        {% else %}<span>{{ m.threshold }} active days — choose a longer range</span>
+        {% endif %}
+      </span>
+      {% endfor %}
+    </div>
+    <p class="act-prompts">
+      <strong>{{ activity_strip.prompts.total }}</strong> prompts across
+      <strong>{{ activity_strip.prompts.prompted_sessions }}</strong> prompted sessions{% if activity_strip.prompts.per_session is not none %},
+      {{ activity_strip.prompts.per_session }} per session{% endif %}.
+    </p>
   </div>
 </div>
 
@@ -358,6 +450,87 @@
             </div>
         </details>
     </section>
+
+    {# "A little friendly competition" — behind the activity_leaderboard
+       switch, off by default (it names colleagues and teams). Not one of
+       the four tab panels: it always shows, below every tab, when the
+       switch is on. `activity_leaderboard` is `None` when the switch is
+       off — no placeholder renders in that case, per design 2026-09-23
+       §3.6's four states. #}
+    {% if activity_leaderboard %}
+    <section class="act-community" aria-label="A little friendly competition">
+        <details class="dsec" open aria-label="Leaderboard">
+            <summary>
+                <div class="dsec-head">
+                    <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
+                    <div class="dsec-grow">
+                        <h3>A little friendly competition</h3>
+                        <div class="dsec-sub">Ranked by active days in the selected period. Ties share a rank.</div>
+                    </div>
+                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
+                </div>
+            </summary>
+            <div class="dsec-body">
+                {% if activity_leaderboard.state == 'unavailable' %}
+                <div class="dsec-empty"><strong>Leaderboard unavailable</strong>
+                    Something went wrong reading this period's activity — that is different
+                    from no one having been active. Try again shortly.</div>
+                {% elif activity_leaderboard.state == 'empty' %}
+                <div class="dsec-empty"><strong>No activity yet</strong>
+                    No one has recorded activity in this period.</div>
+                {% else %}
+                <div class="act-tablewrap">
+                    <table class="data-table">
+                        <thead><tr>
+                            <th>Rank</th><th>Name</th><th>Team</th>
+                            <th class="num">Active days</th><th class="num">Sessions</th>
+                        </tr></thead>
+                        <tbody>
+                        {% for row in activity_leaderboard.rows %}
+                        <tr{% if row.is_me %} class="act-lb-you"{% endif %}>
+                            <td class="act-lb-rank">{{ row.rank }}</td>
+                            <td>{{ row.display_name }}{% if row.is_me %}<span class="act-lb-you-badge">You</span>{% endif %}</td>
+                            <td>{{ row.team_label }}</td>
+                            <td class="num">{{ row.active_days }}</td>
+                            <td class="num">{{ row.sessions }}</td>
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </div>
+        </details>
+
+        {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
+        <details class="dsec" aria-label="Better together">
+            <summary>
+                <div class="dsec-head">
+                    <span class="dsec-ico">{{ ico.icon('users', 14) }}</span>
+                    <div class="dsec-grow">
+                        <h3>Better together</h3>
+                        <div class="dsec-sub">Team participation over the same period.</div>
+                    </div>
+                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
+                </div>
+            </summary>
+            <div class="dsec-body">
+                <div class="act-team-grid">
+                    {% for team in activity_leaderboard.teams %}
+                    <div class="act-team-card">
+                        <p class="act-team-card__name">{{ team.name }}</p>
+                        <div class="act-team-card__row"><span>Members</span><span>{{ team.members }}</span></div>
+                        <div class="act-team-card__row"><span>Active</span><span>{{ team.active_members }}</span></div>
+                        <div class="act-team-card__row"><span>Avg active days</span><span>{{ team.avg_active_days }}</span></div>
+                        <div class="act-team-card__row"><span>Participation</span><span>{{ team.participation_pct }}%</span></div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </details>
+        {% endif %}
+    </section>
+    {% endif %}
 </div>
 {% endblock %}
 
