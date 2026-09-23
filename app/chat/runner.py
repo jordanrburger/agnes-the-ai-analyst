@@ -554,6 +554,25 @@ def _args_preview(tool_input: dict) -> str:
 _PLAN_MAX_CHARS = 32_000
 
 
+def plan_too_long_message(length: int) -> str:
+    """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
+
+    One function because both providers refuse an over-long plan the same
+    way — the native gate from `_check_plan_exit`, the engine provider by
+    answering the engine's approval request with a deny — and the words are
+    the model's only instruction for what to do next. Refused rather than
+    truncated in both: approving the part of a plan that fit on the card
+    would authorise the part that did not.
+    """
+    return (
+        f"This plan is {length} characters and the approval card can carry "
+        f"{_PLAN_MAX_CHARS}. It is refused rather than shown truncated, because "
+        "approving a plan the user could only half-read would authorise steps nobody "
+        "saw. Shorten it — or split the work and present the first part on its own — "
+        "then call ExitPlanMode again."
+    )
+
+
 def _plan_summary(plan: str) -> str:
     """The one-line preview of a plan, for the card's ``command`` field.
 
@@ -1118,14 +1137,7 @@ class ApprovalGate:
             # not. The cap has to refuse, not abbreviate, or the displayed
             # plan and the executed plan are different documents (Devin
             # review on #2724).
-            return _hook_output(
-                "deny",
-                f"This plan is {len(plan)} characters and the approval card can carry "
-                f"{_PLAN_MAX_CHARS}. It is refused rather than shown truncated, because "
-                "approving a plan the user could only half-read would authorise steps nobody "
-                "saw. Shorten it — or split the work and present the first part on its own — "
-                "then call ExitPlanMode again.",
-            )
+            return _hook_output("deny", plan_too_long_message(len(plan)))
         return await self._round_trip(
             _ApprovalRequest(
                 tool_name="ExitPlanMode",
