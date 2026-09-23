@@ -491,6 +491,9 @@ class IssueCommentUpload(Base):
     #: so the id is set) and the uploader deleting a file that never left
     #: this instance (allowed only while the id is NULL). Migration ``0140``.
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The lease a send holds while this file's bytes are on the wire; the
+    #: uploader's delete is refused under it. Migration ``0140``.
+    send_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader

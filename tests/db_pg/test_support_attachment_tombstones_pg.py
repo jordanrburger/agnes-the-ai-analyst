@@ -582,6 +582,24 @@ class TestWhatTheUploaderMayNotDelete:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "upload_in_flight", r.text
         assert _upload_path(row["id"], up["id"]).is_file()
 
+    def test_a_claim_left_by_a_crashed_send_expires(self, state_backend, seeded_app_both, no_send):
+        """A row lease, not a session lock: a send that died leaves its claim
+        behind, and it stops refusing the delete once it has lapsed."""
+        _pg_only(state_backend)
+        from src.db_pg import get_engine
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok)
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads SET send_claimed_until = current_timestamp - interval '1 second' "
+                    "WHERE id = :id"
+                ),
+                {"id": up["id"]},
+            )
+        assert _delete(c, tok, row["id"], up["id"]).status_code == 204
+
     def test_a_cross_site_request_is_refused(self, state_backend, seeded_app_both, no_send):
         """DELETE is not a method a form can send, so a cross-site page must
         use fetch — which preflights, and the Origin gate refuses."""

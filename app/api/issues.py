@@ -1136,10 +1136,10 @@ async def delete_comment_upload(
     is a 404, like every other ownership refusal here.
 
     **Never under a send.** The file's claim (``claim_upload_send``) is what
-    the sender holds while its bytes are on the wire; losing it here is ``409
-    upload_in_flight``, because a delete that won would tell the reporter a
-    file was gone that support is about to receive. Once the claim is held,
-    the guarded UPDATE decides, not the read above it.
+    the sender holds while its bytes are on the wire, and the guarded UPDATE
+    refuses while it is held: ``409 upload_in_flight``, because a delete that
+    won would tell the reporter a file was gone that support is about to
+    receive. That UPDATE decides, not the reads above it.
     """
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
@@ -1151,19 +1151,19 @@ async def delete_comment_upload(
     ):
         raise _err(404, "issue_not_found", "no such upload on this issue")
 
-    with repo.claim_upload_send(upload_id) as claimed:
-        if not claimed:
-            raise _err(
-                409,
-                "upload_in_flight",
-                "this file is being sent to support right now",
-                "try again in a moment; if it has gone, ask support to remove it",
-            )
-        if not repo.remove_local_upload(row["id"], upload_id):
-            fresh = repo.get_upload(row["id"], upload_id)
-            if fresh and not fresh.get("removed_at"):
-                raise _err(*_ALREADY_SENT)
+    if not repo.remove_local_upload(row["id"], upload_id):
+        # The guarded UPDATE decided; this read only says why.
+        fresh = repo.get_upload(row["id"], upload_id)
+        if not fresh or fresh.get("removed_at"):
             raise _err(404, "issue_not_found", "no such upload on this issue")
+        if fresh.get("external_attachment_id") or int(fresh.get("attempts") or 0) > 0:
+            raise _err(*_ALREADY_SENT)
+        raise _err(
+            409,
+            "upload_in_flight",
+            "this file is being sent to support right now",
+            "try again in a moment; if it has gone, ask support to remove it",
+        )
 
     from src.audit_helpers import log_safe
 

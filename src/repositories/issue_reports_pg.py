@@ -1350,25 +1350,43 @@ class IssueReportsPgRepository:
         The send and the uploader's delete are the two writers that must not
         interleave: a delete landing between the send's read and its request
         would tell the reporter a file was gone that support is about to
-        receive. The send takes this, re-reads the row and only then posts; the
-        delete takes it and refuses (409) when the send holds it. Never waits,
-        the shape :meth:`claim_comment_delivery` has for the same reasons.
-        """
-        with self._try_advisory_lock(f"issue-comment-upload:{upload_id}") as won:
-            yield won
+        receive. The send takes this, re-reads the row and only then posts;
+        :meth:`remove_local_upload` refuses while it is held. Never waits.
 
-    @contextmanager
-    def _try_advisory_lock(self, key: str) -> Iterator[bool]:
-        with self._engine.connect() as conn:
-            params = {"k": key}
-            won = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), params).scalar())
-            conn.commit()
-            try:
-                yield won
-            finally:
-                if won:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), params)
-                    conn.commit()
+        A lease in the row, :meth:`claim_comment_delivery`'s shape and for its
+        reason: no pooled connection is held across the request, and a send
+        that dies is reclaimable once ``_UPLOAD_LEASE_SECONDS`` have passed.
+        """
+        with self._engine.begin() as conn:
+            won = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comment_uploads
+                           SET send_claimed_until = current_timestamp + make_interval(secs => :lease)
+                         WHERE id = :id
+                           AND (send_claimed_until IS NULL OR send_claimed_until <= current_timestamp)
+                        RETURNING id
+                        """
+                    ),
+                    {"id": upload_id, "lease": self._UPLOAD_LEASE_SECONDS},
+                ).first()
+                is not None
+            )
+        try:
+            yield won
+        finally:
+            if won:
+                with self._engine.begin() as conn:
+                    conn.execute(
+                        sa.text("UPDATE issue_comment_uploads SET send_claimed_until = NULL WHERE id = :id"),
+                        {"id": upload_id},
+                    )
+
+    #: How long one file's send claim lasts: one request against a 30 s
+    #: timeout, with room to spare, and the delay before a claim left by a
+    #: crashed send stops refusing the uploader's delete.
+    _UPLOAD_LEASE_SECONDS = 120
 
     def remove_local_upload(self, issue_id: str, upload_id: str) -> bool:
         """The uploader's delete of a file that never left this instance.
@@ -1391,6 +1409,8 @@ class IssueReportsPgRepository:
                        SET removed_at = current_timestamp
                      WHERE issue_id = :issue_id AND id = :upload_id
                        AND NOT {_UPLOAD_MAY_HAVE_CROSSED_SQL} AND removed_at IS NULL
+                       -- Never under a send's claim (`claim_upload_send`).
+                       AND (send_claimed_until IS NULL OR send_claimed_until <= current_timestamp)
                     """
                 ),
                 {"issue_id": issue_id, "upload_id": upload_id},
