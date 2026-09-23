@@ -102,6 +102,13 @@
 .sa-filter label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .sa-filter select{ font:inherit; font-size:13px; padding:5px 8px; border:1px solid var(--ds-border);
   border-radius:6px; background:var(--ds-surface); color:var(--ds-text-primary); }
+
+/* The page's own toolbar (Window / Corpus) — same row-of-fields shape as
+   .sa-filters above, so the two filter rows on this page read as one
+   visual language instead of one stacking and one flowing. */
+.page-toolbar{ display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; }
+.ds-toolbar-field{ display:flex; flex-direction:column; gap:3px; }
+.ds-toolbar-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .sa-count{ font-size:12px; color:var(--ds-text-muted); margin-left:auto; }
 
 /* Conversation cards + the detail drawer beside them. */
