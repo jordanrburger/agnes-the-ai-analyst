@@ -195,3 +195,23 @@ class TestInjectedLinesDoNotDistortTiming:
         wf = run_model("M.computeWaterfall(M.buildCards(events))", events=events)
         assert wf["totalMs"] == 4000
         assert [r["kind"] for r in wf["rows"]] == ["user", "assistant"]
+
+
+class TestReviewFixesModel:
+    def test_conversation_text_is_never_a_table(self):
+        """Two-line chat replies with commas pass any header heuristic;
+        conversation text skips CSV detection altogether."""
+        out = run_model(
+            "[M.classifyContent(t, {csv: false}).type, M.classifyContent(t).type]",
+            t="Done, pushed\nCI green, merging",
+        )
+        assert out[0] == "text"
+
+    def test_huge_turn_does_not_overflow_the_stack(self):
+        n = 150000
+        out = run_model(
+            "(() => { const ev = []; for (let i = 0; i < n; i++) ev.push({kind:'text', role:'assistant', text:'x', uuid:'a'+i, ts: new Date(Date.UTC(2026,0,1) + i).toISOString()});"
+            " const cards = M.buildCards(ev); return [M.buildTurns(cards)[0].wallMs, M.computeWaterfall(cards).totalMs]; })()",
+            n=n,
+        )
+        assert out == [n - 1, n - 1]

@@ -1547,6 +1547,11 @@ def _turn_costs(turns: list[dict]) -> list[dict]:
         usage = _usage_block(msg.get("usage"))
         if usage is None:
             continue
+        # A usage block of all zeros carries no cost; Claude Code writes one on
+        # every `<synthetic>` API-error / interrupt message, whose model the
+        # price table rightly does not know — it must not void the turn.
+        if not any(usage.values()):
+            continue
         mid = _str_or_none(msg.get("id")) or f"line:{id(turn)}"
         if mid in seen:
             continue
@@ -1635,12 +1640,9 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
         # never double-counts. `id(turn)` is unique for this call's lifetime,
         # during which every turn stays alive.
         usage = _usage_block(msg.get("usage")) if ttype == "assistant" else None
-        if usage is not None:
-            usage_key = meta.get("message_id") or f"line:{id(turn)}"
-            if usage_key in usage_seen:
-                usage = None
-            else:
-                usage_seen.add(usage_key)
+        usage_key = meta.get("message_id") or f"line:{id(turn)}"
+        if usage is not None and usage_key in usage_seen:
+            usage = None
 
         duration_ms = None
         tur = turn.get("toolUseResult")
@@ -1694,6 +1696,11 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
             ev.update(meta)
             if i == 0 and usage is not None:
                 ev["usage"] = usage
+        # Mark the message counted only once its usage has actually landed on
+        # an event: with extended thinking the FIRST line of a message holds
+        # only a thinking block, emits nothing, and must not use the usage up.
+        if usage is not None and line_events:
+            usage_seen.add(usage_key)
         events.extend(line_events)
     return events
 

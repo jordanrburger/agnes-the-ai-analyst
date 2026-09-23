@@ -22,6 +22,18 @@
   var HEADER_CELL_RE = /^(?=.{1,64}$)[\w#()\/%.-]+( [\w#()\/%.-]+){0,2}$/;
   var SENTENCE_END_RE = /[.!?:;]$/;
 
+  // A loop, not Math.min.apply: spreading a very long turn's timestamps as
+  // call arguments overflows the stack (reproduced past ~100k events).
+  function minMax(xs) {
+    if (!xs.length) return null;
+    var lo = xs[0], hi = xs[0];
+    for (var i = 1; i < xs.length; i++) {
+      if (xs[i] < lo) lo = xs[i];
+      if (xs[i] > hi) hi = xs[i];
+    }
+    return [lo, hi];
+  }
+
   function tsMs(iso) {
     if (!iso) return null;
     var t = Date.parse(iso);
@@ -138,8 +150,9 @@
         }
       });
     });
-    t.startMs = times.length ? Math.min.apply(null, times) : null;
-    t.endMs = times.length ? Math.max.apply(null, times) : null;
+    var span = minMax(times);
+    t.startMs = span ? span[0] : null;
+    t.endMs = span ? span[1] : null;
     t.wallMs = times.length ? t.endMs - t.startMs : 0;
   }
   // ---- Waterfall ----------------------------------------------------------
@@ -159,8 +172,9 @@
     cards.forEach(function (c) {
       cardEvents(c).forEach(function (ev) { var ms = tsMs(ev.ts); if (ms != null) times.push(ms); });
     });
-    var t0 = times.length ? Math.min.apply(null, times) : null;
-    var wall = times.length ? Math.max.apply(null, times) - t0 : 0;
+    var span = minMax(times);
+    var t0 = span ? span[0] : null;
+    var wall = span ? span[1] - t0 : 0;
     if (!(wall > 0)) {
       return {
         mode: 'sequence',
@@ -266,7 +280,9 @@
     return null;
   }
 
-  function classifyContent(text) {
+  // `opts.csv === false` skips table detection: conversation prose (a
+  // two-line reply with a comma on each line) must never become a table.
+  function classifyContent(text, opts) {
     if (typeof text !== 'string' || !text.trim()) return { type: 'text' };
     if (text.length > MAX_CLASSIFY) return { type: 'text', oversized: true };
     var t = text.trim();
@@ -277,7 +293,7 @@
         if (v !== null && typeof v === 'object') return { type: 'json', value: v };
       } catch (e) { /* not JSON — fall through */ }
     }
-    var csv = detectCsv(t);
+    var csv = opts && opts.csv === false ? null : detectCsv(t);
     if (csv) return csv;
     if (MD_RE.test(t)) return { type: 'markdown' };
     return { type: 'text' };

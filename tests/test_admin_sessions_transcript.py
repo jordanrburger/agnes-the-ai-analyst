@@ -360,3 +360,44 @@ class TestSessionTokenTotalCountsEachMessageOnce:
             _line("assistant", "a3", [{"type": "text", "text": "z"}], usage=USAGE),
         ]
         assert _sum_usage_from_turns(turns)["input"] == 20
+
+
+class TestReviewFixes:
+    def test_usage_survives_a_thinking_first_line(self):
+        """Extended thinking: the message's first line holds only a thinking
+        block (no rendered event); its usage must ride on the next line."""
+        events = _render_transcript(
+            [
+                _line("assistant", "a1", [{"type": "thinking", "thinking": "hmm"}], id="msg_1", usage=USAGE),
+                _line("assistant", "a2", [{"type": "text", "text": "answer"}], id="msg_1", usage=USAGE),
+            ]
+        )
+        assert [e.get("usage") for e in events] == [
+            {"input": 10, "output": 5, "cache_read": 100, "cache_creation": 7}
+        ]
+
+    def test_synthetic_zero_usage_line_does_not_void_turn_cost(self):
+        from src.llm_pricing import cost_usd
+
+        turns = [
+            _line("user", "u1", "q"),
+            _line(
+                "assistant",
+                "a1",
+                [{"type": "text", "text": "r"}],
+                id="m1",
+                model="claude-opus-4-8",
+                usage={"input_tokens": 1_000_000, "output_tokens": 0},
+            ),
+            _line(
+                "assistant",
+                "a2",
+                [{"type": "text", "text": "API Error"}],
+                id="m2",
+                model="<synthetic>",
+                usage={"input_tokens": 0, "output_tokens": 0},
+            ),
+        ]
+        assert _turn_costs(turns) == [
+            {"turn_key": "u1", "cost_usd": round(cost_usd(model="claude-opus-4-8", input_tokens=1_000_000), 6)}
+        ]

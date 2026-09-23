@@ -227,7 +227,8 @@
   // `plainCls` styles text that classifies as plain: conversation prose reads
   // as prose (`td-text`), tool output keeps the monospace block (`td-pre`).
   function renderPretty(text, plainCls) {
-    var c = M.classifyContent(text);
+    // Conversation text (plainCls set) never goes through table detection.
+    var c = M.classifyContent(text, plainCls ? { csv: false } : null);
     if (c.type === 'json') {
       var j = el('div', 'td-json');
       j.appendChild(renderJsonTree(c.value, 0, null));
@@ -704,6 +705,9 @@
       }
     })
     .catch(function (e) {
-      loading.textContent = 'Failed to load transcript: ' + e.message;
+      // `loading` is already detached once rendering started, so a throw
+      // there must land in the page, never in a node nobody can see.
+      if (loading.isConnected) loading.remove();
+      eventsRoot.appendChild(el('div', 'obs-empty', 'Failed to render transcript: ' + e.message));
     });
 })();

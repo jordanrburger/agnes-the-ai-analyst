@@ -346,3 +346,12 @@ class TestDetailPagePairsCallsWithResults:
         assert "/admin/activity?user_id=" in t, (
             "the header must link into the activity timeline for the session's user"
         )
+
+
+class TestRenderFailureIsVisible:
+    def test_a_render_exception_reaches_the_page(self):
+        """The loading node is detached before rendering; a throw during
+        rendering must append its message to the events root, not to it."""
+        js = Path("app/web/static/js/session_transcript.js").read_text(encoding="utf-8")
+        tail = js[js.index(".catch(function (e) {") :]
+        assert "eventsRoot.appendChild" in tail.split("});")[0]
