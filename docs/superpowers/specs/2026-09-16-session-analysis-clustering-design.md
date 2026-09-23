@@ -1,6 +1,6 @@
 # Session Analysis — Embeddings & Clustering (increment 2)
 
-**Status:** Implemented (see docs/superpowers/plans/2026-09-16-session-analysis-clustering.md; shipped as migration `0144_session_topics`)
+**Status:** Implemented (see docs/superpowers/plans/2026-09-16-session-analysis-clustering.md; shipped as migration `0145_session_topics`)
 **Date:** 2026-09-16
 **Umbrella:** TEAG-23
 **Predecessor:** [`2026-09-14-session-analysis-facet-extraction-design.md`](2026-09-14-session-analysis-facet-extraction-design.md)
@@ -215,7 +215,7 @@ the other explains.
 
 ## Storage
 
-Four new tables, one Alembic revision (`0144_session_topics`, parented on
+Four new tables, one Alembic revision (`0145_session_topics`, parented on
 `0138_session_annotations`). It was authored as `0123` against the head of the
 day; by the time the branch first landed, `main` had taken `0123` twice over,
 so it was renumbered to `0138` on rebase — and then, before this branch itself

@@ -195,5 +195,6 @@
 0141_upload_send_claim
 0142_upload_send_attempted
 0143_issue_removed_ids
-0144_session_topics
-0145_facet_embedding_model
+0144_session_saved_views
+0145_session_topics
+0146_facet_embedding_model
