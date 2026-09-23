@@ -42,6 +42,10 @@
 		# submission is hard-bound and blocks rollback). Skipping
 		# `includeSubDomains` because we don't control subdomains.
 		Strict-Transport-Security "max-age=31536000"
+		# Prevent clickjacking. Set for the whole site here and REMOVED again
+		# for proxied Data App content just below — see that block for why it
+		# is written as a removal rather than a narrower set.
+		X-Frame-Options "DENY"
 		# Prevent MIME-type sniffing — browser must honor declared Content-Type
 		X-Content-Type-Options "nosniff"
 		# Limit referrer leakage to origin on same-site navigations only
@@ -50,16 +54,26 @@
 		-Server
 	}
 
-	# Clickjacking protection, everywhere EXCEPT proxied Data App content.
+	# Let proxied Data App content be framed.
 	#
-	# This mirrors `app/middleware/security_headers.py`, which already skips
-	# its framing headers for `^/apps/[^/]+/` on purpose — a hosted app is
-	# user-authored content that legitimately relies on being embedded, and
-	# the in-chat preview pane (`agnes_data_app_preview`) frames exactly that
-	# path. The app's skip was inert while this block set the header for the
-	# whole site: Caddy's `header` SETS the value, so the edge re-added what
-	# the app had deliberately left off, and the preview iframe rendered
-	# "<host> refused to connect" on every deployment behind this proxy.
+	# `app/middleware/security_headers.py` already skips its framing headers
+	# for `^/apps/[^/]+/` on purpose — a hosted app is user-authored content
+	# that legitimately relies on being embedded, and the in-chat preview pane
+	# (`agnes_data_app_preview`) frames exactly that path. That skip was inert
+	# while this site set the header unconditionally: Caddy's `header` SETS the
+	# value, so the edge re-added what the app had deliberately left off, and
+	# the preview iframe rendered "<host> refused to connect" on every
+	# deployment behind this proxy.
+	#
+	# WHY A REMOVAL AND NOT `header @not_data_app X-Frame-Options "DENY"`:
+	# that form adapts to a single UNMATCHED handler in THIS config — Caddy
+	# folds the matcher-scoped set into the `header` block above and the
+	# exemption silently disappears. It survives in a minimal Caddyfile, which
+	# is exactly what makes it a trap: `caddy validate` passes, the file reads
+	# correctly, and the header is still on every path. Verified by adapting
+	# the real file and reading the JSON — the removal below keeps its matcher,
+	# the scoped set does not. `tests/test_caddyfile_data_app_framing.py`
+	# asserts both halves against Caddy's own adapter.
 	#
 	# Safe because framing an app cross-site carries no credentials: every
 	# cookie here is `SameSite=Lax` or stricter (the session cookies, and the
@@ -73,8 +87,8 @@
 	# Two path segments (`/apps`, `/apps/<slug>`) are the Agnes-owned list and
 	# detail pages, not app content — they keep the header, same split the
 	# middleware's `_DATA_APP_PROXY_PATH_RE` makes.
-	@not_data_app not path_regexp ^/apps/[^/]+/
-	header @not_data_app X-Frame-Options "DENY"
+	@data_app path_regexp ^/apps/[^/]+/
+	header @data_app -X-Frame-Options
 
 	# Direct file_server for parquet downloads — bypasses uvicorn so a
 	# multi-GB pull from one analyst can't starve the app workers and
