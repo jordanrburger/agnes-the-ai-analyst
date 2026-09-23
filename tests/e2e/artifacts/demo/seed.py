@@ -97,7 +97,7 @@ T = {
 }
 TRASHED_TITLE = T["14"]
 
-# Optional: a tester's own step-by-step plan (any Markdown file, e.g. a
+# Optional: a tester's own step-by-step plan (a Markdown or HTML file, e.g. a
 # translated copy) published as a private artifact next to the guide, so it
 # is read in Agnes and survives the sweep. Set AGNES_DEMO_PLAN=<path>.
 PLAN_FILE = os.environ.get("AGNES_DEMO_PLAN", "").strip()
@@ -952,7 +952,9 @@ def main() -> None:
         links[f"P{key}_REVIEW"] = a["review_url"]
     guide = seed_guide(c, state, [r for r in rows if r["no"] != "14"], links)
     if PLAN_FILE:
-        plan = upsert(c, state, T["plan"], {"markdown": Path(PLAN_FILE).read_text(encoding="utf-8")})
+        plan_text = Path(PLAN_FILE).read_text(encoding="utf-8")
+        plan_kind = "html" if PLAN_FILE.lower().endswith((".html", ".htm")) else "markdown"
+        plan = upsert(c, state, T["plan"], {plan_kind: plan_text})
         step(f"{T['plan']}: {dc.MAIN}/artifacts/{plan['id']}  (from {PLAN_FILE})")
     save_state(state)
 
