@@ -15,6 +15,13 @@ Schedule formats:
                              (``9-17``), and steps (``*/15``). day-of-week
                              is 0-6 (0 = Sunday). e.g. ``cron 0 5 * * 1``
                              = 05:00 UTC every Monday.
+    "on_change"            - checked every sync cycle; extracted only when
+                             the upstream source reports a change (Keboola
+                             Storage change detection, see
+                             connectors/keboola/change_detection.py).
+    "manual"               - never picked up by the cadence sweep; only an
+                             explicit ``POST /api/sync/trigger`` with
+                             ``tables=[...]`` extracts it.
 """
 
 import logging
@@ -155,6 +162,24 @@ def format_duration_minutes(minutes: int) -> str:
     return f"{minutes} {'minute' if minutes == 1 else 'minutes'}"
 
 
+def classify_schedule(schedule: Optional[str]) -> str:
+    """Refresh mode a table_registry.sync_schedule string expresses.
+
+    'on_change' — check Keboola Storage on every sync cycle, download only
+    when the table changed upstream; 'manual' — never on the cadence sweep;
+    'always' — empty/None, extracted on every sweep (legacy default);
+    'scheduled' — every/daily/cron, extracted whenever due, unconditionally.
+    """
+    s = (schedule or "").strip().lower()
+    if not s:
+        return "always"
+    if s == "on_change":
+        return "on_change"
+    if s == "manual":
+        return "manual"
+    return "scheduled"
+
+
 def is_table_due(
     schedule: str,
     last_sync_iso: Optional[str],
@@ -172,6 +197,17 @@ def is_table_due(
     """
     if now is None:
         now = datetime.now(timezone.utc)
+
+    schedule_norm = (schedule or "").strip().lower()
+    if schedule_norm == "manual":
+        # Never picked up by the cadence sweep; only an explicit
+        # tables=[...] trigger extracts it (that path never calls
+        # is_table_due at all).
+        return False
+    if schedule_norm == "on_change":
+        # Checked on every sweep; the actual "did it change" decision is
+        # made downstream (Keboola Storage lookup), not here.
+        return True
 
     # Never synced -> always due
     if not last_sync_iso:
@@ -442,6 +478,9 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
         month/day-of-week cron with ``*``, comma lists, ranges, and steps.
         Each field is validated against its range (minute 0-59, hour 0-23,
         day-of-month 1-31, month 1-12, day-of-week 0-6).
+      - ``"on_change"`` — checked on every sync cycle; extracted only when
+        the upstream source reports a change.
+      - ``"manual"`` — never picked up by the cadence sweep.
 
     Anything else — including ``None``, empty string, or a parseable-looking
     but out-of-range value (``"daily 25:00"`` or ``"cron 99 5 7 * *"``) —
@@ -451,6 +490,8 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
     """
     if not schedule or not isinstance(schedule, str):
         return False
+    if schedule in ("on_change", "manual"):
+        return True
     interval = parse_interval_minutes(schedule)
     if interval is not None:
         return interval >= 0

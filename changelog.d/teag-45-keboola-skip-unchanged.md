@@ -17,6 +17,6 @@
   project — re-extracts even when Storage stood still) and the upstream stamp is older than the
   extraction by a 60 s safety margin. Every doubt (no extract yet, alias
   table, listing failed, last sync errored) resolves to extracting, and `POST /api/sync/trigger`
-  with `tables=[...]` always extracts. Switch `keboola_skip_unchanged`
-  (`data_source.keboola.skip_unchanged` / `AGNES_KEBOOLA_SKIP_UNCHANGED`, on by
-  default) restores the old download-everything behaviour when off.
+  with `tables=[...]` always extracts. This check applies only to a table whose
+  `sync_schedule` requests it (`on_change`) — see the follow-up fragment for
+  the per-table refresh mode this shipped as.

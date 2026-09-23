@@ -1229,18 +1229,23 @@ def _keboola_extract_surface(registry_rows: list) -> list:
 
 def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
     """Remove from ``table_configs`` (in place) every due Keboola ``local``
-    row whose Storage table has not changed since its parquet was extracted,
-    and return one skip record per removed row.
+    row whose ``sync_schedule`` requests the ``on_change`` refresh mode AND
+    whose Storage table has not changed since its parquet was extracted, and
+    return one skip record per removed row.
 
-    The cadence sweep's cost used to be "every due table, downloaded again",
-    so an operator wanting fresh data had to place the ``sync_schedule``
-    after their Keboola flow and hope. With this check a sweep asks Storage
-    first — one bucket listing per connection per tick — and downloads only
-    what moved, which is what makes a short schedule affordable. The rule
-    and its fail-open cases live in ``connectors.keboola.change_detection``;
-    this is the plumbing: resolve each connection's credential, read the
-    extract's ``_meta.extracted_at``, and exclude rows whose last sync
-    errored (their parquet may be stale or missing whatever Storage says).
+    This is a PER-TABLE opt-in, not a global switch: a table's
+    ``sync_schedule`` decides whether ``daily 03:00`` means "download at
+    03:00" (the default, ``always``/``scheduled`` — extracted whenever due,
+    unconditionally, exactly as before this check existed) or "check Storage
+    at 03:00 and download only if it changed" (``sync_schedule='on_change'``).
+    See :func:`src.scheduler.classify_schedule`. With ``on_change`` a sweep
+    asks Storage first — one bucket listing per connection per tick — and
+    downloads only what moved, which is what makes a short schedule
+    affordable. The rule and its fail-open cases live in
+    ``connectors.keboola.change_detection``; this is the plumbing: resolve
+    each connection's credential, read the extract's ``_meta.extracted_at``,
+    and exclude rows whose last sync errored (their parquet may be stale or
+    missing whatever Storage says).
 
     Only the bare sweep calls this. A ``tables=[...]`` trigger is an operator
     saying "sync these now" and bypasses it, the same way it bypasses
@@ -1252,19 +1257,15 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
 
     Never raises: any failure logs and returns ``[]`` with the list intact.
     """
-    from app.switches import switch_value
-
-    try:
-        if not switch_value("keboola_skip_unchanged"):
-            return []
-    except Exception:
-        logger.exception("keboola change detection: switch lookup failed — extracting every due table")
-        return []
+    from src.scheduler import classify_schedule
 
     candidates = [
         tc
         for tc in table_configs
-        if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("bucket")
+        if _is_keboola_row(tc)
+        and (tc.get("query_mode") or "local") == "local"
+        and tc.get("bucket")
+        and classify_schedule(tc.get("sync_schedule")) == "on_change"
     ]
     if not candidates:
         return []
@@ -1272,9 +1273,11 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
     try:
         from connectors.keboola.change_detection import (
             fetch_upstream_change_times,
+            keboola_table_id,
             local_data_present,
             read_extracted_at,
             read_extraction_fingerprints,
+            record_change_checks,
             resolve_connection_identity,
             select_unchanged,
         )
@@ -1299,6 +1302,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
                 failed_names.add(tc["name"])
 
         skipped: list[dict] = []
+        checked_at_iso = datetime.now(UTC).isoformat()
         for conn_id, group in group_keboola_rows_by_connection(candidates).items():
             try:
                 url, token = _resolve_keboola_credentials(conn_id)
@@ -1315,17 +1319,30 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             if identity is None:
                 continue
             upstream = fetch_upstream_change_times(client.list_tables, [tc["bucket"] for tc in group])
-            skipped.extend(
-                select_unchanged(
-                    group,
-                    upstream,
-                    extracted_at,
-                    failed_names,
-                    data_present=lambda name: local_data_present(extract_dir, name),
-                    fingerprints=fingerprints,
-                    connection_identity=identity,
-                )
+            group_skipped = select_unchanged(
+                group,
+                upstream,
+                extracted_at,
+                failed_names,
+                data_present=lambda name: local_data_present(extract_dir, name),
+                fingerprints=fingerprints,
+                connection_identity=identity,
             )
+            skipped.extend(group_skipped)
+            skipped_names = {s["table"] for s in group_skipped}
+            checks = {}
+            for tc in group:
+                name = tc.get("name")
+                if not name:
+                    continue
+
+                times = upstream.get(keboola_table_id(tc) or "")
+                checks[name] = {
+                    "checked_at": checked_at_iso,
+                    "upstream_changed_at": times.newest.isoformat() if times and times.newest else None,
+                    "outcome": "skipped" if name in skipped_names else None,
+                }
+            record_change_checks(extract_dir, checks)
     except Exception:
         logger.exception("keboola change detection failed — extracting every due table")
         return []

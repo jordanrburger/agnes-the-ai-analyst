@@ -8,8 +8,15 @@ data therefore had to guess when their Keboola flow finishes and place the
 flow had run. Storage already knows when a table last received data
 (``lastImportDate``) and when anything about it last changed
 (``lastChangeDate``), so a sweep can ask first and download only what moved.
-That makes a short schedule (``every 5m``) cost one Storage listing per
-bucket per tick instead of one export per table.
+
+This check is a PER-TABLE opt-in, not a blanket behavior: it only applies to
+a row whose ``sync_schedule`` is the ``on_change`` refresh mode (see
+:func:`src.scheduler.classify_schedule`). Any other schedule — empty,
+``daily HH:MM``, ``every Nm``/``Nh``, ``cron ...`` — downloads unconditionally
+whenever due, exactly as before this module existed; ``daily 03:00``
+continues to mean "download at 03:00". With ``on_change`` a short check
+cadence costs one Storage listing per bucket per tick instead of one export
+per table.
 
 What the decision compares:
 
@@ -288,10 +295,41 @@ def resolve_connection_identity(verify_token: Callable[[], dict], stack_url: str
     return f"{(stack_url or '').strip().rstrip('/').lower()}|project:{owner_id}"
 
 
-def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
-    """``table_name -> fingerprint`` recorded by earlier extractions; ``{}``
-    when the file is missing or unreadable (nothing can then be proven to
-    match, so nothing is skipped)."""
+#: Sidecar schema version. v1 was ``{"tables": {name: "<fp>"}}`` (bare
+#: fingerprint strings). v2 upgrades each entry to a small record
+#: (``fp``, ``checked_at``, ``upstream_changed_at``, ``last_outcome``) so the
+#: admin UI can show per-table freshness without a second file. Reading stays
+#: backward compatible with a v1 file — a bare string entry is normalised to
+#: a record with everything but ``fp`` set to ``None``.
+SIDECAR_VERSION = 2
+
+_EMPTY_STATUS_FIELDS = {"checked_at": None, "upstream_changed_at": None, "last_outcome": None}
+
+
+def _normalize_table_entry(value: object) -> dict:
+    """Coerce one raw ``tables[name]`` JSON value (v1 bare string or v2
+    record) into the full v2 shape. Anything else (wrong type) is dropped by
+    the caller before this is reached."""
+    if isinstance(value, str):
+        return {"fp": value, **_EMPTY_STATUS_FIELDS}
+    if isinstance(value, dict):
+        return {
+            "fp": value.get("fp") if isinstance(value.get("fp"), str) else None,
+            "checked_at": value.get("checked_at") if isinstance(value.get("checked_at"), str) else None,
+            "upstream_changed_at": value.get("upstream_changed_at")
+            if isinstance(value.get("upstream_changed_at"), str)
+            else None,
+            "last_outcome": value.get("last_outcome") if isinstance(value.get("last_outcome"), str) else None,
+        }
+    return dict(_EMPTY_STATUS_FIELDS, fp=None)
+
+
+def read_table_status(extract_dir: Path) -> dict[str, dict]:
+    """``table_name -> {"fp", "checked_at", "upstream_changed_at",
+    "last_outcome"}`` recorded by earlier extractions and change checks;
+    ``{}`` when the file is missing or unreadable. Normalises a v1 file (bare
+    fingerprint strings) into the same shape with every status field
+    ``None``, so a caller never needs to branch on sidecar version."""
     path = extract_dir / FINGERPRINT_FILE
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -303,14 +341,36 @@ def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
     tables = raw.get("tables") if isinstance(raw, dict) else None
     if not isinstance(tables, dict):
         return {}
-    return {str(k): str(v) for k, v in tables.items() if isinstance(v, str)}
+    out: dict[str, dict] = {}
+    for name, value in tables.items():
+        entry = _normalize_table_entry(value)
+        if entry["fp"] is not None:
+            out[str(name)] = entry
+    return out
+
+
+def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
+    """``table_name -> fingerprint`` recorded by earlier extractions; ``{}``
+    when the file is missing or unreadable (nothing can then be proven to
+    match, so nothing is skipped). Reads either sidecar version — see
+    :func:`read_table_status` for the full per-table record."""
+    return {name: entry["fp"] for name, entry in read_table_status(extract_dir).items()}
+
+
+def _write_sidecar(extract_dir: Path, tables: dict[str, dict]) -> None:
+    """Atomic write of the v2 sidecar. Caller holds the lock."""
+    path = extract_dir / FINGERPRINT_FILE
+    fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"version": SIDECAR_VERSION, "tables": tables}, fh, sort_keys=True, indent=1)
+    os.replace(tmp, path)
 
 
 def prune_extraction_fingerprints(extract_dir: Path, live_names: set[str] | frozenset[str]) -> None:
-    """Remove every recorded fingerprint whose table is not in ``live_names``
-    (the registry's current Keboola ``local`` rows). A record for an
-    unregistered or renamed table can never match again, so without this the
-    derived-state file only ever grows. Same lock and atomic replace as
+    """Remove every recorded entry whose table is not in ``live_names`` (the
+    registry's current Keboola ``local`` rows). A record for an unregistered
+    or renamed table can never match again, so without this the derived-state
+    file only ever grows. Same lock and atomic replace as
     :func:`write_extraction_fingerprints`; a no-op when nothing is stale.
     Never raises."""
     path = extract_dir / FINGERPRINT_FILE
@@ -322,14 +382,11 @@ def prune_extraction_fingerprints(extract_dir: Path, live_names: set[str] | froz
         with open(extract_dir / "change_detection.lock", "a+", encoding="utf-8") as lock_fh:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
             try:
-                current = read_extraction_fingerprints(extract_dir)
-                kept = {name: fp for name, fp in current.items() if name in live_names}
+                current = read_table_status(extract_dir)
+                kept = {name: entry for name, entry in current.items() if name in live_names}
                 if len(kept) == len(current):
                     return
-                fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"version": 1, "tables": kept}, fh, sort_keys=True, indent=1)
-                os.replace(tmp, path)
+                _write_sidecar(extract_dir, kept)
                 logger.info(
                     "keboola change detection: pruned %d record(s) for tables no longer registered as local",
                     len(current) - len(kept),
@@ -347,13 +404,15 @@ def write_extraction_fingerprints(
 ) -> None:
     """Record the current fingerprint of every row in ``rows`` — the tables
     an extraction just produced through the connection ``connection_identity``
-    names — merging into what earlier runs recorded. The read-merge-write
-    runs under an advisory ``flock`` (``change_detection.lock``) so two
-    processes recording at once (a cadence sweep and a registration-time
-    rebuild) cannot drop each other's entries, and the file itself is
-    replaced atomically so a crash mid-write leaves the previous file, never
-    a truncated one. Never raises: a failure here only means the next sweep
-    re-extracts these tables."""
+    names — merging into what earlier runs recorded. Sets ``fp`` and
+    ``last_outcome="extracted"``, preserving any ``checked_at`` /
+    ``upstream_changed_at`` an earlier change check already recorded for the
+    table. The read-merge-write runs under an advisory ``flock``
+    (``change_detection.lock``) so two processes recording at once (a cadence
+    sweep and a registration-time rebuild) cannot drop each other's entries,
+    and the file itself is replaced atomically so a crash mid-write leaves
+    the previous file, never a truncated one. Never raises: a failure here
+    only means the next sweep re-extracts these tables."""
     rows = list(rows)
     if not rows:
         return
@@ -365,19 +424,67 @@ def write_extraction_fingerprints(
         with open(extract_dir / "change_detection.lock", "a+", encoding="utf-8") as lock_fh:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
             try:
-                merged = read_extraction_fingerprints(extract_dir)
+                merged = read_table_status(extract_dir)
                 for row in rows:
                     name = row.get("name")
                     if name:
-                        merged[str(name)] = extraction_fingerprint(row, connection_identity)
-                fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"version": 1, "tables": merged}, fh, sort_keys=True, indent=1)
-                os.replace(tmp, path)
+                        existing = merged.get(str(name), dict(_EMPTY_STATUS_FIELDS, fp=None))
+                        merged[str(name)] = {
+                            "fp": extraction_fingerprint(row, connection_identity),
+                            "checked_at": existing.get("checked_at"),
+                            "upstream_changed_at": existing.get("upstream_changed_at"),
+                            "last_outcome": "extracted",
+                        }
+                _write_sidecar(extract_dir, merged)
             finally:
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
     except Exception as exc:  # noqa: BLE001 — fail open
         logger.warning("keboola change detection: cannot write %s (%s) — next sweep re-extracts", path, exc)
+
+
+def record_change_checks(extract_dir: Path, checks: dict[str, dict]) -> None:
+    """Stamp the sidecar with what an ``on_change`` Storage lookup just found
+    for each named table, without touching ``fp``.
+
+    ``checks[name]`` is ``{"checked_at": <ISO UTC>, "upstream_changed_at":
+    <ISO UTC>|None, "outcome": "skipped"|None}``: ``outcome="skipped"`` sets
+    ``last_outcome="skipped"``; ``outcome=None`` (the row goes on to be
+    extracted, or extraction fails) leaves ``last_outcome`` as it was — the
+    extraction itself stamps ``"extracted"`` via
+    :func:`write_extraction_fingerprints`, and a table that failed to extract
+    should keep whatever it last had, not be overwritten with a guess.
+    A table with no existing record (never extracted) is skipped: a check
+    stamp with no ``fp`` describes nothing that has ever landed on disk.
+    Never raises."""
+    if not checks:
+        return
+    path = extract_dir / FINGERPRINT_FILE
+    try:
+        import fcntl
+
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        with open(extract_dir / "change_detection.lock", "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                merged = read_table_status(extract_dir)
+                changed = False
+                for name, check in checks.items():
+                    entry = merged.get(str(name))
+                    if entry is None:
+                        continue
+                    entry["checked_at"] = check.get("checked_at")
+                    entry["upstream_changed_at"] = check.get("upstream_changed_at")
+                    outcome = check.get("outcome")
+                    if outcome is not None:
+                        entry["last_outcome"] = outcome
+                    changed = True
+                if not changed:
+                    return
+                _write_sidecar(extract_dir, merged)
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    except Exception as exc:  # noqa: BLE001 — fail open: a stale status only affects the UI
+        logger.warning("keboola change detection: cannot record change checks in %s (%s)", path, exc)
 
 
 def select_unchanged(

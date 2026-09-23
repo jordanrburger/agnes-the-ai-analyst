@@ -322,6 +322,90 @@ class TestFingerprintFile:
         assert set(cd.read_extraction_fingerprints(tmp_path)) == {"orders"}
 
 
+class TestSidecarV2:
+    """The v2 per-table status record (fp / checked_at / upstream_changed_at
+    / last_outcome), read/write compatibility with v1, and record_change_checks."""
+
+    def test_write_stamps_version_2_and_last_outcome_extracted(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        raw = json.loads((tmp_path / cd.FINGERPRINT_FILE).read_text(encoding="utf-8"))
+        assert raw["version"] == 2
+        assert raw["tables"]["orders"]["fp"] == cd.extraction_fingerprint(_row("orders"))
+        assert raw["tables"]["orders"]["last_outcome"] == "extracted"
+        assert raw["tables"]["orders"]["checked_at"] is None
+        assert raw["tables"]["orders"]["upstream_changed_at"] is None
+
+    def test_read_extraction_fingerprints_still_returns_bare_strings(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        assert cd.read_extraction_fingerprints(tmp_path) == {"orders": cd.extraction_fingerprint(_row("orders"))}
+
+    def test_v1_file_reads_as_v2_shape_with_null_status(self, tmp_path):
+        (tmp_path / cd.FINGERPRINT_FILE).write_text(
+            json.dumps({"version": 1, "tables": {"orders": "deadbeef"}}), encoding="utf-8"
+        )
+        status = cd.read_table_status(tmp_path)
+        assert status == {
+            "orders": {"fp": "deadbeef", "checked_at": None, "upstream_changed_at": None, "last_outcome": None}
+        }
+        assert cd.read_extraction_fingerprints(tmp_path) == {"orders": "deadbeef"}
+
+    def test_record_change_checks_stamps_checked_at_and_upstream_changed_at(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        cd.record_change_checks(
+            tmp_path,
+            {"orders": {"checked_at": "2026-09-23T08:00:00+00:00", "upstream_changed_at": None, "outcome": "skipped"}},
+        )
+        status = cd.read_table_status(tmp_path)["orders"]
+        assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
+        assert status["upstream_changed_at"] is None
+        assert status["last_outcome"] == "skipped"
+
+    def test_record_change_checks_with_no_outcome_preserves_last_outcome(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        cd.record_change_checks(
+            tmp_path,
+            {
+                "orders": {
+                    "checked_at": "2026-09-23T08:00:00+00:00",
+                    "upstream_changed_at": "2026-09-23T07:59:30+00:00",
+                    "outcome": None,
+                }
+            },
+        )
+        status = cd.read_table_status(tmp_path)["orders"]
+        assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
+        assert status["upstream_changed_at"] == "2026-09-23T07:59:30+00:00"
+        assert status["last_outcome"] == "extracted", (
+            "outcome=None must not clobber what write_extraction_fingerprints set"
+        )
+
+    def test_record_change_checks_skips_a_table_with_no_existing_record(self, tmp_path):
+        cd.record_change_checks(
+            tmp_path, {"never_extracted": {"checked_at": "x", "upstream_changed_at": None, "outcome": "skipped"}}
+        )
+        assert cd.read_table_status(tmp_path) == {}
+
+    def test_write_extraction_fingerprints_preserves_checked_at(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        cd.record_change_checks(
+            tmp_path,
+            {"orders": {"checked_at": "2026-09-23T08:00:00+00:00", "upstream_changed_at": None, "outcome": "skipped"}},
+        )
+        # A later extraction (the row was re-extracted on a later tick) must
+        # not wipe the checked_at/upstream_changed_at the change check wrote.
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        status = cd.read_table_status(tmp_path)["orders"]
+        assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
+        assert status["last_outcome"] == "extracted"
+
+    def test_prune_keeps_working_on_v2(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders"), _row("gone")])
+        cd.prune_extraction_fingerprints(tmp_path, {"orders"})
+        status = cd.read_table_status(tmp_path)
+        assert set(status) == {"orders"}
+        assert status["orders"]["fp"] == cd.extraction_fingerprint(_row("orders"))
+
+
 # ---- Layer 3: _run_sync end-to-end --------------------------------------------
 
 _SURFACE = ("kbc_orders", "kbc_customers", "kbc_invoices")
@@ -371,13 +455,18 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(data_dir))
     monkeypatch.setenv("KEBOOLA_STACK_URL", "https://example.invalid")
     monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "fake")
-    monkeypatch.delenv("AGNES_KEBOOLA_SKIP_UNCHANGED", raising=False)
 
     conn = _db_mod.get_system_db()
     repo = TableRegistryRepository(conn)
     for name in _SURFACE:
         repo.register(
-            id=name, name=name, source_type="keboola", query_mode="local", bucket="in.c-foo", source_table=name
+            id=name,
+            name=name,
+            source_type="keboola",
+            query_mode="local",
+            bucket="in.c-foo",
+            source_table=name,
+            sync_schedule="on_change",
         )
     registry_rows = repo.list_all()
     _db_mod.close_system_db()
@@ -424,7 +513,7 @@ def harness(tmp_path, monkeypatch):
     return invocations
 
 
-def test_unchanged_tables_are_left_out_and_the_pass_merges(harness):
+def test_unchanged_tables_are_left_out_and_the_pass_merges(harness, tmp_path):
     """Two of three tables last imported before T0 → only the third reaches
     the extractor, with `--merge` so the two keep their views, and the job
     result names them."""
@@ -439,6 +528,14 @@ def test_unchanged_tables_are_left_out_and_the_pass_merges(harness):
     assert sorted(s["table"] for s in sink["skipped_unchanged"]) == ["kbc_customers", "kbc_orders"]
     assert sink["synced_tables"] == ["kbc_invoices"], "a skipped table is not a synced one"
     assert _FakeStorageClient.calls == ["in.c-foo"], "one listing per bucket, not one per table"
+
+    status = cd.read_table_status(tmp_path / "data" / "extracts" / "keboola")
+    assert status["kbc_orders"]["last_outcome"] == "skipped"
+    assert status["kbc_customers"]["last_outcome"] == "skipped"
+    assert status["kbc_orders"]["checked_at"] is not None
+    assert status["kbc_invoices"]["last_outcome"] == "extracted", (
+        "the extracted row's outcome is stamped by write_extraction_fingerprints, not the change check"
+    )
 
 
 def test_nothing_changed_means_no_extractor_run_at_all(harness):
@@ -478,8 +575,27 @@ def test_an_explicit_trigger_extracts_even_an_unchanged_table(harness):
     assert _FakeStorageClient.calls == [], "no Storage lookup on the explicit path"
 
 
-def test_switch_off_restores_download_everything(harness, monkeypatch):
-    monkeypatch.setenv("AGNES_KEBOOLA_SKIP_UNCHANGED", "false")
+def test_a_scheduled_row_extracts_unconditionally_with_no_storage_lookup(harness, tmp_path, monkeypatch):
+    """A table on a plain cadence (`every 1m`, not `on_change`) means
+    "download when due" — exactly the pre-#2758 behaviour. It must be
+    extracted even though Storage would say it is unchanged, and no bucket
+    listing may happen at all when every due row is like this one."""
+    import src.db as _db_mod
+
+    conn = _db_mod.get_system_db()
+    repo = TableRegistryRepository(conn)
+    for name in _SURFACE:
+        repo.register(
+            id=name,
+            name=name,
+            source_type="keboola",
+            query_mode="local",
+            bucket="in.c-foo",
+            source_table=name,
+            sync_schedule="every 1m",
+        )
+    _db_mod.close_system_db()
+    # Due: last_sync (from sync_state, unset here) is None -> always due.
     _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=EARLIER, kbc_invoices=EARLIER)
     sink: dict = {}
 
@@ -488,7 +604,62 @@ def test_switch_off_restores_download_everything(harness, monkeypatch):
     assert len(harness) == 1
     assert sorted(harness[0]["tables"]) == sorted(_SURFACE)
     assert sink["skipped_unchanged"] == []
-    assert _FakeStorageClient.calls == []
+    assert _FakeStorageClient.calls == [], "a scheduled (non on_change) row never triggers a Storage lookup"
+
+
+def test_a_manual_row_is_never_in_the_bare_sweep_but_extracts_on_explicit_trigger(harness, tmp_path):
+    import src.db as _db_mod
+
+    conn = _db_mod.get_system_db()
+    TableRegistryRepository(conn).register(
+        id="kbc_orders",
+        name="kbc_orders",
+        source_type="keboola",
+        query_mode="local",
+        bucket="in.c-foo",
+        source_table="kbc_orders",
+        sync_schedule="manual",
+    )
+    _db_mod.close_system_db()
+    _FakeStorageClient.listing = _listing(kbc_customers=LATER, kbc_invoices=LATER)
+
+    sync_module._run_sync(tables=None)
+    assert len(harness) == 1
+    assert "kbc_orders" not in harness[0]["tables"]
+
+    harness.clear()
+    sync_module._run_sync(tables=["kbc_orders"])
+    assert len(harness) == 1
+    assert harness[0]["tables"] == ["kbc_orders"]
+
+
+def test_a_mixed_pass_lists_the_bucket_once_and_skips_only_on_change_rows(harness, tmp_path):
+    """kbc_orders/kbc_customers stay `on_change` (the harness default);
+    kbc_invoices is switched to a plain cadence. Only the on_change rows are
+    checked against Storage, and unchanged ones are skipped; the scheduled
+    row extracts unconditionally alongside them."""
+    import src.db as _db_mod
+
+    conn = _db_mod.get_system_db()
+    TableRegistryRepository(conn).register(
+        id="kbc_invoices",
+        name="kbc_invoices",
+        source_type="keboola",
+        query_mode="local",
+        bucket="in.c-foo",
+        source_table="kbc_invoices",
+        sync_schedule="every 1m",
+    )
+    _db_mod.close_system_db()
+    _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=LATER)
+    sink: dict = {}
+
+    sync_module._run_sync(tables=None, result_sink=sink)
+
+    assert len(harness) == 1
+    assert sorted(harness[0]["tables"]) == ["kbc_customers", "kbc_invoices"]
+    assert sorted(s["table"] for s in sink["skipped_unchanged"]) == ["kbc_orders"]
+    assert _FakeStorageClient.calls == ["in.c-foo"], "one listing for the bucket, covering only the on_change rows"
 
 
 def test_a_storage_failure_falls_open_to_extracting(harness, monkeypatch):
@@ -533,6 +704,7 @@ def test_an_edited_filter_re_extracts_even_when_storage_stood_still(harness, tmp
         query_mode="local",
         bucket="in.c-foo",
         source_table="kbc_orders",
+        sync_schedule="on_change",
         where_filters='[{"column": "country", "operator": "eq", "values": ["DE"]}]',
     )
     edited_row = TableRegistryRepository(conn).get("kbc_orders")
