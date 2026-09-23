@@ -63,6 +63,14 @@
   .zero-explain {
     font-size: 12.5px; color: var(--ds-text-secondary); margin: -8px 0 18px;
   }
+  /* What the run this page started actually did — refreshed, skipped as
+     unchanged upstream, failed. Same voice as `.zero-explain`: a quiet line
+     under the toolbar, not a card, because on a healthy instance the usual
+     answer is "nothing had changed" and that must not look like an alarm. */
+  .run-summary {
+    font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 14px;
+  }
+  .run-summary strong { color: var(--ds-text-primary); font-weight: 600; }
 
   .error-cell { font-size: 11px; color: var(--ds-accent-danger-ink); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -137,6 +145,12 @@
      it — it disappears, and a failed sync is exactly the state an admin comes
      back to this page to understand. Persistent until the next trigger. #}
   <div class="apg-strip apg-strip--warn apg-strip--block" id="sync-job-error" role="alert" hidden></div>
+  {# The same run's tally when it finished: how many tables were actually
+     re-downloaded, how many the sweep left alone because Storage reported
+     nothing newer than the parquet on disk (`skipped_unchanged`), how many
+     failed. Without it a sweep that skipped everything looked identical to a
+     tick where nothing was due. #}
+  <div class="run-summary" id="sync-run-summary" role="status" aria-live="polite" hidden></div>
 
   <!-- Summary cards -->
   <div class="sync-summary">
@@ -348,14 +362,44 @@ async function loadRegistry() {
 // resolved into an outcome rather than just an absence of a lock.
 let lastJobId = null;
 
+// The `data-refresh` job stores `_run_sync`'s result_sink under
+// payload.result: `synced_tables` (re-downloaded this run), `skipped_unchanged`
+// (due, but Storage reported nothing newer than the parquet on disk — see
+// connectors/keboola/change_detection.py), `materialized`, `errors`.
+function renderRunSummary(job) {
+  const el = document.getElementById("sync-run-summary");
+  if (!el) return;
+  const result = (job.payload && job.payload.result) || null;
+  if (!result) { el.hidden = true; return; }
+  const refreshed = Array.isArray(result.synced_tables) ? result.synced_tables.length : 0;
+  const skipped = Array.isArray(result.skipped_unchanged) ? result.skipped_unchanged : [];
+  const failed = Array.isArray(result.errors) ? result.errors.length : 0;
+  const parts = [`<strong>${refreshed}</strong> refreshed`];
+  if (skipped.length) {
+    const names = skipped.map(s => esc(s.table)).join(", ");
+    parts.push(`<strong>${skipped.length}</strong> unchanged upstream, skipped <span title="${names}">(${names})</span>`);
+  }
+  if (failed) parts.push(`<strong>${failed}</strong> failed`);
+  const when = job.finished_at ? " · " + fmtDate(job.finished_at) : "";
+  el.innerHTML = "Last run: " + parts.join(" · ") + when;
+  el.hidden = false;
+}
+
 async function reportJobOutcome() {
   if (!lastJobId) return;
   const jobId = lastJobId;
-  lastJobId = null;
   try {
     const r = await fetch("/api/jobs/" + encodeURIComponent(jobId), { credentials: "include" });
-    if (!r.ok) return;
+    if (!r.ok) { lastJobId = null; return; }
     const job = (await r.json()).job || {};
+    // The lock badge is not the job: on a role-split deployment the API's
+    // trigger hold lapses while the worker is still extracting, so a job
+    // fetched here can still be queued/running. Keep following it until it
+    // is terminal, and only then report — clearing the id on a non-terminal
+    // answer meant the run's tally was never shown.
+    if (job.status === "queued" || job.status === "running") return;
+    lastJobId = null;
+    renderRunSummary(job);
     if (job.status === "failed" || job.error) {
       const banner = document.getElementById("sync-job-error");
       if (banner) {
@@ -379,15 +423,19 @@ async function checkStatus() {
     const label = document.getElementById("status-label");
     const finished = wasSyncing && !data.locked;
     wasSyncing = !!data.locked;
-    badge.className = "sync-status-badge " + (wasSyncing ? "running" : "idle");
-    label.textContent = wasSyncing ? "Syncing…" : "Idle";
     if (wasSyncing || finished || !registryLoaded) await loadRegistry();
-    if (finished) await reportJobOutcome();
+    // Follow the job this page started until it is terminal — not only on
+    // the lock's falling edge. On a role-split deployment the API's lock
+    // lapses while the worker still extracts, so the job is what says done.
+    if (!data.locked && (finished || lastJobId)) await reportJobOutcome();
+    const syncing = wasSyncing || !!lastJobId;
+    badge.className = "sync-status-badge " + (syncing ? "running" : "idle");
+    label.textContent = syncing ? "Syncing…" : "Idle";
   } catch (_) {
   } finally {
     statusPending = false;
     // Schedule only after all work settles, including a slow registry read.
-    pollTimer = setTimeout(checkStatus, wasSyncing ? 3000 : 5000);
+    pollTimer = setTimeout(checkStatus, (wasSyncing || lastJobId) ? 3000 : 5000);
   }
 }
 
@@ -409,6 +457,11 @@ document.getElementById("trigger-btn").addEventListener("click", async () => {
       const body = await r.json().catch(() => ({}));
       const jobId = body.detail && body.detail.job_id;
       toast(jobId ? "Sync already running (job " + jobId + ")" : "Sync already running", "");
+      // Follow the run that is already in flight exactly like one this page
+      // started: otherwise the badge reads Idle the moment the API's lock
+      // lapses while a split worker is still extracting, and its tally is
+      // never shown.
+      if (jobId) lastJobId = jobId;
       await checkStatus();
     } else {
       const d = await r.json().catch(() => ({}));
