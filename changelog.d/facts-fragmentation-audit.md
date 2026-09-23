@@ -8,9 +8,12 @@
   to one entity), how many clusters today's two ingest-side rules would never
   propose, and how many clusters span DISJOINT collections — the ones where a
   wrong merge would join two tenants' data rather than merely lower quality.
-  Strictly read-only (the session sets `default_transaction_read_only`), safe
-  against a live instance, and `--redact` hashes entity names so the output
-  can leave the instance's operators. The similarity rules live in a new pure
+  Strictly read-only (the connection is opened with
+  `default_transaction_read_only` as a startup option), safe against a live
+  instance, and `--redact` replaces every entity name, collection id and
+  block key with a per-run keyed digest — in the console output and in
+  `--json` alike — so the report can leave the instance's operators without
+  carrying anything reversible. The similarity rules live in a new pure
   `src/facts/resolution.py` — no database, no network — so an audit's number
   and any future candidate proposal can never come from two different
   definitions of "these look like one entity".

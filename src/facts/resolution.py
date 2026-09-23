@@ -104,6 +104,10 @@ _MIN_CORE_CHARS = 4
 _MIN_TYPO_CHARS = 5
 #: An initialism shorter than this is noise, not a name.
 _MIN_ACRONYM_CHARS = 3
+#: At or below this length a name also gets its full one-deletion
+#: neighbourhood as typo blocking keys — the prefix/suffix windows alone
+#: are only provably complete once BOTH names are longer than this.
+_TYPO_NEIGHBOURHOOD_MAX_CHARS = 8
 #: Token overlap at or above this counts as a `fuzzy` candidate.
 _MIN_FUZZY_JACCARD = 0.5
 #: A block bigger than this is a common word rather than N variants of one
@@ -246,11 +250,23 @@ class Pair:
 def _blocks(names: Sequence[Name]) -> dict[tuple[str, ...], list[int]]:
     """Group name indices by cheap keys that any matching pair must share.
 
-    Four keys, each covering a rule the pairwise pass can then confirm:
-    the sorted core (``exact_core``), each individual core token
-    (``subset``/``fuzzy``), the acronym (``acronym``), and a short character
-    prefix (``typo``, whose single edit cannot move the first four
-    characters of both names).
+    Blocking is an optimisation, so it must not change the answer: every
+    pair :func:`classify` would accept has to share at least one key here.
+    ``tests/test_facts_entity_resolution.py`` checks that against brute
+    force, because two earlier key sets looked reasonable and silently
+    dropped whole tiers (a one-token acronym never met the name it
+    abbreviates; a typo in the first four characters split the prefix
+    block).
+
+    - **core / token** — `exact_core`, `subset` and `fuzzy` all require a
+      shared core token, so the sorted core and each individual token suffice.
+    - **acronym** — a one-token name is indexed under ITSELF, and a
+      multi-token name under its initialism, so the two meet on the same key.
+    - **typo** — a four-character prefix and suffix. With one edit and both
+      names at least eight characters, the edit cannot fall inside both
+      windows. Shorter names get their full one-deletion neighbourhood
+      instead (at most nine extra keys each), which closes the short-name
+      and length-boundary cases the two windows miss.
     """
     blocks: dict[tuple[str, ...], list[int]] = {}
 
@@ -261,10 +277,20 @@ def _blocks(names: Sequence[Name]) -> dict[tuple[str, ...], list[int]]:
         add(("core", name.type) + tuple(sorted(name.core_set)), index)
         for token in sorted(name.core_set):
             add(("token", name.type, token), index)
-        if len(name.acronym) >= _MIN_ACRONYM_CHARS:
+
+        if len(name.tokens) == 1:
+            if len(name.normalized) >= _MIN_ACRONYM_CHARS:
+                add(("acronym", name.type, name.normalized), index)
+        elif len(name.acronym) >= _MIN_ACRONYM_CHARS:
             add(("acronym", name.type, name.acronym), index)
-            add(("acronym", name.type, name.normalized), index)
-        add(("prefix", name.type, name.normalized[:4]), index)
+
+        norm = name.normalized
+        add(("typo", name.type, norm[:4]), index)
+        add(("typo", name.type, norm[-4:]), index)
+        if len(norm) <= _TYPO_NEIGHBOURHOOD_MAX_CHARS:
+            add(("typo", name.type, norm), index)
+            for k in range(len(norm)):
+                add(("typo", name.type, norm[:k] + norm[k + 1 :]), index)
     return blocks
 
 
@@ -400,16 +426,62 @@ def fact_level_summary(
     carries several aliases — that is precisely what a completed
     ``merge_facts`` leaves behind, and counting those as duplicates would
     make the graph look worse every time somebody repaired it. Only a
-    cluster spanning two or more distinct ``fact_id`` values is fragmentation,
-    and the surplus is the number of nodes that would disappear if each such
-    cluster collapsed to one.
+    grouping spanning two or more distinct ``fact_id`` values is
+    fragmentation, and the surplus is the number of nodes that would
+    disappear if each such grouping collapsed to one.
+
+    Alias clusters are disjoint in ALIAS space but not in FACT space: a
+    fact with two aliases can sit in two different clusters and weld them
+    together. Summing the clusters separately then counts that fact twice
+    and can report more surplus than the graph contains at all (Devin
+    review on #2752). So the clusters are re-united into connected
+    components over FACT ids, and the surplus is counted there.
     """
-    fragmented: list[dict] = []
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        root_a, root_b = find(a), find(b)
+        if root_a == root_b:
+            return
+        # Union by key so the result does not depend on input order.
+        if root_a < root_b:
+            parent[root_b] = root_a
+        else:
+            parent[root_a] = root_b
+
+    aliases_by_fact: dict[str, set[str]] = {}
     for members in clusters:
         ids = sorted({fact_by_key[k] for k in members if k in fact_by_key})
-        if len(ids) < 2:
+        for key in members:
+            fact_id = fact_by_key.get(key)
+            if fact_id is not None:
+                aliases_by_fact.setdefault(fact_id, set()).add(key)
+        for other in ids[1:]:
+            union(ids[0], other)
+
+    components: dict[str, set[str]] = {}
+    for fact_id in list(parent):
+        components.setdefault(find(fact_id), set()).add(fact_id)
+
+    fragmented: list[dict] = []
+    for fact_ids in components.values():
+        if len(fact_ids) < 2:
             continue
-        fragmented.append({"aliases": list(members), "fact_ids": ids})
+        ordered = sorted(fact_ids)
+        fragmented.append(
+            {
+                "aliases": sorted({a for fid in ordered for a in aliases_by_fact.get(fid, ())}),
+                "fact_ids": ordered,
+            }
+        )
+    fragmented.sort(key=lambda entry: entry["fact_ids"])
 
     facts_in_clusters = sum(len(entry["fact_ids"]) for entry in fragmented)
     redundant = facts_in_clusters - len(fragmented)

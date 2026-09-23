@@ -39,7 +39,10 @@ failure, not a quality one.
 `missed-now` is the only part a new resolver would have to earn. The ingest
 path already proposes `possible_duplicate_of` edges from two narrow rules
 (a strict token prefix, and a single-token typo); clusters those rules
-already reach are not an argument for building anything.
+already reach are not an argument for building anything. Only a match
+spanning two *different* facts counts as reached — ingest proposes an edge,
+and there is no self-edge, so a match between two aliases of one
+already-merged fact cannot connect the fact still adrift.
 
 Aliases that already point at the **same** fact are not counted. That is
 the shape a completed `merge_facts` leaves behind, and counting it would
@@ -61,8 +64,17 @@ graph. Exit code `0` means the audit ran, `2` means it could not (no DSN,
 unreachable database, or an instance with no fact graph).
 
 **`--redact` before sharing.** The sampled names are real client, person and
-engagement names. `--redact` replaces each with a short stable hash, keeping
-the cluster readable without carrying the names out of the instance.
+engagement names. `--redact` replaces each with a short keyed digest —
+aliases, collection ids and skipped-block keys alike, in the console output
+*and* in `--json`. The key is random per run, so a report stays internally
+consistent (the same entity reads the same way throughout) while carrying
+nothing that can be reversed with a wordlist afterwards. The cost is that
+two runs are not comparable by hash; keep the unredacted run if you need
+that.
+
+**Read the `INCOMPLETE` line if it appears.** A candidate block larger than
+`--max-block` is skipped, which makes the totals a lower bound. The report
+says so and names how many blocks; raise `--max-block` to close the gap.
 
 ## Similarity tiers
 

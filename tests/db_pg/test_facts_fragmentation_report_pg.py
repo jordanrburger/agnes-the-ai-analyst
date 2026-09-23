@@ -364,3 +364,68 @@ def test_a_merged_alias_keeps_its_per_corpus_provenance(pg_env, repo):
     with pg_env.connect() as conn:
         after = sorted(conn.execute(sa.text("SELECT type, natural_key, corpus_id FROM fact_alias_sources")).all())
     assert after == before
+
+
+# ---------------------------------------------------------------------------
+# Devin review on #2752 — findings 3 and 4, both data-shaped.
+# ---------------------------------------------------------------------------
+
+
+def test_a_cluster_whose_facts_have_no_evidence_is_unknown_not_cross_collection(pg_env):
+    """An empty collection set means UNKNOWN, not disjoint.
+
+    Set intersection cannot tell the two apart — an empty set intersects
+    nothing — so unevidenced facts used to be reported as a tenant-crossing
+    merge, which is the single scariest number in this report.
+    """
+    with pg_env.begin() as conn:
+        _seed_fact(conn, fact_id="f1", type="client", natural_key="client:acme-corp")
+        _seed_fact(conn, fact_id="f2", type="client", natural_key="client:acme-corporation")
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    client = report["by_type"]["client"]
+    assert client["clusters"] == 1
+    assert client["cross_collection_clusters"] == 0
+    assert client["unknown_evidence_clusters"] == 1
+
+
+def test_missed_by_current_rules_ignores_a_match_between_two_aliases_of_one_fact(pg_env):
+    """Ingest proposes an EDGE between two facts; there is no self-edge.
+
+    So a match between two aliases already on the same fact cannot connect
+    the fact still adrift, and must not mark the cluster reached. Here the
+    current rule matches `vantable`/`vantablee` (one typo apart, same fact)
+    but neither of them against `the-vantable-llc` on the other fact.
+    """
+    from src.repositories.facts_pg import _duplicate_candidate_reason
+
+    assert _duplicate_candidate_reason("vantable", "vantablee")
+    assert _duplicate_candidate_reason("vantable", "the-vantable-llc") is None
+    assert _duplicate_candidate_reason("vantablee", "the-vantable-llc") is None
+
+    with pg_env.begin() as conn:
+        _seed_fact(conn, fact_id="f1", type="client", natural_key="client:vantable")
+        conn.execute(
+            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES ('f1', 'client', :nk)"),
+            {"nk": "client:vantablee"},
+        )
+        _seed_fact(conn, fact_id="f2", type="client", natural_key="client:the-vantable-llc")
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    client = report["by_type"]["client"]
+    assert client["clusters"] == 1, "the two facts must land in one cluster to begin with"
+    assert client["missed_by_current_rules"] == 1
+
+
+def test_audit_surfaces_blocks_it_skipped(pg_env):
+    """An audit that silently drops its hardest cases is not an audit."""
+    with pg_env.begin() as conn:
+        for i, suffix in enumerate(("alpha", "bravo", "charlie", "delta")):
+            _seed_fact(conn, fact_id=f"f{i}", type="client", natural_key=f"client:shared-{suffix}")
+    with pg_env.connect() as conn:
+        report = _audit(conn, max_block=2)
+
+    assert report["totals"]["skipped_blocks"] >= 1
+    assert report["by_type"]["client"]["skipped_blocks"]

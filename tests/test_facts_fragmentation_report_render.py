@@ -9,7 +9,9 @@ into a ticket.
 
 from __future__ import annotations
 
-from scripts.facts_fragmentation_report import main, render
+import json
+
+from scripts.facts_fragmentation_report import main, redact_report, render
 
 _REPORT = {
     "tiers": ["exact_core"],
@@ -22,6 +24,8 @@ _REPORT = {
         "missed_by_current_rules": 1,
         "already_proposed_edges": 7,
         "fragmentation_rate": 0.03,
+        "skipped_blocks": 1,
+        "unknown_evidence_clusters": 0,
     },
     "by_type": {
         "client": {
@@ -35,6 +39,7 @@ _REPORT = {
             "cross_collection_clusters": 1,
             "already_proposed_edges": 7,
             "redundant_facts_by_tier": {"exact_core": 3},
+            "skipped_blocks": [{"key": "token:client:acme", "size": 900}],
             "samples": [
                 {
                     "aliases": ["client:acme", "client:acme-corp", "client:acme-corporation"],
@@ -60,15 +65,15 @@ def test_render_shows_real_names_by_default():
 
 
 def test_redact_removes_every_entity_name():
-    out = render(_REPORT, redact=True)
+    out = render(_REPORT, redact=True, salt=b"fixed")
     assert "acme" not in out
     # The type survives — it is the useful, non-identifying half.
     assert "client:<" in out
 
 
-def test_redaction_is_stable_so_a_cluster_is_still_readable():
-    first = render(_REPORT, redact=True)
-    second = render(_REPORT, redact=True)
+def test_redaction_is_stable_within_one_report_so_a_cluster_is_readable():
+    first = render(_REPORT, redact=True, salt=b"fixed")
+    second = render(_REPORT, redact=True, salt=b"fixed")
     assert first == second
 
 
@@ -92,3 +97,62 @@ def test_an_unknown_tier_is_rejected_before_connecting(capsys):
     err = capsys.readouterr().err
     assert "unknown tier" in err
     assert "exact_core" in err
+
+
+# ---------------------------------------------------------------------------
+# Devin review on #2752 — findings 5-9.
+# ---------------------------------------------------------------------------
+
+
+def test_redaction_is_salted_so_names_cannot_be_recovered_offline():
+    """An unsalted digest of a short slug is trivially reversed with a
+    wordlist, which defeats the point of a shareable report."""
+    a = render(_REPORT, redact=True, salt=b"salt-one")
+    b = render(_REPORT, redact=True, salt=b"salt-two")
+    assert a != b
+
+
+def test_json_output_is_redacted_when_redact_is_set():
+    """`--redact` exists so the report can leave the operators. The JSON
+    file is the artefact most likely to be attached to a ticket, so it must
+    not be the one that still carries every real client name.
+    """
+    redacted = redact_report(_REPORT, salt=b"fixed")
+    blob = json.dumps(redacted)
+    assert "acme" not in blob
+    # Still usable as a report.
+    assert redacted["totals"]["redundant_facts"] == 3
+
+
+def test_redacted_json_hides_collection_ids_too():
+    blob = json.dumps(redact_report(_REPORT, salt=b"fixed"))
+    assert "col_a" not in blob and "col_b" not in blob
+
+
+def test_redacted_json_hides_skipped_block_keys():
+    # A block key is a token drawn from real names.
+    blob = json.dumps(redact_report(_REPORT, salt=b"fixed"))
+    assert "token:client:acme" not in blob
+
+
+def test_render_warns_when_candidate_blocks_were_skipped():
+    out = render(_REPORT, redact=False)
+    assert "skipped" in out.lower()
+    assert "incomplete" in out.lower()
+
+
+def test_a_negative_sample_is_rejected(capsys):
+    assert main(["--dsn", "postgresql://unused", "--sample", "-1"]) == 2
+    assert "sample" in capsys.readouterr().err
+
+
+def test_a_negative_max_block_is_rejected(capsys):
+    assert main(["--dsn", "postgresql://unused", "--max-block", "-5"]) == 2
+    assert "max-block" in capsys.readouterr().err
+
+
+def test_an_empty_tier_list_is_rejected(capsys):
+    """`--tiers ''` used to validate cleanly and then report no
+    fragmentation at all — a failed audit that looks like a clean one."""
+    assert main(["--dsn", "postgresql://unused", "--tiers", ""]) == 2
+    assert "tier" in capsys.readouterr().err

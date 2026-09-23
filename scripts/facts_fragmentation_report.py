@@ -50,6 +50,7 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -97,16 +98,46 @@ def read_only_engine(dsn: str) -> sa.Engine:
     return sa.create_engine(dsn, connect_args={"options": "-c default_transaction_read_only=on"})
 
 
-def _redactor(enabled: bool):
+def _redactor(enabled: bool, salt: bytes = b""):
+    """Replace an entity name with a short KEYED digest.
+
+    Keyed, not a bare hash: a slug is short and drawn from a small real-world
+    vocabulary, so an unsalted SHA-256 prefix of it is recovered offline with
+    a wordlist in seconds — which would defeat the only purpose `--redact`
+    has (Devin review on #2752). The salt is random per run, so a shared
+    report stays internally consistent while carrying nothing reversible.
+    """
     if not enabled:
         return lambda text: text
 
     def redact(text: str) -> str:
-        type_, _, slug = text.partition(":")
-        digest = hashlib.sha256(slug.encode("utf-8")).hexdigest()[:8]
+        type_, sep, slug = text.partition(":")
+        if not sep:
+            return f"<{hashlib.blake2b(text.encode('utf-8'), key=salt, digest_size=4).hexdigest()}>"
+        digest = hashlib.blake2b(slug.encode("utf-8"), key=salt, digest_size=4).hexdigest()
         return f"{type_}:<{digest}>"
 
     return redact
+
+
+def redact_report(report: dict, *, salt: bytes) -> dict:
+    """The report with every identifying string replaced.
+
+    `--redact` used to rewrite only the console rendering, so pairing it
+    with `--json` wrote every real client name into the file most likely to
+    be attached to a ticket — the exact artefact the flag exists to make
+    shareable. Aliases, collection ids and skipped-block keys are all
+    name-bearing, so all three are covered.
+    """
+    hide = _redactor(True, salt)
+    out = json.loads(json.dumps(report))
+    for row in out.get("by_type", {}).values():
+        for entry in row.get("samples", []):
+            entry["aliases"] = [hide(a) for a in entry.get("aliases", [])]
+            entry["collections"] = [hide(c) for c in entry.get("collections", [])]
+        for block in row.get("skipped_blocks", []):
+            block["key"] = hide(block.get("key", ""))
+    return out
 
 
 class _Graph(NamedTuple):
@@ -178,27 +209,42 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
 
     per_type: dict[str, dict] = {}
     for type_, names in sorted(grouped.items()):
-        pairs = candidate_pairs(names, max_block=max_block)
+        pairs, skipped = candidate_pairs(names, max_block=max_block, report_skipped=True)
         clusters = cluster(names, pairs, tiers=tiers)
         summary = fact_level_summary(clusters, fact_by_key, total_facts=loaded.fact_counts.get(type_, len(names)))
 
         # Which clusters today's two ingest rules would never propose: no
         # pair inside the cluster fires the existing check.
+        # Only a pair spanning two DIFFERENT facts counts as reached: ingest
+        # proposes a `possible_duplicate_of` EDGE, and there is no such thing
+        # as a self-edge, so a match between two aliases of one already-merged
+        # fact cannot connect the fact still adrift (Devin review on #2752).
         missed = 0
         if current_rule is not None:
             for entry in summary["members"]:
                 members = entry["aliases"]
-                slugs = [k.partition(":")[2] for k in members]
-                if not any(
-                    current_rule(slugs[i], slugs[j]) for i in range(len(slugs)) for j in range(i + 1, len(slugs))
-                ):
+                reached = any(
+                    fact_by_key.get(members[i]) != fact_by_key.get(members[j])
+                    and current_rule(members[i].partition(":")[2], members[j].partition(":")[2])
+                    for i in range(len(members))
+                    for j in range(i + 1, len(members))
+                )
+                if not reached:
                     missed += 1
 
         fact_ids = [fid for entry in summary["members"] for fid in entry["fact_ids"]]
         collections = _collections_for(conn, fact_ids)
+        # A fact with no readable evidence has an UNKNOWN collection set, not
+        # a disjoint one — an empty set intersects nothing, so treating the
+        # two alike would report every unevidenced cluster as a tenant-
+        # crossing merge (Devin review on #2752). Counted separately instead.
         cross = 0
+        unknown = 0
         for entry in summary["members"]:
             sets = [collections.get(fid, frozenset()) for fid in entry["fact_ids"]]
+            if any(not s_ for s_ in sets):
+                unknown += 1
+                continue
             if any(not (a & b) for i, a in enumerate(sets) for b in sets[i + 1 :]):
                 cross += 1
 
@@ -220,8 +266,10 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
             "largest_cluster": summary["largest_cluster"],
             "missed_by_current_rules": missed if current_rule is not None else None,
             "cross_collection_clusters": cross,
+            "unknown_evidence_clusters": unknown,
             "already_proposed_edges": loaded.proposed.get(type_, 0),
             "redundant_facts_by_tier": by_tier,
+            "skipped_blocks": [{"key": key, "size": size} for key, size in skipped],
             "samples": [
                 {
                     "aliases": entry["aliases"],
@@ -238,6 +286,8 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
         "clusters": sum(t["clusters"] for t in per_type.values()),
         "redundant_facts": sum(t["redundant_facts"] for t in per_type.values()),
         "cross_collection_clusters": sum(t["cross_collection_clusters"] for t in per_type.values()),
+        "unknown_evidence_clusters": sum(t["unknown_evidence_clusters"] for t in per_type.values()),
+        "skipped_blocks": sum(len(t["skipped_blocks"]) for t in per_type.values()),
         "missed_by_current_rules": sum(t["missed_by_current_rules"] or 0 for t in per_type.values())
         if current_rule is not None
         else None,
@@ -247,8 +297,8 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
     return {"tiers": list(tiers), "totals": totals, "by_type": per_type}
 
 
-def render(report: dict, *, redact: bool) -> str:
-    hide = _redactor(redact)
+def render(report: dict, *, redact: bool, salt: bytes = b"") -> str:
+    hide = _redactor(redact, salt)
     totals = report["totals"]
     lines: list[str] = []
     lines.append("Fact-graph fragmentation audit (read-only)")
@@ -273,6 +323,17 @@ def render(report: dict, *, redact: bool) -> str:
     )
     lines.append("")
     lines.append(f"possible_duplicate_of edges already in the graph: {totals['already_proposed_edges']}")
+    if totals.get("unknown_evidence_clusters"):
+        lines.append(
+            f"clusters whose facts carry no readable evidence (collection unknown, not disjoint): "
+            f"{totals['unknown_evidence_clusters']}"
+        )
+    if totals.get("skipped_blocks"):
+        lines.append("")
+        lines.append(
+            f"INCOMPLETE: {totals['skipped_blocks']} candidate block(s) exceeded --max-block and were "
+            "skipped, so the totals above are a LOWER bound. Raise --max-block to close the gap."
+        )
     lines.append("")
     lines.append("surplus     = facts that would disappear if every cluster collapsed to one entity")
     lines.append("cross-coll  = clusters whose facts are evidenced by DISJOINT collections")
@@ -310,7 +371,18 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dsn:
         print("error: no DSN — pass --dsn or set DATABASE_URL", file=sys.stderr)
         return 2
+    if args.sample < 0:
+        print("error: --sample must be zero or more", file=sys.stderr)
+        return 2
+    if args.max_block < 1:
+        print("error: --max-block must be at least 1", file=sys.stderr)
+        return 2
     tiers = [t.strip() for t in args.tiers.split(",") if t.strip()]
+    if not tiers:
+        # An empty list validated cleanly and then reported no fragmentation
+        # at all — a failed audit that reads exactly like a clean one.
+        print(f"error: --tiers is empty; pick at least one of {list(TIERS)}", file=sys.stderr)
+        return 2
     unknown = [t for t in tiers if t not in TIERS]
     if unknown:
         print(f"error: unknown tier(s) {unknown}; known tiers are {list(TIERS)}", file=sys.stderr)
@@ -327,10 +399,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: could not run the audit: {exc}", file=sys.stderr)
         return 2
 
-    print(render(report, redact=args.redact))
+    # One salt per run: the console and the JSON agree with each other, and
+    # neither is reversible outside this run.
+    salt = secrets.token_bytes(16)
+    print(render(report, redact=args.redact, salt=salt))
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-        print(f"wrote {args.json_out}")
+        payload = redact_report(report, salt=salt) if args.redact else report
+        Path(args.json_out).write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        print(f"wrote {args.json_out}" + (" (redacted)" if args.redact else ""))
     return 0
 
 

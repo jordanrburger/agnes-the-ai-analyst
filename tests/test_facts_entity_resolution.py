@@ -159,7 +159,13 @@ def test_candidate_pairs_is_order_independent():
 def test_oversized_blocks_are_skipped_and_reported():
     # A token shared by a large number of names is a common word, not N
     # variants of one entity. The instrument must skip it AND say so.
-    names = _names(*[f"person:jan-{i:03d}" for i in range(60)])
+    alphabet = "abcdefghijklmnopqrstuvwxyz"
+    # Distinct enough that no PAIR of them matches any rule — the only thing
+    # they share is the common token, so the only block worth skipping is
+    # that one. (Sequential ids like `jan-001`/`jan-002` would not do: they
+    # are genuinely one edit apart and SHOULD be proposed.)
+    keys = [f"person:jan-{alphabet[i // 10] * 3}{alphabet[i % 10] * 3}" for i in range(60)]
+    names = _names(*keys)
     pairs, skipped = candidate_pairs(names, max_block=10, report_skipped=True)
     assert pairs == []
     assert skipped, "an oversized block must be reported, not silently dropped"
@@ -288,3 +294,125 @@ def test_partially_merged_cluster_counts_only_the_remaining_surplus():
     summary = fact_level_summary(clusters, fact_by_key, total_facts=2)
     assert summary["clusters"] == 1
     assert summary["redundant_facts"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Blocking completeness (Devin review on #2752, findings 1-2).
+#
+# The tests above prove the RULES. They said nothing about the pipeline, and
+# the pipeline was dropping pairs the rules accept: a one-token acronym never
+# shared a block with the name it abbreviates, and a typo in the first four
+# characters put the two names in different prefix blocks. The invariant
+# below is the one that matters — blocking is an optimisation, so it must not
+# change the answer.
+# ---------------------------------------------------------------------------
+
+
+def _brute_force_pairs(names):
+    out = set()
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if classify(names[i], names[j]) is not None:
+                out.add(tuple(sorted((names[i].natural_key, names[j].natural_key))))
+    return out
+
+
+def _emitted_pairs(names):
+    return {tuple(sorted((p.a, p.b))) for p in candidate_pairs(names, max_block=10**6)}
+
+
+def test_candidate_pairs_finds_the_acronym_pair_end_to_end():
+    names = _names("client:ofg", "client:osprey-fulfillment-group")
+    assert _emitted_pairs(names) == {("client:ofg", "client:osprey-fulfillment-group")}
+
+
+def test_candidate_pairs_finds_a_typo_in_the_first_characters():
+    names = _names("client:corundum", "client:xorundum")
+    assert _emitted_pairs(names) == {("client:corundum", "client:xorundum")}
+
+
+def test_blocking_emits_every_pair_the_rules_accept():
+    """Blocking must be lossless against brute force.
+
+    Generated so the set contains real near-duplicates of every shape —
+    legal-form variants, typos at each position, acronyms, subsets — rather
+    than random strings that would mostly classify as nothing.
+    """
+    import random
+
+    rng = random.Random(20260923)
+    alphabet = "abcdefghijklmnopqrstuvwxyz"
+    bases = ["corundum", "osprey-fulfillment-group", "acme-industrial", "vantable", "halyard-precision"]
+
+    keys = set()
+    for base in bases:
+        keys.add(f"client:{base}")
+        keys.add(f"client:{base}-inc")
+        keys.add(f"client:{base.split('-')[0]}")
+        keys.add("client:" + "".join(t[0] for t in base.split("-")))
+        for _ in range(6):
+            pos = rng.randrange(len(base))
+            kind = rng.choice(("sub", "ins", "del"))
+            if kind == "sub":
+                mutated = base[:pos] + rng.choice(alphabet) + base[pos + 1 :]
+            elif kind == "ins":
+                mutated = base[:pos] + rng.choice(alphabet) + base[pos:]
+            else:
+                mutated = base[:pos] + base[pos + 1 :]
+            keys.add(f"client:{mutated}")
+    for _ in range(40):
+        keys.add("client:" + "".join(rng.choices(alphabet, k=rng.randint(4, 10))))
+
+    names = _names(*sorted(keys))
+    expected = _brute_force_pairs(names)
+    assert expected, "the fixture must actually contain matchable pairs"
+    assert _emitted_pairs(names) == expected
+
+
+# ---------------------------------------------------------------------------
+# fact_level_summary over OVERLAPPING alias clusters (Devin finding 3).
+# ---------------------------------------------------------------------------
+
+
+def test_overlapping_alias_clusters_do_not_double_count_a_shared_fact():
+    """Alias clusters can share a fact, so they are not independent once
+    projected onto facts. Summing them separately counts the same node
+    several times and can report more surplus than the graph even has.
+    """
+    clusters = [
+        ("client:acme", "client:acme-inc"),
+        ("client:globex", "client:globex-inc"),
+        ("client:initech", "client:initech-inc"),
+    ]
+    fact_by_key = {
+        "client:acme": "F1",
+        "client:globex": "F1",
+        "client:acme-inc": "F2",
+        "client:initech": "F2",
+        "client:globex-inc": "F3",
+        "client:initech-inc": "F3",
+    }
+    summary = fact_level_summary(clusters, fact_by_key, total_facts=3)
+    # Three facts, all transitively linked: collapsing removes two, not three.
+    assert summary["clusters"] == 1
+    assert summary["facts_in_clusters"] == 3
+    assert summary["redundant_facts"] == 2
+
+
+def test_redundant_facts_can_never_exceed_the_graph():
+    clusters = [
+        ("client:a", "client:b"),
+        ("client:b2", "client:c"),
+        ("client:c2", "client:a2"),
+    ]
+    fact_by_key = {
+        "client:a": "F1",
+        "client:a2": "F1",
+        "client:b": "F2",
+        "client:b2": "F2",
+        "client:c": "F3",
+        "client:c2": "F3",
+    }
+    summary = fact_level_summary(clusters, fact_by_key, total_facts=3)
+    assert summary["redundant_facts"] <= summary["facts"]
+    assert summary["fragmentation_rate"] <= 1.0
