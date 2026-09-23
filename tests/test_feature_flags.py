@@ -194,7 +194,7 @@ class TestFeatureFlagsRegistry:
             assert flag.description
 
     def test_graph_operator_text_does_not_deny_shipped_surfaces(self):
-        """The `facts` flag ships the read surface across REST/CLI/MCP and the
+        """The `graph` flag ships the read surface across REST/CLI/MCP and the
         REST write surface, but the operator-facing copy is written in three
         places — the `/admin/server-config` field hint, the switch registry
         description, and the docs/feature-flags.md row — and two of them still
@@ -213,10 +213,14 @@ class TestFeatureFlagsRegistry:
 
         hint = _KNOWN_FIELDS["graph"]["enabled"]["hint"]
         switch_desc = next(s for s in SWITCHES if s.name == "graph").description
+        # Located by the REGISTRY's name, not a literal: this test used to
+        # grep `| \`facts\` |` and so kept passing against a row that named a
+        # switch the registry no longer had (review finding on the 2026-09-22
+        # vocabulary alignment).
         row = next(
             ln
             for ln in (Path(__file__).resolve().parents[1] / "docs/feature-flags.md").read_text().splitlines()
-            if ln.startswith("| `facts` |")
+            if ln.startswith("| `graph` |")
         )
 
         for label, text in (("admin hint", hint), ("switch description", switch_desc), ("docs row", row)):
@@ -627,3 +631,52 @@ class TestInventoryExposesSwitchMetadata:
         row = resp.json()["feature_flags"][0]
         for key in ("name", "effective", "source", "default", "env_var", "description"):
             assert key in row
+
+
+class TestFeatureFlagDocsMatchTheRegistry:
+    """`docs/feature-flags.md`'s switch-name column IS the registry's.
+
+    Live review finding on the 2026-09-22 vocabulary alignment: the registry
+    renamed a switch and its documentation row kept the retired name, so an
+    operator searching the docs for a switch found one that no longer exists —
+    and the row-level test above did not catch it, because that test LOCATED
+    the row by the retired literal and therefore kept passing.
+
+    Checked in both directions: a documented switch that is not registered is
+    a name nobody can set, and a registered switch nobody documented is a knob
+    an operator cannot discover.
+    """
+
+    @staticmethod
+    def _documented_names() -> set[str]:
+        import re
+        from pathlib import Path
+
+        doc = (Path(__file__).resolve().parents[1] / "docs/feature-flags.md").read_text()
+        # `| \`name\` | \`config.key\` | ...` — the switch table's shape.
+        return {m.group(1) for m in re.finditer(r"^\|\s*`([a-z0-9_]+)`\s*\|\s*`[a-z0-9_.]+`\s*\|", doc, re.M)}
+
+    def test_every_documented_switch_is_registered(self):
+        from app.switches import SWITCHES
+
+        registered = {s.name for s in SWITCHES}
+        stale = sorted(self._documented_names() - registered)
+        assert not stale, (
+            "docs/feature-flags.md documents switch(es) the registry does not have: "
+            f"{stale}. An operator searching for one of these finds a switch that "
+            "cannot be set. Rename the row, or drop it with the switch."
+        )
+
+    def test_every_registered_switch_is_documented(self):
+        from app.switches import SWITCHES
+
+        undocumented = sorted({s.name for s in SWITCHES} - self._documented_names())
+        assert not undocumented, (
+            f"switch(es) with no docs/feature-flags.md row: {undocumented}. "
+            "A knob an operator cannot discover is a knob they will not use."
+        )
+
+    def test_the_guard_actually_parses_the_table(self):
+        """A green run must mean 'they agree', never 'the regex matched
+        nothing'."""
+        assert len(self._documented_names()) > 20
