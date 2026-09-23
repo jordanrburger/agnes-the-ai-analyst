@@ -373,10 +373,15 @@ def test_a_save_that_lands_after_the_source_changed_does_not_re_read_the_new_one
     global.hold['put-map'] = true;
     panel.handle(SAVE); await settle();                 // PUT for A's tool pending
     panel.setSource('src2', 'src2__get_data_apps', []);
+    const busyDuring = panel.state().busy;
+    panel.handle(READ); await settle();                 // a dead save is still a request: refused
+    const readsDuring = count((c) => c.url.endsWith('/src2/materialize'));
     held['put-map'](); await settle();
-    globalThis.extra = { state: panel.state() };
+    globalThis.extra = { state: panel.state(), busyDuring, readsDuring };
 """,
     )
+    assert got["busyDuring"] is True, "the panel forgot a save that is still on its way"
+    assert got["readsDuring"] == 0, "a read started on top of a dead save"
     assert [c for c in got["calls"] if c["url"].endswith("/src2/materialize")] == []
     assert got["state"]["busy"] is False
 
@@ -494,3 +499,55 @@ def test_a_dead_saves_failure_is_not_shown_under_the_live_context():
     assert got["state"]["err"] is None
     assert "boom" not in got["htmlAfter"]
     assert got["state"]["busy"] is False
+
+
+def test_the_new_source_is_not_told_it_is_being_read_while_the_old_read_drains():
+    """After a switch the old request is still running, so the panel is busy and
+    nothing new may start. But the pending request is the OLD source's: the new
+    source's Read button reading "Reading…", and the preview "Asking <new server>
+    what apps it has", said something false about it."""
+    got = _run_held(
+        """
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                 // A's read is on its way
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    const during = { state: panel.state(), html: panel.html() };
+    global.hold['materialize'] = false;
+    heldAll['materialize'][0](); await settle();
+    globalThis.extra = { during, after: panel.state(), htmlAfter: panel.html() };
+""",
+    )
+    during = got["during"]
+    assert during["state"]["busy"] is True
+    assert during["state"]["draining"] is True
+    assert during["state"]["fetching"] is False, "the new source is reported as being read"
+    assert "Reading…" not in during["html"]
+    assert "Finishing the previous read" in during["html"]
+    assert (got["after"]["busy"], got["after"]["draining"]) == (False, False)
+    assert "Finishing the previous read" not in got["htmlAfter"]
+
+
+def test_a_read_or_save_started_after_a_context_change_is_live_not_draining():
+    """``draining`` compares the generation a request started under with the current
+    one. In a fresh panel both are 0, so a request that never recorded its own
+    generation looks live by accident until the FIRST context change. After it, a
+    perfectly live read of the new source must still be "Reading…" and not
+    "Finishing the previous read…", and the same for a live save."""
+    got = _run_held(
+        """
+    panel.setSource('src2', 'src2__get_data_apps', []);           // the context changed once already
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                           // a LIVE read of the new server
+    const read = { state: panel.state(), html: panel.html() };
+    global.hold['materialize'] = false;
+    heldAll['materialize'][0](); await settle();
+    global.hold['put-map'] = true;
+    panel.handle(SAVE); await settle();                           // a LIVE save on the new tool
+    const save = { state: panel.state() };
+    held['put-map'](); await settle();
+    globalThis.extra = { read, save };
+""",
+    )
+    assert got["read"]["state"]["fetching"] is True and got["read"]["state"]["draining"] is False
+    assert "Reading…" in got["read"]["html"] and "Finishing the previous read" not in got["read"]["html"]
+    assert got["save"]["state"]["busy"] is True and got["save"]["state"]["draining"] is False

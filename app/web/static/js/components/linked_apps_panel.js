@@ -158,6 +158,9 @@
          re-read it at each stage listed the NEW source's apps under the OLD one's
          columns, so Save could send one server's column to another server's tool. */
       gen: 0,
+      /* The generation each request STARTED under. A request whose generation is not
+         the current one is dead but still running, which is what `draining` reports. */
+      readGen: 0, saveGen: 0,
     };
     var repaint = o.onChange || function () {};
 
@@ -181,6 +184,7 @@
          and a save landing mid-read had its "read again" swallowed right here. */
       if (st.fetching || st.savingMap || !o.sourceId || !o.toolId) return;
       var gen = st.gen, sourceId = o.sourceId, toolId = o.toolId;
+      st.readGen = gen;
       st.fetching = true; st.err = null;
       repaint();
       var mode = { mode: 'materialize', schedule: 'daily 03:00' };
@@ -279,6 +283,7 @@
     function saveMap() {
       if (st.savingMap || st.fetching || !o.toolId) return;
       var gen = st.gen, toolId = o.toolId;
+      st.saveGen = gen;
       st.savingMap = true; st.err = null;
       repaint();
       sendJson(TOOLS_API + '/' + encodeURIComponent(toolId) + '/projection-map',
@@ -357,6 +362,16 @@
     /* A read or a mapping save is on its way. */
     function busy() { return st.fetching || st.savingMap; }
 
+    /* Busy, but not with anything the CURRENT source or lister asked for: the
+       context changed under a request that is still running (see `resetContext`).
+       Nothing new may start, but telling the new source it is being "read" would be
+       false, because the pending request is the old one's. */
+    function draining() {
+      return (st.fetching && st.readGen !== st.gen) || (st.savingMap && st.saveGen !== st.gen);
+    }
+    /* A read for the current context is running. */
+    function liveFetching() { return st.fetching && st.readGen === st.gen; }
+
     function publish() {
       /* Refused while the catalogue is being rewritten. A mapping save can re-key
          the apps — grants are keyed by slug, the slug comes from the id — so the rows
@@ -403,7 +418,8 @@
     function html() {
       var fetchBtn = '<button type="button" class="ag-addrow" data-la-read' +
         (st.fetching || st.savingMap || !o.sourceId ? ' disabled' : '') + '>' +
-        (st.fetching ? 'Reading…' : (st.fetched ? 'Read again' : '+ Read the app list')) + '</button>';
+        (liveFetching() ? 'Reading…' : (draining() ? 'Finishing the previous read…'
+          : (st.fetched ? 'Read again' : '+ Read the app list'))) + '</button>';
       /* Said, not offered: there is no refresh switch because there is no
          refresher. Reading again is the whole update mechanism. */
       var refresh = st.fetched
@@ -595,8 +611,8 @@
          array — and those need different things said about them. A fresh
          object each call: the internals stay the panel's. */
       state: function () {
-        return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, skipped: st.skipped,
-                 linked: st.linked, busy: busy(), emptied: emptied(), err: st.err };
+        return { fetched: st.fetched, fetching: liveFetching(), total: st.apps.length, skipped: st.skipped,
+                 linked: st.linked, busy: busy(), draining: draining(), emptied: emptied(), err: st.err };
       },
     };
   }
