@@ -905,6 +905,18 @@ async def delete_agent(
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
     except Exception:
         logger.warning("agents_admin: grant cleanup failed for %s", agent_id, exc_info=True)
+    # The builder conversations about this draft. Their marker keeps them out
+    # of the chat rail on the promise that the builder hands them back — a
+    # promise a deleted draft's builder cannot keep, which would leave the
+    # transcripts reachable from nowhere. Released and archived instead.
+    # Best-effort for the same reason as the grants above: a failure here must
+    # not undo a delete that has already committed.
+    try:
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().release_profile_subject(agent_id)
+    except Exception:
+        logger.warning("agents_admin: builder-session release failed for %s", agent_id, exc_info=True)
     _audit(user["id"], "agent.delete", agent_id)
 
 

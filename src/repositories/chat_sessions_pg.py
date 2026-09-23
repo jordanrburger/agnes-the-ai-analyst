@@ -209,6 +209,33 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building ``profile_subject_id``.
+
+        Called when the thing being built is deleted. The marker is what
+        keeps a builder conversation out of the rail, and it is justified by
+        the builder being able to hand it back — which a deleted draft's
+        builder cannot. Left as it was, the transcript would be reachable
+        from nowhere at all (Devin Review, #2736).
+
+        So the subject is dropped and the row archived: the conversation
+        returns to a listing the owner can reach, in the archive rather than
+        the live rail, because the work it was about is over. ``profile``
+        stays — it WAS a builder conversation, and the corpus exclusions that
+        read it are about what it is, not about who can open it.
+
+        Returns how many rows were released.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE "
+                    "WHERE profile_subject_id = :subject"
+                ),
+                {"subject": profile_subject_id},
+            )
+        return int(result.rowcount or 0)
+
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
         with self._engine.connect() as conn:
             row = (

@@ -257,10 +257,15 @@ def test_a_restore_never_replaces_a_conversation_already_under_way():
 def test_a_restore_reads_every_page_not_the_first():
     """The bare listing is a bounded read of the OLDEST rows, so a long
     conversation would come back missing the turns the owner remembers."""
-    block = _block(PAGE, "function fetchAllMessages(sid, acc, cursor) {", 900)
+    block = _block(PAGE, "function fetchAllMessages(sid, acc, cursor, pages) {", 1200)
     assert "messages?limit=" in block and "cursor=" in block
     assert "body.next_cursor" in block, "it must follow the envelope's cursor"
-    assert "acc.length < 2000" in block, "and stop rather than spin"
+    # The pages are oldest-first, so a cap on what to FETCH keeps the wrong
+    # end (Devin Review: stopping at 2000 preserved 1-2000 of 2100). The walk
+    # runs on and the window slides.
+    assert "acc.slice(acc.length - RESTORE_WINDOW)" in block, "the window keeps the NEWEST"
+    assert "(pages || 0) < RESTORE_MAX_PAGES" in block, "the page count is what bounds the walk"
+    assert "acc.length < 2000" not in block, "never bound the walk by what is kept"
     assert "fetchAllMessages(sid, [], null)" in PAGE
 
 

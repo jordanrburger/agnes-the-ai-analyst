@@ -1185,6 +1185,15 @@ class ChatRepository:
             [role, session_id, user_email],
         )
 
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building this subject — see the
+        Postgres sibling. Always 0 on the frozen DuckDB app-state backend,
+        which stores no marker and therefore hides nothing to begin with.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.release_profile_subject(profile_subject_id)
+        return 0
+
     def find_profile_session(
         self, user_email: str, profile: str, profile_subject_id: str
     ) -> Optional[ChatSession]:

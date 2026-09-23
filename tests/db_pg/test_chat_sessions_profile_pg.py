@@ -245,3 +245,24 @@ def test_a_builder_session_with_no_subject_stays_in_the_history(repo):
     assert hidden.id not in listed
     # It is still a builder conversation for every other purpose.
     assert repo.get_session(orphan.id).profile == AGENT
+
+
+def test_deleting_the_draft_hands_its_conversation_back(repo):
+    """The marker hides a conversation on the promise that the builder can
+    hand it back — which a deleted draft's builder cannot. Releasing the
+    subject returns it to a listing the owner can reach (Devin Review,
+    #2736); archived, because the work it was about is over."""
+    doomed = _builder(repo, subject="agent-gone")
+    other = _builder(repo, subject="agent-stays")
+
+    released = repo.release_profile_subject("agent-gone")
+
+    assert released == 1
+    row = repo.get_session(doomed.id)
+    assert row.profile_subject_id is None
+    assert row.archived is True
+    # ...reachable in the archive, and still marked as what it was.
+    assert doomed.id in [s.id for s in repo.list_sessions("owner@x", archived_only=True)]
+    assert row.profile == AGENT
+    # The sibling is untouched.
+    assert repo.get_session(other.id).profile_subject_id == "agent-stays"

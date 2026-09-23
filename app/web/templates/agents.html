@@ -1748,10 +1748,16 @@
 
   /* Every message, not the first page of them. The bare listing is a bounded
      read of the OLDEST rows (500), so a long conversation restored from it
-     would be missing exactly the turns the owner remembers — the most recent
-     ones. The paged envelope walks in the same order, bounded here as well
-     because a cursor that never ends must not spin. */
-  function fetchAllMessages(sid, acc, cursor) {
+     was missing exactly the turns the owner remembers — the most recent ones.
+
+     The pages are oldest-first, so a cap on how many to FETCH keeps the
+     wrong end (Devin Review, #2736: stopping at 2000 preserved messages
+     1-2000 of 2100). The walk runs to the end and the window slides, so what
+     survives is the newest. The page count is what bounds it — a cursor that
+     never advances must not spin — not the size of what is kept. */
+  var RESTORE_WINDOW = 2000;    // messages kept, counted from the NEWEST
+  var RESTORE_MAX_PAGES = 200;  // ...and the walk's own stop, 40k messages in
+  function fetchAllMessages(sid, acc, cursor, pages) {
     var url = '/api/chat/sessions/' + encodeURIComponent(sid) + '/messages?limit=200' +
       (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
     return window.fetch(url, { credentials: 'same-origin' })
@@ -1760,8 +1766,9 @@
         if (!body) return null;
         var page = (body && body.messages) || [];
         acc = acc.concat(page);
-        if (body.next_cursor && page.length && acc.length < 2000) {
-          return fetchAllMessages(sid, acc, body.next_cursor);
+        if (acc.length > RESTORE_WINDOW) acc = acc.slice(acc.length - RESTORE_WINDOW);
+        if (body.next_cursor && page.length && (pages || 0) < RESTORE_MAX_PAGES) {
+          return fetchAllMessages(sid, acc, body.next_cursor, (pages || 0) + 1);
         }
         return acc;
       });

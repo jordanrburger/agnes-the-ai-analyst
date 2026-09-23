@@ -454,3 +454,26 @@ def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
     # Listed like any other conversation, because nothing marks it.
     assert [s.id for s in repo.list_sessions("o@x.com")] == [created.id]
     assert repo.find_profile_session("o@x.com", "agent-builder", "agent-1") is None
+
+
+def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
+    """The A3 degradation for the release path: the frozen backend stores no
+    marker, so it hides nothing and has nothing to hand back. It must answer
+    0 rather than raise — `delete_agent` calls this on every delete."""
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    repo.create_session(
+        user_email="o@x.com",
+        surface=Surface.WEB,
+        profile="agent-builder",
+        profile_subject_id="agent-1",
+    )
+
+    assert repo.release_profile_subject("agent-1") == 0
