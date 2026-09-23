@@ -1166,7 +1166,7 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
 }
 /* Zone 1 rendered nothing (no chat grant, no agent profiles): the divider
    would sit under empty space, so the zone opens the column flush. */
-html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom.rail-nav-bottom--first {
+html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom[data-first-zone] {
     margin-top: 0;
     border-top: 0;
     padding-top: 0;

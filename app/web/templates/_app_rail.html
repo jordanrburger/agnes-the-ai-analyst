@@ -671,10 +671,11 @@
        the thing you do on arrival — they sit at the foot of the rail so the
        chat zone owns the top and the two zones stay put while the conversation
        list between them scrolls. #}
-    {# `rail-nav-bottom--first`: nothing rendered above this zone (no chat
-       grant and no agent profiles), so the flat layout's divider on top of
-       it would be a rule under nothing. #}
-    <div class="rail-nav rail-nav-bottom{% if named_browse_destinations and not can_chat and not can_agent_profiles %} rail-nav-bottom--first{% endif %}">
+    {# `data-first-zone`: nothing rendered above this zone (no chat grant and
+       no agent profiles), so the flat layout's divider on top of it would be
+       a rule under nothing. An attribute rather than a class modifier so the
+       zone's class list stays the literal the topbar guard reads. #}
+    <div class="rail-nav rail-nav-bottom"{% if named_browse_destinations and not can_chat and not can_agent_profiles %} data-first-zone{% endif %}>
         {# Marketplace, Data Packages and Memory — NAMED destinations, each
            its own page, drawn AHEAD of Library (design doc §3.1) — the
            opposite order from the `rail_library_bands` rows below, which sit

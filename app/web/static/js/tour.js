@@ -158,10 +158,10 @@ export const TOURS = {
         ? 'Anything here is ready to pick up: click "Add to my agents" on a skill or plugin and your agents can use it from your very next question. Data packages your admin granted you are already on.'
         : 'Your Library is everything available to you. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a row and it joins.',
       points: NAMED
-        ? ['Once something is added, the "Agents use it" filter above shows just that.']
+        ? ['Added items read "Agents can use this" — and an "Agents use it" filter appears above once you have one.']
         : [
           'It counts from your very next question — no reload, no waiting.',
-          'Once something is added, the "Agents use it" filter above shows just that.',
+          'Added items read "Agents can use this" — and an "Agents use it" filter appears above once you have one.',
           'Items your admin marked required are always on and can\'t be removed.',
         ],
     },
@@ -1065,7 +1065,7 @@ function _buildPopover(step, index, total) {
   actions.className = 'tour-actions';
 
   if (step.finalChoice) {
-    // Final step: Back · Finish onboarding · Take Agnes to your tools
+    // Final step: Back · Finish the tour · Take Agnes to your tools
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
     backBtn.className = 'tour-btn tour-btn-back';
@@ -1076,7 +1076,10 @@ function _buildPopover(step, index, total) {
     const finishBtn = document.createElement('button');
     finishBtn.type = 'button';
     finishBtn.className = 'tour-btn tour-btn-finish';
-    finishBtn.textContent = 'Finish onboarding';
+    // "Finish the tour", not "Finish onboarding": the button ends the walkthrough
+    // and ticks only the step the walkthrough itself completes (see
+    // markTourStepsDone); the checklist stays for the reader to work through.
+    finishBtn.textContent = 'Finish the tour';
     finishBtn.addEventListener('click', async () => {
       markSeen(_active ? _active.id : 'welcome');
       await markTourStepsDone();

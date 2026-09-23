@@ -537,7 +537,7 @@
             </tbody>
           </table>
         </div>
-        <p class="act-lb-note">Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.</p>
+        <p class="act-lb-note">Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.{% if not (activity_leaderboard.rows | selectattr("is_me") | list) %} You are not on the board yet — one session in this period puts you here.{% endif %}</p>
         {% endif %}
       </div>
     </section>

@@ -514,15 +514,15 @@ class TestFlatRailWithoutChat:
     def test_agents_row_renders_without_a_chat_grant(self, seeded_app):
         text = _get(seeded_app, "/library").text  # seeded_app has no chat grant
         assert 'id="nav-agents"' in text
-        assert "rail-nav-bottom--first" not in text  # Agents opened zone 1, so the divider has something above it
+        assert "data-first-zone" not in text  # Agents opened zone 1, so the divider has something above it
 
     def test_no_orphan_divider_when_nothing_renders_above(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
         text = _get(seeded_app, "/library").text
         assert 'id="nav-agents"' not in text
-        assert "rail-nav-bottom--first" in text
+        assert "data-first-zone" in text
         css = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
-        assert ".rail.rail-flat .rail-nav-bottom.rail-nav-bottom--first" in css
+        assert ".rail.rail-flat .rail-nav-bottom[data-first-zone]" in css
 
     def test_recipes_anchor_exists_for_the_section_redirect(self):
         # `/library?section=recipe` → `/data-packages#recipes`; the fragment needs a target.
