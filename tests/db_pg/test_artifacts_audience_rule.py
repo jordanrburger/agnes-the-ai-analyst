@@ -252,3 +252,71 @@ def test_instance_wide_sharing_follows_the_audience_rule(state_backend, seeded_a
         headers=tok,
     )
     assert r2.status_code == 200, r2.text
+
+
+def test_level_grant_outside_the_audience_is_refused(state_backend, seeded_app_both, fake_store):
+    """A ``contribute``/``manage`` level alone gives read access, so a group
+    named ONLY in ``levels`` (not in ``group_ids``) is part of the audience
+    the backing account must cover — and a refusal writes nothing."""
+    _skip_unless_pg(state_backend)
+    c, tok, admin = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    inside = user_groups_repo().create(name="aud-inside")
+    outside = user_groups_repo().create(name="aud-outside")
+    for g in (inside, outside):
+        user_group_members_repo().add_member("analyst1", g["id"], source="test")
+
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    account_id = _account_with_audience(c, admin, [inside["id"]], slug="svc-lvl")
+    ok = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert ok.status_code == 200, ok.text
+
+    for level in ("contribute", "manage"):
+        r = c.put(
+            f"/api/sharing/publication/{pub['id']}",
+            json={"group_ids": [inside["id"]], "levels": {outside["id"]: level}},
+            headers=tok,
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "audience_exceeded"
+
+    state = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+    assert state["group_ids"] == []
+    assert not state["levels"]
+
+
+def test_refused_level_leaves_sharing_unchanged(state_backend, seeded_app_both, fake_store):
+    """Everything is validated before anything is written: a ``levels`` group
+    the caller may not share into is a 403, and the valid ``group_ids`` in
+    the same request are NOT applied."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    mine = user_groups_repo().create(name="lvl-mine")
+    foreign = user_groups_repo().create(name="lvl-foreign")  # analyst is not a member
+    user_group_members_repo().add_member("analyst1", mine["id"], source="test")
+
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    before = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+
+    r = c.put(
+        f"/api/sharing/publication/{pub['id']}",
+        json={"group_ids": [mine["id"]], "levels": {foreign["id"]: "manage"}},
+        headers=tok,
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "group_not_shareable"
+
+    after = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+    assert after["group_ids"] == before["group_ids"] == []
+    assert after["levels"] == before["levels"]

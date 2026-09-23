@@ -165,6 +165,12 @@ page's **Shared with** block lists the current groups and their levels
 underneath, and the same dialog is reachable from the sharing badge on the
 `/artifacts` list. Grants to groups the caller cannot share into are
 preserved untouched — an owner can never revoke an Admin's grant from here.
+The whole request is validated before anything is written: every group in
+`group_ids` AND in `levels` must be one the caller may share into (`403
+group_not_shareable`), and — because a contribute/manage level alone
+already lets the group read — both sets together are the audience the
+audience rule below checks (`409 audience_exceeded`). A refused request
+leaves the sharing exactly as it was.
 
 **Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
 stored hashed) scoped to one artifact; they read it, read its comments,
@@ -456,6 +462,12 @@ URL through the same resolve-and-pin SSRF guard agent webhooks use
 resolved address must be public) and returns the signing **secret once**;
 only `sha256(secret)` (`secret_hash`) is ever stored — Agnes forgets the
 plaintext the moment the response is sent.
+
+Every successful change in a domain fires its event: `version` on a live
+publish, a promotion, a head change (pin or follow latest) and a live-version
+deletion; `proposal` on a new proposal and on its rejection or withdrawal;
+`comment` on a new thread, a reply, resolving or reopening a thread and
+deleting one; `read` on a recorded read. A refused change fires nothing.
 
 A subscribed event enqueues one `artifact-webhook-deliver` worker job per
 active webhook (best-effort — a fan-out hiccup never undoes the write that

@@ -1311,3 +1311,55 @@ def test_data_settings_default_to_off(svc):
         "public_snapshot_allowed": False,
         "share_generation": 0,
     }
+
+
+# -- ninth review: every change in a subscribed domain notifies ----------------
+
+
+@pytest.fixture
+def notified(svc, monkeypatch):
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind: calls.append((pub_id, kind)))
+    return calls
+
+
+def test_set_head_notifies_version(svc, notified):
+    pub = _create(svc)
+    _submit(svc, pub)
+    notified.clear()
+    svc.set_head(actor=U1, publication_id=pub["id"], mode="pinned", number=1)
+    assert notified == [(pub["id"], "version")]
+
+
+def test_delete_live_version_notifies_version(svc, notified):
+    pub = _create(svc)
+    _submit(svc, pub)
+    notified.clear()
+    svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
+    assert notified == [(pub["id"], "version")]
+
+
+def test_reject_or_withdraw_notifies_proposal(svc, notified):
+    pub = _create(svc, accept_versions_mode="shared")
+    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
+    notified.clear()
+    svc.reject_or_withdraw(actor=U1, publication_id=pub["id"], number=proposal["number"])
+    assert notified == [(pub["id"], "proposal")]
+
+
+def test_resolve_and_delete_thread_notify_comment(svc, notified):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    thread = _thread(svc, pub)
+    notified.clear()
+    svc.resolve(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
+    assert notified == [(pub["id"], "comment")]
+    svc.delete_thread(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
+    assert notified == [(pub["id"], "comment"), (pub["id"], "comment")]
+
+
+def test_a_refused_change_does_not_notify(svc, notified):
+    pub = _create(svc)
+    notified.clear()
+    with pytest.raises(PublicationError):
+        svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)  # the head
+    assert notified == []

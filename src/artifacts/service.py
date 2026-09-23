@@ -568,6 +568,7 @@ class PublicationsService:
         if not at_least(level, "manage") and version["author_user_id"] != self._user_id(actor, required=False):
             raise InsufficientLevel("you may only withdraw your own proposal")
         self._delete_version_rows(publication_id, number, recompute_head=False)
+        self.notify_changed(publication_id, "proposal")
 
     def delete_live_version(self, *, actor: Any, publication_id: str, number: int) -> None:
         """Delete a live version — never the head, a pin, the last one, or one
@@ -599,6 +600,7 @@ class PublicationsService:
                 f"v{number} has open comment threads", hint="resolve or delete the threads on that version first"
             )
         self._delete_version_rows(publication_id, number, recompute_head=True)
+        self.notify_changed(publication_id, "version")
 
     def set_head(self, *, actor: Any, publication_id: str, mode: str, number: int | None = None) -> dict:
         """Pin the head to one version, or follow the latest live one."""
@@ -617,6 +619,7 @@ class PublicationsService:
                 conn, publication_id, head_mode=mode, head_version=number if mode == "pinned" else None
             )
             self.repo.recompute_head(conn, publication_id)
+        self.notify_changed(publication_id, "version")
         return self._decorated(self._require(publication_id))
 
     # ------------------------------------------------------------------
@@ -980,9 +983,11 @@ class PublicationsService:
         publication = self._require(publication_id)
         thread = self._require_thread(publication_id, thread_id)
         self._require_thread_authority(actor_or_guest, publication, thread)
-        return self.comments.set_resolved(
+        updated = self.comments.set_resolved(
             thread_id, resolved=bool(resolved), by=self._user_id(actor_or_guest, required=False)
         )
+        self.notify_changed(publication_id, "comment")
+        return updated
 
     def delete_thread(self, *, actor_or_guest: Any, publication_id: str, thread_id: str) -> None:
         """Delete a thread and its replies (cascade). Allowed when ``final``."""
@@ -990,6 +995,7 @@ class PublicationsService:
         thread = self._require_thread(publication_id, thread_id)
         self._require_thread_authority(actor_or_guest, publication, thread)
         self.comments.delete_thread(thread_id)
+        self.notify_changed(publication_id, "comment")
 
     # ------------------------------------------------------------------
     # guests

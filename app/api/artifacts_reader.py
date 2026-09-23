@@ -1679,6 +1679,10 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
 
     number = v if v is not None else ctx.publication.get("head_version")
     if number is not None:
+        # Same visibility gate as the frame, the version page and the
+        # exports: readership rows carry no version foreign key, so without
+        # it a guessed or hidden ``v`` was counted (and webhooked) as a read.
+        _require_version_visibility(ctx, int(number))
         _record_read(ctx, int(number), source="review")
     token = mint_csrf(request)
     response = HTMLResponse(

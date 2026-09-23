@@ -54,6 +54,29 @@ def test_a_missing_object_is_not_a_read(reader_client, reads, missing_blob, path
     assert reads == []
 
 
+def test_the_review_page_records_a_read_of_a_visible_version(reader_client, reads):
+    response = reader_client.get(f"/p/{SHARE}/review?v=1")
+    assert response.status_code == 200, response.text
+    assert [r["version_number"] for r in reads] == [1]
+
+
+def test_the_review_page_does_not_record_a_nonexistent_version(reader_client, reads):
+    """Ninth review: ``/review?v=N`` used to record a read for any integer —
+    readership rows carry no version foreign key — while its frame 404s."""
+    response = reader_client.get(f"/p/{SHARE}/review?v=99")
+    assert response.status_code == 404
+    assert reads == []
+
+
+def test_the_review_page_does_not_record_a_hidden_proposal(reader_client, reader_state, reads):
+    from tests.artifacts.reader_fixtures import make_version
+
+    reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
+    response = reader_client.get(f"/p/{SHARE}/review?v=2")
+    assert response.status_code == 404
+    assert reads == []
+
+
 def test_the_primed_stream_still_closes_the_store_iterator(reader_client, reader_state):
     response = reader_client.get(f"/p/{SHARE}")
     assert response.status_code == 200

@@ -444,7 +444,20 @@ async def put_share_state(
         publication_levels, read_groups = _normalize_publication_levels(payload.levels)
         payload.group_ids = list(dict.fromkeys([*payload.group_ids, *read_groups]))
     if resource_type == "publication":
-        _guard_publication_audience(resource_id, payload.group_ids)
+        # Validate EVERYTHING before the first write (ninth review):
+        # `set_shares` and `_apply_publication_levels` commit separately, so
+        # a refusal discovered by the second used to leave the first's grants
+        # in place behind a 403. A `contribute`/`manage` level alone gives
+        # read access (`effective_level`), so the groups it names are part of
+        # both the shareable-set check and the audience the backing account
+        # must cover — not just `group_ids`.
+        from app.services.library_sharing import shareable_group_ids as _shareable
+
+        level_groups = list(publication_levels or {})
+        audience = list(dict.fromkeys([*payload.group_ids, *level_groups]))
+        if {g for g in audience if g} - _shareable(user["id"], is_admin=admin):
+            raise HTTPException(status_code=403, detail="group_not_shareable")
+        _guard_publication_audience(resource_id, audience)
     try:
         result = set_shares(
             resource_type=resource_type,
