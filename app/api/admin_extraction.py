@@ -2221,6 +2221,7 @@ def patch_extraction_facts_config(
         resolve_effective_provider,
         resolve_provider,
         resolve_retry_mode,
+        _resolve_run_transport,
         resolve_transport,
         resolve_user_turn_cache,
         resolve_vertex_region,
@@ -2328,7 +2329,19 @@ def patch_extraction_facts_config(
     # settled: the breakpoint is arithmetic-disabled under `retry_mode:
     # off` and inert on the batch transport, so the response must not
     # advertise it as on in either case.
-    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated, transport_value)
+    #
+    # The EFFECTIVE transport, through the one function that owns the rule
+    # — a vertex-resolved provider has no Batches API and is downgraded to
+    # sync, where the breakpoint does run. Reading the configured value
+    # here would tell an admin with `provider: vertex, transport: batch`
+    # the exact opposite of what their passes do.
+    effective_transport = _resolve_run_transport(
+        connection_id=connection_id,
+        transport=None,
+        connection=updated,
+        effective_provider=effective_provider,
+    )
+    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated, effective_transport)
 
     # More than the fallback middleware can say (it sees only path params
     # and the response status, never the body) — the VALUE an admin set or

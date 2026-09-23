@@ -10,7 +10,12 @@
   2026-08-31: the built-in in-process pipeline is the ONLY pipeline), and
   `producer.command`/`.module`/`.env_passthrough` — and the
   `AGNES_EXTRACTION_PRODUCER_*` env locks that pinned them — went with it.
-  `app/api/admin.py::_EXTRACTION_ENV_LOCKS` is deliberately empty now.
+  `app/api/admin.py::_EXTRACTION_ENV_LOCKS` was empty from then until
+  `facts.cache_user_turn` (cost-levers §6.1) — the first knob to be BOTH
+  env-readable (through `feature_enabled`, whose order is env > overlay >
+  default) and editable through this endpoint, which is exactly the
+  combination that lets a save be stored, echoed back by GET, and then
+  ignored at runtime.
 
 What remains admin-editable here: `schedule` (the instance-wide crawl
 cadence), `timeout_s` (the per-run ceiling the crawl enforces itself) and,
@@ -28,8 +33,11 @@ Behaviour contract:
   - Field-level validation: `schedule` must parse via
     `src.scheduler.is_valid_schedule`; `timeout_s` must be within
     [60, 86400].
-  - No extraction leaf is env-locked anymore — `known_fields` must not mark
-    any of them `env_locked` even with stale producer env vars set.
+  - The retired `AGNES_EXTRACTION_PRODUCER_*` vars lock nothing — `known_
+    fields` must not mark any leaf `env_locked` on their account, even with
+    the stale vars still exported. The one live lock is
+    `facts.cache_user_turn`, which refuses a save (409
+    `field_locked_by_deployment`) while its own env var is set.
   - A web-set `sharepoint.enabled` is picked up live by
     `_extraction_readiness()` and the manual trigger endpoint, no restart.
 

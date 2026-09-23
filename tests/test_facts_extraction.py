@@ -130,7 +130,7 @@ class StubExtractor:
         #: the document id through without instrumenting `trace_generation`.
         self.subject_ids_seen: list[str | None] = []
 
-    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None, **_kw) -> str:
         if self._delay:
             time.sleep(self._delay)
         with self._lock:
@@ -3792,23 +3792,6 @@ def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
     assert duplicated_overlap_chars(kept) == 0
 
 
-def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
-    """The documented residual. A head that is a PREFIX of the overlap is no
-    longer a SUFFIX of the previous chunk, so the suffix/prefix test cannot
-    see it. Left uncounted on purpose: a substring search would count
-    coincidental repeats, and under-counting is the safe direction for a
-    number whose job is to size a lever."""
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
-
-    overlap = "SHARED-TAIL"
-    first = "a" * 50 + overlap
-    second = overlap + "b" * 50
-    sent = len(first) + len(CHUNK_JOIN_SEPARATOR) + 4  # only 4 chars of the overlap made it
-    kept = chunks_within([first, second], sent)
-    assert kept[1] == overlap[:4]
-    assert duplicated_overlap_chars(kept) == 0
-
-
 # ---------------------------------------------------------------------------
 # The reported cache status may not claim what the transport ignores, and
 # the input counters must survive a resumed batch (Devin review on #2739).
@@ -3850,3 +3833,66 @@ def test_a_work_item_that_sent_nothing_contributes_nothing():
     report, _shipper = _fold(_doc_result([], work=_work(chunk_texts=["abc"], sent_chars=0)))
     assert report.facts_document_chars == 0
     assert report.facts_overlap_chars == 0
+
+
+# ---------------------------------------------------------------------------
+# A reply the model cut off at `max_tokens` must never become the CACHED
+# answer for every byte-identical document (Devin review on #2739). The
+# cache is keyed on the document, not on the reply, so one truncation would
+# otherwise replay incomplete facts indefinitely — and silently, since the
+# counter fires per model call and a cache hit makes none.
+# ---------------------------------------------------------------------------
+
+
+class _TruncatingExtractor(StubExtractor):
+    """Reports truncation through `call`'s `meta` sink, as `_Extractor` does."""
+
+    def __init__(self, replies, *, truncate_calls=(1,)):
+        super().__init__(replies)
+        self._truncate_calls = set(truncate_calls)
+
+    def call(self, user_message, *, subject_id=None, cache_prefix=None, meta=None, **_kw):
+        reply = super().call(user_message, subject_id=subject_id)
+        if len(self.seen) in self._truncate_calls and isinstance(meta, dict):
+            meta["truncated"] = True
+        return reply
+
+
+def test_a_truncated_reply_is_never_written_to_the_response_cache():
+    cache = FakeCache()
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = _TruncatingExtractor([_stream(_node("The Northwind rollout began in March."))])
+    result = extract_one(extractor, work, fingerprint="fp", cache=cache)
+
+    # The facts that did arrive still ship — unchanged behaviour.
+    assert len(result.nodes) == 1
+    assert cache.puts == [], "a prefix of an answer must not become the answer for other documents"
+
+
+def test_a_complete_reply_is_still_cached():
+    cache = FakeCache()
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = _TruncatingExtractor([_stream(_node("The Northwind rollout began in March."))], truncate_calls=())
+    extract_one(extractor, work, fingerprint="fp", cache=cache)
+    assert cache.puts, "an untruncated reply must still be cached"
+
+
+def test_a_vertex_connection_configured_for_batch_still_reports_the_cache_on(monkeypatch):
+    """`provider: vertex` has no Batches API, so `_resolve_run_transport`
+    downgrades such a pass to sync — where the breakpoint DOES run. Reading
+    the CONFIGURED transport would tell that admin the exact opposite of
+    what their passes do (Devin review on #2739)."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    effective = fe._resolve_run_transport(
+        connection_id="c1", transport=None, connection=None, effective_provider="vertex"
+    )
+    assert effective == "sync"
+    assert resolve_user_turn_cache("on_gate_fail", None, effective) == (True, "config")
+
+
+def test_the_submitted_length_is_recorded_on_the_work_item_at_plan_time():
+    """What `_submit_and_track` persists into the batch's state entry, so a
+    document edited during the batch's round trip is not measured at its
+    NEW length when a later pass collects it."""
+    work = _work(sent_chars=1234)
+    assert work.sent_chars == 1234

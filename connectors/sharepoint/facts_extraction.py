@@ -2826,8 +2826,23 @@ class _Extractor:
         with self._usage_lock:
             return dict(self.usage)
 
-    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> str:
+    def call(
+        self,
+        user_message: str,
+        *,
+        subject_id: str | None = None,
+        cache_prefix: str | None = None,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """One bounded-retry call.
+
+        ``meta``, when given, is filled with facts about THIS call that the
+        return value cannot carry — currently ``{"truncated": True}`` when
+        the model stopped at ``max_tokens``. A fresh dict per call, so it
+        is safe under the worker pool in a way a shared attribute on this
+        (deliberately shared) object would not be. A caller that passes
+        nothing, and a stub extractor that ignores it, behave exactly as
+        before.
 
         ``cache_prefix`` is the leading substring of ``user_message`` that
         is byte-identical between this document's first call and its
@@ -2914,6 +2929,8 @@ class _Extractor:
                 # saying facts were lost.
                 with self._usage_lock:
                     self.truncated_replies += 1
+                if isinstance(meta, dict):
+                    meta["truncated"] = True
                 logger.warning(
                     "facts extraction: a reply was cut off at max_tokens (%d) — the facts after the cut are "
                     "lost, not merely unparsed. The cap is DEFAULT_MAX_OUTPUT_TOKENS in this module and is "
@@ -3990,8 +4007,19 @@ def extract_one(
     if reply is not None:
         cache_hits += 1
     else:
-        reply = extractor.call(work.user_message, subject_id=work.file_id, cache_prefix=work.user_message)
-        _cache_store(cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix="", reply=reply)
+        meta: Dict[str, Any] = {}
+        reply = extractor.call(work.user_message, subject_id=work.file_id, cache_prefix=work.user_message, meta=meta)
+        # A reply the model cut off at `max_tokens` is a PREFIX of the
+        # answer, and the content-hash cache is keyed on the document, not
+        # on the reply — so storing one would replay the same incomplete
+        # facts for every byte-identical document from then on, silently
+        # and without even re-counting the truncation. The truncation is
+        # already counted and logged for THIS document; it must not become
+        # the cached answer for others.
+        if not meta.get("truncated"):
+            _cache_store(
+                cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix="", reply=reply
+            )
     nodes, edges, parse_errors = parse_streams(reply)
     # See `_normalize_evidence_doc_ids`'s docstring: a cache hit replays a
     # PRIOR reply verbatim, including whatever `doc_id` that reply cited —
@@ -4060,19 +4088,22 @@ def extract_one(
             # appends the failing-quote listing to exactly it, so the
             # prefix is byte-identical to the first call's and the retry's
             # document text is billed as a cache read (cost-levers §6.1).
+            retry_meta: Dict[str, Any] = {}
             retry_reply = extractor.call(
                 _retry_message(work.user_message, bounded_failures),
                 subject_id=work.file_id,
                 cache_prefix=work.user_message,
+                meta=retry_meta,
             )
-            _cache_store(
-                cache,
-                sha256=work.sha256,
-                model=extractor.model,
-                fingerprint=fingerprint,
-                suffix="retry",
-                reply=retry_reply,
-            )
+            if not retry_meta.get("truncated"):
+                _cache_store(
+                    cache,
+                    sha256=work.sha256,
+                    model=extractor.model,
+                    fingerprint=fingerprint,
+                    suffix="retry",
+                    reply=retry_reply,
+                )
         retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply)
         evidence_doc_id_rewritten += _normalize_evidence_doc_ids(retry_nodes, retry_edges, work.doc_id)
         parse_errors += retry_parse_errors
@@ -5537,6 +5568,13 @@ def _run_batch_pass(
                     )
                     continue
                 work, truncated = loaded
+                # `_load_work_for_file` rebuilt this from CURRENT chunks;
+                # the length the request actually carried was recorded at
+                # submission time. Prefer it, and fall back only for an
+                # entry written before this field existed.
+                recorded_sent = entry.get("sent_chars")
+                if isinstance(recorded_sent, int) and recorded_sent >= 0:
+                    work.sent_chars = recorded_sent
                 if truncated:
                     report.docs_truncated += 1
                 message = getattr(result, "message", None)
@@ -5617,6 +5655,14 @@ def _run_batch_pass(
                 "custom_id": w.file_id,
                 "submitted_at": submitted_at,
                 "phase": phase,
+                # What this request actually SENT. `_load_work_for_file`
+                # re-derives the document from CURRENT chunks at collection
+                # time (deliberately — see its docstring), which is right
+                # for building a follow-up retry and wrong for reporting
+                # the request that produced the reply: a document edited
+                # during the batch's hour-to-24h round trip would otherwise
+                # be measured at its new length.
+                "sent_chars": w.sent_chars,
             }
         save_state(connection_id, state)
         logger.info(
@@ -5753,6 +5799,10 @@ def _run_batch_pass(
                         "custom_id": w.file_id,
                         "submitted_at": submitted_at,
                         "phase": "retry",
+                        # See the initial submit above: what was SENT, so a
+                        # document edited mid-flight is not measured at its
+                        # new length when this batch is collected.
+                        "sent_chars": w.sent_chars,
                         "kept_nodes": kept_nodes,
                         "kept_edges": kept_edges,
                         "failed_count": len(failures),
