@@ -29,11 +29,17 @@
 - **A resync could leave a stray file at a reserved path behind forever, or
   500 with no recorded error on a hostile symlink.** `reset --hard` only
   reconciles tracked paths against the new commit, so an untracked file
-  already sitting in the clone (however it got there) survived every
-  subsequent resync unnoticed — a resync now also runs `git clean -fd`.
-  Separately, a commit tracking a symlink whose target resolves outside the
-  validation sandbox now surfaces as the same typed rejection every other
-  unsafe path produces, rather than an unhandled extraction error.
+  already sitting in the clone (however it got there) — including a
+  gitignored one, which a plain `git clean -fd` also leaves alone — survived
+  every subsequent resync unnoticed. A resync now also runs `git clean
+  -ffdx` (also sweeping ignored files and untracked nested repositories),
+  as a hygiene pass on the still-valid checkout *before* touching the
+  candidate commit at all — a clean failure now leaves the checkout exactly
+  where it already was, rather than reporting a failed sync with `HEAD`
+  already moved. Separately, a commit tracking a symlink whose target
+  resolves outside the validation sandbox now surfaces as the same typed
+  rejection every other unsafe path produces, rather than an unhandled
+  extraction error.
 - **`agnes update-workspace` no longer regresses Agnes's own hooks and CLI
   allow-rules.** Re-applying the template (`apply_update`) can overwrite
   `.claude/settings.json` with the template repo's own version — which,

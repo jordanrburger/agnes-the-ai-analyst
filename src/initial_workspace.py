@@ -240,6 +240,28 @@ def sync_template(
                     if old_target is not None:
                         shutil.rmtree(old_target, ignore_errors=True)
             else:
+                # Hygiene pass on the CURRENT (old, still-valid) checkout,
+                # before anything about the candidate commit is touched.
+                # `-x` also removes gitignored untracked files and the
+                # doubled `-f` also removes untracked nested repositories —
+                # `target` is an Agnes-managed checkout with no local state
+                # worth preserving, so a plain `-fd` leaving either behind
+                # would let a stale file `list_template_files`/`build_zip`
+                # ship it forever, invisible to the staging validation below
+                # (which only ever inspects the CANDIDATE COMMIT's tracked
+                # content, never `target`'s own working-tree state).
+                # Deliberately BEFORE fetch/reset, not after: `target`'s
+                # tracked content isn't touched here (`reset --hard` is what
+                # reconciles TRACKED paths against a new commit — clean only
+                # ever removes untracked ones, so ordering doesn't change
+                # what ends up removed), but it does change WHEN a clean
+                # failure can happen. Run after reset, a clean failure would
+                # leave HEAD already advanced to the candidate while the sync
+                # still reports (and `instance.yaml` still records) failure
+                # at the OLD sha — exactly the reported-vs-served mismatch
+                # this whole rewrite exists to prevent. Run here, a failure
+                # leaves the checkout exactly where it already was.
+                _run_git(["clean", "-ffdx"], cwd=target)
                 # F-2 upgrade path: clean a credentialed remote written by a
                 # pre-fix Agnes before doing anything else with this checkout.
                 _scrub_credentialed_remote(target, url)
@@ -278,17 +300,15 @@ def sync_template(
                 with tempfile.TemporaryDirectory(prefix="agnes-iwt-validate-") as staging:
                     _extract_commit_tree(target, candidate_sha, Path(staging))
                     validate_template_tree(Path(staging))
-                # Only a validated commit ever gets checked out. `clean -fd`
-                # alongside `reset --hard`: reset alone only reconciles
-                # TRACKED paths against the new commit and leaves any
-                # untracked file already sitting in `target` untouched — so
-                # without it, an untracked file at a reserved path (however
-                # it got there) would silently survive an otherwise-valid
-                # resync forever, never seen by the staging validation above
-                # (which only ever sees the CANDIDATE COMMIT's tracked
-                # content, not `target`'s own working-tree state).
+                # Only a validated commit ever gets checked out. The checkout
+                # was already clean going in (the `clean -ffdx` above), and
+                # `reset --hard` fully reconciles TRACKED paths against the
+                # new commit on its own — no untracked leftovers of ITS OWN
+                # making, so no second clean is needed (or wanted: see the
+                # comment on the pre-fetch clean for why running one here
+                # instead would reopen the exact failure-ordering problem it
+                # exists to avoid).
                 _run_git(["reset", "--hard", candidate_sha], cwd=target)
-                _run_git(["clean", "-fd"], cwd=target)
                 sha = candidate_sha
         except subprocess.CalledProcessError as e:
             stderr = _redact(e.stderr or "", token).strip()

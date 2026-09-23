@@ -413,6 +413,79 @@ def test_sync_template_resync_cleans_untracked_reserved_file(clean_env, fake_rem
     assert (target / "workspace" / "docs" / "note.md").exists()
 
 
+def test_sync_template_resync_cleans_gitignored_untracked_file(clean_env, fake_remote):
+    """Plain `git clean -fd` (no `-x`) leaves GITIGNORED untracked files
+    alone — Devin Review's concrete example: an ignored file that survives
+    across a resync forever, invisible to the staging validation, and still
+    present in the served zip. `target` is an Agnes-managed checkout with no
+    local state worth preserving, so this must be swept too.
+    """
+    from src.initial_workspace import sync_template
+
+    sync_template(url=fake_remote["url"], branch="main")
+    target = clean_env / "initial-workspace"
+
+    (target / ".gitignore").write_text("workspace/cache/\n", encoding="utf-8")
+    stray = target / "workspace" / "cache" / "private.txt"
+    stray.parent.mkdir(parents=True, exist_ok=True)
+    stray.write_text("stray, ignored\n", encoding="utf-8")
+    assert stray.exists()
+
+    work = fake_remote["work"]
+    (work / "workspace" / "docs").mkdir(exist_ok=True)
+    (work / "workspace" / "docs" / "note.md").write_text("note\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "unrelated valid change", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    sync_template(url=fake_remote["url"], branch="main")
+
+    assert not stray.exists()
+    assert not (target / "workspace" / "cache").exists()
+    assert (target / "workspace" / "docs" / "note.md").exists()
+
+
+def test_sync_template_clean_failure_leaves_old_commit_untouched(clean_env, fake_remote, monkeypatch):
+    """The hygiene `clean` runs BEFORE fetch/reset specifically so that if
+    IT fails, the checkout is still exactly where it already was — never
+    HEAD already advanced to a candidate the sync is about to report as
+    failed. Simulates a `clean` failure (an undeletable file, a permissions
+    issue) and asserts the sync fails with the working tree completely
+    unchanged, not merely "eventually consistent" after the fact.
+    """
+    import subprocess
+
+    import src.initial_workspace as iw
+
+    sync_template = iw.sync_template
+    good = sync_template(url=fake_remote["url"], branch="main")
+
+    # A second, valid commit upstream the failed clean must never reach.
+    work = fake_remote["work"]
+    (work / "workspace" / "docs").mkdir(exist_ok=True)
+    (work / "workspace" / "docs" / "note.md").write_text("note\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "unrelated valid change", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    orig_run_git = iw._run_git
+
+    def flaky(args, *a, **kw):
+        if args[:2] == ["clean", "-ffdx"]:
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="permission denied")
+        return orig_run_git(args, *a, **kw)
+
+    monkeypatch.setattr(iw, "_run_git", flaky)
+
+    with pytest.raises(RuntimeError, match="git update failed"):
+        sync_template(url=fake_remote["url"], branch="main")
+
+    target = clean_env / "initial-workspace"
+    # Working tree never moved — still the old commit, no fetch/reset ran.
+    assert _git("rev-parse", "HEAD", cwd=target) == good["commit_sha"]
+    assert not (target / "workspace" / "docs" / "note.md").exists()
+
+
 def test_sync_template_rejects_escaping_symlink_with_typed_error(clean_env, fake_remote):
     """A RESYNC (not a first-ever clone — that path checks out via plain
     `git clone` and never touches `_extract_commit_tree`/tarfile at all,
