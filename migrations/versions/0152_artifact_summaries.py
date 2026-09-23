@@ -19,8 +19,8 @@ has no summary.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0126_artifact_summaries
-Revises: 0125_artifact_user_tags
+Revision ID: 0152_artifact_summaries
+Revises: 0151_artifact_user_tags
 Create Date: 2026-09-23
 """
 
@@ -32,8 +32,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0126_artifact_summaries"
-down_revision: str | None = "0125_artifact_user_tags"
+revision: str = "0152_artifact_summaries"
+down_revision: str | None = "0151_artifact_user_tags"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

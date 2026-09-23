@@ -18,8 +18,8 @@ invitation id and an account can be deleted without erasing its feedback.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0127_artifact_feedback
-Revises: 0126_artifact_summaries
+Revision ID: 0153_artifact_feedback
+Revises: 0152_artifact_summaries
 Create Date: 2026-09-23
 """
 
@@ -30,8 +30,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0127_artifact_feedback"
-down_revision: str | None = "0126_artifact_summaries"
+revision: str = "0153_artifact_feedback"
+down_revision: str | None = "0152_artifact_summaries"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,6 +1,6 @@
-"""Alembic 0130 — one comment model; feedback, proposals and guests retired.
+"""Alembic 0156 — one comment model; feedback, proposals and guests retired.
 
-Seeds the pre-0130 shape and proves every data move the revision documents:
+Seeds the pre-0156 shape and proves every data move the revision documents:
 
 - a resolved thread becomes ``addressed`` in the newest live version
   published after it (else ``dismissed``, note "resolved");
@@ -28,8 +28,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0129_artifact_watch_default"
-_THIS = "0130_artifact_comments_unified"
+_PREV = "0155_artifact_watch_default"
+_THIS = "0156_artifact_comments_unified"
 
 
 def _cfg(db_url: str):
@@ -151,7 +151,7 @@ def _rows(conn, sql: str) -> list[dict]:
     return [dict(r) for r in conn.execute(sa.text(sql)).mappings().all()]
 
 
-def test_0130_moves_every_contribution_into_comments(pg_engine):
+def test_0156_moves_every_contribution_into_comments(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
@@ -219,7 +219,7 @@ def test_0130_moves_every_contribution_into_comments(pg_engine):
     assert watches["aw_1"] == ["comment", "version"] and watches["aw_2"] == ["version"]
 
 
-def test_0130_downgrade_restores_the_old_shape(pg_engine):
+def test_0156_downgrade_restores_the_old_shape(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))

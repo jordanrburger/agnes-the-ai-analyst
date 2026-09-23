@@ -700,7 +700,7 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
     Never the raw ``author_user_id``: a share link is "anybody who has it",
     and the set of user ids on an instance is not something a link holder is
     entitled to enumerate. A row with no author was written by a guest
-    before guest invitations were retired (migration ``0130``).
+    before guest invitations were retired (migration ``0156``).
     """
     user_id = row.get("author_user_id")
     if user_id:

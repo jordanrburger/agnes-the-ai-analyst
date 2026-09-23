@@ -208,7 +208,7 @@ def test_unlock_is_rate_limited_per_ip(shared_app, artifacts_on, reader_state, l
 
 # -- no guests ----------------------------------------------------------------
 #
-# Guest invitations were removed (migration 0130): external sharing is a public
+# Guest invitations were removed (migration 0156): external sharing is a public
 # link with an optional password. The old guest header and routes must be inert.
 
 

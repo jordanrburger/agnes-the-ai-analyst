@@ -82,7 +82,7 @@ class User(Base):
     # RequiresPostgresBackend raises there.
     kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'human'"))
     # Artifacts wave 2: which groups a SERVICE account may serve live data to
-    # (migration 0123_artifacts_live_data, PG-only). NULL — the default and
+    # (migration 0149_artifacts_live_data, PG-only). NULL — the default and
     # every human row — means "not usable to back an artifact at all", which
     # is the safe reading: an account acquires this authority only when an
     # admin names the groups explicitly. An empty list is a real, narrower

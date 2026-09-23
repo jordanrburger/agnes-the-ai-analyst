@@ -1767,7 +1767,7 @@ CATALOG: dict[str, AuditEvent] = {
     # -- 2026-09-15 Artifacts (spec docs/superpowers/specs/2026-09-15-
     # artifacts-design.md, #2502) -- self-contained HTML/Markdown documents
     # published at a stable link, with versions, comments, passwords and
-    # design systems (proposals and guests until migration 0130). Every action below is explicit
+    # design systems (proposals and guests until migration 0156). Every action below is explicit
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
@@ -1952,7 +1952,7 @@ CATALOG: dict[str, AuditEvent] = {
         "design_system.update", "mutation", "A design system's name/description was updated."
     ),
     "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
-    # Migration 0130 (2026-09-23): one comment model. An Editor marks a
+    # Migration 0156 (2026-09-23): one comment model. An Editor marks a
     # thread addressed in a version, dismisses or reopens it; its author may
     # withdraw it. Replaces "artifact.comment.resolve" and
     # "artifact.feedback.status" (see LEGACY_ALIASES).

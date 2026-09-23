@@ -10,8 +10,8 @@ so a reader who already set up a channel is not asked again.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0129_artifact_watch_default
-Revises: 0128_artifact_watches
+Revision ID: 0155_artifact_watch_default
+Revises: 0154_artifact_watches
 Create Date: 2026-09-23
 """
 
@@ -22,8 +22,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0129_artifact_watch_default"
-down_revision: str | None = "0128_artifact_watches"
+revision: str = "0155_artifact_watch_default"
+down_revision: str | None = "0154_artifact_watches"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -4,7 +4,7 @@ PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
-the API). Schema: migration ``0123_artifacts_live_data``, model
+the API). Schema: migration ``0149_artifacts_live_data``, model
 ``src.models.artifacts.ArtifactRead``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
@@ -20,7 +20,7 @@ shape this module:
   every row also carries ``window_bucket`` — ``read_at`` floored to a fixed
   window slot — under the unique index ``ux_artifact_reads_window``, and
   ``ON CONFLICT DO NOTHING`` turns the loser of such a race into the
-  ordinary "already counted". Migration ``0124_artifacts_snapshot_attempts``.
+  ordinary "already counted". Migration ``0150_artifacts_snapshot_attempts``.
 - **An anonymous reader is a count, never a person.** A public-link visitor
   with no Agnes identity is stored with both id columns NULL and
   ``anonymous = true``; every such read inside a window collapses into one

@@ -830,7 +830,7 @@ POSTURE: dict[str, str] = {
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
-    # Comments — passage and document alike (migration 0130). Each handler
+    # Comments — passage and document alike (migration 0156). Each handler
     # writes its own row (thread id, kind, version, size — never the body).
     "POST /api/artifacts/{artifact_id}/comments": "artifact.comment.create",
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",

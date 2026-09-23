@@ -979,7 +979,7 @@ def test_create_and_list_service_account_raise_requires_postgres_on_duckdb(users
 
 # ---------------------------------------------------------------------------
 # Artifact audience on a service account — PG-only (A3 ratchet, artifacts
-# wave 2, migration 0123_artifacts_live_data), same shape as the block
+# wave 2, migration 0149_artifacts_live_data), same shape as the block
 # above: the column exists only in the Postgres schema, so DuckDB answers
 # the typed RequiresPostgresBackend rather than a no-op.
 # ---------------------------------------------------------------------------

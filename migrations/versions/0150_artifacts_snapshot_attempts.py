@@ -1,6 +1,6 @@
 """artifacts wave 2 — honest snapshot freshness and a race-proof read window.
 
-Two fixes on the ``0123_artifacts_live_data`` tables:
+Two fixes on the ``0149_artifacts_live_data`` tables:
 
 - ``artifact_data_snapshots.last_attempt_at`` — when a refresh last TRIED
   this query. ``refreshed_at`` now means the last SUCCESSFUL refresh only:
@@ -19,8 +19,8 @@ Two fixes on the ``0123_artifacts_live_data`` tables:
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0124_artifacts_snapshot_attempts
-Revises: 0123_artifacts_live_data
+Revision ID: 0150_artifacts_snapshot_attempts
+Revises: 0149_artifacts_live_data
 Create Date: 2026-09-22
 """
 
@@ -31,8 +31,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0124_artifacts_snapshot_attempts"
-down_revision: str | None = "0123_artifacts_live_data"
+revision: str = "0150_artifacts_snapshot_attempts"
+down_revision: str | None = "0149_artifacts_live_data"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

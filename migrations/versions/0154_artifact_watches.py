@@ -38,8 +38,8 @@ watches that used it.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0128_artifact_watches
-Revises: 0127_artifact_feedback
+Revision ID: 0154_artifact_watches
+Revises: 0153_artifact_feedback
 Create Date: 2026-09-23
 """
 
@@ -51,8 +51,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0128_artifact_watches"
-down_revision: str | None = "0127_artifact_feedback"
+revision: str = "0154_artifact_watches"
+down_revision: str | None = "0153_artifact_feedback"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

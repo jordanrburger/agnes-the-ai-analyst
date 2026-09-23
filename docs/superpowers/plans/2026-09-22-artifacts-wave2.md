@@ -28,7 +28,7 @@
 ### Task 1: Schema, models, repositories
 
 **Files:**
-- Create: `migrations/versions/0123_artifacts_live_data.py` (down_revision = current head; append to `migrations/shipped_revision_ids.txt`)
+- Create: `migrations/versions/0149_artifacts_live_data.py` (down_revision = current head; append to `migrations/shipped_revision_ids.txt`)
 - Modify: `src/models/publications.py` (new columns on `Publication`, `PublicationInvitation`; new models `ArtifactDataSnapshot`, `ArtifactRead`, `ArtifactWebhook`), `src/models/users*.py` or wherever the `users` model lives (`artifact_audience_group_ids` JSONB nullable), `src/repositories/publications_pg.py` (+ methods below), `src/repositories/users_pg.py` (+ audience getters/setters for service accounts)
 - Create: `src/repositories/artifact_data_pg.py`, `src/repositories/artifact_reads_pg.py`, `src/repositories/artifact_webhooks_pg.py`; register PG-only in `src/repositories/__init__.py` (`artifact_data_repo`, `artifact_reads_repo`, `artifact_webhooks_repo`)
 - Modify: `scripts/migrate_duckdb_to_pg/__init__.py` `_PK_COLUMNS` for composite keys

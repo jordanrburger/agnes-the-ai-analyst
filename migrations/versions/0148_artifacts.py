@@ -25,8 +25,8 @@ Two modelling notes worth keeping next to the DDL:
   resetting one — which is what keeps ``bump_counter`` a single atomic
   upsert with no read-modify-write.
 
-Revision ID: 0122_artifacts
-Revises: 0121_agent_runs
+Revision ID: 0148_artifacts
+Revises: 0147_facet_embedding_model
 Create Date: 2026-09-15
 """
 
@@ -38,8 +38,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0122_artifacts"
-down_revision: str | None = "0136_session_facets_llm_failure"
+revision: str = "0148_artifacts"
+down_revision: str | None = "0147_facet_embedding_model"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

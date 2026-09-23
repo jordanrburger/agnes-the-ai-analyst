@@ -41,7 +41,7 @@
 - **Artifacts: webhook and watch events are `version`, `comment` and (owner
   webhooks only) `read`.** Stored event lists are migrated; `proposal` and
   `feedback` become `comment`.
-- Alembic `0130_artifact_comments_unified` migrates existing data: resolved
+- Alembic `0156_artifact_comments_unified` migrates existing data: resolved
   threads become addressed (in the newest later version) or dismissed;
   feedback rows become document comments (same id, status and body) and
   `artifact_feedback` is dropped; each proposed version becomes a document

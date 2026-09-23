@@ -2,7 +2,7 @@
 
 PG-only tables (A3 ratchet), same bootstrap as
 ``tests/db_pg/test_artifacts_pg.py``. Two kinds share the table since
-migration ``0130``: a passage comment (``selector`` set) and a document
+migration ``0156``: a passage comment (``selector`` set) and a document
 comment (``selector`` NULL); both carry a status.
 """
 

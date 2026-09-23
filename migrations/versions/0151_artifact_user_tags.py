@@ -12,8 +12,8 @@ the labels with it, so a tag never outlives what it labels.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0125_artifact_user_tags
-Revises: 0124_artifacts_snapshot_attempts
+Revision ID: 0151_artifact_user_tags
+Revises: 0150_artifacts_snapshot_attempts
 Create Date: 2026-09-22
 """
 
@@ -24,8 +24,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0125_artifact_user_tags"
-down_revision: str | None = "0124_artifacts_snapshot_attempts"
+revision: str = "0151_artifact_user_tags"
+down_revision: str | None = "0150_artifacts_snapshot_attempts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

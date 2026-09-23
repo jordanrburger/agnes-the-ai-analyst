@@ -4,7 +4,7 @@ Spec: docs/superpowers/specs/2026-09-15-publications-design.md §5.
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 these are brand-new app-state tables, so they get an Alembic revision
-(``0122_artifacts``) and no matching ``_vN_to_v(N+1)`` step in
+(``0148_artifacts``) and no matching ``_vN_to_v(N+1)`` step in
 ``src/db.py``, and their repositories
 (``src/repositories/artifacts_pg.py``,
 ``src/repositories/artifact_comments_pg.py``) have no DuckDB sibling.
@@ -70,7 +70,7 @@ READ_SOURCES: tuple[str, ...] = ("page", "raw", "review")
 #: reader's watch may ask for ``version`` and ``comment``.
 WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment")
 
-#: A comment thread's lifecycle (migration ``0130``), passage and document
+#: A comment thread's lifecycle (migration ``0156``), passage and document
 #: comments alike. An author withdrawing their own open comment lands on
 #: ``dismissed`` with a note; nothing is ever deleted by a status change.
 COMMENT_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
@@ -94,14 +94,14 @@ class Artifact(Base):
     head_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'latest'"))
     head_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     next_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
-    # -- migration 0130 -- who may comment and who sees the threads. With
+    # -- migration 0156 -- who may comment and who sees the threads. With
     # ``comments_open`` off only Commenters and Editors may comment; with ``comments_visible`` off a non-Editor sees only the
     # threads they started.
     comments_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    # -- wave 2: live data, readership (migration 0123_artifacts_live_data) --
+    # -- wave 2: live data, readership (migration 0149_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
     # published. ``data_identity_user_id`` is the service account 'shared'
@@ -158,7 +158,7 @@ class ArtifactVersion(Base):
     # old one without any extra bookkeeping.
     queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
-    # -- wave 3 (migration ``0126``) -- a summary and keywords per version,
+    # -- wave 3 (migration ``0152``) -- a summary and keywords per version,
     # used for search and shown for the head version in the list and on the
     # detail page. Bounds and normalization live in
     # ``src/artifacts/summaries.py``; ``summary_source`` is one of
@@ -197,7 +197,7 @@ class ArtifactGrant(Base):
 class ArtifactCommentThread(Base):
     """One comment thread — the only way someone else contributes.
 
-    Two kinds (migration ``0130``): a **passage** comment anchors to a quote
+    Two kinds (migration ``0156``): a **passage** comment anchors to a quote
     (``selector`` set, W3C TextQuoteSelector); a **document** comment has no
     anchor (``selector`` NULL), an optional ``title`` and a Markdown body of
     up to 200 KB. ``status`` is the lifecycle an Editor moves it through;
@@ -315,7 +315,7 @@ class ArtifactDataSnapshot(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     columns: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
-    #: The last SUCCESSFUL refresh (migration ``0124``): a failed query keeps
+    #: The last SUCCESSFUL refresh (migration ``0150``): a failed query keeps
     #: the previous value, so reader freshness and the refresh cadence both
     #: describe the data actually served. NULL when no run ever succeeded.
     refreshed_at: Mapped[datetime | None] = mapped_column(
@@ -352,7 +352,7 @@ class ArtifactRead(Base):
     read_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
-    #: The fixed window slot of ``read_at`` (migration ``0124``). The unique
+    #: The fixed window slot of ``read_at`` (migration ``0150``). The unique
     #: index over it is what makes the per-window dedup hold under concurrent
     #: serves; NULL on rows written before it existed.
     window_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -399,7 +399,7 @@ class ArtifactWebhook(Base):
 
 
 class ArtifactUserTag(Base):
-    """One private label a user put on an artifact (migration ``0125``).
+    """One private label a user put on an artifact (migration ``0151``).
 
     Private to ``user_id``: no read path ever returns another user's rows.
     Normalization (trimmed, lower-case, 1-40 chars, at most 20 per artifact
@@ -420,7 +420,7 @@ class ArtifactUserTag(Base):
 
 
 class ArtifactWatchChannel(Base):
-    """Where a user's artifact watches deliver (migration ``0128``).
+    """Where a user's artifact watches deliver (migration ``0154``).
 
     Owned by one user and reused across every artifact they watch, so many
     watched artifacts share one agent run or one URL POST per digest window.
@@ -454,7 +454,7 @@ class ArtifactWatchChannel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
-    # The channel "Watch" on the artifacts list reuses (migration 0129) — at
+    # The channel "Watch" on the artifacts list reuses (migration 0155) — at
     # most one per user.
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 

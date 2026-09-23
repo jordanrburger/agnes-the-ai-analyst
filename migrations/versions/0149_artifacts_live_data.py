@@ -3,7 +3,7 @@
 Spec ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §5,
 plan ``docs/superpowers/plans/2026-09-22-artifacts-wave2.md`` Task 1.
 
-Extends the wave-1 tables (``0122_artifacts``) and adds three:
+Extends the wave-1 tables (``0148_artifacts``) and adds three:
 ``artifact_data_snapshots`` (one stored result per artifact query),
 ``artifact_reads`` (opt-in readership) and ``artifact_webhooks`` (per-artifact
 change notifications).
@@ -25,8 +25,8 @@ Two notes worth keeping next to the DDL:
   ``False`` for a duplicate, because "already counted" must be an ordinary
   answer on a document-serving path and never an integrity error to catch.
 
-Revision ID: 0123_artifacts_live_data
-Revises: 0122_artifacts
+Revision ID: 0149_artifacts_live_data
+Revises: 0148_artifacts
 Create Date: 2026-09-22
 """
 
@@ -38,8 +38,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0123_artifacts_live_data"
-down_revision: str | None = "0122_artifacts"
+revision: str = "0149_artifacts_live_data"
+down_revision: str | None = "0148_artifacts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

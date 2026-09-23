@@ -49,8 +49,8 @@ Data moves, in order:
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0130_artifact_comments_unified
-Revises: 0129_artifact_watch_default
+Revision ID: 0156_artifact_comments_unified
+Revises: 0155_artifact_watch_default
 Create Date: 2026-09-23
 """
 
@@ -64,8 +64,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0130_artifact_comments_unified"
-down_revision: str | None = "0129_artifact_watch_default"
+revision: str = "0156_artifact_comments_unified"
+down_revision: str | None = "0155_artifact_watch_default"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -112,7 +112,7 @@ def _proposal_text(version: dict) -> str | None:
             if data is not None:
                 return "```html\n" + data.decode("utf-8", "replace") + "\n```"
     except Exception:  # noqa: BLE001 — see the docstring
-        log.warning("0130: could not read proposed v%s's content; a note replaces it", version.get("number"))
+        log.warning("0156: could not read proposed v%s's content; a note replaces it", version.get("number"))
     return None
 
 
@@ -369,7 +369,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the pre-0130 shape. Document comments go back to
+    """Restore the pre-0156 shape. Document comments go back to
     ``artifact_feedback``; proposed versions stay gone (their blobs were
     queued for deletion) — they remain document comments' content there."""
     bind = op.get_bind()

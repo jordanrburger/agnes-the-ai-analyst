@@ -853,7 +853,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
-    # (migration 0122_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # (migration 0148_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state tables, no DuckDB backend.
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
@@ -865,7 +865,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
-    # (migration 0123_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # (migration 0149_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
     # brand-new app-state tables, no DuckDB backend.
     "artifact_data": {
         PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
@@ -876,12 +876,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
     },
-    # Personal artifact tags (migration 0125_artifact_user_tags) —
+    # Personal artifact tags (migration 0151_artifact_user_tags) —
     # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
     },
-    # Artifact watches (migration 0128_artifact_watches) — POSTGRES-ONLY,
+    # Artifact watches (migration 0154_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),

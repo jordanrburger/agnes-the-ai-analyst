@@ -2,7 +2,7 @@
 
 PG-ONLY, same posture as :mod:`src.repositories.artifacts_pg`: no DuckDB
 sibling, registered ``PG``-only, typed ``501`` on a DuckDB-backed instance.
-Schema: migrations ``0122_artifacts`` and ``0130_artifact_comments_unified``.
+Schema: migrations ``0148_artifacts`` and ``0156_artifact_comments_unified``.
 
 Two kinds of thread share the table. A **passage** comment anchors to a W3C
 ``TextQuoteSelector`` (``exact``/``prefix``/``suffix``) captured against ONE
