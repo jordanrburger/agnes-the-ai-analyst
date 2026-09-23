@@ -127,7 +127,7 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | `web/spa-routes.json` | Server-owned route list | 3 |
 | `tests/test_spa_shell.py` | Unit + TestClient tests for `app/web/spa.py` | 3 |
 | `web/package.json`, `vite.config.ts`, `eslint.config.js`, `tsconfig.json`, `.prettierrc` | Toolchain | 4 |
-| `web/src/{main.tsx,router.ts,bootstrap.ts,styles.css,test-setup.ts}` | App entry, router, bootstrap parsing | 4 |
+| `web/src/{main.tsx,router.ts,bootstrap.ts,query.ts,styles.css,test-setup.ts}` | App entry, router, bootstrap parsing, query-client defaults | 4 |
 | `web/src/routes/__root.tsx` | Root route + `LegacyHandoff` | 4 |
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` (generated) | Typed API client | 4 |
 | `app/web/cover_files.py` | Immutable cache for `spa/assets/*` | 4 |
@@ -959,9 +959,9 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
-    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Acme Analyst")
-    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Acme")
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Example Analyst")
+    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Example Analyst")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Example")
     monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
     monkeypatch.setattr(spa, "get_nav_style", lambda: "topbar")
     monkeypatch.setattr(spa, "GUARDS", {"knowledge_digests": lambda: True, "always_off": lambda: False})
@@ -970,9 +970,9 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
         "csrf_token": "tok",
         "instance": {
-            "name": "Acme Analyst",
-            "brand": "Acme Analyst",
-            "brand_short": "Acme",
+            "name": "Example Analyst",
+            "brand": "Example Analyst",
+            "brand_short": "Example",
             "theme": "paper",
             "nav_style": "topbar",
         },
@@ -1006,9 +1006,9 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(spa, "get_brand", lambda: object())
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
-    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
-    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Acme")
-    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Acme")
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Example")
     monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
     monkeypatch.setattr(spa, "get_nav_style", lambda: "rail")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
@@ -1115,7 +1115,7 @@ git commit -m "feat(web): SPA shell router with server-owned route list and /_le
 
 **Files:**
 - Modify (merge with Plan B's versions): `web/package.json`, `web/tsconfig.json`, `web/.gitignore`
-- Create: `web/vite.config.ts`, `web/eslint.config.js`, `web/.prettierrc`, `web/.prettierignore`, `web/src/main.tsx`, `web/src/bootstrap.ts`, `web/src/router.ts`, `web/src/routes/__root.tsx`, `web/src/api/client.ts`, `web/src/styles.css`, `web/src/test-setup.ts`, `web/src/spa-routes.test.ts`
+- Create: `web/vite.config.ts`, `web/eslint.config.js`, `web/.prettierrc`, `web/.prettierignore`, `web/src/main.tsx`, `web/src/bootstrap.ts`, `web/src/query.ts`, `web/src/router.ts`, `web/src/routes/__root.tsx`, `web/src/api/client.ts`, `web/src/styles.css`, `web/src/test-setup.ts`, `web/src/spa-routes.test.ts`
 - Generated and committed: `web/src/api/schema.d.ts`, `web/src/routeTree.gen.ts`
 - Modify: `.gitignore` (after the `# Node.js` block :114–122), `.dockerignore`, `tests/test_design_system_contract.py` (:1278 and `_css_sources()` :1098–1104), `app/web/cover_files.py`, `tests/test_html_cache_control.py`, `.claude/launch.json`
 
@@ -1459,22 +1459,39 @@ function LegacyHandoff() {
 }
 ```
 
-- [ ] **Step 8: `web/src/main.tsx`, `web/src/styles.css`, `web/src/test-setup.ts`**
+- [ ] **Step 8: `web/src/query.ts`, `web/src/main.tsx`, `web/src/styles.css`, `web/src/test-setup.ts`**
+
+```ts
+// web/src/query.ts
+import { QueryClient } from '@tanstack/react-query'
+
+/** The ONE place query defaults live. The legacy pages call each endpoint once
+ *  and render the failure straight away; TanStack's default (three retries with
+ *  back-off) would send duplicate traffic and delay the error text, so retries
+ *  are off for queries and mutations alike. Component tests build their client
+ *  from this same factory, so a request-count assertion there guards production. */
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5_000 }, mutations: { retry: false } },
+  })
+}
+```
 
 ```tsx
 // web/src/main.tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { readBootstrap } from './bootstrap'
+import { createQueryClient } from './query'
 import { createAppRouter } from './router'
 import './styles.css'
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } })
+const queryClient = createQueryClient()
 const router = createAppRouter(bootstrap, api)
 
 const mount = document.getElementById('agnes-spa')
@@ -2067,7 +2084,7 @@ Legacy DOM notes the JSX above honours: the modal wrappers are `div.modal-backdr
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.tsx
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
@@ -2095,6 +2112,8 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
   const [deleting, setDeleting] = useState<DigestPreview | null>(null)
+  // Bumped on every Edit/New click; a detail response is applied only if it still belongs to the latest click.
+  const editRequest = useRef(0)
 
   const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
   const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
@@ -2151,18 +2170,27 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   }
 
   const openCreate = () => {
+    editRequest.current += 1 // a detail GET still in flight must not overwrite the empty form
     setEditing(null)
     setEditOpen(true)
   }
   // The detail GET is invisible to users and makes the form independent of
-  // whether the list preview carries `instructions`.
+  // whether the list preview carries `instructions`. Responses can finish out
+  // of order (Edit on A, then quickly Edit on B, A's answer arrives last), so
+  // each click takes a token and a response is applied only while its token
+  // is still the latest — the legacy page has the same race, but it was never
+  // a promise the parity gate should carry over.
   const openEdit = (d: DigestPreview) => {
+    const token = (editRequest.current += 1)
     client.get(d.id).then(
       (detail) => {
+        if (token !== editRequest.current) return
         setEditing(detail)
         setEditOpen(true)
       },
-      (e: Error) => toast('Failed to load digest: ' + e.message, 'error'),
+      (e: Error) => {
+        if (token === editRequest.current) toast('Failed to load digest: ' + e.message, 'error')
+      },
     )
   }
   const closeEdit = useCallback(() => setEditOpen(false), [])
@@ -2260,11 +2288,12 @@ The TanStack router plugin (Task 4 `vite.config.ts`) regenerates `src/routeTree.
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.test.tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { createQueryClient } from '../../query'
 import { KnowledgeDigestsPage } from './KnowledgeDigestsPage'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -2300,7 +2329,8 @@ function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/knowledge-digests', () => json({ items: DIGESTS }))
   handlers.set('GET /api/collections', () => json({ items: [{ id: 'c1', name: 'Docs' }, { id: 'c2', name: 'Runbooks' }] }))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  // The production defaults, on purpose: the request-count assertions below guard main.tsx too.
+  const queryClient = createQueryClient()
   // Node's Request rejects relative URLs, hence the absolute base in tests only.
   const api = createApiClient('csrf-test', 'http://localhost')
   return render(
@@ -2381,9 +2411,36 @@ describe('KnowledgeDigestsPage', () => {
     expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/knowledge-digests/d2')).toBe(true)
   })
 
-  it('shows the legacy failure text when the list request fails', async () => {
+  it('shows the legacy failure text after ONE failed list request, like the Jinja page', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
+    // No retry: the legacy loadDigests() asks once and renders the error; a retry would delay the text and double the traffic.
+    expect(calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/knowledge-digests')).toHaveLength(1)
+  })
+
+  it('opens the digest selected LAST when an earlier detail response arrives later', async () => {
+    let releaseFirst!: () => void
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve))
+    mount({
+      'GET /api/admin/knowledge-digests/d1': async () => {
+        await first
+        return json({ ...DIGESTS[0], instructions: 'first, slow', output_md: null })
+      },
+      'GET /api/admin/knowledge-digests/d2': () => json({ ...DIGESTS[1], instructions: 'second, fast', output_md: null }),
+    })
+    await screen.findByText('Architecture')
+    const rowA = screen.getByText('Architecture').closest('tr') as HTMLElement
+    const rowB = screen.getByText('Operations').closest('tr') as HTMLElement
+    await userEvent.click(within(rowA).getByRole('button', { name: 'Edit' }))
+    await userEvent.click(within(rowB).getByRole('button', { name: 'Edit' }))
+    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('second, fast')
+    // The stale response for A lands now; it must not replace B in the open modal.
+    await act(async () => {
+      releaseFirst()
+      await first
+    })
+    expect(screen.getByLabelText('Standing instructions')).toHaveValue('second, fast')
+    expect(screen.getByLabelText('Slug')).toHaveValue('ops')
   })
 })
 ```

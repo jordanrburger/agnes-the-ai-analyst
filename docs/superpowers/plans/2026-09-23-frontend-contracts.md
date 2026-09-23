@@ -691,13 +691,13 @@ def test_env_var_selects_the_brand_file(tmp_path, monkeypatch):
 
 def test_instance_brand_file_is_relative_to_config_dir(tmp_path, monkeypatch):
     (tmp_path / "brands").mkdir()
-    _write(tmp_path / "brands", VALID, "acme.json")
+    _write(tmp_path / "brands", VALID, "example.json")
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *keys, default=None: "brands/acme.json" if keys == ("instance", "brand_file") else default,
+        lambda *keys, default=None: "brands/example.json" if keys == ("instance", "brand_file") else default,
     )
-    assert branding.configured_brand_path() == tmp_path / "brands" / "acme.json"
+    assert branding.configured_brand_path() == tmp_path / "brands" / "example.json"
     assert branding.get_brand().id == "example-brand"
 
 
@@ -1471,7 +1471,7 @@ def get_nav_style() -> str:
 Insert directly after the existing `# nav_style:` comment block under `instance:` (line 47 and its continuation lines):
 
 ```yaml
-  # brand_file: "brands/acme.json"    # Optional brand file (JSON, schema:
+  # brand_file: "brands/example.json"    # Optional brand file (JSON, schema:
                                      # config/schemas/brand.schema.json). Relative
                                      # paths resolve against CONFIG_DIR. Recolors the
                                      # chrome and sets the default nav_style from its
@@ -1508,7 +1508,7 @@ customer's. Mount the file into the instance and point at it:
 | Precedence | Setting | Example |
 |---|---|---|
 | 1 | `AGNES_BRAND_FILE` env var | `AGNES_BRAND_FILE=/etc/agnes/brand.json` |
-| 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
+| 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/example.json"` (relative to `CONFIG_DIR`, default `./config`) |
 | 3 | nothing | the bundled `config/brands/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
 
 A file that fails validation is logged once at startup and the instance falls
@@ -1525,8 +1525,8 @@ cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
 ```json
 {
   "$schema": "https://example.com/agnes/brand.schema.json",
-  "id": "acme",
-  "name": "Acme Analytics",
+  "id": "example",
+  "name": "Example Analytics",
   "shell": "sidebar",
   "theme": {
     "colors": {
@@ -1541,7 +1541,7 @@ cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
       "destructiveForeground": "255 255 255"
     }
   },
-  "logo": { "light": "/static/img/acme-light.svg", "dark": "/static/img/acme-dark.svg", "alt": "Acme" },
+  "logo": { "light": "/static/img/example-light.svg", "dark": "/static/img/example-dark.svg", "alt": "Example" },
   "extensions": { "agnes": { "tokens": { "--ds-hero-bg": "#2e1065" } } }
 }
 ```
@@ -2221,6 +2221,7 @@ And to the **For developers** list (after the `feature-flags.md` line):
 source .venv/bin/activate
 python scripts/verify_syncmap.py
 .venv/bin/pytest tests/test_changelog_integrity.py tests/test_brand_schema.py tests/test_brand_from_tokens.py tests/test_branding.py tests/test_branding_wiring.py tests/test_api_response_typing_ratchet.py tests/test_ui_vocabulary_contract.py -q
+# Lanes only, never the whole suite: the full ~24 000 tests are CI's job on the push (CONTRIBUTING.md → "Test lanes").
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
 ```
 
@@ -2236,7 +2237,7 @@ git commit -m "docs: sync-map rows, index entries and changelog for the frontend
 - [ ] **Step 6: Pre-push gate (do not push)**
 
 Run: `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
-Expected: green. Report any red test with its output in the hand-off; do not push or open a PR — that is the human's call.
+Expected: green. This is the pre-push gate and the LAST local run — do not follow it with a full-suite run, CI computes that on the push. Report any red test with its output in the hand-off; do not push or open a PR — that is the human's call.
 
 ---
 
@@ -2244,6 +2245,6 @@ Expected: green. Report any red test with its output in the hand-off; do not pus
 
 **Spec coverage.** §5 contracts table: `brand.schema.json` (T1), `ui-vocabulary.json` (T7), typed `openapi.json` + ratchet (T6); `spa-routes.json` is Plan C by design. §9: scoped `R G B` tokens via `brand_spa_tokens_css` (T4), no ThemeProvider involved. §10: ratchet + snapshot (T6); openapi-typescript is Plan C. §14: schema mirrors registry 1.9.4 + `extensions.agnes` (T1), generated default (T2), `brand_css_overrides()` gated + legacy keys win (T4/T5), `shell`→nav_style only when nothing explicit (T5), logo light/dark accepted (T1; consumed Phase 6), customer brands out of repo (`docs/branding.md`, T5). §15: runbook (T8). §12 pinned-deps/CSP are Plans B/C. Sync-map rows and changelog (T9).
 
-**Placeholder scan.** No TBD/TODO; every code step has full code; `docs/branding.md` example uses `example.com`, `acme`, `<install-dir>`. The line-number citations in T5/T8 are verified by explicit grep steps.
+**Placeholder scan.** No TBD/TODO; every code step has full code; `docs/branding.md` example uses `example.com`, `example`, `<install-dir>`. The line-number citations in T5/T8 are verified by explicit grep steps.
 
 **Type consistency.** `hex_to_rgb_triplet` exists in both `scripts/brand_from_tokens.py` and `app/branding.py` on purpose (the script must stay stdlib-only and importable without the app); both return `"R G B"`. `brand_css_overrides()` takes no argument everywhere (T4, T5, sync-map); `brand_to_ds_overrides(brand)` is the pure form used by the identity test. `is_operator_brand_active()` is what both `brand_css_overrides()` and `brand_nav_style()` gate on, so a broken operator file emits nothing and sets no nav style — asserted in T3 and T4.
