@@ -2033,12 +2033,20 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     payload = (row or {}).get("payload_json") or (row or {}).get("payload") or {}
     if row is None or str(payload.get("publication_id") or "") != ctx.publication_id:
         raise NotFound("no such refresh job")
+    # The enqueue-time ``generation`` is only the target computed before the
+    # worker ran; a finished job's own ``result`` (merged into the payload
+    # by the jobs repo on completion) carries the generation it actually
+    # committed, or found current when a concurrent refresh beat it.
+    result = payload.get("result")
+    generation = payload.get("generation")
+    if isinstance(result, dict) and result.get("generation") is not None:
+        generation = result["generation"]
     return _data_json(
         {
             "job_id": str(row["id"]),
             "status": row.get("status"),
             "error": row.get("error"),
-            "generation": payload.get("generation"),
+            "generation": generation,
         }
     )
 

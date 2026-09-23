@@ -117,6 +117,20 @@ READ_WINDOW_SECONDS = 900
 #: ``events`` is a non-empty subset of this tuple.
 WEBHOOK_EVENTS = ("read", "version", "comment", "proposal")
 
+#: Webhook row fields that never leave the service. ``secret_hash`` is not a
+#: verifier here — it IS the HMAC signing key (``sha256(secret)``, see
+#: :meth:`PublicationsService.create_webhook`), so returning it would let any
+#: manager forge deliveries long after the one-time secret was shown.
+_WEBHOOK_PRIVATE_FIELDS = frozenset({"secret_hash"})
+
+
+def public_webhook(row: dict) -> dict:
+    """The one serializer for a webhook row leaving the service (REST, MCP,
+    CLI all read it through REST): every field except the signing key.
+    Returns a copy; the caller's dict is untouched."""
+    return {k: v for k, v in row.items() if k not in _WEBHOOK_PRIVATE_FIELDS}
+
+
 #: What a settings patch may touch. Sharing, password, visibility, rotation,
 #: trash and the head each have their own method, because each has a rule a
 #: generic patch cannot express.
@@ -1344,8 +1358,9 @@ class PublicationsService:
         )
         if row is None:
             raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
-        row["secret"] = secret
-        return row
+        out = public_webhook(row)
+        out["secret"] = secret
+        return out
 
     @staticmethod
     def _webhook_url_validator():
@@ -1355,7 +1370,7 @@ class PublicationsService:
 
     def list_webhooks(self, publication_id: str) -> list[dict]:
         self._require(publication_id)
-        return self.webhooks.list(publication_id)
+        return [public_webhook(row) for row in self.webhooks.list(publication_id)]
 
     def delete_webhook(self, *, publication_id: str, webhook_id: str) -> None:
         self._require(publication_id)

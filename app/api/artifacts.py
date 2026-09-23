@@ -37,6 +37,7 @@ from app.artifacts.access import human_id, require_publication_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import publications_config
 from src.artifacts.errors import PublicationError
+from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -744,7 +745,9 @@ async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_ser
 async def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     try:
-        return {"data": svc.list_webhooks(pub["id"])}
+        # Serialized again at the edge: the signing key must not ride out even
+        # if a service implementation hands a raw row up.
+        return {"data": [public_webhook(w) for w in svc.list_webhooks(pub["id"])]}
     except PublicationError as exc:
         raise _translate(exc) from exc
 
@@ -766,7 +769,7 @@ async def create_webhook(
         resource=pub["id"],
         params={"webhook_id": webhook["id"], "events": webhook.get("events")},
     )
-    return webhook
+    return public_webhook(webhook)
 
 
 @router.delete("/{publication_id}/webhooks/{webhook_id}", status_code=204)

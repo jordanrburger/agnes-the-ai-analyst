@@ -390,6 +390,14 @@ views:
   under each; instance-wide and everyone-scoped sharing both appear under
   *Everyone*) or **by owner**, switchable.
 - **All I can see** — both (the default).
+
+  Neither view lists someone else's `public` artifact that reaches the
+  caller through nothing but its public link. `public` means "anyone who
+  holds the link", not "listed to every account": listing it would hand the
+  link to every signed-in user, and the row would open the artifact page,
+  whose gate (`effective_level`) grants nothing for `public` — only the
+  reader host's `reader_level` does. Give the caller a grant, or make the
+  artifact instance-wide, for it to appear.
 - **All on instance** — every artifact, admins only (`403 admin_required`
   for anyone else on the API).
 

@@ -109,7 +109,21 @@ def test_create_webhook_returns_the_secret_once():
     )
 
     assert "secret" in row
-    assert row["secret_hash"] == hashlib.sha256(row["secret"].encode("utf-8")).hexdigest()
+    # The stored hash IS the HMAC signing key, so it never leaves the
+    # service — the one-time plaintext is the only secret material returned.
+    assert "secret_hash" not in row
+
+
+def test_create_webhook_stores_the_hash_of_the_secret_it_returned():
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+
+    row = svc.create_webhook(
+        actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["version"]
+    )
+
+    stored = webhooks.rows[row["id"]]
+    assert stored["secret_hash"] == hashlib.sha256(row["secret"].encode("utf-8")).hexdigest()
 
 
 def test_create_webhook_only_stores_the_hash():
@@ -162,7 +176,19 @@ def test_list_webhooks_never_exposes_a_secret():
 
     listed = svc.list_webhooks("pub_1")
 
-    assert all("secret" not in row for row in listed)
+    assert listed and all("secret" not in row for row in listed)
+    # ``secret_hash`` is the signing key itself (sha256(secret)): returning it
+    # would let any manager forge deliveries after the one-time secret is gone.
+    assert all("secret_hash" not in row for row in listed)
+
+
+def test_public_webhook_strips_the_signing_key():
+    from src.artifacts.service import public_webhook
+
+    row = {"id": "awh_1", "url": "https://example.com/hook", "secret_hash": "k", "events": ["read"]}
+
+    assert public_webhook(row) == {"id": "awh_1", "url": "https://example.com/hook", "events": ["read"]}
+    assert row["secret_hash"] == "k"  # the caller's dict is not mutated
 
 
 def test_delete_webhook_scoped_to_its_artifact():
@@ -237,10 +263,12 @@ def test_signing_key_lets_a_receiver_verify_with_only_the_secret_it_was_shown():
 
     from app.chat.webhook_delivery import sign
 
-    svc = _service(_pub())
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
     row = svc.create_webhook(
         actor={"id": "u1"}, publication_id="pub_1", url="https://example.com/hook", events=["read"]
     )
+    stored = webhooks.rows[row["id"]]
 
     receiver_key = hashlib.sha256(row["secret"].encode("utf-8")).hexdigest()
     body = b'{"event":"artifact.changed"}'
@@ -248,7 +276,7 @@ def test_signing_key_lets_a_receiver_verify_with_only_the_secret_it_was_shown():
 
     # The worker signs with the stored `secret_hash` directly (see
     # `app/worker/kinds.py::_run_artifact_webhook_deliver`).
-    actual = sign(row["secret_hash"], body)
+    actual = sign(stored["secret_hash"], body)
 
     assert hmac.compare_digest(actual, expected)
 
@@ -295,7 +323,7 @@ def test_send_test_webhook_delivers_once_with_the_test_kind(monkeypatch):
     url, secret, body = sender.calls[0]
     assert url == "https://example.com/hook"
     # Signed exactly like a real delivery: with the stored hash, never a plaintext.
-    assert secret == row["secret_hash"]
+    assert secret == _webhooks.rows[row["id"]]["secret_hash"]
     assert body["event"] == "artifact.changed" and body["kinds"] == ["test"]
     assert body["artifact_id"] == "pub_1" and "event_id" in body
 

@@ -382,6 +382,33 @@ def test_a_data_settings_change_mid_run_fences_the_refresh(svc, repos, live, run
     assert repos["data"].get(pub["id"], "revenue")["object_key"] == before["object_key"]
 
 
+@pytest.mark.parametrize("revoke", ["deactivate", "delete"])
+def test_a_backing_account_revoked_mid_run_fences_the_refresh(svc, repos, live, runner, revoke):
+    """The backing account is re-read inside the fenced commit: an account
+    deactivated (or removed) while the queries ran must not publish their
+    results, although neither the head nor the data settings moved."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")
+
+    original_run = runner.run
+    users = live.users
+
+    def run_then_revoke(sql, **kw):
+        if revoke == "deactivate":
+            users.rows["svc"]["active"] = False
+        else:
+            users.rows.pop("svc", None)
+        return original_run(sql, **kw)
+
+    runner.run = run_then_revoke  # type: ignore[method-assign]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+    assert repos["data"].get(pub["id"], "revenue")["object_key"] == before["object_key"]
+
+
 def test_a_run_whose_generation_was_already_claimed_writes_nothing(svc, repos, live):
     pub = _artifact(svc, repos, mode="shared")
     live.refresh_shared(pub, actor_user_id="u1")

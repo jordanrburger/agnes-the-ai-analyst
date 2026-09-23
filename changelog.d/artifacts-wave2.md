@@ -63,3 +63,6 @@
 - **Artifacts live data:** an artifact whose data settings do not allow remote tables can no longer query a remote warehouse through a table's display name or a direct warehouse path (`bq.…`, a full backtick BigQuery path, `dbx.…`, `sf.…`, `kbc.…`) — the setting is checked at publish and on every run.
 - **Artifacts live data:** after a change to an artifact's data settings, readers in per-viewer mode no longer see results cached before the change.
 - **Artifacts:** a download that fails to start is no longer counted as a read or reported to readership webhooks.
+- **Artifacts webhooks (security):** listing or creating an artifact's change webhooks (API, CLI, MCP) no longer returns the webhook's stored signing key; only the one-time secret shown at creation leaves the server.
+- **Artifacts live data:** a refresh job's status reports the generation the refresh actually committed, not the one it was queued for.
+- **Artifacts live data:** a shared-mode refresh whose backing account is deactivated or removed while its queries run no longer publishes its results.

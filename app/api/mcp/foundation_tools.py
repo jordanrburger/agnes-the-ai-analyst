@@ -7210,7 +7210,11 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            from src.artifacts.service import public_webhook
+
+            # The REST edge already strips the signing key; stripping again
+            # keeps an agent transcript free of it whatever the server runs.
+            return public_webhook(r.json())
 
     @tool(read_only=False)
     async def artifact_webhook_test(publication_id: str, webhook_id: str) -> dict:

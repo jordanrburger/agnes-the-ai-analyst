@@ -426,6 +426,11 @@ class LiveDataService:
                 # computed under the OLD identity must not become current.
                 or _settings_fingerprint(current) != settings_at_start
                 or self.data_repo.latest_generation(pid, conn=conn) >= generation
+                # The backing account was checked before the queries ran; a
+                # deactivation during the run moves neither the head nor the
+                # settings, so re-read it here. Results computed under an
+                # authority that has since been revoked must not publish.
+                or not self._identity_still_active(current)
             )
             if superseded:
                 # A newer run already landed (or the head moved under us).
@@ -634,6 +639,17 @@ class LiveDataService:
                 hint="pick an active backing account in the artifact's data settings",
             )
         return dict(user)
+
+    def _identity_still_active(self, publication: dict) -> bool:
+        """Commit-time re-check of :meth:`_identity`: ``False`` when the
+        backing account is gone or deactivated. A lookup that raises
+        propagates out of the commit transaction, which rolls back — so an
+        unknowable authority publishes nothing either."""
+        try:
+            self._identity(publication)
+        except PublicationError:
+            return False
+        return True
 
     def _charge_daily(self, publication_id: str) -> None:
         """Charge one run against the artifact's daily refresh cap.

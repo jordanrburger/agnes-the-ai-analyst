@@ -110,8 +110,16 @@ class FakeJobs:
                 "kind": "artifacts-refresh",
                 "status": "running",
                 "error": None,
-                "payload": {"publication_id": publication_id},
-            }
+                "payload": {"publication_id": publication_id, "generation": 4},
+            },
+            # Enqueued as a target of generation 4; the worker committed 5.
+            "job_done": {
+                "id": "job_done",
+                "kind": "artifacts-refresh",
+                "status": "completed",
+                "error": None,
+                "payload": {"publication_id": publication_id, "generation": 4, "result": {"generation": 5}},
+            },
         }
 
     def get(self, job_id: str):
@@ -385,6 +393,15 @@ def test_the_job_status_is_readable_for_this_artifact_only(data_client, reader_s
     token = _token(reader_state["publication"])
     assert data_client.get(f"/p/{SHARE}/data/jobs/job_1", headers=_auth(token)).json()["status"] == "running"
     assert data_client.get(f"/p/{SHARE}/data/jobs/job_x", headers=_auth(token)).status_code == 404
+
+
+def test_a_finished_job_reports_the_generation_it_committed(data_client, reader_state):
+    """The enqueue-time generation is only a target; once the worker has
+    run, the generation it actually committed (or found current) is the
+    answer. A job still running reports the target."""
+    token = _token(reader_state["publication"])
+    assert data_client.get(f"/p/{SHARE}/data/jobs/job_done", headers=_auth(token)).json()["generation"] == 5
+    assert data_client.get(f"/p/{SHARE}/data/jobs/job_1", headers=_auth(token)).json()["generation"] == 4
 
 
 # -- the token -------------------------------------------------------------

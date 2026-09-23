@@ -642,6 +642,18 @@ class TestArtifactWebhookAddTool:
             "events": ["read", "version", "comment", "proposal"],
         }
 
+    def test_never_returns_the_signing_key(self):
+        mod = _import_mod()
+        data = {"id": "wh1", "secret": "s3cr3t", "secret_hash": "k" * 64}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=_mock_resp(data, status=201))
+            result = _run(mod.artifact_webhook_add("pub1", "https://receiver.example.com/hook"))
+
+        assert "secret_hash" not in result
+        assert result["secret"] == "s3cr3t"
+
     def test_explicit_events(self):
         mod = _import_mod()
         data = {"id": "wh1"}
