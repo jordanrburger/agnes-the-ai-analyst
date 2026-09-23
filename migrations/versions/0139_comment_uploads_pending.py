@@ -43,27 +43,22 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("issue_comments", sa.Column("delivery_claimed_until", sa.DateTime(timezone=True), nullable=True))
-    # CONCURRENTLY, the note ``0137`` left for this step: the table already
-    # holds customer files on an instance running step 2, and a plain
-    # ``CREATE INDEX`` would block every upload while it builds. Postgres
-    # refuses CONCURRENTLY inside a transaction, hence the autocommit block.
-    with op.get_context().autocommit_block():
-        op.create_index(
-            "idx_issue_comment_uploads_pending",
-            "issue_comment_uploads",
-            ["next_attempt_at", "created_at"],
-            postgresql_where=sa.text("external_attachment_id IS NULL AND external_error IS NULL"),
-            postgresql_concurrently=True,
-            if_not_exists=True,
-        )
+    # **A plain CREATE INDEX, deliberately not CONCURRENTLY.** Migrations run
+    # under `src/db_pg.py`'s `_PG_MIGRATE_LOCK_KEY`, and a second replica
+    # booting at the same moment waits for that lock INSIDE an open
+    # transaction. CONCURRENTLY waits for every older transaction to finish —
+    # including that waiter's — while the waiter waits for this migration:
+    # neither ever finishes (`test_ensure_concurrent_callers_serialize` hangs
+    # on exactly this). The table holds a handful of rows per report, so the
+    # brief lock a plain build takes is the smaller cost, as for `0134`.
+    op.create_index(
+        "idx_issue_comment_uploads_pending",
+        "issue_comment_uploads",
+        ["next_attempt_at", "created_at"],
+        postgresql_where=sa.text("external_attachment_id IS NULL AND external_error IS NULL"),
+    )
 
 
 def downgrade() -> None:
-    with op.get_context().autocommit_block():
-        op.drop_index(
-            "idx_issue_comment_uploads_pending",
-            table_name="issue_comment_uploads",
-            postgresql_concurrently=True,
-            if_exists=True,
-        )
+    op.drop_index("idx_issue_comment_uploads_pending", table_name="issue_comment_uploads")
     op.drop_column("issue_comments", "delivery_claimed_until")
