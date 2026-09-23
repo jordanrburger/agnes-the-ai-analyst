@@ -238,6 +238,8 @@ __all__ = [
     "session_saved_views_repo",
     # Unattended tool approvals per agent (0146_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
+    # Per-agent execution profiles (0148_agent_execution_profiles) — Postgres-only
+    "agent_execution_profiles_repo",
 ]
 
 
@@ -868,6 +870,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_tool_approvals": {
         PG: ("src.repositories.agent_tool_approvals_pg", "AgentToolApprovalsPgRepository"),
     },
+    # Per-agent execution profiles (0148_agent_execution_profiles) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_execution_profiles": {
+        PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
+    },
 }
 
 
@@ -1471,3 +1478,11 @@ def session_saved_views_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_tool_approvals_repo() -> Any:
     return _build("agent_tool_approvals")
+
+
+# Per-agent execution profiles (0148_agent_execution_profiles) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; enforcement
+# points read it through app.agent_execution_policy.load_effective_profile,
+# which turns that into "no profile".
+def agent_execution_profiles_repo() -> Any:
+    return _build("agent_execution_profiles")

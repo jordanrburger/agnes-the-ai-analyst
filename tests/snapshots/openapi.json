@@ -5226,6 +5226,70 @@
         "title": "EntityTurnRequest",
         "type": "object"
       },
+      "ExecutionProfileBody": {
+        "additionalProperties": false,
+        "description": "PUT body. Every field optional; an omitted field is unset (PUT replaces).",
+        "properties": {
+          "egress_allow": {
+            "description": "Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Allow",
+            "type": "array"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent-loop turn cap per message.",
+            "title": "Max Turns"
+          },
+          "run_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-run (chat session) USD cap enforced at the LLM broker.",
+            "title": "Run Budget Usd"
+          },
+          "sandbox_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A name from agents.execution.allowed_templates; null = the default image.",
+            "title": "Sandbox Template"
+          },
+          "tool_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-tool-call timeout, seconds.",
+            "title": "Tool Timeout S"
+          }
+        },
+        "title": "ExecutionProfileBody",
+        "type": "object"
+      },
       "ExtractionRunOptions": {
         "description": "Optional per-run overrides for one manual extraction trigger. Both\nfields default to the CONFIGURED values (`extraction.crawler.concurrency`\n/ `extraction.timeout_s`) when absent \u2014 the body itself is optional, so\nthe pre-options `POST` with no body keeps working unchanged. Bounds\nmirror the crawler's own clamps so a value the run would silently\nre-clamp is refused here instead, where the admin can see why.\n\nOn a site large enough to auto-shard (2026-09-03 auto-parallel-crawl\ndesign \u2014 `extraction.crawler.shard_target_docs`, PG-only), every option\nbelow except `shards` fans out UNCHANGED to every shard child\n(`connectors.sharepoint.crawler.run_shard_crawl`'s own payload\npass-through). The planner PERSISTS its plan and reuses it on the next\ntrigger (2026-09-04 finding #65 item 2 \u2014 a live 388-scope connection's\nplanning window alone took 20+ minutes; a reused plan starts children\nwithin seconds instead) UNLESS the scope set changed since it was\nbuilt, `resync` is set, or `force_replan` is: `resync` drops every\n`crawl:*` state row (the connection-level one AND every shard's own \u2014\nsee `connectors.sharepoint.crawler._apply_resync`) AND the persisted\nplan, forcing the NEXT trigger to re-plan from scratch; `force_replan`\ndoes the SAME to the plan alone, without touching any cursor \u2014 the\ntargeted control for \"re-balance the shards\" with no data re-read.\n`timeout_s` bounds EACH child independently, not the site as a whole,\nso a huge shard getting more time never steals a small one's turn.",
         "properties": {
@@ -67266,6 +67330,146 @@
           }
         },
         "summary": "Update Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/execution-profile": {
+      "get": {
+        "operationId": "get_execution_profile_api_v1_agents__agent_id__execution_profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Execution Profile Api V1 Agents  Agent Id  Execution Profile Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Execution Profile",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "operationId": "put_execution_profile_api_v1_agents__agent_id__execution_profile_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionProfileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Execution Profile Api V1 Agents  Agent Id  Execution Profile Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Execution Profile",
         "tags": [
           "agents"
         ]

@@ -11,7 +11,8 @@ Stdout: JSON lines. Outbound types: runner_ready, token, tool_call,
 
 Env (set by ChatManager via the sandbox provider's spawn env):
 - AGNES_SESSION_ID, AGNES_USER_EMAIL, AGNES_SERVER, AGNES_TOKEN
-- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS
+- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS, AGNES_MAX_TURNS (optional,
+  per-agent execution profile)
 
 Before any CLI/MCP subprocess spawn, ``_start_relay`` starts an in-sandbox
 loopback relay (``app/chat/relay.py``) and rewrites ``AGNES_SERVER``/
@@ -2392,6 +2393,21 @@ async def _fake_agent_loop(
             )
 
 
+def _max_turns_from_env() -> int | None:
+    """``AGNES_MAX_TURNS`` as a positive int, or ``None`` (SDK default).
+
+    Set by the manager from the session's agent execution profile
+    (``app/agent_execution_policy.py::runner_env_overrides``). Anything that
+    is not a positive integer means "no per-agent cap", never zero turns.
+    """
+    raw = os.environ.get("AGNES_MAX_TURNS", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 async def _real_agent_loop(
     queue: "asyncio.Queue[dict]",
     workdir: Path,
@@ -2586,6 +2602,21 @@ async def _real_agent_loop(
     )
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
+
+    # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
+    # the manager only when the session's agent has a profile). Field-guarded
+    # like the options above: an older SDK without `max_turns` runs uncapped
+    # rather than failing every turn with a TypeError.
+    max_turns = _max_turns_from_env()
+    if max_turns is not None:
+        if "max_turns" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+            options_kwargs["max_turns"] = max_turns
+        else:
+            print(
+                "AGNES_MAX_TURNS ignored: the installed claude-agent-sdk ClaudeAgentOptions has no `max_turns` field",
+                file=sys.stderr,
+                flush=True,
+            )
 
     # Restored-conversation transcript (fresh sandbox for a chat with
     # history): appended to the CLI's default system prompt via the

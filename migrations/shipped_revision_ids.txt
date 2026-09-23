@@ -198,3 +198,4 @@
 0144_session_saved_views
 0146_agent_tool_approvals
 0147_agent_triggers
+0148_agent_execution_profiles

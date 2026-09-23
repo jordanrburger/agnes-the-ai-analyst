@@ -352,6 +352,49 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     return None
 
 
+def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple[float, float]]:
+    """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
+    profile sets a per-run budget, else ``None``.
+
+    Agent execution profiles, §E of
+    ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``:
+    a "run" is one chat session, and its spend is what the ``llm_calls``
+    ledger already priced for that session plus whatever this process still
+    buffers. Provider-agnostic because both the native runner and the kai
+    engine reach the model only through this broker.
+
+    Cheap by construction: agents without a profile cost ONE primary-key read;
+    only a profile with a budget pays the (indexed) ledger aggregate. ``None``
+    — silently — on the frozen DuckDB app-state backend, where neither table
+    exists. Any other read failure propagates: a spend cap fails closed.
+    """
+    if not session_id:
+        return None
+    from app.agent_execution_policy import load_effective_profile
+
+    profile = load_effective_profile(agent_id, strict=True)
+    budget = (profile or {}).get("run_budget_usd")
+    if budget is None:
+        return None
+    try:
+        from src.repositories import llm_calls_repo
+
+        spent = llm_calls_repo().session_cost_usd(session_id)
+    except RequiresPostgresBackend:
+        return None
+    spent += usage_accumulator.buffered_session_cost(session_id)
+    return float(budget), spent
+
+
+def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:
+    """``"run_budget_exhausted"`` once spend has REACHED the budget (``>=``),
+    never before; ``None`` without a budget."""
+    if state is None:
+        return None
+    budget, spent = state
+    return "run_budget_exhausted" if spent >= budget else None
+
+
 def budget_cache_key(agent_id: str, year_month: str) -> str:
     return f"agent-budget:{agent_id}:{year_month}"
 
@@ -444,6 +487,21 @@ class UsageAccumulator:
         with self._lock:
             self._call_rows.append(row)
         self.maybe_flush()
+
+    def buffered_session_cost(self, session_id: str) -> float:
+        """USD of ``llm_calls`` rows for ``session_id`` still waiting in this
+        process's buffer — the part of a session's spend the ledger cannot
+        see yet. The per-run budget check adds it to the ledger sum so a
+        burst of completions inside one flush interval cannot overshoot."""
+        with self._lock:
+            rows = [r for r in self._call_rows if r.get("session_id") == session_id]
+        total = 0.0
+        for r in rows:
+            try:
+                total += float(r.get("cost_usd") or 0)
+            except (TypeError, ValueError):
+                continue
+        return total
 
     @staticmethod
     def _incr_budget_counter(row: Dict[str, Any], ttl_s: int) -> None:

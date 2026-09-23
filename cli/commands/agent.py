@@ -70,6 +70,12 @@ from cli.commands.agent_trigger import trigger_app  # noqa: E402
 
 agent_app.add_typer(trigger_app, name="trigger")
 
+# Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
+# its own module (no import back into this one, so no cycle).
+from cli.commands.agent_profile import profile_app  # noqa: E402
+
+agent_app.add_typer(profile_app, name="profile")
+
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server
 # doesn't validate the value, it just filters; kept here for `--help` text

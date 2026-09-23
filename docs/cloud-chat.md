@@ -1199,8 +1199,60 @@ docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -sp
 docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
 ```
 
+**Per-agent sandbox templates (`KAI_SANDBOX_IMAGES`).** An agent's execution
+profile may name a `sandbox_template` (one of `agents.execution.allowed_templates`
+— see [Agent execution profiles](#agent-execution-profiles) below); the engine
+sends it as `templateID`. Without `KAI_SANDBOX_IMAGES` every `templateID` is a
+label and every sandbox runs `KAI_SANDBOX_IMAGE`, as before. With it — a JSON
+object of template name to image, e.g.
+`KAI_SANDBOX_IMAGES={"python-heavy":"<registry>/kai-sandbox-heavy:<tag>"}` — it
+becomes an allowlist: a mapped template runs its image; the default labels
+(empty, `kai-sandbox`, and `KAI_SANDBOX_DEFAULT_TEMPLATE`, default `kai` — set
+it to whatever your engine's `SANDBOX_KEBOOLA_TEMPLATE` is) run
+`KAI_SANDBOX_IMAGE`; anything else is refused `400` before a container starts.
+Warm-pool spares are always `KAI_SANDBOX_IMAGE` containers, so only a
+default-image create adopts one — a mapped template always cold-starts. Every
+image in the map must already be pulled on the host (nothing here pulls it).
+
 **Not in this version:** any persistence beyond the container's own filesystem
 (a host rebuild loses paused sandboxes; the engine recreates them empty).
+
+### Agent execution profiles
+
+An agent's owner can narrow how that agent's runs execute —
+`GET|PUT /api/v1/agents/{agent_id}/execution-profile`,
+`agnes agent profile show|set <slug>` — inside bounds the operator sets in
+`instance.yaml`:
+
+```yaml
+agents:
+  execution:
+    allowed_templates: [python-heavy]     # names an owner may pick
+    allowed_egress_hosts: ["github.com", "*.github.com"]  # globs
+    max_turns_ceiling: 200
+    tool_timeout_s_ceiling: 3600
+    run_budget_usd_ceiling: 50
+```
+
+A value above a ceiling is refused `422` when saved; a ceiling lowered later
+clamps saved profiles at the next run. How each field lands per provider:
+
+| Field | docker provider | kai-agent provider |
+|---|---|---|
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
+| `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
+| `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
+| `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+
+`chat.docker_images` is a mapping like `docker_image` itself
+(`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
+`CHAT_SANDBOX_IMAGE_PREFIX` allowlist applies to every entry. The engine
+claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}`
+— unset limits are omitted, and the whole claim is absent when the agent has
+no profile, so an engine that predates it sees the token it always did. The
+profile table is Postgres-only; on the DuckDB app-state backend the routes
+answer `501` and every enforcement point runs with the instance defaults.
 
 ### Pre-warm — engine wire contract
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
+from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -136,6 +137,7 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
+    "AgentExecutionProfile",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",

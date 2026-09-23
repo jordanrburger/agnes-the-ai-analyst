@@ -385,23 +385,46 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     credential = ticket_repo().mint(session_id, _CREDENTIAL_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
     now = int(time.time())
     expires_at = now + _SESSION_TTL_SECONDS
-    token = _sign_session_jwt(
-        claims={
-            "sub": user_email,
-            "tenant": _tenant_id(),
-            "scope_id": session_id,
-            "downstream_credential": credential,
-            # The engine reads this as its `isReadOnly` turn gate; Agnes has
-            # no read-only chat mode, so every session is read-write.
-            "read_only": False,
-            "iss": _issuer(),
-            "aud": _audience(),
-            "iat": now,
-            "exp": expires_at,
-        },
-        secret=secret,
-    )
+    claims: dict[str, Any] = {
+        "sub": user_email,
+        "tenant": _tenant_id(),
+        "scope_id": session_id,
+        "downstream_credential": credential,
+        # The engine reads this as its `isReadOnly` turn gate; Agnes has
+        # no read-only chat mode, so every session is read-write.
+        "read_only": False,
+        "iss": _issuer(),
+        "aud": _audience(),
+        "iat": now,
+        "exp": expires_at,
+    }
+    profile_claim = _sandbox_profile_claim(session_id)
+    if profile_claim is not None:
+        claims["sandbox_profile"] = profile_claim
+    token = _sign_session_jwt(claims=claims, secret=secret)
     return token, expires_at
+
+
+def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
+    """The ``sandbox_profile`` claim for the session's agent, or ``None``.
+
+    Agent execution profile, §E/§F of the 2026-09-23 autonomous-coding-agents
+    design: ``{template, allow_out, max_turns, tool_timeout_ms,
+    turn_budget_usd}`` (unset limits omitted), already clamped to the
+    operator's current ``agents.execution`` policy. Omitted entirely — so an
+    engine that predates the claim sees the exact token it always did — for
+    an agent-less session, an agent without a profile, and (silently) the
+    DuckDB app-state backend, where the table cannot exist. A failed profile
+    read also omits it (logged): the spend cap the claim carries is enforced
+    again, strictly, at the broker on every completion.
+    """
+    from app import agent_execution_policy as exec_policy
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return None
+    return exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
 
 
 @router.post(

@@ -1,0 +1,211 @@
+"""Agent execution profile — the pure policy layer (§E of
+docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+
+An owner narrows how one agent's runs execute (sandbox template, extra egress
+hosts, turn / tool-timeout / USD limits); the operator bounds what an owner may
+ask for in ``instance.yaml`` ``agents.execution``. What is pinned here is the
+contract every enforcement point shares: a value above a ceiling is REFUSED at
+write time (422 codes), and a value the operator later tightened is CLAMPED at
+enforcement time, so lowering a ceiling takes effect without anyone re-saving
+a profile.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.agent_execution_policy import (
+    ExecutionPolicy,
+    ProfileValidationError,
+    effective_profile,
+    engine_claim,
+    policy_from_config,
+    runner_env_overrides,
+    validate_profile,
+)
+
+_POLICY = ExecutionPolicy(
+    allowed_templates=("python-heavy", "node"),
+    allowed_egress_hosts=("github.com", "*.github.com", "pypi.org"),
+    max_turns_ceiling=100,
+    tool_timeout_s_ceiling=600,
+    run_budget_usd_ceiling=10.0,
+)
+
+
+class TestPolicyFromConfig:
+    def test_defaults_when_the_block_is_absent(self):
+        p = policy_from_config(None)
+        assert p.allowed_templates == ()
+        assert p.allowed_egress_hosts == ()
+        assert p.max_turns_ceiling == 200
+        assert p.tool_timeout_s_ceiling == 3600
+        assert p.run_budget_usd_ceiling == 50.0
+
+    def test_reads_every_key(self):
+        p = policy_from_config(
+            {
+                "allowed_templates": ["a", "b"],
+                "allowed_egress_hosts": ["GitHub.com"],
+                "max_turns_ceiling": 10,
+                "tool_timeout_s_ceiling": 30,
+                "run_budget_usd_ceiling": 2.5,
+            }
+        )
+        assert p.allowed_templates == ("a", "b")
+        # Hosts compare case-insensitively, so the policy stores them folded.
+        assert p.allowed_egress_hosts == ("github.com",)
+        assert (p.max_turns_ceiling, p.tool_timeout_s_ceiling, p.run_budget_usd_ceiling) == (10, 30, 2.5)
+
+    def test_a_garbage_ceiling_falls_back_to_the_default_rather_than_zero(self):
+        # A typo must not silently forbid every profile (ceiling 0) or lift the
+        # bound entirely.
+        p = policy_from_config({"max_turns_ceiling": "lots", "run_budget_usd_ceiling": -1})
+        assert p.max_turns_ceiling == 200
+        assert p.run_budget_usd_ceiling == 50.0
+
+    def test_a_non_list_allowlist_is_empty(self):
+        p = policy_from_config({"allowed_templates": "python-heavy"})
+        assert p.allowed_templates == ()
+
+
+class TestValidateProfile:
+    def test_a_profile_within_every_bound_is_normalized(self):
+        out = validate_profile(
+            {
+                "sandbox_template": "node",
+                "egress_allow": ["GitHub.com", "api.github.com", "github.com"],
+                "max_turns": 100,
+                "tool_timeout_s": 600,
+                "run_budget_usd": 10,
+            },
+            _POLICY,
+        )
+        assert out == {
+            "sandbox_template": "node",
+            # folded + deduped, order preserved
+            "egress_allow": ["github.com", "api.github.com"],
+            "max_turns": 100,
+            "tool_timeout_s": 600,
+            "run_budget_usd": 10.0,
+        }
+
+    def test_omitted_fields_are_unset(self):
+        assert validate_profile({}, _POLICY) == {
+            "sandbox_template": None,
+            "egress_allow": [],
+            "max_turns": None,
+            "tool_timeout_s": None,
+            "run_budget_usd": None,
+        }
+
+    @pytest.mark.parametrize(
+        ("body", "code"),
+        [
+            ({"max_turns": 101}, "max_turns_above_ceiling"),
+            ({"tool_timeout_s": 601}, "tool_timeout_above_ceiling"),
+            ({"run_budget_usd": 10.01}, "run_budget_above_ceiling"),
+            ({"max_turns": 0}, "invalid_max_turns"),
+            ({"tool_timeout_s": 0}, "invalid_tool_timeout"),
+            ({"run_budget_usd": 0}, "invalid_run_budget"),
+            ({"run_budget_usd": float("nan")}, "invalid_run_budget"),
+            ({"sandbox_template": "gpu"}, "sandbox_template_not_allowed"),
+            ({"egress_allow": ["evil.example.com"]}, "egress_host_not_allowed"),
+            ({"egress_allow": ["https://github.com/x"]}, "invalid_egress_host"),
+            ({"egress_allow": ["github.com:443"]}, "invalid_egress_host"),
+            ({"egress_allow": ["gh[ub].com"]}, "invalid_egress_host"),
+        ],
+    )
+    def test_a_value_outside_policy_is_refused_with_a_named_code(self, body, code):
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile(body, _POLICY)
+        assert exc.value.code == code
+        assert exc.value.message
+
+    def test_no_template_may_be_set_while_the_allowlist_is_empty(self):
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"sandbox_template": "anything"}, ExecutionPolicy())
+        assert exc.value.code == "sandbox_template_not_allowed"
+
+    def test_a_wildcard_host_is_accepted_only_inside_an_allowed_wildcard(self):
+        assert validate_profile({"egress_allow": ["*.github.com"]}, _POLICY)["egress_allow"] == ["*.github.com"]
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": ["*.com"]}, _POLICY)
+        assert exc.value.code == "egress_host_not_allowed"
+
+    def test_too_many_hosts_is_refused(self):
+        policy = ExecutionPolicy(allowed_egress_hosts=("*",))
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": [f"h{i}.example.com" for i in range(51)]}, policy)
+        assert exc.value.code == "too_many_egress_hosts"
+
+
+class TestEffectiveProfile:
+    def test_no_row_means_no_profile(self):
+        assert effective_profile(None, _POLICY) is None
+
+    def test_an_all_empty_row_means_no_profile(self):
+        row = {"sandbox_template": None, "egress_allow": [], "max_turns": None, "tool_timeout_s": None}
+        assert effective_profile(row, _POLICY) is None
+
+    def test_a_tightened_ceiling_clamps_a_stored_value(self):
+        row = {"max_turns": 150, "tool_timeout_s": 1200, "run_budget_usd": 40.0, "egress_allow": []}
+        eff = effective_profile(row, _POLICY)
+        assert eff["max_turns"] == 100
+        assert eff["tool_timeout_s"] == 600
+        assert eff["run_budget_usd"] == 10.0
+
+    def test_a_template_or_host_the_operator_withdrew_is_dropped(self):
+        row = {"sandbox_template": "retired", "egress_allow": ["github.com", "old.example.com"]}
+        eff = effective_profile(row, _POLICY)
+        assert eff["sandbox_template"] is None
+        assert eff["egress_allow"] == ["github.com"]
+
+
+class TestEngineClaim:
+    def test_absent_without_a_profile(self):
+        assert engine_claim(None) is None
+
+    def test_carries_the_spec_shape_in_engine_units(self):
+        claim = engine_claim(
+            {
+                "sandbox_template": "node",
+                "egress_allow": ["github.com"],
+                "max_turns": 40,
+                "tool_timeout_s": 120,
+                "run_budget_usd": 3.5,
+            }
+        )
+        assert claim == {
+            "template": "node",
+            "allow_out": ["github.com"],
+            "max_turns": 40,
+            "tool_timeout_ms": 120_000,
+            "turn_budget_usd": 3.5,
+        }
+
+    def test_unset_limits_are_omitted_not_null(self):
+        # The engine validates the claim with an optional-field schema; a null
+        # would be a type error there, an absent key is "use your default".
+        claim = engine_claim(
+            {
+                "sandbox_template": None,
+                "egress_allow": [],
+                "max_turns": 5,
+                "tool_timeout_s": None,
+                "run_budget_usd": None,
+            }
+        )
+        assert claim == {"allow_out": [], "max_turns": 5}
+
+
+class TestRunnerEnv:
+    def test_nothing_without_a_profile(self):
+        assert runner_env_overrides(None) == {}
+
+    def test_max_turns_and_tool_timeout_become_runner_env(self):
+        env = runner_env_overrides({"max_turns": 12, "tool_timeout_s": 300, "egress_allow": []})
+        assert env == {"AGNES_MAX_TURNS": "12", "AGNES_PER_TOOL_CALL_SECONDS": "300"}
+
+    def test_unset_limits_leave_the_instance_defaults_alone(self):
+        assert runner_env_overrides({"max_turns": None, "tool_timeout_s": None, "run_budget_usd": 2.0}) == {}

@@ -1168,6 +1168,18 @@ def get_agent_inbound_triggers_enabled() -> bool:
     )
 
 
+def get_agent_execution_config() -> dict:
+    """``agents.execution`` block — the operator's bounds on agent execution
+    profiles (``app/agent_execution_policy.py``): ``allowed_templates``,
+    ``allowed_egress_hosts``, ``max_turns_ceiling``, ``tool_timeout_s_ceiling``,
+    ``run_budget_usd_ceiling``. Always a dict (an absent or explicitly null
+    block is ``{}``); defaults and coercion live in
+    ``app.agent_execution_policy.policy_from_config``.
+    """
+    block = get_value("agents", "execution", default={})
+    return block if isinstance(block, dict) else {}
+
+
 _GENERIC_INSTANCE_NAME = "AI Harness"
 
 
