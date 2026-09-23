@@ -1792,6 +1792,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "workload on this instance."
             ),
         },
+        "clustering": {
+            "kind": "object",
+            "hint": (
+                "Leaf-topic clustering over the facets above — the Topics section of "
+                "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
+                "model is self-hosted and KMeans is local), but it REQUIRES the "
+                "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
+                "scikit-learn, and it does nothing until `enabled` above is on too. "
+                "Requires a restart to register its scheduler row."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), False),
+                    "hint": (
+                        "Turn leaf-topic clustering on. Off by default: without the "
+                        "`agnes[embeddings]` extra the page reports exactly that and no "
+                        "job does any work."
+                    ),
+                },
+            },
+        },
     },
     "facts": {
         "enabled": {
@@ -2514,6 +2536,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
+                    ),
+                },
+                "skip_unchanged": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("data_source", "keboola", "skip_unchanged"), True),
+                    "hint": (
+                        "Scheduled sync checks Storage lastImportDate/lastChangeDate first and "
+                        "skips a due local table whose parquet is already newer. Makes a short "
+                        "sync_schedule (every 5m) cheap. Explicit triggers always extract."
                     ),
                 },
             },

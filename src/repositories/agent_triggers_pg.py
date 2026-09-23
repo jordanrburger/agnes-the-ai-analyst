@@ -1,7 +1,7 @@
 """Inbound agent triggers + their deliveries — Postgres-only (A3).
 
 No DuckDB sibling by design: ``agent_triggers`` / ``agent_trigger_deliveries``
-are new app-state (``migrations/versions/0147_agent_triggers.py``), and the
+are new app-state (``migrations/versions/0150_agent_triggers.py``), and the
 PG-first ratchet makes new app-state Postgres-only. Resolving this repo on
 the frozen DuckDB backend raises ``RequiresPostgresBackend``, which the
 app-wide handler turns into a typed ``501``.

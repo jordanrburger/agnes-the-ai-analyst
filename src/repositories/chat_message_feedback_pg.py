@@ -27,7 +27,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-#: ``chat_message_feedback.source`` vocabulary — the migration-0149 CHECK.
+#: ``chat_message_feedback.source`` vocabulary — the migration-0152 CHECK.
 FEEDBACK_SOURCES = ("user", "external_outcome")
 
 
@@ -56,7 +56,7 @@ class ChatMessageFeedbackPgRepository:
         this call.
 
         ``source`` is ``'user'`` for a person's thumb (the default, and every
-        pre-0149 row) or ``'external_outcome'`` for what became of an agent
+        pre-0152 row) or ``'external_outcome'`` for what became of an agent
         run's work, which the outcome endpoint files under
         ``user_id='external:<kind>'`` — so the same ``(turn, user)`` identity
         makes a re-report of one outcome kind an update, never a second row.

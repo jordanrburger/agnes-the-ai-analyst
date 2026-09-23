@@ -4390,7 +4390,7 @@ KNOWN_UNTESTED = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
     "POST /api/v1/agents/run-due",
-    # Inbound agent triggers (0147, PG-only) — owner CRUD + the public signed
+    # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
     # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
     # dispatch are covered on Postgres by tests/db_pg/test_agent_triggers_pg.py
     # and the DuckDB typed-501 by tests/test_agent_triggers_duckdb.py; not
@@ -4410,13 +4410,13 @@ KNOWN_UNTESTED = {
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
     # Agent execution profile (2026-09-23 autonomous-coding-agents design
-    # section E, PG-only table 0148). Both backends -- PG round trip, ceilings
+    # section E, PG-only table 0151). Both backends -- PG round trip, ceilings
     # 422, auth matrix, cascade, and the typed DuckDB 501 -- are covered by
     # tests/db_pg/test_agent_execution_profiles_pg.py (seeded_app_both);
     # not duplicated in this smoke sweep.
     "GET /api/v1/agents/{agent_id}/execution-profile",
     "PUT /api/v1/agents/{agent_id}/execution-profile",
-    # Agent credential vault (0145_agent_credentials, PG-only). Owner/admin/
+    # Agent credential vault (0148_agent_credentials, PG-only). Owner/admin/
     # grantee/sandbox-token matrix, validation, audit rows without values,
     # the forward riding the agent's token, and the DuckDB typed 501 are all
     # covered against both backends by tests/db_pg/test_agent_credentials_api.py;
@@ -5365,12 +5365,28 @@ class TestSemanticLayerSmoke:
 class TestSessionAnalysisSmoke:
     """Session-facet analysis (design 2026-09-14) — PG-only surface.
 
-    ``session_facets`` is Postgres-only under the A3 ratchet, so the API
-    routes must answer a typed ``501 requires_postgres_backend`` on a
-    DuckDB app-state instance rather than a raw 500. The page route is
+    ``session_facets`` is Postgres-only under the A3 ratchet, so the facet
+    API routes must answer a typed ``501 requires_postgres_backend`` on a
+    DuckDB app-state instance rather than a raw 500. (The newer clustering
+    ``topics`` routes are different: they gate closed before resolving a
+    PG-only repo, so they answer an identical 200 on both backends — see
+    their own tests below.) The page route is
     template-only and renders on both backends — it fetches its data
     client-side, so a DuckDB instance gets the page plus a failing fetch,
     not a broken render.
+
+    The three ``topics`` routes (design 2026-09-16, Task 9) are a different
+    shape: they gate on ``get_session_analysis_clustering_config()`` BEFORE
+    ever resolving ``session_topics_repo()`` / ``session_facet_embeddings_
+    repo()`` (both PG-only). With clustering off by default in this seeded
+    environment, the gate closes on both backends before the PG-only repos
+    are ever reached, so DuckDB and Postgres answer IDENTICALLY here — a
+    200 ``available: false`` / ``status: skipped`` empty state, never the
+    501-on-DuckDB-vs-200-on-PG split the routes above exhibit. That split is
+    exercised on the PG side (a real active run, real topic membership) by
+    ``tests/db_pg/test_session_topics_repo.py`` and the gate-state fan-out by
+    ``tests/db_pg/test_session_topics_api.py`` — this smoke class only proves
+    the two backends agree on the happy path a fresh instance actually sees.
     """
 
     COVERED_ROUTES = {
@@ -5382,6 +5398,9 @@ class TestSessionAnalysisSmoke:
         "GET /api/admin/session-analysis/audit",
         "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
+        "GET /api/admin/session-analysis/topics",
+        "GET /api/admin/session-analysis/topics/{topic_id}",
+        "POST /api/admin/session-analysis/topics/refit",
     }
 
     @staticmethod
@@ -5459,6 +5478,7 @@ class TestSessionAnalysisSmoke:
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
 
+
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/status", headers=self._headers(env))
@@ -5480,3 +5500,36 @@ class TestSessionAnalysisSmoke:
             assert r.status_code in (409, 501), r.text
             return
         assert r.status_code == 409, r.text
+
+    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+        """Clustering off closes the gate before session_topics_repo() (PG-only)
+        is ever resolved, so DuckDB and Postgres answer identically here —
+        unlike the summary/facets/status/run routes above, which reach a
+        PG-only repo unconditionally and so split 501-vs-200."""
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/topics", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["available"] is False
+        assert "not enabled" in body["reason"]
+        assert body["topics"] == []
+        assert body["drift"] == {"total": 0, "incremental": 0}
+        assert body["pending_embeddings"] == 0
+
+    def test_topic_conversations_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/topics/1", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["topic_id"] == 1
+        assert body["conversations"] == []
+        assert body["reason"] is not None
+
+    def test_topics_refit_is_skipped_while_clustering_is_off(self, seeded_app_both):
+        """Enqueuing a fit costs a KMeans pass; it must not be scheduled when off."""
+        env = seeded_app_both
+        r = env["client"].post("/api/admin/session-analysis/topics/refit", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "skipped"
+        assert body["reason"] is not None

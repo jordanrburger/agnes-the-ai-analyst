@@ -39,7 +39,7 @@ from jinja2 import ChainableUndefined, TemplateSyntaxError, Undefined, nodes
 from jinja2.sandbox import SandboxedEnvironment
 
 #: The verifier kinds a trigger may declare — mirrors the CHECK constraint on
-#: ``agent_triggers.verifier`` (``migrations/versions/0147_agent_triggers.py``).
+#: ``agent_triggers.verifier`` (``migrations/versions/0150_agent_triggers.py``).
 VERIFIERS: tuple[str, ...] = ("agnes", "github", "linear")
 
 #: Verifier kinds whose secret the PROVIDER may generate (Linear shows one;

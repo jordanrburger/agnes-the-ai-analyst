@@ -50,6 +50,11 @@ def _row_to_session(row) -> ChatSession:
             int(row["relay_protocol_version"]) if row["relay_protocol_version"] is not None else None
         ),
         pinned_at=row["pinned_at"],
+        # `.get`, not `[...]`: these arrive with migration 0145 and a repo
+        # reading a row from a database one revision behind must degrade to
+        # "not a builder session", not raise.
+        profile=row.get("profile"),
+        profile_subject_id=row.get("profile_subject_id"),
     )
 
 
@@ -73,10 +78,16 @@ class ChatSessionPgRepository:
         title: Optional[str] = None,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
-        generated, as before."""
+        generated, as before.
+
+        ``profile``/``profile_subject_id`` (0145) mark a builder conversation
+        and what it is building, so the rail can leave it out and the builder
+        can find it again. The DuckDB sibling accepts and drops them."""
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -84,9 +95,11 @@ class ChatSessionPgRepository:
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
-                    "title, started_at, last_message_at, message_count, archived, agent_id) "
+                    "title, started_at, last_message_at, message_count, archived, agent_id, "
+                    "profile, profile_subject_id) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
-                    ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id)"
+                    ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
+                    ":profile, :profile_subject_id)"
                 ),
                 {
                     "id": chat_id,
@@ -97,6 +110,8 @@ class ChatSessionPgRepository:
                     "title": title,
                     "started_at": now,
                     "agent_id": agent_id,
+                    "profile": profile,
+                    "profile_subject_id": profile_subject_id,
                 },
             )
         fetched = self.get_session(chat_id)
@@ -123,6 +138,7 @@ class ChatSessionPgRepository:
         archived_only: bool = False,
         after: tuple | None = None,
         limit: int | None = None,
+        include_profiled: bool = False,
     ) -> list[ChatSession]:
         """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
         contract, same ordering, same keyset semantics (one page of work per
@@ -130,6 +146,19 @@ class ChatSessionPgRepository:
         columns are ``timestamptz``."""
         sql = "SELECT * FROM chat_sessions WHERE user_email = :user_email"
         params: dict = {"user_email": user_email, "null_ts": _NULL_TS_SENTINEL}
+        if not include_profiled:
+            # Only the builders whose own page can find the conversation
+            # again — see RESUMABLE_PROFILES. A profiled session with no
+            # restore path stays in the rail, which is the only way back to
+            # it (Devin Review, #2736).
+            from app.chat.profiles import RESUMABLE_PROFILES
+
+            # ...and only a row the lookup can actually return: the subject is
+            # what it keys on, so a builder session created without a context
+            # (`profile` set, `profile_subject_id` NULL) is reachable from
+            # nowhere else and stays in the rail (Devin Review, #2736).
+            sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
+            params["resumable"] = list(RESUMABLE_PROFILES)
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:
@@ -152,6 +181,72 @@ class ChatSessionPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
+
+    def find_profile_session(
+        self, user_email: str, profile: str, profile_subject_id: str
+    ) -> Optional[ChatSession]:
+        """The caller's live builder conversation for this subject, if any.
+
+        Live, so an archived one is not resurrected under the reader — that is
+        what archiving a builder conversation means here: start over.
+
+        At most one row can qualify: creating a builder session releases the
+        earlier ones for its subject (``ChatManager.create_session``), which
+        is what keeps a second tab's transcript reachable rather than hidden
+        behind this query. The ordering is the belt under that — a row
+        predating that rule, or written by another writer, still resolves to
+        the most recent rather than an arbitrary one.
+        """
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions "
+                        "WHERE user_email = :user_email AND profile = :profile "
+                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row_to_session(row) if row else None
+
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building ``profile_subject_id``.
+
+        Called when the thing being built is deleted. The marker is what
+        keeps a builder conversation out of the rail, and it is justified by
+        the builder being able to hand it back — which a deleted draft's
+        builder cannot. Left as it was, the transcript would be reachable
+        from nowhere at all (Devin Review, #2736).
+
+        So the subject is dropped and the row archived: the conversation
+        returns to a listing the owner can reach, in the archive rather than
+        the live rail, because the work it was about is over. ``profile``
+        stays — it WAS a builder conversation, and the corpus exclusions that
+        read it are about what it is, not about who can open it.
+
+        Returns how many rows were released.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    # `pinned_at` goes with the archive, exactly as
+                    # `archive_session` does it one method up: pinned means
+                    # "keep this at the top of my list" and archived means
+                    # "this is not in my list", so a row cannot be both. A
+                    # bulk archive that bypasses that method has to keep its
+                    # invariant itself, or a later restore revives a pin for
+                    # a draft that no longer exists (Devin Review, #2736).
+                    "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE, "
+                    "pinned_at = NULL "
+                    "WHERE profile_subject_id = :subject"
+                ),
+                {"subject": profile_subject_id},
+            )
+        return int(result.rowcount or 0)
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
         with self._engine.connect() as conn:
@@ -476,6 +571,14 @@ class ChatSessionPgRepository:
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE last_message_at IS NOT NULL "
+                        # A builder conversation is left out here for the
+                        # same two reasons as in `list_completed_between`
+                        # (it is someone configuring Agnes, not talking
+                        # about their data) and as the system identity
+                        # below (it must not occupy the capped page and
+                        # starve an older analyst session out of every
+                        # sweep). Devin Review, #2736.
+                        "AND profile IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "
@@ -543,6 +646,13 @@ class ChatSessionPgRepository:
             "last_message_at IS NOT NULL",
             "last_message_at >= :since",
             "last_message_at < :until",
+            # A builder conversation is the same class of exclusion as the
+            # system-identity one below, arriving by a different door: it runs
+            # under the OWNER's identity on purpose (that is what makes its
+            # tool access theirs), so no identity predicate can see it. It is
+            # still someone configuring an agent rather than a conversation
+            # about their data, and it was being extracted and billed as one.
+            "profile IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
         ]

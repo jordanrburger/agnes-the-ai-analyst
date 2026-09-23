@@ -14,7 +14,7 @@ own agent/kind/ref — see ``src/repositories/agent_credentials_pg.py``.
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no ``src/db.py`` ladder step and no DuckDB sibling
-(``migrations/versions/0145_agent_credentials.py``).
+(``migrations/versions/0148_agent_credentials.py``).
 """
 
 from __future__ import annotations

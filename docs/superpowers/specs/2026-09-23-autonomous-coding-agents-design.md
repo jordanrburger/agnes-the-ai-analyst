@@ -72,7 +72,7 @@ What is missing (each is a work item, §A–§I):
 
 ### Storage
 
-New PG-only table (Alembic `0145_agent_credentials`):
+New PG-only table (Alembic `0148_agent_credentials`):
 
 ```
 agent_credentials
@@ -158,7 +158,7 @@ Audit: the existing `mcp.passthrough_call` row gains
 
 ### Storage
 
-PG-only table (Alembic `0146_agent_tool_approvals`):
+PG-only table (Alembic `0149_agent_tool_approvals`):
 
 ```
 agent_tool_approvals
@@ -225,7 +225,7 @@ the secret is stored **encrypted, not hashed** (an HMAC verifier needs the
 key), and the fire URL is keyed on the **trigger id**, not the slug (slugs are
 unique per owner only).
 
-### Storage (Alembic `0147_agent_triggers`)
+### Storage (Alembic `0150_agent_triggers`)
 
 ```
 agent_triggers
@@ -326,7 +326,7 @@ A sandbox reaches GitHub over smart-HTTP through the broker, with the agent's
 
 ## E. Agent execution profile (Agnes side)
 
-PG-only table (Alembic `0148_agent_execution_profiles`):
+PG-only table (Alembic `0151_agent_execution_profiles`):
 
 ```
 agent_execution_profiles
@@ -391,7 +391,7 @@ working:
 
 ## G. External outcomes for session analysis (retrospective loop)
 
-- Alembic `0149_feedback_external_outcome`: `chat_message_feedback` gains
+- Alembic `0152_feedback_external_outcome`: `chat_message_feedback` gains
   `source text NOT NULL DEFAULT 'user'` (`'user'|'external_outcome'`) and
   `external_ref text NULL`.
 - `SUCCESS_SIGNAL_SOURCES` gains `external_outcome`; reconcile ladder becomes
@@ -463,7 +463,7 @@ Plus a real-LLM variant behind `AGNES_E2E_ANTHROPIC=1` (manual).
 ## Delivery plan
 
 Wave 1 (parallel, independent): A, B, C, E, G (Agnes) and F (engine, separate
-repo). Migrations are pre-numbered 0145–0149; each builder writes
+repo). Migrations are pre-numbered 0148–0152 (renumbered after main took 0145–0147); each builder writes
 `down_revision="0144_session_saved_views"` and the integrator re-chains them
 in number order.
 Wave 2: D (needs A), H (needs A, B, C, E, G).

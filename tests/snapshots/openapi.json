@@ -35632,6 +35632,201 @@
         ]
       }
     },
+    "/api/admin/session-analysis/topics": {
+      "get": {
+        "description": "Active clustering run, its topics, drift, and the pending-embedding backlog.\n\nAnswers with ``available: false`` and zeroed fields rather than an error\nwhenever clustering can't run right now \u2014 same empty-state convention as\n``/summary`` above \u2014 and separately, an ``available: true`` empty state\n(``topics: []``) when clustering is on but no run has completed yet.",
+        "operationId": "get_topics_api_admin_session_analysis_topics_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Topics Api Admin Session Analysis Topics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Topics",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/topics/refit": {
+      "post": {
+        "description": "Enqueue a fit under the SAME fixed key the assign job uses.\n\nSharing the key means clicking this during an automatic fit joins that\nrun rather than racing a second KMeans over the same corpus \u2014 the jobs\ntable's partial unique index covers status IN ('queued', 'running'). No\nmanual audit write here: the route is declared in ``src.audit_posture``\nunder the real action ``session_topics_refit``, so\n``AuditFallbackMiddleware`` writes it on the handler's behalf, exactly\nas the sibling ``/run`` endpoint above already relies on for\n``session_analysis.run``.",
+        "operationId": "refit_topics_api_admin_session_analysis_topics_refit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refit Topics Api Admin Session Analysis Topics Refit Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refit Topics",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/topics/{topic_id}": {
+      "get": {
+        "description": "Members of one topic, most representative (nearest centroid) first.",
+        "operationId": "get_topic_conversations_api_admin_session_analysis_topics__topic_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "title": "Topic Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Topic Conversations Api Admin Session Analysis Topics  Topic Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Topic Conversations",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/sessions/facets": {
       "get": {
         "description": "Dropdown options for the listing \u2014 windowed on the listing's OWN\nanchor (arrival by default), so a value can never be missing from a\ndropdown while its sessions are in the table below it.",
@@ -46562,6 +46757,42 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "description": "Find this builder's conversation instead of the history",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Find this builder's conversation instead of the history",
+              "title": "Profile"
+            }
+          },
+          {
+            "description": "What that builder is building (an agent id)",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What that builder is building (an agent id)",
+              "title": "Subject"
             }
           },
           {

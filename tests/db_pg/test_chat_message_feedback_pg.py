@@ -114,7 +114,7 @@ def test_a_thumb_defaults_to_the_user_source(repo):
 
 
 def test_an_external_outcome_is_labelled_and_idempotent_per_kind(repo):
-    """Migration 0149: the outcome endpoint files one row per (turn, kind)
+    """Migration 0152: the outcome endpoint files one row per (turn, kind)
     under ``user_id='external:<kind>'``; a re-report updates it."""
     a = repo.upsert(
         session_id="s1",

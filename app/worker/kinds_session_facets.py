@@ -228,13 +228,13 @@ def _feedback_seen_at(feedback: Any) -> datetime | None:
 
 
 #: ``chat_message_feedback.source`` of a row written by the agent-runs
-#: outcome endpoint rather than by a person (migration 0149).
+#: outcome endpoint rather than by a person (migration 0152).
 EXTERNAL_OUTCOME_SOURCE = "external_outcome"
 
 
 def _is_external_outcome(entry: dict) -> bool:
     """A row with no ``source`` is a human thumb: every row written before
-    migration 0149 is one, and the column defaults to ``'user'``."""
+    migration 0152 is one, and the column defaults to ``'user'``."""
     return entry.get("source") == EXTERNAL_OUTCOME_SOURCE
 
 

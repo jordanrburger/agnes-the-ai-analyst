@@ -393,7 +393,15 @@ def _run_data_refresh(payload: dict) -> dict | None:
     result: dict = {}
     ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
     if ok is False:
-        raise RuntimeError("data-refresh sync failed — see server logs and sync_state for per-table errors")
+        # A failed job keeps no `result`, so carry the run's tally in the
+        # error text — it is what /admin/sync shows in the failure banner.
+        errors = result.get("errors") or []
+        failed_names = ", ".join(sorted(str(e.get("table")) for e in errors if e.get("table"))) or "see server logs"
+        raise RuntimeError(
+            f"data-refresh sync failed — {len(result.get('synced_tables') or [])} refreshed, "
+            f"{len(result.get('skipped_unchanged') or [])} unchanged upstream (skipped), "
+            f"{len(errors)} failed: {failed_names}; per-table detail in sync_state"
+        )
     if ok:
         # `ok is True` here (the `False` branch above already raised) — a
         # real sync just completed in THIS call, so the extracts tree is
@@ -1636,6 +1644,29 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
+def _run_session_topics_assign(payload: dict) -> dict:
+    """``session-topics-assign`` — embed pending facet text, assign it to the
+    nearest centroid of the active clustering run, and decide whether a
+    refit is due (design 2026-09-16). All logic lives in
+    ``app.worker.kinds_session_topics.run_assign``; this shim keeps the
+    import lazy, same rationale as ``_run_session_facets`` above. Note this
+    one CAN raise (``EmbedderDegraded``) — see ``register_all_kinds()``'s
+    comment on this kind's retry policy for why that's intended, not a bug
+    to swallow here."""
+    from app.worker.kinds_session_topics import run_assign
+
+    return run_assign(payload)
+
+
+def _run_session_topics_fit(payload: dict) -> dict:
+    """``session-topics-fit`` — one whole-corpus KMeans fit over already-
+    embedded facet rows, landing as a new active clustering run (design
+    2026-09-16). All logic lives in
+    ``app.worker.kinds_session_topics.run_fit``; same lazy-import rationale
+    as ``_run_session_facets`` above."""
+    from app.worker.kinds_session_topics import run_fit
+
+    return run_fit(payload)
 
 
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
@@ -2063,6 +2094,57 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # design 2026-09-16: conversation-topic clustering, assign half.
+            # Registered UNCONDITIONALLY, same no-op posture as session-facets
+            # above — both this and session-topics-fit below (see
+            # app/worker/kinds_session_topics.py) return a clean "skipped"
+            # result when the feature is off, the embeddings extra is absent,
+            # or the instance is DuckDB-backed.
+            #
+            # LIGHT, not EXTRACTION: app/worker/runtime.py's _DEFAULT_LANES is
+            # (heavy, light) — a process only polls the extraction lane when
+            # AGNES_WORKER_LANES names it, which in practice means one
+            # profile-gated compose service built for a different connector,
+            # and no published image is both extraction-lane-capable and
+            # embeddings-capable. A fit enqueued onto EXTRACTION would sit
+            # 'queued' forever on every default deployment, producing no
+            # topics and no error.
+            #
+            # retry_in_seconds=300 (matches session-facets above): a raised
+            # EmbedderDegraded is a real failure and should surface loudly
+            # via jobs.error on every retry, not be swallowed — see that
+            # exception's own docstring.
+            name="session-topics-assign",
+            handler=_run_session_topics_assign,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            # design 2026-09-16: conversation-topic clustering, fit half. Not
+            # the expensive step — MiniBatchKMeans over a corpus this size is
+            # seconds; the minutes belong to embedding, which lives in
+            # session-topics-assign above and is already bounded per tick by
+            # max_embed_per_run. Registered UNCONDITIONALLY, same no-op
+            # posture as session-topics-assign above.
+            name="session-topics-fit",
+            handler=_run_session_topics_fit,
+            lane=LIGHT_LANE,
+            # Sized to the heartbeat, never to expected duration — see the
+            # module docstring's "Lease/retry tuning" note.
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            # Deliberately no auto-retry: the next assign tick re-enqueues a
+            # fit anyway (there is still no valid active run), and the
+            # previous active run stays intact meanwhile, for an operator to
+            # look at the failure.
+            retry_in_seconds=None,
         )
     )
     from app.chat.manager import get_current_chat_manager

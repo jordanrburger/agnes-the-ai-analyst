@@ -471,6 +471,25 @@
     return {
       get state() { return state; },
       setDraft: function (v) { state.draft = v; },
+      /* Adopt a session the CALLER found rather than opening a new one.
+         A builder conversation now belongs to the draft it is building
+         (`chat_sessions.profile`), so the page can look up the one it left
+         behind and hand it over here — without which reopening a draft
+         started a second conversation beside the first, and the first was
+         reachable only from a chat rail that deliberately no longer lists it.
+
+         No socket is opened: this is exactly the shape `open()`'s reconnect
+         branch handles (a session with no live socket under an unchanged
+         key), so the next send mints a ticket for it — and a session the
+         server no longer has falls through to a fresh one there, which is
+         also what makes an adopted-but-expired id harmless. */
+      adopt: function (session) {
+        if (!session || !session.id) return;
+        closeSocket();
+        state.session = session;
+        state.key = sessionKey ? String(sessionKey()) : null;
+        state.err = null;
+      },
       open: open,
       send: send,
       answerQuestion: answerQuestion,

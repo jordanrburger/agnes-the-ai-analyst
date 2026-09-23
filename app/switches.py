@@ -344,6 +344,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_clustering",
+        config_keys=("session_analysis", "clustering", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Leaf-topic clustering over the facets above (the Topics section of "
+            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
+            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
+            "calls of its own. Needs `session_analysis` on as well."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
@@ -615,6 +631,28 @@ SWITCHES: tuple[Switch, ...] = (
             "user of the stack regardless of allowed_roles (which narrows projects, not "
             "organizations) — reserve the wildcard for dedicated single-organization stacks "
             "and pin a concrete project_id on shared ones."
+        ),
+    ),
+    Switch(
+        name="keboola_skip_unchanged",
+        config_keys=("data_source", "keboola", "skip_unchanged"),
+        env_var="AGNES_KEBOOLA_SKIP_UNCHANGED",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "On the scheduled sync, ask Keboola Storage whether a due local table has changed "
+            "since its parquet was extracted (lastImportDate / lastChangeDate vs the extract's "
+            "own extracted_at) and skip the download when nothing upstream is newer — one "
+            "bucket listing per tick instead of one export per table, so a short schedule "
+            "(every 5m) is cheap and a table is fresh within one interval of the flow that "
+            "loads it. On by default as a documented exception to default-off: it adds no "
+            "surface, the same tables end up with the same data, and every doubt (no "
+            "extract yet, alias table, listing failed, last sync errored) resolves to "
+            "extracting. Explicit triggers (POST /api/sync/trigger with tables=[...]) always "
+            "extract. Turn off to re-download every due table on every tick as before."
         ),
     ),
     Switch(

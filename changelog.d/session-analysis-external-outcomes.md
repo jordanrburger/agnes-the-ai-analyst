@@ -33,4 +33,4 @@
 
 - `chat_message_feedback` gains `source` (`'user'` default,
   `'external_outcome'`, CHECK-constrained) and `external_ref` (migration
-  0149, Postgres-only).
+  0152, Postgres-only).

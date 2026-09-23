@@ -31,7 +31,7 @@ def test_external_rows_do_not_count_as_human_feedback():
 
 
 def test_a_row_without_a_source_is_a_human_thumb():
-    """Every row written before migration 0149 has no ``source`` key in an
+    """Every row written before migration 0152 has no ``source`` key in an
     older export snapshot; it is a person's thumb, as it always was."""
     conv = dict(_CONV, feedback_json=[{"verdict": "down"}])
     rec = record_from_conversation(conv)

@@ -1,7 +1,7 @@
 """Inbound agent triggers — signed webhooks that start an agent run.
 
 §C of ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``.
-Migration: ``migrations/versions/0147_agent_triggers.py``.
+Migration: ``migrations/versions/0150_agent_triggers.py``.
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no ``src/db.py`` ladder step and no DuckDB sibling.
