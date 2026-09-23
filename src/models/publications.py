@@ -47,6 +47,9 @@ COMMENTS_MODES: tuple[str, ...] = ("anyone", "shared", "off")
 VERSION_STATES: tuple[str, ...] = ("reserved", "live", "proposed")
 GRANT_LEVELS: tuple[str, ...] = ("contribute", "manage")
 SOURCE_TYPES: tuple[str, ...] = ("html", "markdown")
+#: Who wrote a version's summary (wave 3): the publisher or their assistant
+#: (trusted as given), or the optional server-side LLM job.
+SUMMARY_SOURCES: tuple[str, ...] = ("author", "llm")
 
 #: Wave 2 (live data). ``none`` is the default and the only mode that
 #: needs no backing identity: ``shared`` runs every query once under the
@@ -144,6 +147,14 @@ class PublicationVersion(Base):
     # old one without any extra bookkeeping.
     queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- wave 3 (migration ``0126``) -- a summary and keywords per version,
+    # used for search and shown for the head version in the list and on the
+    # detail page. Bounds and normalization live in
+    # ``src/artifacts/summaries.py``; ``summary_source`` is one of
+    # ``SUMMARY_SOURCES`` (NULL while there is no summary).
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    summary_source: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

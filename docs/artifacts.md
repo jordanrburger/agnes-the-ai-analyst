@@ -402,14 +402,17 @@ views:
   for anyone else on the API).
 
 The page remembers the last view and grouping per browser (localStorage).
-Search (`q`) matches the title, the owner's name or email and the caller's
-own tags, as a literal case-insensitive substring over the whole set, not
-just the visible page. Filters: status (draft / final / trash — trashed
-artifacts only show under the trash filter on the page), *has live data*,
-and one of the caller's tags. Sort by updated, created, opens or title;
+Search (`q`) matches the title, the owner's name or email, the caller's
+own tags and the head version's [summary and keywords](#summaries-and-keywords),
+as a literal case-insensitive substring over the whole set, not just the
+visible page. Filters: status (draft / final / trash — trashed artifacts
+only show under the trash filter on the page), *has live data*, one of the
+caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
-Each row carries its owner, reach (link visibility plus the sharing badge,
+Each row carries the head version's summary as one muted line under the
+title (cut with an ellipsis, the full text on hover), its owner, reach
+(link visibility plus the sharing badge,
 which is the share control for an owner or Admin), open comments and
 proposals, head version, age and last update, and **opens** — total reads
 and distinct readers from the readership table below. Opens show only when
@@ -434,6 +437,54 @@ which cascades away with the artifact or the account.
 - CLI: `agnes artifact tag <id> --add x --remove y [--clear]`,
   `agnes artifact tags`, `agnes artifact list --tag x`.
 - MCP: `artifact_tag`, and `artifact_list(tag=…)`.
+
+### Summaries and keywords
+
+Every **version** carries an optional `summary` (one or two sentences, at
+most 2000 characters) and `keywords` (at most 20, each at most 40
+characters; trimmed, lower-cased, de-duplicated). They are provided by the
+author — or the author's assistant — at publish time and trusted as given.
+Over-long input is refused `400 invalid_content`, never silently cut.
+
+A summary belongs to the version it was published with: a new version
+inherits **nothing** from the previous one. The list and the detail page
+show the **head** version's summary and keywords (`head_summary`,
+`head_keywords`, `head_summary_source` on `GET /api/artifacts` rows and on
+`GET /api/artifacts/{id}`); search covers them too. Stored on
+`publication_versions` (`summary`, `keywords`, `summary_source` —
+Postgres-only, migration `0126_artifact_summaries`).
+
+- Publish: `summary` / `keywords` on `POST /api/artifacts`,
+  `POST /api/artifacts/{id}/versions` and the reader host's guest
+  `POST /p/{share_id}/versions`; CLI `--summary TEXT` or
+  `--summary-file FILE` and `--keywords a,b` on `agnes artifact
+  create|update|propose`; MCP `summary`/`keywords` on
+  `artifact_create`/`artifact_update`/`artifact_propose`.
+- Edit afterwards — the version's own author or a manager (owner, `manage`
+  level, admin); `403 insufficient_level` for anyone else, the usual `404`
+  when the artifact is not visible: `PATCH
+  /api/artifacts/{id}/versions/{n}/summary` with `{summary?, keywords?}`
+  (only the fields sent change; `summary: null` clears it), `agnes artifact
+  summary <id> [--version N] --set TEXT --keywords a,b [--clear]`, MCP
+  `artifact_set_summary`, and the **Edit summary** action on the detail
+  page. Audited as `artifact.version.summary.update`; the text itself never
+  enters the audit row.
+
+**Optional LLM summaries.** With `artifacts.summaries.llm_enabled: true`
+(env `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, **off by default**), a version
+published *without* an author summary enqueues one `artifacts-summarize`
+worker job. It sends the version's text — the retained Markdown, or the
+reader-visible text of the HTML, capped at about 20 KB — to the instance's
+server-side LLM (the `ai:` block, same resolution as every background LLM
+job) and stores a summary of at most two sentences plus up to eight
+keywords with `summary_source = 'llm'`. The job never overwrites an author
+summary: the write is conditional on the version still having none, so an
+author edit that lands first always wins. Keywords the author already gave
+are kept. The call is recorded in the `llm_calls` ledger under workload
+`artifacts`, purpose `artifact_summary`, and follows
+`observability.content_export` like every other model call. Turning the
+switch on sends document text to the configured provider — decide that the
+way you decided the `ai:` block itself.
 
 ## Access analytics (readership)
 
@@ -650,7 +701,7 @@ and available over both transports (streamable HTTP and stdio):
 `artifact_versions`, `artifact_diff`, `artifact_comments`,
 `artifact_comment`, `artifact_share`, `artifact_data`, `artifact_refresh`,
 `artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`, `artifact_tag`,
-`design_system_list`, `design_system_get`, `admin_artifacts_gc`,
+`artifact_set_summary`, `design_system_list`, `design_system_get`, `admin_artifacts_gc`,
 `admin_artifacts_audience`.
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -678,7 +729,8 @@ The tool docstrings carry the same operating rules as the
 `artifact-publisher` skill below: read `artifact_get` (or
 `artifact_versions`) before contributing, always send `markdown_source`
 alongside HTML content, always send `base_version` when submitting a
-version, and stop proposing once an artifact is `final`.
+version, always send a one-to-two sentence `summary` and a few `keywords`
+when publishing, and stop proposing once an artifact is `final`.
 
 ### `artifact-publisher` skill
 
@@ -696,7 +748,9 @@ registered as a deprecated alias.
 ```bash
 agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
-agnes artifact update <id> --html report.html --base-version 3
+agnes artifact update <id> --html report.html --base-version 3 \
+    --summary "Q3 revenue by region, for the board." --keywords revenue,q3
+agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact propose <id> --markdown draft.md --base-version 5
 agnes artifact promote <id> 6
 agnes artifact reject <id> 6

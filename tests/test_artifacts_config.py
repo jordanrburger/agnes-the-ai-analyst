@@ -39,7 +39,32 @@ def test_publications_config_defaults(monkeypatch):
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
         "invitation_ttl_days": 90,
+        "summaries_llm_enabled": False,
     }
+
+
+def test_summaries_llm_switch_reads_yaml_and_env(monkeypatch):
+    """Wave 3: `artifacts.summaries.llm_enabled`, off by default, overridable
+    by `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED` in either direction."""
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *k, default=None: {"summaries": {"llm_enabled": True}} if k == ("artifacts",) else default,
+    )
+    monkeypatch.delenv("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", raising=False)
+    monkeypatch.delenv("AGNES_PUBLICATIONS_SUMMARIES_LLM_ENABLED", raising=False)
+    assert ic.publications_config()["summaries_llm_enabled"] is True
+    monkeypatch.setenv("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "0")
+    assert ic.publications_config()["summaries_llm_enabled"] is False
+
+
+def test_summaries_llm_switch_tolerates_a_malformed_block(monkeypatch):
+    monkeypatch.setattr(
+        ic, "get_value", lambda *k, default=None: {"summaries": "yes"} if k == ("artifacts",) else default
+    )
+    monkeypatch.delenv("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", raising=False)
+    monkeypatch.delenv("AGNES_PUBLICATIONS_SUMMARIES_LLM_ENABLED", raising=False)
+    assert ic.publications_config()["summaries_llm_enabled"] is False
 
 
 def test_publications_config_env_overrides_yaml(monkeypatch):

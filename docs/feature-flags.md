@@ -255,6 +255,17 @@ that shipped `mcp.allow_query_param_token` without a write path.
 > folder is always promoted to its own permission zone rather than merely
 > excluded.
 
+### `artifacts.summaries.llm_enabled` (Artifacts)
+
+Not a separate switch row — a sub-key of the locked `artifacts` section, set
+in `instance.yaml` (`artifacts.summaries.llm_enabled`, alias
+`publications.summaries.llm_enabled`) or with
+`AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`. Default `false`. When on, a version
+published without an author summary gets one from the server-side LLM
+through the `artifacts-summarize` worker job; the job re-reads the switch, so
+turning it off stops pending jobs too. Full context:
+[`docs/artifacts.md`](artifacts.md) → *Summaries and keywords*.
+
 ### `publications.limits.*` (Artifacts)
 
 Not switches — numeric caps under the `artifacts` feature, every key

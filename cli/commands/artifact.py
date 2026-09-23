@@ -101,6 +101,38 @@ def _queries_body(queries: Path | None) -> list[dict] | None:
     raise typer.Exit(2)
 
 
+def _summary_text(summary: str | None, summary_file: Path | None) -> str | None:
+    """``--summary TEXT`` or ``--summary-file FILE`` — never both."""
+    if summary is not None and summary_file is not None:
+        typer.echo("Send one of --summary or --summary-file, not both.", err=True)
+        raise typer.Exit(2)
+    if summary_file is not None:
+        return summary_file.read_text(encoding="utf-8")
+    return summary
+
+
+def _keywords_list(keywords: str | None) -> list[str] | None:
+    """``--keywords a,b,c`` as a list; the server trims, lower-cases and
+    de-duplicates, so this only splits."""
+    if keywords is None:
+        return None
+    return [k for k in (part.strip() for part in keywords.split(",")) if k]
+
+
+def _add_summary(body: dict, summary: str | None, summary_file: Path | None, keywords: str | None) -> None:
+    text = _summary_text(summary, summary_file)
+    if text is not None:
+        body["summary"] = text
+    kw = _keywords_list(keywords)
+    if kw is not None:
+        body["keywords"] = kw
+
+
+_SUMMARY_HELP = "One or two sentences about this version — shown in the list and searched"
+_SUMMARY_FILE_HELP = "Read the summary from a file"
+_KEYWORDS_HELP = "Comma-separated search keywords, e.g. revenue,q3"
+
+
 @artifact_app.command("create")
 def create(
     html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False, help="HTML source file"),
@@ -118,6 +150,11 @@ def create(
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
+    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
@@ -139,6 +176,7 @@ def create(
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
+    _add_summary(body, summary, summary_file, keywords)
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
         _fail(resp)
@@ -156,6 +194,9 @@ def _submit_version(
     base_version: int,
     design_system: str | None,
     queries: Path | None = None,
+    summary: str | None = None,
+    summary_file: Path | None = None,
+    keywords: str | None = None,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
@@ -169,6 +210,7 @@ def _submit_version(
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
+    _add_summary(body, summary, summary_file, keywords)
     resp = api_post(f"{_BASE}/{publication_id}/versions", json=body)
     if resp.status_code != 201:
         _fail(resp, ref=publication_id)
@@ -195,6 +237,11 @@ def update(
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
+    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Submit a new version. Lands `live` for a manager, `proposed` otherwise."""
@@ -208,6 +255,9 @@ def update(
         base_version=base_version,
         design_system=design_system,
         queries=queries,
+        summary=summary,
+        summary_file=summary_file,
+        keywords=keywords,
         as_json=as_json,
     )
 
@@ -225,6 +275,11 @@ def propose(
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
+    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Alias of `update` — same endpoint; lands as a proposal unless you manage it."""
@@ -238,6 +293,9 @@ def propose(
         base_version=base_version,
         design_system=design_system,
         queries=queries,
+        summary=summary,
+        summary_file=summary_file,
+        keywords=keywords,
         as_json=as_json,
     )
 
@@ -298,11 +356,14 @@ _SORTS = ("updated", "created", "opens", "title")
 
 @artifact_app.command("list")
 def list_publications(
-    query: str | None = typer.Argument(None, help="Search title, owner name/email and your own tags"),
+    query: str | None = typer.Argument(
+        None, help="Search title, owner name/email, your own tags and the current summary and keywords"
+    ),
     view: str = typer.Option(
         "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
+    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
     limit: int = typer.Option(50, "--limit"),
@@ -324,6 +385,8 @@ def list_publications(
         params["q"] = query
     if tag:
         params["tag"] = tag
+    if keyword:
+        params["keyword"] = keyword
     if status is not None:
         params["status"] = status
     resp = api_get(_BASE, params=params)
@@ -335,8 +398,8 @@ def list_publications(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or status:
-            typer.echo("No artifacts match. Drop the search term, --tag or --status to see more.")
+        if query or tag or keyword or status:
+            typer.echo("No artifacts match. Drop the search term, --tag, --keyword or --status to see more.")
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
         else:
@@ -354,6 +417,10 @@ def list_publications(
             f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
             f"{updated:<12}{owner[:21]:<22}{title}"
         )
+        head_summary = r.get("head_summary")
+        if head_summary:
+            line = " ".join(str(head_summary).split())
+            typer.echo(f"{'':<22}{line[:100] + ('…' if len(line) > 100 else '')}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
@@ -406,6 +473,60 @@ def tag_artifact(
     typer.echo(f"tags: {', '.join(tags)}" if tags else "tags: (none)")
 
 
+@artifact_app.command("summary")
+def summary_cmd(
+    publication_id: str = typer.Argument(...),
+    version: int | None = typer.Option(None, "--version", help="Version to edit (default: the current head)"),
+    set_text: str | None = typer.Option(None, "--set", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP + " (replaces the current set)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove the summary"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or edit one version's summary and keywords.
+
+    With no --set/--summary-file/--keywords/--clear it prints them. Editing is
+    for the version's author or a manager of the artifact.
+    """
+    if version is None:
+        resp = api_get(f"{_BASE}/{publication_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        version = resp.json().get("head_version")
+        if version is None:
+            typer.echo("This artifact has no live version yet; pass --version.", err=True)
+            raise typer.Exit(2)
+    body: dict[str, Any] = {}
+    if clear:
+        if set_text is not None or summary_file is not None:
+            typer.echo("--clear cannot be combined with --set or --summary-file.", err=True)
+            raise typer.Exit(2)
+        body["summary"] = None
+    else:
+        text = _summary_text(set_text, summary_file)
+        if text is not None:
+            body["summary"] = text
+    kw = _keywords_list(keywords)
+    if kw is not None:
+        body["keywords"] = kw
+    if body:
+        resp = api_patch(f"{_BASE}/{publication_id}/versions/{version}/summary", json=body)
+    else:
+        resp = api_get(f"{_BASE}/{publication_id}/versions/{version}")
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    source = row.get("summary_source")
+    typer.echo(f"v{row.get('number')} summary{f' ({source})' if source else ''}: {row.get('summary') or '(none)'}")
+    kws = row.get("keywords") or []
+    typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
+
+
 @artifact_app.command("show")
 def show(
     publication_id: str = typer.Argument(...),
@@ -427,6 +548,10 @@ def show(
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
     typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    if row.get("head_summary"):
+        typer.echo(f"summary={row.get('head_summary')!r}")
+    if row.get("head_keywords"):
+        typer.echo(f"keywords={', '.join(row['head_keywords'])}")
     url = row.get("url")
     if url:
         typer.echo(url)

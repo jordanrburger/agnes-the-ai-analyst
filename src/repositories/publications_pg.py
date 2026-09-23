@@ -138,6 +138,19 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     return statement, dict(fields)
 
 
+#: The head version of ``p`` — where the list reads the summary it shows and
+#: searches. ``head_version`` is NULL on an artifact with no live version, and
+#: the LEFT JOIN then yields NULLs rather than dropping the row.
+_HEAD_VERSION_JOIN = "LEFT JOIN publication_versions hv ON hv.publication_id = p.id AND hv.number = p.head_version"
+
+
+def _keywords(value: Any) -> list[str]:
+    """A ``keywords`` jsonb value as a list (the driver may hand back text)."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return [str(k) for k in value] if isinstance(value, list) else []
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -295,6 +308,7 @@ class PublicationsPgRepository:
         is_admin: bool = False,
         q: str | None = None,
         tag: str | None = None,
+        keyword: str | None = None,
         status: str | None = None,
         include_trashed: bool = True,
         has_live_data: bool | None = None,
@@ -330,9 +344,15 @@ class PublicationsPgRepository:
         (the caller's private labels); and ``total_count``, the size of the
         whole filtered set for pagination.
 
-        ``q`` matches title, owner name/email and the caller's own tags,
-        case-insensitively, as a literal substring (``%``/``_`` escaped).
-        ``tag`` must already be normalized. Returns ``(rows, total)``.
+        Wave 3 adds ``head_summary`` / ``head_keywords`` /
+        ``head_summary_source`` — the HEAD version's summary (a summary
+        belongs to its version; the list shows the one readers get).
+
+        ``q`` matches title, owner name/email, the caller's own tags and the
+        head version's summary and keywords, case-insensitively, as a literal
+        substring (``%``/``_`` escaped). ``tag`` must already be normalized;
+        ``keyword`` (normalized too) keeps rows whose head version carries
+        exactly that keyword. Returns ``(rows, total)``.
         """
         if view not in ("mine", "shared", "all", "instance"):
             raise ValueError(f"unknown view: {view!r}")
@@ -372,11 +392,17 @@ class PublicationsPgRepository:
                 "AND ut.publication_id = p.id AND ut.tag = :tag)"
             )
             params["tag"] = tag
+        if keyword:
+            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
+            params["keyword"] = json.dumps([keyword])
         if q and q.strip():
             where += (
                 " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
                 "OR u.email ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.publication_id = p.id AND ut.tag ILIKE :q ESCAPE '\\'))"
+                "WHERE ut.user_id = :uid AND ut.publication_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                "WHERE kw.k ILIKE :q ESCAPE '\\'))"
             )
             params["q"] = f"%{_escape_like(q.strip())}%"
         sql = f"""
@@ -405,9 +431,13 @@ class PublicationsPgRepository:
                      SELECT ut.tag FROM artifact_user_tags ut
                       WHERE ut.user_id = :uid AND ut.publication_id = p.id ORDER BY ut.tag
                    ) AS my_tags,
+                   hv.summary AS head_summary,
+                   hv.keywords AS head_keywords,
+                   hv.summary_source AS head_summary_source,
                    COUNT(*) OVER () AS total_count
               FROM publications p
               LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
                        COUNT(DISTINCT COALESCE(r.user_id, r.guest_id)) FILTER (WHERE NOT r.anonymous) AS opens_unique
@@ -431,6 +461,7 @@ class PublicationsPgRepository:
                     row[key] = int(row[key])
             row["via_group_ids"] = list(row["via_group_ids"] or [])
             row["my_tags"] = list(row["my_tags"] or [])
+            row["head_keywords"] = _keywords(row["head_keywords"])
             out.append(row)
         if not out and params["offset"]:
             # Past the end of the set: the window function had no row to ride
@@ -440,7 +471,7 @@ class PublicationsPgRepository:
                     conn.execute(
                         sa.text(
                             "SELECT COUNT(*) FROM publications p LEFT JOIN users u ON u.id = p.owner_user_id "
-                            f"WHERE {where}"
+                            f"{_HEAD_VERSION_JOIN} WHERE {where}"
                         ),
                         {k: v for k, v in params.items() if k not in ("limit", "offset")},
                     ).scalar_one()
@@ -628,19 +659,31 @@ class PublicationsPgRepository:
         source_key: str | None,
         design_system_ref: str | None,
         author_guest_id: str | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> None:
-        """Write the ``reserved`` row that claims the object keys."""
+        """Write the ``reserved`` row that claims the object keys.
+
+        ``summary``/``keywords`` arrive already normalized
+        (``src/artifacts/summaries.py``); a summary given here is the
+        author's, so it is stamped ``summary_source='author'``.
+        """
         conn.execute(
             sa.text(
                 """
                 INSERT INTO publication_versions
                   (publication_id, number, state, author_user_id, author_guest_id, author_agent_id, title, note,
-                   base_version, source_type, html_key, source_key, design_system_ref)
+                   base_version, source_type, html_key, source_key, design_system_ref,
+                   summary, keywords, summary_source)
                 VALUES
-                  (:pid, :n, 'reserved', :author, :guest, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds)
+                  (:pid, :n, 'reserved', :author, :guest, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
+                   :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
             {
+                "summary": summary,
+                "keywords": _json(keywords),
+                "ssource": "author" if summary else None,
                 "pid": publication_id,
                 "n": number,
                 "author": author_user_id,
@@ -686,6 +729,67 @@ class PublicationsPgRepository:
                 "n": number,
             },
         )
+
+    def set_version_summary(self, publication_id: str, number: int, **fields: Any) -> dict[str, Any] | None:
+        """Edit a version's ``summary`` and/or ``keywords`` after publishing.
+
+        Only the keys passed are touched (already normalized by the caller).
+        Setting a summary marks it the author's; clearing it clears its
+        source too, so a later LLM job may fill it again. Returns the updated
+        row, or ``None`` when the version does not exist.
+        """
+        unknown = set(fields) - {"summary", "keywords"}
+        if unknown:
+            raise ValueError(f"not a summary field: {sorted(unknown)}")
+        assignments: list[str] = []
+        params: dict[str, Any] = {"pid": publication_id, "n": number}
+        if "summary" in fields:
+            assignments.append("summary = :summary")
+            assignments.append("summary_source = :ssource")
+            params["summary"] = fields["summary"]
+            params["ssource"] = "author" if fields["summary"] else None
+        if "keywords" in fields:
+            assignments.append("keywords = CAST(:keywords AS jsonb)")
+            params["keywords"] = _json(fields["keywords"])
+        if not assignments:
+            return self.get_version(publication_id, number)
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"UPDATE publication_versions SET {', '.join(assignments)} "
+                        "WHERE publication_id = :pid AND number = :n RETURNING *"
+                    ),
+                    params,
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def set_llm_summary(self, publication_id: str, number: int, *, summary: str, keywords: list[str]) -> bool:
+        """Store a model-written summary — ONLY while the version has none.
+
+        The ``summary IS NULL`` guard is in the UPDATE itself, so an author
+        summary that lands between the job's read and this write always
+        wins. Keywords the author already gave are kept; the model's fill an
+        empty list only. Returns whether the row was written.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE publication_versions
+                       SET summary = :summary, summary_source = 'llm',
+                           keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
+                                           THEN CAST(:keywords AS jsonb) ELSE keywords END
+                     WHERE publication_id = :pid AND number = :n AND summary IS NULL
+                       AND state IN ('live', 'proposed')
+                    """
+                ),
+                {"pid": publication_id, "n": number, "summary": summary, "keywords": _json(list(keywords))},
+            )
+        return bool(result.rowcount)
 
     def get_version(self, publication_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

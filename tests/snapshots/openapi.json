@@ -10515,6 +10515,21 @@
             ],
             "title": "Instance Audience"
           },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
           "markdown": {
             "anyOf": [
               {
@@ -10573,6 +10588,18 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "title": {
             "anyOf": [
@@ -13409,6 +13436,40 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SummaryUpdate": {
+        "description": "``PATCH .../versions/{n}/summary`` \u2014 only the fields sent change;\n``summary: null`` (or empty) clears it, ``keywords: []`` clears those.",
+        "properties": {
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "SummaryUpdate",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -15815,6 +15876,21 @@
             ],
             "title": "Html"
           },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
           "markdown": {
             "anyOf": [
               {
@@ -15863,6 +15939,18 @@
               }
             ],
             "title": "Queries"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "title": {
             "anyOf": [
@@ -46063,7 +46151,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\ncontribute/manage level or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email and the caller's own\ntags; ``tag`` filters to one of the caller's tags. Each row adds\n``owner_name``, ``owner_email``, ``via_group_ids``, ``open_comments``,\n``open_proposals``, ``opens_total``/``opens_unique`` (``null`` unless\nreadership is on and the caller may see it) and ``my_tags``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\ncontribute/manage level or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``open_proposals``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
         "operationId": "list_publications_api_artifacts_get",
         "parameters": [
           {
@@ -46135,6 +46223,23 @@
                 }
               ],
               "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
             }
           },
           {
@@ -48307,6 +48412,83 @@
           }
         },
         "summary": "Promote Version",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/versions/{number}/summary": {
+      "patch": {
+        "description": "Edit one version's summary and/or keywords \u2014 its author or a manager.\n\nOnly the fields present in the body change. The text is the author's\ncontent and never enters the audit row: the route's declared action\n(``artifact.version.summary.update``) is all that is logged.",
+        "operationId": "set_version_summary_api_artifacts__publication_id__versions__number__summary_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Version Summary Api Artifacts  Publication Id  Versions  Number  Summary Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Version Summary",
         "tags": [
           "artifacts"
         ]

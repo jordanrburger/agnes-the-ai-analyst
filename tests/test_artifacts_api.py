@@ -157,6 +157,7 @@ class FakePublicationsRepo:
                 "opens_total": None,
                 "opens_unique": None,
                 "my_tags": [],
+                **self._head_summary(r),
                 **r,
             }
             for r in rows
@@ -225,8 +226,13 @@ class FakePublicationsRepo:
         author_guest_id=None,
         queries_key=None,
         queries_hash=None,
+        summary=None,
+        keywords=None,
     ) -> None:
         self._versions[(publication_id, number)] = {
+            "summary": summary,
+            "keywords": keywords,
+            "summary_source": "author" if summary else None,
             "publication_id": publication_id,
             "number": number,
             "state": "reserved",
@@ -258,6 +264,25 @@ class FakePublicationsRepo:
     def get_version(self, publication_id: str, number: int) -> dict | None:
         v = self._versions.get((publication_id, number))
         return dict(v) if v else None
+
+    def _head_summary(self, pub: dict) -> dict:
+        head = self._versions.get((pub["id"], pub.get("head_version"))) or {}
+        return {
+            "head_summary": head.get("summary"),
+            "head_keywords": list(head.get("keywords") or []),
+            "head_summary_source": head.get("summary_source"),
+        }
+
+    def set_version_summary(self, publication_id: str, number: int, **fields) -> dict | None:
+        v = self._versions.get((publication_id, number))
+        if v is None:
+            return None
+        if "summary" in fields:
+            v["summary"] = fields["summary"]
+            v["summary_source"] = "author" if fields["summary"] else None
+        if "keywords" in fields:
+            v["keywords"] = fields["keywords"]
+        return dict(v)
 
     def list_versions(self, publication_id: str, *, states=("live", "proposed")) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == publication_id and v["state"] in states]

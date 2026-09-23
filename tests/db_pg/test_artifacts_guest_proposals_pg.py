@@ -257,3 +257,35 @@ def test_guest_daily_counter_is_charged_independently_per_guest(rig):
     second = svc.create_invitation(actor={"id": OWNER}, publication_id=rig["publication"]["id"], name="Second")
     assert submit({"X-Publication-Guest": f"{second['id']}.{second['secret']}"})["state"] == "proposed"
     assert share  # sanity: the fixture's share id is stable across the test
+
+
+def test_guest_proposal_carries_its_own_summary_and_keywords(client, rig):
+    """Wave 3: the reader host validates through the main API's model, so a
+    guest's proposal takes a summary and keywords exactly as the main API
+    does, normalized the same way."""
+    share = rig["publication"]["share_id"]
+    response = client.post(
+        f"/p/{share}/versions",
+        json={
+            "markdown": MARKDOWN + "\nA guest addition.\n",
+            "base_version": 1,
+            "summary": "  Adds the regional split.  ",
+            "keywords": ["Regions", "regions"],
+        },
+        headers=_headers(rig, "may_propose"),
+    )
+    assert response.status_code == 201, response.text
+    version = rig["repo"].get_version(rig["publication"]["id"], response.json()["number"])
+    assert version["summary"] == "Adds the regional split."
+    assert version["keywords"] == ["regions"] and version["summary_source"] == "author"
+
+
+def test_guest_proposal_with_an_over_long_summary_is_refused(client, rig):
+    share = rig["publication"]["share_id"]
+    response = client.post(
+        f"/p/{share}/versions",
+        json={"markdown": "# x\n", "base_version": 1, "summary": "x" * 2001},
+        headers=_headers(rig, "may_propose"),
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_content"

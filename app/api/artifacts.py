@@ -112,6 +112,11 @@ class PublicationCreate(BaseModel):
     password: str | None = None
     design_system: str | None = None
     queries: list[dict] | None = None
+    # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
+    # enforces the bounds and normalization; the loose caps here only stop an
+    # absurd body before it reaches the service).
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -126,9 +131,22 @@ class VersionSubmit(BaseModel):
     base_version: int
     design_system: str | None = None
     queries: list[dict] | None = None
+    # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
+    # enforces the bounds and normalization; the loose caps here only stop an
+    # absurd body before it reaches the service).
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
+
+
+class SummaryUpdate(BaseModel):
+    """``PATCH .../versions/{n}/summary`` — only the fields sent change;
+    ``summary: null`` (or empty) clears it, ``keywords: []`` clears those."""
+
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
 
 
 class SettingsUpdate(BaseModel):
@@ -191,12 +209,23 @@ def _normalized_tag_or_400(tag: str) -> str:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
 
 
+def _normalized_keyword_or_400(keyword: str) -> str | None:
+    from src.artifacts.summaries import normalize_keywords
+
+    try:
+        normalized = normalize_keywords([keyword]) or []
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    return normalized[0] if normalized else None
+
+
 @router.get("")
 async def list_publications(
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
     tag: str | None = Query(default=None, max_length=200),
+    keyword: str | None = Query(default=None, max_length=200),
     has_live_data: bool | None = None,
     include_trashed: bool = True,
     sort: ListSort = "updated",
@@ -210,11 +239,13 @@ async def list_publications(
     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
     contribute/manage level or instance-wide visibility, not owned), ``all``
     (both — the default), ``instance`` (every artifact; admins only, ``403``
-    otherwise). ``q`` searches title, owner name/email and the caller's own
-    tags; ``tag`` filters to one of the caller's tags. Each row adds
-    ``owner_name``, ``owner_email``, ``via_group_ids``, ``open_comments``,
-    ``open_proposals``, ``opens_total``/``opens_unique`` (``null`` unless
-    readership is on and the caller may see it) and ``my_tags``.
+    otherwise). ``q`` searches title, owner name/email, the caller's own
+    tags and the head version's summary and keywords; ``tag`` filters to one
+    of the caller's tags, ``keyword`` to one keyword of the head version.
+    Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
+    ``open_comments``, ``open_proposals``, ``opens_total``/``opens_unique``
+    (``null`` unless readership is on and the caller may see it),
+    ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
     """
     uid = human_id(user)
     is_admin = pub_access._is_admin(user)
@@ -230,6 +261,7 @@ async def list_publications(
         is_admin=is_admin,
         q=q,
         tag=_normalized_tag_or_400(tag) if tag else None,
+        keyword=_normalized_keyword_or_400(keyword) if keyword else None,
         status=status,
         include_trashed=include_trashed,
         has_live_data=has_live_data,
@@ -285,6 +317,8 @@ async def create_publication(
             password=body.password,
             design_system_ref=body.design_system,
             queries=body.queries,
+            summary=body.summary,
+            keywords=body.keywords,
         )
     except PublicationError as exc:
         raise _translate(exc) from exc
@@ -303,7 +337,7 @@ async def create_publication(
 @router.get("/{publication_id}")
 async def get_publication(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
-    return svc._decorated(pub)
+    return {**svc._decorated(pub), **svc.head_summary(pub)}
 
 
 @router.patch("/{publication_id}")
@@ -419,6 +453,8 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
             title=body.title,
             design_system_ref=body.design_system,
             queries=body.queries,
+            summary=body.summary,
+            keywords=body.keywords,
         )
     except PublicationError as exc:
         raise _translate(exc) from exc
@@ -459,6 +495,26 @@ async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any =
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
     return version
+
+
+@router.patch("/{publication_id}/versions/{number}/summary")
+async def set_version_summary(
+    number: int, body: SummaryUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    """Edit one version's summary and/or keywords — its author or a manager.
+
+    Only the fields present in the body change. The text is the author's
+    content and never enters the audit row: the route's declared action
+    (``artifact.version.summary.update``) is all that is logged.
+    """
+    user, pub, level = ctx
+    fields = body.model_dump(exclude_unset=True)
+    try:
+        return svc.set_version_summary(
+            actor=_actor(user, level=level), publication_id=pub["id"], number=number, **fields
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
 
 
 @router.post("/{publication_id}/versions/{number}/promote")
