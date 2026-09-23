@@ -193,3 +193,4 @@
 0139_comment_uploads_pending
 0140_attachment_removed_at
 0141_upload_send_claim
+0142_upload_send_attempted

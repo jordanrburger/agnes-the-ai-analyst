@@ -1139,43 +1139,48 @@ async def delete_comment_upload(
     the sender holds while its bytes are on the wire, and the guarded UPDATE
     refuses while it is held: ``409 upload_in_flight``, because a delete that
     won would tell the reporter a file was gone that support is about to
-    receive. A claim a crashed send left behind refuses too, as
-    ``already_sent``: it is the only record that the bytes may have gone.
-    That UPDATE decides, not the reads above it.
+    receive. Once a send has been attempted at all (``send_attempted_at``,
+    stamped before the request) the answer is ``already_sent``, even if that
+    send crashed with no answer recorded. That UPDATE decides, not the reads
+    above it. A failed unlink answers ``503 delete_failed`` with the row
+    already removed, and repeating the delete finishes it.
     """
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
     upload = repo.get_upload(row["id"], upload_id) if ATTACHMENT_ID_RE.match(upload_id) else None
-    if (
-        not upload
-        or upload.get("removed_at")
-        or not _is_comment_author(repo.get_comment(str(upload["comment_id"])), user)
+    if not upload or not _is_comment_author(repo.get_comment(str(upload["comment_id"])), user):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    if upload.get("removed_at") and (
+        # Already deleted. Repeating the delete of one's OWN upload (no
+        # tracker id: support's removal always has one) finishes an unlink
+        # that failed the first time; with the bytes gone it is not found.
+        upload.get("external_attachment_id") or not (upload_dir(row["id"]) / upload_id).exists()
     ):
         raise _err(404, "issue_not_found", "no such upload on this issue")
-
     try:
+        if upload.get("removed_at"):
+            repo.finish_local_removal(row["id"], upload_id)
+            return Response(status_code=204)
         removed = repo.remove_local_upload(row["id"], upload_id)
     except OSError:
-        # The unlink failed, so the delete was rolled back and nothing
-        # changed: a typed answer the page can show, rather than a bare 500.
-        logger.warning(
-            "upload %s on %s could not be unlinked; the delete was undone", upload_id, row["id"], exc_info=True
-        )
+        # The row is removed (nothing serves or sends it); only the bytes are
+        # left, and the same delete again is the retry.
+        logger.warning("upload %s on %s could not be unlinked", upload_id, row["id"], exc_info=True)
         raise _err(503, "delete_failed", "the file could not be deleted right now", "try again in a moment") from None
     if not removed:
         # The guarded UPDATE decided; this read only says why.
         fresh = repo.get_upload(row["id"], upload_id)
         if not fresh or fresh.get("removed_at"):
             raise _err(404, "issue_not_found", "no such upload on this issue")
-        if fresh.get("sending") and not fresh.get("external_attachment_id") and not int(fresh.get("attempts") or 0):
+        if fresh.get("sending") and not fresh.get("external_attachment_id"):
             raise _err(
                 409,
                 "upload_in_flight",
                 "this file is being sent to support right now",
                 "try again in a moment; if it has gone, ask support to remove it",
             )
-        # Sent, attempted, or claimed by a send that never finished: any of
-        # them may have put the file on the tracker.
+        # Sent, or a send was attempted: either may have put the file on the
+        # tracker.
         raise _err(*_ALREADY_SENT)
 
     from src.audit_helpers import log_safe

@@ -578,9 +578,13 @@ class TestWhatTheUploaderMayNotDelete:
         row, _cm, _up = _outbound(c, tok)
         assert _delete(c, tok, row["id"], upload_id).status_code == 404
 
-    def test_a_failed_unlink_undoes_the_delete(self, state_backend, seeded_app_both, no_send, monkeypatch):
-        """No later event names this file again, so the delete must not
-        commit with the bytes still there: it rolls back and says so."""
+    def test_a_failed_unlink_is_finished_by_repeating_the_delete(
+        self, state_backend, seeded_app_both, no_send, monkeypatch
+    ):
+        """The row is committed as removed before the unlink (a rollback
+        cannot undo an unlink), so a failed unlink leaves bytes nothing
+        serves; no later event names the file, so repeating the delete is
+        the retry."""
         _pg_only(state_backend)
         from pathlib import Path
 
@@ -600,8 +604,12 @@ class TestWhatTheUploaderMayNotDelete:
 
         assert r.status_code == 503 and r.json()["detail"]["error"] == "delete_failed", r.text
         [held] = _rows("issue_comment_uploads", id=up["id"])
-        assert held["removed_at"] is None and target.is_file()
-        assert _delete(c, tok, row["id"], up["id"]).status_code == 204, "the retry succeeds"
+        assert held["removed_at"] is not None and target.is_file()
+        assert c.get(f"/api/issues/{row['id']}/uploads/{up['id']}", headers=_auth(tok)).status_code == 404
+
+        assert _delete(c, tok, row["id"], up["id"]).status_code == 204, "the retry finishes it"
+        assert not target.exists()
+        assert _delete(c, tok, row["id"], up["id"]).status_code == 404
 
     def test_a_second_delete_is_not_found(self, state_backend, seeded_app_both, no_send):
         _pg_only(state_backend)
@@ -623,11 +631,10 @@ class TestWhatTheUploaderMayNotDelete:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "upload_in_flight", r.text
         assert _upload_path(row["id"], up["id"]).is_file()
 
-    def test_a_claim_left_by_a_crashed_send_still_refuses(self, state_backend, seeded_app_both, no_send):
-        """A send that died after its request went out leaves attempts at 0
-        and no tracker id; its unreleased claim is the only record that the
-        file may have crossed, so the delete must not say "removed for good"
-        just because the claim has lapsed."""
+    def test_a_crashed_send_still_refuses(self, state_backend, seeded_app_both, no_send):
+        """A send that died after its request went out leaves attempts at 0,
+        no tracker id and (once lapsed) no claim; ``send_attempted_at``,
+        stamped before the request, is what still refuses the delete."""
         _pg_only(state_backend)
         from src.db_pg import get_engine
 
@@ -636,8 +643,8 @@ class TestWhatTheUploaderMayNotDelete:
         with get_engine().begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE issue_comment_uploads SET send_claimed_until = current_timestamp - interval '1 second' "
-                    "WHERE id = :id"
+                    "UPDATE issue_comment_uploads SET send_attempted_at = current_timestamp, "
+                    "send_claimed_until = current_timestamp - interval '1 second' WHERE id = :id"
                 ),
                 {"id": up["id"]},
             )
@@ -664,15 +671,31 @@ class TestWhatTheUploaderMayNotDelete:
 
 
 class TestTheSendClaim:
-    def test_a_send_that_raises_keeps_its_claim(self, state_backend, seeded_app_both, no_send):
+    def test_a_send_that_raises_releases_its_claim_but_records_the_attempt(
+        self, state_backend, seeded_app_both, configured, no_send, monkeypatch
+    ):
+        """The claim is only the exclusion; whether the file may have crossed
+        is recorded before the request, so an exception after it cannot make
+        the file deletable again."""
         _pg_only(state_backend)
+        import app.services.support_sender as sender
+
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        _row, _cm, up = _outbound(c, tok)
-        with pytest.raises(RuntimeError), _repo().claim_upload_send(up["id"]) as won:
-            assert won
+        row, _cm, up = _outbound(c, tok)
+        _repo().mark_external_filed(row["id"], external_key="SUP-7")
+        [queued] = [u for u in _repo().list_pending_uploads(limit=100) if u["id"] == up["id"]]
+
+        def _lost(_upload):
             raise RuntimeError("the answer was lost")
+
+        monkeypatch.setattr(sender, "post_comment_attachment", _lost)
+        with pytest.raises(RuntimeError):
+            sender._send_upload(queued, _repo())
+
         [held] = _rows("issue_comment_uploads", id=up["id"])
-        assert held["send_claimed_until"] is not None
+        assert held["send_claimed_until"] is None and held["send_attempted_at"] is not None
+        r = _delete(c, tok, row["id"], up["id"])
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "already_sent", r.text
 
     def test_a_send_that_finishes_releases_its_claim(self, state_backend, seeded_app_both, no_send):
         _pg_only(state_backend)

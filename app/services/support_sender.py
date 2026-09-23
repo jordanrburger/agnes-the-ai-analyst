@@ -938,7 +938,16 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
 
 
 def _post_upload(upload: dict[str, Any], repo: Any, attempts: int) -> tuple[SendResult, int]:
-    """:func:`_send_upload` past its claim: the request, and what it meant."""
+    """:func:`_send_upload` past its claim: the request, and what it meant.
+
+    The attempt is recorded BEFORE the request (``mark_upload_send_attempted``),
+    since after it there may be nothing left to record it: an answer lost to
+    a timeout, or a process that dies. From then on the uploader's delete is
+    refused. Conservative on the few paths inside the call that send nothing
+    (bytes that cannot be read, a URL refused as cleartext): those files are
+    lost or misconfigured anyway.
+    """
+    repo.mark_upload_send_attempted(str(upload["id"]))
     result = post_comment_attachment(upload)
     if result.ok and result.external_id:
         if not repo.mark_upload_external(

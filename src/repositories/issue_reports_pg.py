@@ -29,11 +29,11 @@ logger = logging.getLogger(__name__)
 #: a send that timed out counts as a transient failure and leaves the id NULL,
 #: yet the tracker may have stored the file before the answer was lost. So
 #: once a request has been attempted the file is treated as sent — the
-#: uploader's delete is refused and the page offers none. A send claim counts
-#: as well, held or left behind: a held one means the bytes are on the wire,
-#: and one a crashed send never released is the only record that they were
-#: (``claim_upload_send``).
-_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_claimed_until IS NOT NULL)"
+#: uploader's delete is refused and the page offers none. ``send_attempted_at``
+#: is the durable half: stamped before the request leaves, it survives an
+#: answer that was lost and a process that died, which record neither of the
+#: other two.
+_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_attempted_at IS NOT NULL)"
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -1330,28 +1330,36 @@ class IssueReportsPgRepository:
         would tell the reporter a file was gone that support is about to
         receive. The send takes this, re-reads the row and only then posts;
         :meth:`remove_local_upload` never takes it, and its guarded UPDATE
-        refuses while it is held (``_UPLOAD_MAY_HAVE_CROSSED_SQL``). Never waits.
+        refuses while it is held. Never waits.
 
-        **Not released when the send raises.** An exception after the request
-        went out (the answer lost, or the write recording it failing) leaves
-        ``attempts`` at 0 and no tracker id, and the lease is then the only
-        evidence the file may have crossed. Left in place, it keeps the file
-        undeletable; once it lapses the next send reclaims it and re-sends,
-        which the receiver answers with a replay of the same id.
+        Only the exclusion: whether the file may have crossed is
+        ``send_attempted_at``'s to record (:meth:`mark_upload_send_attempted`),
+        so this is released however the send ends.
         """
         with self._row_lease(
-            "issue_comment_uploads",
-            "send_claimed_until",
-            upload_id,
-            self._UPLOAD_LEASE_SECONDS,
-            release_on_error=False,
+            "issue_comment_uploads", "send_claimed_until", upload_id, self._UPLOAD_LEASE_SECONDS
         ) as won:
             yield won
 
+    def mark_upload_send_attempted(self, upload_id: str) -> None:
+        """Record, before a file's request goes out, that it may cross.
+
+        Written first and never cleared by the send, so an answer that is
+        lost or a process that dies mid-request still leaves the file
+        counted as possibly on the tracker (``_UPLOAD_MAY_HAVE_CROSSED_SQL``).
+        The first attempt's time is kept.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads "
+                    "SET send_attempted_at = COALESCE(send_attempted_at, current_timestamp) WHERE id = :id"
+                ),
+                {"id": upload_id},
+            )
+
     @contextmanager
-    def _row_lease(
-        self, table: str, column: str, row_id: str, seconds: int, *, release_on_error: bool = True
-    ) -> Iterator[bool]:
+    def _row_lease(self, table: str, column: str, row_id: str, seconds: int) -> Iterator[bool]:
         """A lease stamped into one row: taken, held and released in short
         transactions, so no pooled connection waits on the work it guards.
 
@@ -1374,23 +1382,17 @@ class IssueReportsPgRepository:
                 {"id": row_id, "lease": seconds},
             ).scalar()
 
-        def _release() -> None:
-            with self._engine.begin() as conn:
-                conn.execute(
-                    sa.text(f"UPDATE {table} SET {column} = NULL WHERE id = :id AND {column} = :mine"),
-                    {"id": row_id, "mine": mine},
-                )
-
         if mine is None:
             yield False
             return
         try:
             yield True
-        except BaseException:
-            if release_on_error:
-                _release()
-            raise
-        _release()
+        finally:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(f"UPDATE {table} SET {column} = NULL WHERE id = :id AND {column} = :mine"),
+                    {"id": row_id, "mine": mine},
+                )
 
     def remove_local_upload(self, issue_id: str, upload_id: str) -> bool:
         """The uploader's delete of a file that never left this instance.
@@ -1402,10 +1404,12 @@ class IssueReportsPgRepository:
         kept, like a tombstone's, so the comment's announced file count still
         adds up for the sender's deferral (``count_uploads`` counts it).
 
-        **The bytes are unlinked inside the transaction**, unlike a tombstone's:
-        no later event names this file again, so a failed unlink must undo the
-        delete (``OSError`` propagates, the row stays live) and let the
-        uploader retry, rather than leave bytes behind for good.
+        **Committed first, then unlinked**, the tombstone's order: a rollback
+        can undo a row but not an unlink, so unlinking first would let a failed
+        commit leave a live row whose bytes are gone. An unlink failure
+        propagates (``OSError``) with the row already removed — nothing serves
+        or sends it — and the route's retry of the same delete finishes it
+        (:meth:`finish_local_removal`).
         """
         with self._engine.begin() as conn:
             removed = conn.execute(
@@ -1415,13 +1419,25 @@ class IssueReportsPgRepository:
                        SET removed_at = current_timestamp
                      WHERE issue_id = :issue_id AND id = :upload_id
                        AND NOT {_UPLOAD_MAY_HAVE_CROSSED_SQL} AND removed_at IS NULL
+                       -- Never under a send's claim (`claim_upload_send`).
+                       AND (send_claimed_until IS NULL OR send_claimed_until <= current_timestamp)
                     """
                 ),
                 {"issue_id": issue_id, "upload_id": upload_id},
             ).rowcount
-            if removed:
-                unlink_removed_files(issue_id, [("issue_comment_uploads", upload_id)], strict=True)
+        if removed:
+            self.finish_local_removal(issue_id, upload_id)
         return bool(removed)
+
+    @staticmethod
+    def finish_local_removal(issue_id: str, upload_id: str) -> None:
+        """Unlink a locally deleted upload's bytes; raises ``OSError`` on failure.
+
+        Idempotent: an upload already unlinked is a no-op. Called by
+        :meth:`remove_local_upload` and again by the route when the uploader
+        repeats a delete whose unlink failed.
+        """
+        unlink_removed_files(issue_id, [("issue_comment_uploads", upload_id)], strict=True)
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.

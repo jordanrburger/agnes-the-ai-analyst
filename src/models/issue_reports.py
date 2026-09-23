@@ -494,6 +494,10 @@ class IssueCommentUpload(Base):
     #: The lease a send holds while this file's bytes are on the wire; the
     #: uploader's delete is refused under it. Migration ``0141``.
     send_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Stamped right before a send's request goes out and never cleared by it:
+    #: the durable record that the file may be on the tracker, which the
+    #: uploader's delete refuses on. Migration ``0142``.
+    send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader
