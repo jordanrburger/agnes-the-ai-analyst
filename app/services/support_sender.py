@@ -555,6 +555,9 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
 #: in Arabic-Indic digits would pass here and be refused there.
 _TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
+#: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
+_MAX_COMMENT_ATTACHMENTS = 5
+
 #: The characters the receiver refuses in a filename, permanently
 #: (``parseAttachment``: "must not contain a path separator"). The upload
 #: route accepts them — a browser never sends one, an API caller may — so
@@ -884,11 +887,10 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 #: How many transient failures one file may cost before it stops holding its
 #: comment back.
 #:
-#: **The comment waits for its files because the order cannot be repaired**:
-#: the receiver draws a file into a comment when the comment is written, so a
-#: file that crosses afterwards is invisible in the thread for ever. But a
-#: file that never crosses must not cost the reporter their words, so the
-#: wait is bounded. Five failures on the backoff below is at least half an
+#: The comment waits for its files because the order cannot be repaired (see
+#: the "Files first" note in :func:`_deliver_comment`); a file that never
+#: crosses must not cost the reporter their words, so the wait is bounded.
+#: Five failures on the backoff below is at least half an
 #: hour of trying, and in practice over an hour, since the worker offers the
 #: comment only once per retry interval.
 #:
@@ -992,13 +994,15 @@ def _send_comment_files(comment: dict[str, Any], repo: Any, *, deadline: float |
             return None
     if holding:
         return None
+    # The comment's own send is one more call against the same budget.
     if attempted_any and _near_deadline(deadline):
         return None
-    # Never more than the receiver accepts. The upload route caps a comment at
-    # the same five under a row lock, so this is not expected to bite; if it
-    # ever does, a comment that names five of six files beats one refused as
+    # Every id here passed `_TRACKER_ATTACHMENT_ID_RE` before it was stored.
+    # The slice is the receiver's own cap; the upload route enforces the same
+    # number under a row lock, so it is not expected to bite — but if it ever
+    # does, naming five of six files beats a comment refused as
     # `invalid_payload`, which is permanent.
-    return [ext for ext in sent if _TRACKER_ATTACHMENT_ID_RE.match(ext)][:5]
+    return sent[:_MAX_COMMENT_ATTACHMENTS]
 
 
 def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
@@ -1177,52 +1181,25 @@ _UPLOAD_BATCH = 10
 _UPLOAD_DRAIN_LOCK = Lock()
 
 
-def send_upload(upload: dict[str, Any]) -> bool:
-    """One file from the queue, with the batch boundary. True when it landed."""
-
-    def _one() -> bool:
-        result, _ = _send_upload(upload, _repo())
-        return result.ok
-
-    return _guarded("comment_attachment", str(upload.get("id")), _one)
-
-
 def send_pending_uploads(*, limit: int = _UPLOAD_BATCH, deadline: float | None = None) -> int:
     """Send whatever files are due, and return how many the tracker now holds.
 
     **Why a queue of its own when a comment's delivery sends its files
     anyway.** That pass runs only for a thread's oldest unsent comment and
-    stops at the first failure, so a comment whose files are slow or large
-    would otherwise re-send all of them inside the comment phase, against
-    that phase's budget, every tick. Draining files ahead of comments means
-    that by the time a comment's turn comes its files are usually already
-    there, and the comment is one small request.
-
-    Gated like the inbound fetch, on the outbound credentials, and with the
-    same deadline rule: checked per file against the time a send can take,
-    and never before the first, or a short retry interval would strand every
-    file for ever.
+    stops at the first failure, so without this a comment's files would all
+    be sent inline in the comment phase, against that phase's budget. Drained
+    ahead of the comments, a comment's turn is usually one small request.
+    Gate, lock and deadline rules are :func:`_drain`'s.
     """
-    if not support_config.outbound_can_reach_tracker():
-        return 0
-    if not _UPLOAD_DRAIN_LOCK.acquire(blocking=False):
-        return 0
-    try:
-        try:
-            rows = _repo().list_pending_uploads(limit=limit)
-        except Exception:
-            logger.exception("support upload queue could not be read; nothing sent this pass")
-            return 0
-        sent = 0
-        for position, row in enumerate(rows):
-            if position and _near_deadline(deadline):
-                logger.info("support upload send stopped at its deadline; the rest stays queued")
-                break
-            if send_upload(row):
-                sent += 1
-        return sent
-    finally:
-        _UPLOAD_DRAIN_LOCK.release()
+    # The repo is resolved inside the drain, after its credential gate: on an
+    # instance without the Postgres backend that resolution raises.
+    return _drain(
+        _UPLOAD_DRAIN_LOCK,
+        lambda: _repo().list_pending_uploads(limit=limit),
+        lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
+        deadline=deadline,
+        what="upload send",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1456,6 +1433,55 @@ def fetch_attachment(row: dict[str, Any]) -> bool:
     return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
 
 
+def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str) -> int:
+    """Run one queue drain: gate, lock, read, then ``one`` per row until done.
+
+    The shared scaffold of :func:`fetch_pending_attachments` and
+    :func:`send_pending_uploads`, written once so a fix to either rule below
+    reaches both queues. Returns how many rows ``one`` reported as done.
+
+    **Gated on the outbound credentials**, because both queues ride them.
+
+    **The lock is never waited on**: a drain already running will take these
+    rows, and a second thread blocking here would be the pile-up this exists
+    to stop. Selecting is not claiming, so two drains together would repeat
+    each other's work.
+
+    **The deadline is checked per row, and against the time one call can
+    take** (:func:`_near_deadline`): each is a whole file against
+    ``_TIMEOUT_SECONDS``, so a plain ``>= deadline`` would start one with a
+    millisecond left and overrun by the full timeout.
+
+    **Never before the first row, though**, or a short retry interval strands
+    the queue for ever. The worker gives a tick ``retry_interval * 0.6`` and
+    ``retry_interval_seconds`` accepts any positive value, so an interval of
+    50 s or less yields a budget smaller than the margin: the test would be
+    true on entry, every tick would break before doing anything, and nothing
+    would ever drain. Guaranteeing one call costs at most one timeout's
+    overrun, and the lock keeps that from compounding.
+    """
+    if not support_config.outbound_can_reach_tracker():
+        return 0
+    if not lock.acquire(blocking=False):
+        return 0
+    try:
+        try:
+            rows = read()
+        except Exception:
+            logger.exception("support %s queue could not be read; nothing done this pass", what)
+            return 0
+        done = 0
+        for position, row in enumerate(rows):
+            if position and _near_deadline(deadline):
+                logger.info("support %s stopped at its deadline; the rest stays queued", what)
+                break
+            if one(row):
+                done += 1
+        return done
+    finally:
+        lock.release()
+
+
 def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
     """Fetch whatever files are due, and return how many landed.
 
@@ -1470,43 +1496,10 @@ def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float
     bytes, and its thread shows the filenames without the pictures — which is
     why the refs are stored regardless of whether the fetch can run.
     """
-    if not support_config.outbound_can_reach_tracker():
-        return 0
-    # Never waited on: a drain already running will take these rows, and a
-    # second thread blocking here would be the pile-up this exists to stop.
-    if not _ATTACHMENT_DRAIN_LOCK.acquire(blocking=False):
-        return 0
-    try:
-        try:
-            rows = _repo().list_pending_attachments(limit=limit)
-        except Exception:
-            logger.exception("support attachment queue could not be read; nothing fetched this pass")
-            return 0
-
-        fetched = 0
-        for position, row in enumerate(rows):
-            # **Checked per row, and against the time a fetch actually takes.**
-            # Each one is a whole file against `_TIMEOUT_SECONDS`, so a plain
-            # `>= deadline` test would start a fetch with a millisecond left
-            # and overrun by the full timeout -- and the tick budget exists
-            # precisely so one tick finishes before the next is due. Leaving
-            # room for the worst case is what makes the budget honest.
-            #
-            # **Never before the first row, though**, or a short retry interval
-            # strands every attachment for ever. The worker gives a tick
-            # `retry_interval * 0.6`, and `retry_interval_seconds` accepts any
-            # positive value, so an interval of 50 s or less produces a budget
-            # smaller than the margin: the test would be true on entry, every
-            # tick would break before fetching anything, and the queue would
-            # never drain. Guaranteeing one attempt costs at most one
-            # timeout's overrun, and `_ATTACHMENT_DRAIN_LOCK` is what keeps
-            # that from compounding -- a tick that overlaps the previous one's
-            # drain returns immediately rather than fetching in parallel.
-            if position and deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
-                logger.info("support attachment fetch stopped at its deadline; the rest stays queued")
-                break
-            if fetch_attachment(row):
-                fetched += 1
-        return fetched
-    finally:
-        _ATTACHMENT_DRAIN_LOCK.release()
+    return _drain(
+        _ATTACHMENT_DRAIN_LOCK,
+        lambda: _repo().list_pending_attachments(limit=limit),
+        lambda row: fetch_attachment(row),  # looked up per call, so a patched module attribute is honoured
+        deadline=deadline,
+        what="attachment fetch",
+    )

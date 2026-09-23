@@ -179,12 +179,9 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         if deliver_report(str(row["id"])):
             summary["reports_sent"] += 1
 
-    # **Files next, ahead of the comments that name them.** The receiver draws
-    # a file into a comment only when the comment is written, so a comment
-    # whose files are not on the tracker yet cannot go at all — and without
-    # this phase its own delivery would send them inline, one timeout each,
-    # inside the comment phase's slice. Draining them here means a comment's
-    # turn is usually one small request.
+    # **Files next, ahead of the comments that name them** — see
+    # `support_sender._send_comment_files` for why a comment cannot go before
+    # its files, and `send_pending_uploads` for why they are drained here too.
     #
     # **No clock gate out here, unlike the phases around it.** The deadline
     # goes IN, and the drain checks it before every file but the first, so
@@ -194,9 +191,9 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     # `deadline_reached` either: the only signal it could use is the margin
     # test the attachment phase below applies, and on a short budget that
     # test is true on entry, which would report every tick as cut short.
-    from app.services.support_sender import _UPLOAD_BATCH, send_pending_uploads
+    from app.services.support_sender import send_pending_uploads
 
-    summary["uploads_sent"] = send_pending_uploads(limit=_UPLOAD_BATCH, deadline=upload_deadline)
+    summary["uploads_sent"] = send_pending_uploads(deadline=upload_deadline)
 
     # Comments run even when reports used their whole slice — see above.
     if time.monotonic() < overall_deadline:

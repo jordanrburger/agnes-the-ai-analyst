@@ -1102,10 +1102,7 @@ class IssueReportsPgRepository:
         """
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_uploads "
-                    "SET external_attachment_id = :ext, attempts = 0 WHERE id = :id"
-                ),
+                sa.text("UPDATE issue_comment_uploads SET external_attachment_id = :ext, attempts = 0 WHERE id = :id"),
                 {"id": upload_id, "ext": external_attachment_id},
             )
 
@@ -1175,7 +1172,7 @@ class IssueReportsPgRepository:
                 or 0
             )
 
-    def record_dropped_uploads(self, comment_id: str, external_attachment_ids: list[str], *, error: str) -> int:
+    def record_dropped_uploads(self, comment_id: str, external_attachment_ids: list[str], *, error: str) -> None:
         """Stamp the files the receiver named in ``dropped_attachment_ids``.
 
         Those rows keep their ``external_attachment_id`` — the tracker DOES
@@ -1184,22 +1181,14 @@ class IssueReportsPgRepository:
         record of the two sides disagreeing, which is what the field exists
         to report and what a log line alone would lose: the comment leaves the
         queue the moment it is marked sent, so nothing would ever look again.
-
-        Returns how many rows matched, so the caller can say so when an id
-        the receiver named is not one this comment sent.
         """
-        if not external_attachment_ids:
-            return 0
         with self._engine.begin() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        "UPDATE issue_comment_uploads SET external_error = :err "
-                        "WHERE comment_id = :id AND external_attachment_id = ANY(:ext)"
-                    ),
-                    {"id": comment_id, "ext": list(external_attachment_ids), "err": error},
-                ).rowcount
-                or 0
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads SET external_error = :err "
+                    "WHERE comment_id = :id AND external_attachment_id = ANY(:ext)"
+                ),
+                {"id": comment_id, "ext": list(external_attachment_ids), "err": error},
             )
 
     def oldest_pending_comment_id(self, issue_id: str) -> str | None:
