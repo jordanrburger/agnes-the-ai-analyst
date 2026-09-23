@@ -1636,6 +1636,9 @@ READ_POSTURE: dict[str, str] = {
     # on the same page lists OTHER people's names, teams and activity counts —
     # "another user's data" in the READ_POSTURE rule above — so the route carries a
     # real action; the handler logs it only when a leaderboard actually rendered.
+    # Listed in READ_SELF_AUDITING below, so the fallback middleware never writes
+    # the action for a visit where NO cross-user data was read (switch off, or
+    # nothing to rank) — which is every visit on a default instance.
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
@@ -1721,6 +1724,13 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v2/schema/{table_id}",
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
+        # Not a thread-offloaded handler — the one CONDITIONAL writer in the
+        # set. /me/activity writes usage.leaderboard_view itself, and only
+        # when the opt-in leaderboard actually rendered other people's rows;
+        # on every other visit nothing cross-user was read and the fallback
+        # must not claim otherwise. Verified by
+        # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
+        "GET /me/activity",
     }
 )
 

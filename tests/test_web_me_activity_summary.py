@@ -12,7 +12,6 @@ selector, and the real HTML shape of the leaderboard + team roll-up).
 from __future__ import annotations
 
 import re
-
 from datetime import UTC, datetime
 
 import duckdb
@@ -323,7 +322,9 @@ class TestMeActivityPageRendering:
         resp = client.get("/me/activity?view=tokens", headers=headers)
         assert resp.status_code == 200
         assert 'data-view="tokens"' in resp.text.split('class="activity-page"', 1)[1][:80]
-        assert re.search(r'id="panel-tokens"[^>]*class="[^"]*is-active|class="act-view is-active" id="panel-tokens"', resp.text)
+        assert re.search(
+            r'id="panel-tokens"[^>]*class="[^"]*is-active|class="act-view is-active" id="panel-tokens"', resp.text
+        )
         # Period links keep the reader's view.
         assert 'href="/me/activity?days=7&view=tokens"' in resp.text
         resp = client.get("/me/activity?tab=queries", headers=headers)
@@ -341,7 +342,12 @@ class TestMeActivityPageRendering:
         assert "<details" not in text.split('class="activity-page"', 1)[1]
         # … and the four views are real links inside the record card's head.
         record = text.split('class="dsec act-record"', 1)[1]
-        for v, label in (("sessions", "Sessions"), ("tokens", "Tokens &amp; cost"), ("queries", "Data you read"), ("sync", "Workspace syncs")):
+        for v, label in (
+            ("sessions", "Sessions"),
+            ("tokens", "Tokens &amp; cost"),
+            ("queries", "Data you read"),
+            ("sync", "Workspace syncs"),
+        ):
             assert f'href="/me/activity?days=30&view={v}">{label}</a>' in record, v
         assert "The record behind the numbers" in text
         # No account chrome left over from the profile-menu days (the rail's
@@ -354,7 +360,14 @@ class TestMeActivityPageRendering:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_session(conn, session_file="r.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC), user_messages=3)
+        _seed_session(
+            conn,
+            session_file="r.jsonl",
+            username="analyst@test.com",
+            user_id="analyst1",
+            started_at=datetime.now(UTC),
+            user_messages=3,
+        )
         conn.close()
 
         resp = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"]))
@@ -375,7 +388,16 @@ class TestMeActivityPageRendering:
 
         class _Repo:
             def summary_active_days_by_user(self, since, user_id=None):
-                return [{"user_id": user_id, "active_days": 2, "sessions": 3, "prompts": 6, "prompted_sessions": 3, "tools_used": 4}]
+                return [
+                    {
+                        "user_id": user_id,
+                        "active_days": 2,
+                        "sessions": 3,
+                        "prompts": 6,
+                        "prompted_sessions": 3,
+                        "tools_used": 4,
+                    }
+                ]
 
             def adoption_user_top_tools(self, since, user_id, username, limit=10):
                 return [{"tool_name": "mcp__agnes__query", "invocations": 9}, {"tool_name": "Read", "invocations": 4}]
@@ -402,7 +424,9 @@ class TestMeActivityPageRendering:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_session(conn, session_file="e.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC))
+        _seed_session(
+            conn, session_file="e.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
+        )
         _seed_group(conn, "g9", "Growth")
         _seed_membership(conn, "analyst1", "g9")
         conn.close()
@@ -460,3 +484,45 @@ class TestMeActivityPageRendering:
         assert "act-lb-you-badge" in text
         assert "Data Team" in text
         assert "Better together" in text
+
+
+class TestLeaderboardAudit:
+    """`GET /me/activity` declares `usage.leaderboard_view` and is in
+    READ_SELF_AUDITING, so the ONLY writer is the handler — and it writes only
+    when other people's rows actually rendered. A default instance (switch off)
+    must not accumulate audit rows claiming a cross-user read that never
+    happened (found by the RBAC review, 2026-09-23)."""
+
+    def _rows(self):
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="usage.leaderboard_view", limit=20)
+        return rows
+
+    def test_switch_off_writes_no_leaderboard_audit_row(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        assert self._rows() == []
+
+    def test_switch_on_with_nobody_active_writes_no_row(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        assert self._rows() == []
+
+    def test_a_rendered_leaderboard_writes_exactly_one_row(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        _seed_session(
+            conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
+        )
+        conn.close()
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        rows = self._rows()
+        assert len(rows) == 1, rows
+        assert rows[0]["user_id"] == "analyst1"
+        assert rows[0]["resource"] == "activity_leaderboard"
