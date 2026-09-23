@@ -309,6 +309,60 @@
     return scope !== "everyone" || !SCOPE_WITHHELD_TYPES.has(typeKey);
   }
 
+  /* What the open group already holds of a candidate — `"direct"`,
+     `"inherited"` (through Everyone) or `""` — which decides whether the
+     picker offers it, withholds it, or explains it.
+
+     "Has" used to be one test (`grantOf`, which answers for inherited rows
+     too), and a candidate held either way was dropped from the list. For an
+     Everyone-wide grant that is the wrong answer in a way the reader cannot
+     see: chat is seeded to Everyone on first boot, so on every instance a
+     search for "chat" from any other group answered "Nothing left matches" —
+     which reads as "this cannot be granted here", not "everyone already
+     has it". The row is shown now, explained and unticked, with the way to
+     the grant that actually gives it (`pickerRowHtml`). A DIRECT holding is
+     still withheld: the subtitle promises "everything the group does not
+     have yet", and that row is on the page behind the drawer. */
+  function pickerHolding(groupId, typeKey, resourceId) {
+    const g = grantOf(groupId, typeKey, resourceId);
+    if (!g) return "";
+    return g.inherited ? "inherited" : "direct";
+  }
+
+  /* One row of the Add picker. `entry` is what `pickerCandidates` builds
+     (`{t, i, block, inherited}`); `on` is whether it is ticked.
+
+     An offered row is the button that toggles it. An INHERITED row is not a
+     candidate — nothing on it writes a grant — so it is a plain row with no
+     checkbox and no `data-pk-item`, saying who already gives it and linking
+     where that grant is edited: the same `?by=group&group=` the group's own
+     "and everything Everyone has → Everyone →" line uses, so a revoke that
+     narrows the thing to one group starts from the row that explained it. */
+  function pickerRowHtml(entry, on) {
+    const { t, i, block, inherited } = entry;
+    const key = `${t.type_key}:${i.resource_id}`;
+    const name = `${esc(itemName(i))}${block ? `<span class="ax-r__blk"> · ${esc(block)}</span>` : ""}`;
+    if (inherited) {
+      return `
+            <div class="ax-pk-r ax-pk-r--inherited" data-pk-inherited="${esc(key)}">
+              <span class="ax-pk-r__box ax-pk-r__box--off" aria-hidden="true"></span>
+              ${kindTag(t)}
+              <span class="ax-pk-r__nm">${name}
+                <span class="ax-r__d">Everyone already has this — every account, this group included.
+                  <a class="ax-inherit" href="?by=group&amp;group=${esc(everyoneGroupId() || "")}">Everyone →</a></span>
+              </span>
+            </div>`;
+    }
+    return `
+            <button type="button" class="ax-pk-r ${on ? "is-on" : ""}" data-pk-item="${esc(key)}" aria-pressed="${on}">
+              <span class="ax-pk-r__box" aria-hidden="true">${on ? "✓" : ""}</span>
+              ${kindTag(t)}
+              <span class="ax-pk-r__nm">${name}
+                ${i.description ? `<span class="ax-r__d">${esc(String(i.description).slice(0, 100))}</span>` : ""}
+              </span>
+            </button>`;
+  }
+
   /* Grants a group's members can actually use — DIRECT grants plus the ones
      inherited from Everyone.
 
@@ -4613,7 +4667,11 @@
     for (const t of (overview.resources || [])) {
       for (const b of (t.blocks || [])) {
         for (const i of (b.items || [])) {
-          if (grantOf(pickerState.group, t.type_key, i.resource_id)) continue;
+          // Held directly: not a candidate, and already a row on the page
+          // behind this drawer. Held through Everyone: shown, explained,
+          // never offered — see `pickerHolding`.
+          const held = pickerHolding(pickerState.group, t.type_key, i.resource_id);
+          if (held === "direct") continue;
           if (!addableAtScope(t.type_key, pickerState.scope)) continue;
           const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""} ${i.owner_email || ""} ${b.name || ""} ${t.type_display || ""}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
@@ -4622,7 +4680,10 @@
           const fam = t.family || "knowledge";
           if (pickerState.fam && fam !== pickerState.fam) continue;
           if (!out.has(fam)) out.set(fam, []);
-          out.get(fam).push({ t, i, block: (b.name && b.name !== t.type_display) ? b.name : "" });
+          out.get(fam).push({
+            t, i, block: (b.name && b.name !== t.type_display) ? b.name : "",
+            inherited: held === "inherited",
+          });
         }
       }
     }
@@ -4633,9 +4694,10 @@
       if (!out.has(fam)) out.set(fam, []);
       for (const i of pickerRemoteFiles.items) {
         if (seenCorpusFileIds.has(i.resource_id)) continue;
-        if (grantOf(pickerState.group, "corpus_file", i.resource_id)) continue;
+        const held = pickerHolding(pickerState.group, "corpus_file", i.resource_id);
+        if (held === "direct") continue;
         seenCorpusFileIds.add(i.resource_id);
-        out.get(fam).push({ t: corpusFileType, i, block: i.block_name || "" });
+        out.get(fam).push({ t: corpusFileType, i, block: i.block_name || "", inherited: held === "inherited" });
       }
     }
     return out;
@@ -4729,18 +4791,9 @@
             <span class="fbar-group__title">${esc(f.display_name)}</span>
             <span class="fbar-group__n">${rows.length}</span>
           </button>
-          ${rows.map(({ t, i, block }) => {
-            const key = `${t.type_key}:${i.resource_id}`;
-            const on = pickerState.chosen.has(key);
-            return `
-            <button type="button" class="ax-pk-r ${on ? "is-on" : ""}" data-pk-item="${esc(key)}" aria-pressed="${on}">
-              <span class="ax-pk-r__box" aria-hidden="true">${on ? "✓" : ""}</span>
-              ${kindTag(t)}
-              <span class="ax-pk-r__nm">${esc(itemName(i))}${block ? `<span class="ax-r__blk"> · ${esc(block)}</span>` : ""}
-                ${i.description ? `<span class="ax-r__d">${esc(String(i.description).slice(0, 100))}</span>` : ""}
-              </span>
-            </button>`;
-          }).join("")}
+          ${rows.map((entry) =>
+            pickerRowHtml(entry, pickerState.chosen.has(`${entry.t.type_key}:${entry.i.resource_id}`))
+          ).join("")}
         </div>`;
       }).join("");
     }

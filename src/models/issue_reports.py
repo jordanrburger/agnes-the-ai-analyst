@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -104,6 +104,15 @@ OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(", ".join(f"'{kind
 #: Wider than Jira's numeric ids on purpose (the receiver is vendor-neutral),
 #: and still narrow enough that nothing here can traverse a path.
 ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
+
+#: The narrower grammar of the ids the support tracker's intake speaks in
+#: both directions: ``comment.attachment_ids`` on an outbound comment and
+#: ``removed_attachments`` on an inbound push. 1 to 128 ASCII digits.
+#:
+#: ``[0-9]``, not ``\d``: Python's ``\d`` also matches every other script's
+#: digits, and the intake's JavaScript ``\d`` matches ASCII only, so an id in
+#: Arabic-Indic digits would pass here and be refused there.
+TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
@@ -209,6 +218,11 @@ class IssueReport(Base):
     #: `support_sender._SCREENSHOT_GIVE_UP_SECONDS` so a capture that never
     #: arrives costs a delay, never the report.
     screenshot_expected: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    #: Every tracker attachment id support removed from this ticket, as the
+    #: pushes named them: a union, never replaced. Read when an upload records
+    #: its tracker id, so a removal that arrived first still applies.
+    #: Migration ``0143``.
+    removed_attachment_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),
@@ -397,6 +411,11 @@ class IssueCommentAttachment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: Set when support removed the file in the tracker (a push's
+    #: ``removed_attachments``). The bytes are unlinked and the row kept, so
+    #: the thread can say a file was there. A removed row leaves the fetch
+    #: queue and the serve route answers 404 for it. Migration ``0140``.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # Per COMMENT, not per issue: one file can legitimately be referenced
@@ -470,6 +489,20 @@ class IssueCommentUpload(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: Set when the file was removed; the bytes are unlinked and the row
+    #: kept. Two writers, told apart by ``external_attachment_id`` rather
+    #: than a second column: support removing it in the tracker (a push's
+    #: ``removed_attachments``, which can only name a file the tracker holds,
+    #: so the id is set) and the uploader deleting a file that never left
+    #: this instance (allowed only while the id is NULL). Migration ``0140``.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The lease a send holds while this file's bytes are on the wire; the
+    #: uploader's delete is refused under it. Migration ``0141``.
+    send_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Stamped right before a send's request goes out and never cleared by it:
+    #: the durable record that the file may be on the tracker, which the
+    #: uploader's delete refuses on. Migration ``0142``.
+    send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader

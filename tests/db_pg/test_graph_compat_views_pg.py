@@ -1,6 +1,6 @@
 """The compatibility views must serve the OUTGOING image's exact statements.
 
-`0140_graph_vocabulary_rename` renames seven tables and leaves an
+`0144_graph_vocabulary_rename` renames seven tables and leaves an
 auto-updatable view under each old name, because role-split instances upgrade
 by a sequential `/readyz`-gated rolling recreate: the previous image keeps
 serving traffic against the new schema for the length of the rollout.

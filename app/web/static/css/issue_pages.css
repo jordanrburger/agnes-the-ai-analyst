@@ -665,3 +665,49 @@
 .iss-upload-link:hover {
   border-color: var(--ds-primary);
 }
+
+/* A file the uploader may still delete (it has not left this instance):
+   the file and a small × beside it, as one item in the strip. */
+.iss-upload {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.iss-upload-delete {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.iss-upload-delete:hover:not(:disabled) {
+  border-color: var(--ds-accent-danger-ink);
+  color: var(--ds-accent-danger-ink);
+}
+.iss-upload-delete:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* The slot a file support removed used to fill, in the strip or in a synced
+   comment's body: the name, then who took it. Muted and dashed, so it reads
+   as the gap it is and not as something to click. */
+.iss-file-removed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--ds-border-light);
+  border-radius: var(--radius-md);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+.iss-file-removed-name {
+  text-decoration: line-through;
+}
+.iss-file-removed-note {
+  font-style: italic;
+}

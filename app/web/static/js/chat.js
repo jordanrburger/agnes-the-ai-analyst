@@ -438,7 +438,20 @@ const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);
 function handleExpiredSession(err) {
   const status = err && err.status;
   if (status === 403) {
-    setStatus("You do not have access to chat — ask an administrator to grant it.", "error");
+    // Two 403s reach here. `require_chat_access` refuses a reader with no
+    // grant; the read-only view-as middleware refuses every WRITE while an
+    // admin is viewing Agnes as someone else (`error: "view_as_read_only"`,
+    // carried on `err.code` by `api()`). The second is not a missing grant —
+    // said as one, it sent an admin hunting for a group grant that the
+    // colleague, whose own conversations were listed in the rail, already
+    // had. The sentence is the shared one, so the pill and the inline
+    // notice on every other surface cannot describe the mode differently.
+    setStatus(
+      err.code === "view_as_read_only"
+        ? SAY.viewAsReadOnly
+        : "You do not have access to chat — ask an administrator to grant it.",
+      "error",
+    );
     return true;
   }
   if (status !== 401) return false;
@@ -2402,7 +2415,14 @@ async function api(path, init = {}) {
       const body = await r.json();
       const d = body && body.detail;
       if (d && typeof d === "object") { code = String(d.kind || d.code || ""); detail = d; }
-      else if (typeof d === "string") code = d;
+      // A top-level `error` is the machine-readable code in the shape
+      // `view_as_read_only` and `requires_postgres_backend` answer with —
+      // `detail` there is the human sentence. It outranks that sentence and
+      // fills in for an object detail that names no kind. Read off `detail`
+      // alone, the view-as refusal arrived as a 403 with a sentence for a
+      // code, and every catch below took it for a missing chat grant.
+      if (!code && body && typeof body.error === "string") code = body.error;
+      if (!code && typeof d === "string") code = d;
     } catch (_) { /* empty or non-JSON error body — the status is all we have */ }
     // `message` keeps its exact previous text — a dozen callers interpolate
     // it into a toast, and appending the code there would reword all of them.
