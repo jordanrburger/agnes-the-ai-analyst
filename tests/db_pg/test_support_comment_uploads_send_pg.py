@@ -601,3 +601,66 @@ class TestNothingSitsUnmarked:
 
         assert wire2.sender.deliver_comment(_comment_row(comment["id"])) is True
         assert _comment_row(comment["id"])["external_comment_id"] == "120388"
+
+
+def test_a_separator_in_a_name_is_one_string_everywhere(state_backend, seeded_app_both, configured, monkeypatch):
+    """Stored, shown in the thread, named on download, and sent to the
+    tracker: the same string, because the route normalizes it before the row
+    is written. Before, Agnes showed the raw name and the ticket carried a
+    rewritten one."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    sent_names: list[str] = []
+
+    def _post(payload, *, op):
+        # The real payload builders run; only the wire itself is replaced.
+        if op == "comment_attachment":
+            sent_names.append(payload["attachment"]["filename"])
+            return {"ok": True, "external_attachment_id": "26880"}
+        return {"ok": True, "external_comment_id": "120388"}
+
+    monkeypatch.setattr(sender, "_post", _post)
+    monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    comment = _comment(c, tok, row["id"], expect=1)
+
+    r = c.post(
+        f"/api/issues/{row['id']}/comments/{comment['id']}/uploads",
+        params={"filename": "logs/2026\\run.png", "media_type": "image/png"},
+        content=PNG,
+        headers={**_auth(tok), "Content-Type": "application/octet-stream"},
+    )
+    assert r.status_code == 201, r.text
+    expected = "logs_2026_run.png"
+
+    assert r.json()["filename"] == expected, "the 201 the chip is drawn from"
+    thread = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()
+    assert thread["comments"][0]["uploads"][0]["filename"] == expected, "the strip"
+    got = c.get(f"/api/issues/{row['id']}/uploads/{r.json()['id']}", headers=_auth(tok))
+    assert f'filename="{expected}"' in got.headers["content-disposition"], "the download"
+    assert _uploads(comment["id"])[0]["filename"] == expected, "the row"
+    assert sent_names == [expected], "the tracker"
+
+
+def test_a_name_over_the_routes_limit_is_refused_before_anything_is_stored(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """The one length rule, and the reason the receiver's 1,000-character
+    refusal can never be reached: nothing longer than 255 is ever stored."""
+    _pg_only(state_backend)
+    _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    comment = _comment(c, tok, row["id"], expect=1)
+
+    r = c.post(
+        f"/api/issues/{row['id']}/comments/{comment['id']}/uploads",
+        params={"filename": "x" * 300 + ".png"},
+        content=PNG,
+        headers={**_auth(tok), "Content-Type": "application/octet-stream"},
+    )
+
+    assert r.status_code == 400 and "filename_too_long" in r.text
+    assert _uploads(comment["id"]) == []

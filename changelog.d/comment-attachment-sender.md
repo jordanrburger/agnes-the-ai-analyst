@@ -18,3 +18,7 @@
   **Deploy order:** the support intake must understand
   `op: "comment_attachment"` before this ships; an older one refuses it
   permanently.
+- A file attached to a comment is stored and shown under a normalized name:
+  path separators and control characters become `_`, and a name with nothing
+  left becomes `attachment`. The support ticket carries the same name, where
+  before the two could disagree.

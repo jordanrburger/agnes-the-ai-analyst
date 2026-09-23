@@ -561,13 +561,6 @@ _TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
 _MAX_COMMENT_ATTACHMENTS = 5
 
-#: The characters the receiver refuses in a filename, permanently
-#: (``parseAttachment``: "must not contain a path separator"). The upload
-#: route accepts them — a browser never sends one, an API caller may — so
-#: they are replaced on the way out: the name is a label on the ticket, and a
-#: label is not worth the file.
-_FILENAME_SEPARATORS_RE = re.compile(r"[/\\]")
-
 
 def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     """One uploaded file's bytes, or the outcome that stands in for them.
@@ -621,7 +614,11 @@ def post_comment_attachment(upload: dict[str, Any]) -> SendResult:
     data = _upload_bytes(upload)
     if isinstance(data, SendResult):
         return data
-    filename = _FILENAME_SEPARATORS_RE.sub("_", str(upload.get("filename") or "")) or "attachment"
+    from app.api.issues import normalize_upload_filename
+
+    # The route's own rule, not a second one: a no-op on a name the route
+    # already normalized, and the repair for a row written before it did.
+    filename = normalize_upload_filename(upload.get("filename"))
     payload = {
         "contract_version": CONTRACT_VERSION,
         "op": "comment_attachment",

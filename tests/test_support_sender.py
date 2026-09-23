@@ -747,19 +747,29 @@ class TestPhaseOneCarriesOneFile:
         assert body["attachment"]["content_type"] == "image/png"
         assert base64.b64decode(body["attachment"]["data_base64"]) == data
 
-    def test_a_path_separator_in_the_name_never_reaches_the_receiver(self, monkeypatch, _stored):
-        """The receiver refuses one as ``invalid_payload``, which is
-        permanent — so a name the upload route accepted would strand the
-        file. The name is cosmetic on the ticket; the file is not."""
+    def test_a_legacy_raw_name_still_sends(self, monkeypatch, _stored):
+        """A row step 2's route wrote before names were normalized can carry a
+        separator, which the receiver refuses permanently. The sender runs the
+        same rule the route now applies, so the file still crosses — under
+        exactly the name a freshly uploaded one would have."""
+        from app.api.issues import normalize_upload_filename
+
         up = _upload(filename="logs/2026\\run.txt")
+        _stored(up)
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "26872"}))
+
+        assert sender.post_comment_attachment(up).ok
+        assert sent["json"]["attachment"]["filename"] == normalize_upload_filename("logs/2026\\run.txt")
+        assert sent["json"]["attachment"]["filename"] == "logs_2026_run.txt"
+
+    def test_a_normal_name_goes_as_it_is(self, monkeypatch, _stored):
+        up = _upload(filename="Screenshot 2026-09-23 at 10.14.03.png")
         _stored(up)
         sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "26872"}))
 
         sender.post_comment_attachment(up)
 
-        name = sent["json"]["attachment"]["filename"]
-        assert "/" not in name and "\\" not in name
-        assert name.endswith("run.txt")
+        assert sent["json"]["attachment"]["filename"] == "Screenshot 2026-09-23 at 10.14.03.png"
 
     def test_an_id_that_is_not_digits_is_refused_for_good(self, monkeypatch, _stored):
         """``op: "comment"`` refuses any ``attachment_ids`` entry that is not
@@ -851,3 +861,49 @@ class TestPhaseTwoNamesTheFiles:
         result = sender.post_comment(_comment(), attachment_ids=["26873"])
 
         assert result.ok and result.dropped_attachment_ids == ()
+
+
+class TestTheOneFilenameRule:
+    """``normalize_upload_filename``: the single rule for what a reporter's
+    file is called, applied where the name enters and again where it leaves.
+
+    Its target is the receiver's own refusals (``parseAttachment``): a path
+    separator, a blank name, a name over 1,000 characters. Each is
+    ``invalid_payload``, which is permanent, so any of them reaching the wire
+    strands the file behind ``external_error``. Replaced, never refused: a
+    refusal at upload costs the reporter their file over a character they may
+    not have typed.
+    """
+
+    def _rule(self, raw):
+        from app.api.issues import normalize_upload_filename
+
+        return normalize_upload_filename(raw)
+
+    def test_separators_become_underscores(self):
+        assert self._rule("logs/2026\\run.txt") == "logs_2026_run.txt"
+
+    def test_control_characters_become_underscores(self):
+        """Not one of the receiver's refusals, but it builds a multipart
+        header from the name and strips only CR and LF; a NUL or a tab is a
+        header the tracker may answer with a permanent ``jira_rejected``."""
+        assert self._rule("a\x00b\tc\x7fd.png") == "a_b_c_d.png"
+
+    def test_a_normal_name_is_untouched(self):
+        for name in ("console.png", "Screenshot 2026-09-23 at 10.14.03.png", "résumé (final).pdf", "日本語.txt"):
+            assert self._rule(name) == name
+
+    def test_it_is_idempotent(self):
+        for raw in ("a/b\\c.png", "x\x00y", "  padded.txt  ", "console.png"):
+            once = self._rule(raw)
+            assert self._rule(once) == once
+
+    def test_it_never_produces_a_blank_name(self):
+        """Blank is one of the receiver's refusals."""
+        assert self._rule("   ").strip()
+        assert self._rule("").strip()
+
+    def test_length_is_the_routes_rule_not_this_ones(self):
+        """The route refuses over 255 before storing, far inside the
+        receiver's 1,000; this function does not truncate behind its back."""
+        assert self._rule("x" * 300) == "x" * 300
