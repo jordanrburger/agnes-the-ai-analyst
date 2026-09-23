@@ -73,6 +73,8 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
+    "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
     "POST /api/admin/register-table/precheck": "table_registry.register_precheck",
     "POST /api/admin/registry/rebuild": "rebuild_registry",
@@ -322,6 +324,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
     "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
+    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
@@ -616,6 +619,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.package_builder -----------------------------------------------
     "POST /api/admin/data-packages/builder/turn": "data_package.builder_turn",
     # -- app.api.prompts -------------------------------------------------------
+    "PUT /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.bind",
+    "DELETE /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.unbind",
     "DELETE /api/admin/prompts/{kind}": "prompt.delete",
     "POST /api/admin/prompts/{kind}/bind-git": "prompt.bind_git",
     "POST /api/admin/prompts/{kind}/preview": "prompt.preview",
@@ -791,6 +796,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
@@ -933,6 +939,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
+    "GET /api/admin/sessions/search": "admin.sessions_search",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
@@ -1365,6 +1372,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     # -- app.api.prompts --
+    "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
+    "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
     # -- app.api.recipes --
@@ -1651,6 +1660,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
+    "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2018,6 +2029,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "agent_builder_propose": "agent.builder_turn",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.

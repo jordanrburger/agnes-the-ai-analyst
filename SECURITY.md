@@ -222,21 +222,24 @@ it — but within it, it acts as the user.
 Inside the sandbox the agent runs with `permission_mode="bypassPermissions"` and
 the full tool set (`app/chat/runner.py`). A subset of its calls does take a
 human-in-the-loop confirmation: under the `docker` provider an in-process
-`PreToolUse` gate suspends the call and raises an approval card for a Bash
+`PreToolUse` gate sees every tool call and routes it through one table
+(`_BUILTIN_GATES`), suspending the call and raising an approval card for a Bash
 command the workspace hook flags `ask` (recursive deletes, force pushes,
-`agnes admin …` and `agnes app …` mutations) and for any MCP tool not on the
-runner's read-only allowlist; under the `kai-agent` provider the engine raises
-its own approval events onto the same card. Everything else runs unasked, and
-there is still no allow/deny tool list. The other in-turn limits are a per-turn
-tool-call budget and an idle watchdog.
+`agnes admin …` and `agnes app …` mutations), for any MCP tool not on the
+runner's read-only allowlist, for `ExitPlanMode` — always, so an agent cannot
+approve its own plan — and for any builtin the table does not classify; under
+the `kai-agent` provider the engine raises its own approval events onto the same
+card. Everything else runs unasked, and there is still no allow/deny tool list.
+The other in-turn limits are a per-turn tool-call budget and an idle watchdog.
 
 Three scoping caveats, all deliberate:
 
 - **The gate is only as armed as the SDK allows.** Where the installed
   `claude-agent-sdk` supports no `PreToolUse` hook at all, nothing is
-  registered and every tool call — Bash and MCP — runs unasked; the runner logs
-  it loudly. Where the SDK's `HookMatcher` takes no `timeout`, the gate cannot
-  block safely and instead DENIES what it would have asked about.
+  registered and every tool call runs unasked; the runner logs it loudly. Where
+  the SDK's `HookMatcher` takes no `timeout`, the gate cannot block safely and
+  instead DENIES what it would have asked about — and refuses `EnterPlanMode`
+  outright, so the agent is not trapped in a mode whose exit is denied.
 - **It gates tool calls, not outcomes.** The same mutation reached another way
   — `curl` at the in-sandbox relay with the session's scoped ticket — never
   passes the gate. The server's own RBAC still applies; the confirmation does

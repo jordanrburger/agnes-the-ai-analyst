@@ -235,6 +235,54 @@ Both `agnes init` and `agnes update` automatically remove those marked
 blocks when installing the script; users who opted out with
 `agnes init --no-shortcut` are left untouched.
 
+## `agents/` — agent system prompts
+
+An admin can bind an agent profile's system prompt to a file in this repo,
+the same way the `workspace` and `install` prompts bind. Put the prompt in a
+plain markdown file:
+
+```
+agents/
+  revenue-analyst.md
+  support-triage.md
+```
+
+`agents/` sits **outside** `workspace/`, so — like `install-prompt/` — its
+contents never reach an analyst workspace. Only the server reads them.
+
+Bind it from the **Agent prompts** card on `/admin/prompts` (Template
+repository tab): the table lists every agent with its current binding, whether
+the bound file has drifted, and whether it still resolves in the clone. Binding
+is admin-only — the agent's owner never sees a control, only a read-only prompt
+in their builder.
+
+The same thing over REST, for scripted setup:
+
+```
+GET    /api/admin/agents/prompt-bindings          # every agent + binding state
+PUT    /api/admin/agents/{agent_id}/prompt-binding
+{"git_path": "agents/revenue-analyst.md"}
+DELETE /api/admin/agents/{agent_id}/prompt-binding
+```
+
+While an agent is bound, its prompt is read from this repo on every spawn
+and its owner cannot edit the prompt through `/api/v1/agents` — that write
+returns `409 source_owned` naming the bound path. Every other field on the
+agent stays editable. `DELETE` on the same route returns the agent to editor
+mode. Binding is admin-only because the repo is instance-level configuration;
+the agent's owner experiences it only as that `409`.
+
+If the bound file is deleted from the repo, the agent falls back to its last
+stored prompt and the server logs a warning — it is never spawned without a
+persona. After a sync, a bound file whose content changed is recorded as
+`agent:<agent_id>` in the sync's `initial_workspace.sync` **audit event**
+(`diverged_prompts`), alongside the `install`/`workspace` entries. It is not
+part of the sync response body — that has always been audit-only for the two
+managed prompts, and agent bindings follow the same contract.
+
+Requires the Postgres app-state backend. On a DuckDB-backed instance the
+binding routes answer a typed `501` and agents use their stored prompts.
+
 ## What Agnes stops doing when override is active
 
 Override is an **init-time** contract. When the

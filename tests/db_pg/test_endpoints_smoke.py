@@ -1572,6 +1572,9 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/list",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/sessions/facets",
+        "GET /api/admin/sessions/search",
+        "PUT /api/admin/sessions/{username}/{session_file}/annotation",
+        "DELETE /api/admin/sessions/{username}/{session_file}/annotation",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1584,6 +1587,30 @@ class TestAdminSessionsSmoke:
 
     def test_sessions_facets(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/sessions/facets", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+
+    def test_sessions_annotation_write(self, seeded_app_both):
+        """PG stores it; the frozen DuckDB backend refuses with a typed 501
+        rather than a crash — both are a clean answer, neither is a 500."""
+        r = seeded_app_both["client"].put(
+            "/api/admin/sessions/d/s.jsonl/annotation",
+            headers=_admin_headers(seeded_app_both),
+            json={"rating": "good"},
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_annotation_delete(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/api/admin/sessions/d/s.jsonl/annotation", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (204, 501), r.text
+
+    def test_sessions_search(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/sessions/search", params={"q": "anything"}, headers=_admin_headers(seeded_app_both)
+        )
         assert r.status_code == 200
 
 
@@ -2633,6 +2660,9 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments",
         "PUT /api/issues/{issue_id}/screenshot",
         "GET /api/issues/{issue_id}/screenshot",
+        "GET /api/issues/{issue_id}/attachments/{attachment_id}",
+        "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
+        "GET /api/issues/{issue_id}/uploads/{upload_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2699,6 +2729,71 @@ class TestIssueReportsSmoke:
         assert got.status_code == 200, got.text
         assert got.headers["content-type"].startswith("image/png")
         assert got.content == _ISSUE_PNG
+
+    def test_comment_attachment_404s_when_there_is_nothing_to_serve(self, seeded_app_both):
+        """The route's reachable shape on a report with no synced attachment.
+
+        A ref only ever arrives through an inbound tracker push, which this
+        class does not stage — so what is asserted here is the answer for an
+        id that names nothing, which is also the answer for one whose bytes
+        have not landed. The depth (a ref stored, fetched, and served, and
+        another report's id refused) is in
+        tests/db_pg/test_issue_comment_attachments_pg.py.
+        """
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
+            )
+            return
+        row = self._file(s).json()
+        got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
+        assert got.status_code == 404, got.text
+
+    def test_comment_upload_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        """A reporter attaches a file to their own comment and reads it back.
+
+        The whole of step 2 in one pass on Postgres, and the typed 501 on
+        DuckDB. Depth — the content-type refusal, the caps, another
+        reporter's comment, the inline/download split — is in
+        tests/db_pg/test_issue_comment_uploads_pg.py.
+        """
+        s = seeded_app_both
+        octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].post(
+                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
+                )
+            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
+            return
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        row = self._file(s).json()
+        comment = s["client"].post(
+            f"/api/issues/{row['id']}/comments",
+            json={"body": "here it is", "attachment_count": 1},
+            headers=_analyst_headers(s),
+        )
+        assert comment.status_code == 201, comment.text
+        assert comment.json()["uploads"] == []
+
+        up = s["client"].post(
+            f"/api/issues/{row['id']}/comments/{comment.json()['id']}/uploads"
+            "?filename=console.png&media_type=image/png",
+            content=_ISSUE_PNG,
+            headers=octet,
+        )
+        assert up.status_code == 201, up.text
+        got = s["client"].get(f"/api/issues/{row['id']}/uploads/{up.json()['id']}", headers=_analyst_headers(s))
+        assert got.status_code == 200, got.text
+        assert got.content == _ISSUE_PNG
+        assert got.headers["x-content-type-options"] == "nosniff"
+
+        # And the thread carries it, which is what the strip is built from.
+        thread = s["client"].get(f"/api/issues/{row['id']}", headers=_analyst_headers(s))
+        assert thread.status_code == 200, thread.text
+        assert [u["filename"] for u in thread.json()["comments"][0]["uploads"]] == ["console.png"]
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both
@@ -4116,6 +4211,12 @@ KNOWN_UNTESTED = {
     # PUT /api/v1/agents/{agent_id}, whose backend split is already
     # exercised by tests/db_pg/test_agents_contract.py.
     "POST /api/agents/{agent_id}/builder/turn",
+    # The engine-backed half of the same builder — covered by
+    # tests/test_agent_builder_engine.py (the trailer parser, the sanitizer,
+    # the owner check). It parses a reply the page already holds and writes
+    # NOTHING (there is no apply on this path; Save is the only write), so
+    # there is no persistence of its own for a PG smoke test to exercise.
+    "POST /api/agents/{agent_id}/builder/engine-reply",
     # One /skills builder turn. Behaviourally covered by
     # tests/test_entity_builder_turns.py. Stateless and writes nothing — no
     # persistence of its own for a PG smoke test to exercise.
@@ -4741,6 +4842,99 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
+
+
+class TestAgentPromptBindingSmoke:
+    """Admin binding of an agent's system prompt to an IWT repo file
+    (2026-09-21 git-bound-agent-prompts design).
+
+    Backed by a PG-only repository, so this is also the fail-clean check: on
+    DuckDB the two routes that touch it must answer a TYPED 501, never a raw
+    500. The PUT's 404 precedes any repo touch (`agents` is a full pair), so
+    it is deterministic on both backends.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/admin/agents/{agent_id}/prompt-binding",
+        "GET /api/admin/agents/prompt-bindings",
+        "PUT /api/admin/agents/{agent_id}/prompt-binding",
+        "DELETE /api/admin/agents/{agent_id}/prompt-binding",
+    }
+
+    @staticmethod
+    def _seed_agent() -> str:
+        """A live agent to bind against. All three routes validate the agent
+        now, so a synthetic id would only ever exercise the 404 path."""
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(
+            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
+        )
+        return agent_id
+
+    @staticmethod
+    def _url(agent_id: str) -> str:
+        return f"/api/admin/agents/{agent_id}/prompt-binding"
+
+    _URL = "/api/admin/agents/smoke-agent/prompt-binding"
+
+    def test_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        """The existence check runs before the PG-only repo is touched, so a
+        typo'd id is a 404 everywhere rather than a 501 on one backend."""
+        r = seeded_app_both["client"].get(self._URL, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_get_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["source_mode"] == "editor"
+
+    def test_put_unknown_agent_404s_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            self._URL,
+            json={"git_path": "agents/nobody.md"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "agent_not_found"
+
+    def test_delete_binding(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 204, r.text
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(self._URL, headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+
+    def test_inventory_listing(self, seeded_app_both):
+        """On DuckDB this must 501 rather than answer 200 with every agent in
+        editor mode — a card full of Bind buttons for a feature that cannot
+        work is worse than one that says why it is unavailable."""
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert "agents" in r.json()
 
 
 def _collect_covered_routes() -> set:

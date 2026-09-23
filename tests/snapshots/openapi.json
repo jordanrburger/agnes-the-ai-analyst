@@ -371,6 +371,141 @@
         "title": "AdminTokenItem",
         "type": "object"
       },
+      "AgentPromptBindingResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Sha"
+          },
+          "drifted": {
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "source_mode",
+          "git_path",
+          "base_sha",
+          "drifted",
+          "resolvable"
+        ],
+        "title": "AgentPromptBindingResponse",
+        "type": "object"
+      },
+      "AgentPromptBindingRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "drifted": {
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "resolvable": {
+            "title": "Resolvable",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "slug",
+          "owner_email",
+          "source_mode",
+          "git_path",
+          "drifted",
+          "resolvable"
+        ],
+        "title": "AgentPromptBindingRow",
+        "type": "object"
+      },
+      "AgentPromptBindingsResponse": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPromptBindingRow"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "iwt_configured": {
+            "title": "Iwt Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iwt_configured",
+          "agents"
+        ],
+        "title": "AgentPromptBindingsResponse",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -703,6 +838,21 @@
           "action"
         ],
         "title": "BatchActionRequest",
+        "type": "object"
+      },
+      "BindAgentPromptRequest": {
+        "properties": {
+          "git_path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Git Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "git_path"
+        ],
+        "title": "BindAgentPromptRequest",
         "type": "object"
       },
       "BindBody": {
@@ -1208,6 +1358,17 @@
       },
       "Body_update_entity_api_store_entities__entity_id__put": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access"
+          },
           "category": {
             "anyOf": [
               {
@@ -2095,6 +2256,13 @@
       },
       "CommentCreate": {
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "body": {
             "maxLength": 8000,
             "title": "Body",
@@ -3977,6 +4145,18 @@
             ],
             "title": "Profile"
           },
+          "profile_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Context"
+          },
           "surface": {
             "default": "web",
             "title": "Surface",
@@ -4752,6 +4932,57 @@
           "paused"
         ],
         "title": "ElevationRequest",
+        "type": "object"
+      },
+      "EngineReplyRequest": {
+        "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "plugin_candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Candidates"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 60000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "EngineReplyRequest",
         "type": "object"
       },
       "EnqueueJobRequest": {
@@ -15219,7 +15450,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.0.1"
+    "version": "0.101.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -20118,6 +20349,62 @@
         ]
       }
     },
+    "/api/admin/agents/prompt-bindings": {
+      "get": {
+        "description": "Every live agent on the instance with its prompt-binding state \u2014 the\nadmin inventory behind the /admin/prompts \"Agent prompts\" card.\n\nRegistered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not\nrequired (the literal segment differs in POSITION, not just value, so no\nambiguity exists), but the read is deliberately batched: ONE\n``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.\n``list_for_admin`` already excludes soft-deleted and ``scratch`` preview\nrows, which are exactly the rows that must not be bindable.\n\n``iwt_configured`` lets the page disable binding controls wholesale\nrather than letting every row fail its own 409.",
+        "operationId": "list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Prompt Bindings",
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
     "/api/admin/agents/{agent_id}": {
       "delete": {
         "description": "The owner's delete, performed by an admin \u2014 same cascade, own audit action.",
@@ -20173,6 +20460,199 @@
         "summary": "Admin Delete Agent",
         "tags": [
           "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/prompt-binding": {
+      "delete": {
+        "description": "Return the agent to editor mode.\n\nIdempotent for a LIVE agent \u2014 unbinding one that is not bound is a 204,\nnot a 404, so the admin card never has to know the current state to\nclear it. An agent that does not exist is still a 404: auditing a no-op\nunbind against a typo'd id is noise in the trail, and the three routes\nshould not disagree about what an agent id is.\n\n(The delete cascade reaps a deleted agent's row through the repository\ndirectly, not this route, so 404ing here strands nothing.)",
+        "operationId": "unbind_agent_prompt_api_admin_agents__agent_id__prompt_binding_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unbind Agent Prompt",
+        "tags": [
+          "prompts"
+        ]
+      },
+      "get": {
+        "description": "Report an agent's prompt binding. An unbound agent is reported as\n``editor`` rather than 404 \u2014 \"no binding\" is a normal state, not a missing\nresource. ``RequiresPostgresBackend`` is deliberately NOT caught: the\napp-wide handler turns it into a typed 501.\n\nAn UNKNOWN agent is a 404 rather than a phantom ``editor`` row \u2014 all\nthree routes agree on what an agent id has to be, so a typo cannot read\nback as a plausible answer.",
+        "operationId": "get_agent_prompt_binding_api_admin_agents__agent_id__prompt_binding_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Prompt Binding",
+        "tags": [
+          "prompts"
+        ]
+      },
+      "put": {
+        "operationId": "bind_agent_prompt_api_admin_agents__agent_id__prompt_binding_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindAgentPromptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPromptBindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Agent Prompt",
+        "tags": [
+          "prompts"
         ]
       }
     },
@@ -35049,6 +35529,62 @@
             }
           },
           {
+            "description": "Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+              "title": "Tag"
+            }
+          },
+          {
+            "description": "The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+            "in": "query",
+            "name": "review",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(needs_review|reviewed|unreviewed)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+              "title": "Review"
+            }
+          },
+          {
+            "description": "A reviewer's own thumb. Postgres-only.",
+            "in": "query",
+            "name": "rating",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(good|bad)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A reviewer's own thumb. Postgres-only.",
+              "title": "Rating"
+            }
+          },
+          {
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -35239,6 +35775,62 @@
             }
           },
           {
+            "description": "Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only.",
+              "title": "Tag"
+            }
+          },
+          {
+            "description": "The review queue: `needs_review` (flagged for a look), `reviewed` (somebody signed off) or `unreviewed` (nobody has said either way). Postgres-only.",
+            "in": "query",
+            "name": "review",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(needs_review|reviewed|unreviewed)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The review queue: `needs_review` (flagged for a look), `reviewed` (somebody signed off) or `unreviewed` (nobody has said either way). Postgres-only.",
+              "title": "Review"
+            }
+          },
+          {
+            "description": "A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
+            "in": "query",
+            "name": "rating",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(good|bad)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
+              "title": "Rating"
+            }
+          },
+          {
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -35327,6 +35919,436 @@
           }
         },
         "summary": "List Sessions",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/search": {
+      "get": {
+        "description": "Find sessions by what they were ABOUT, not just who ran them.\n\nThe listing's own `q` matches ids and filenames, which nobody knows by\nheart. This one also reads the transcripts \u2014 on demand, never indexed,\nso no conversation text is copied into app-state \u2014 for the sessions the\noperator has already narrowed to with the filters they can see.\n\nThe budget is finite and the answer says so. `search.complete` is false\nwhenever a cap stopped the scan, `search.scanned` and `search.candidates`\nsay how much of the window was actually read, and `search.stopped` names\nthe cap that bit. Without that, a window too large to read looks exactly\nlike a window with nothing in it.",
+        "operationId": "search_sessions_api_admin_sessions_search_get",
+        "parameters": [
+          {
+            "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and \u2014 for as many of the window's transcripts as the read budget allows \u2014 the conversation itself.",
+              "maxLength": 200,
+              "minLength": 2,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_minutes",
+            "required": false,
+            "schema": {
+              "default": 10080,
+              "maximum": 525600,
+              "minimum": 1,
+              "title": "Since Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Username"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_errors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Errors",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(chat|cli)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(succeeded|failed|unknown)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the session-analysis verdict before searching. Postgres-only.",
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+              "title": "Tag"
+            }
+          },
+          {
+            "description": "The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+            "in": "query",
+            "name": "review",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(needs_review|reviewed|unreviewed)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+              "title": "Review"
+            }
+          },
+          {
+            "description": "A reviewer's own thumb. Postgres-only.",
+            "in": "query",
+            "name": "rating",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(good|bad)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A reviewer's own thumb. Postgres-only.",
+              "title": "Rating"
+            }
+          },
+          {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "uploaded",
+              "pattern": "^(started|uploaded)$",
+              "title": "Anchor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "started_at:desc",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Sessions",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/{username}/{session_file}/annotation": {
+      "delete": {
+        "description": "Remove the annotation entirely \u2014 not the same as clearing its fields.\n\nA row with every field empty still says \"somebody looked at this and\ndecided nothing\"; deleting it says nobody has been here.\n\nTakes the same optional version assertion the write does, for the same\nreason: a dialog opened before somebody else wrote should not be able\nto delete what they wrote. A caller that asserts nothing still deletes\nunconditionally \u2014 `agnes admin sessions annotate --remove` is a\ndeliberate act, not a stale form.",
+        "operationId": "delete_annotation_api_admin_sessions__username___session_file__annotation_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_file",
+            "required": true,
+            "schema": {
+              "title": "Session File",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only delete if this is still the stored version \u2014 the DELETE half of the same contract `PUT` offers. Omit to delete unconditionally.",
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only delete if this is still the stored version \u2014 the DELETE half of the same contract `PUT` offers. Omit to delete unconditionally.",
+              "title": "Expected Updated At"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Annotation",
+        "tags": [
+          "admin-sessions"
+        ]
+      },
+      "put": {
+        "description": "Set what a human thinks of this session. Partial by design.\n\nOnly the fields present in the body are written: rating a session must\nnot silently drop the tags somebody else put there. `null` is a value \u2014\nit CLEARS that field \u2014 which is why \"absent\" and \"null\" cannot mean the\nsame thing here.\n\n`session_annotations` is Postgres-only (A3); on the frozen DuckDB\nbackend this answers the typed `501` rather than pretending to store\nsomething.",
+        "operationId": "put_annotation_api_admin_sessions__username___session_file__annotation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_file",
+            "required": true,
+            "schema": {
+              "title": "Session File",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Annotation",
         "tags": [
           "admin-sessions"
         ]
@@ -43881,6 +44903,79 @@
         ]
       }
     },
+    "/api/agents/{agent_id}/builder/engine-reply": {
+      "post": {
+        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe engine-backed conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
+        "operationId": "builder_engine_reply_api_agents__agent_id__builder_engine_reply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Builder Engine Reply",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/agents/{agent_id}/builder/turn": {
       "post": {
         "description": "Run one builder turn against an agent the caller owns.",
@@ -51251,9 +52346,81 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/attachments/{attachment_id}": {
+      "get": {
+        "description": "Stream a file that came with a comment synced from the support tracker.\n\n**The same ownership check the screenshot route applies**, and for the\nsame reason: this is the reporter's own thread, and an admin reads it in\nthe course of supporting them. ``_owned_or_admin`` runs first and the\nlookup is then scoped to that report, so naming another report's\nattachment id answers 404 rather than serving it.\n\n404 covers three states on purpose \u2014 no such file, bytes not fetched yet,\nand a file that could not be fetched at all. They are one answer to a\nreader (the picture is not here), and the page says which by rendering\nthe filename in the image's place rather than by reading a status code.\n\nThe headers mirror :func:`get_screenshot`'s. ``nosniff`` is the\nload-bearing one here rather than a copied habit: the media type is the\ntracker's string about a file somebody outside this instance uploaded, so\na browser must not be free to decide it knows better. Anything that is\nnot an image is sent as a download rather than opened on this origin.",
+        "operationId": "get_comment_attachment_api_issues__issue_id__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Comment Attachment",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.",
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -51319,6 +52486,103 @@
           }
         },
         "summary": "Add Comment",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
+      "post": {
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.",
+        "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Media Type"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Comment Upload",
         "tags": [
           "issues"
         ]
@@ -51438,6 +52702,78 @@
           }
         },
         "summary": "Put Screenshot",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/uploads/{upload_id}": {
+      "get": {
+        "description": "Stream a file the reporter attached to one of their own comments.\n\n**A separate route segment from inbound's ``/attachments/``, and it has\nto be.** The two read different tables, and an id minted here can equal a\ntracker's id \u2014 one route trying both would authorize a file with the\nother direction's rules and serve the wrong bytes to a caller who is\ngenuinely allowed to see *a* file with that id. Staying off\n``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,\nwhich is correct: a reporter's own upload is never referenced from a\nmarkdown body.\n\nEverything below the authorization is :func:`_serve_stored_file`, the\nsame function :func:`get_comment_attachment` calls \u2014 the id\nre-validation, the containment, the inline allowlist and the headers are\none security contract and they get one copy. What is left here is the\npart that genuinely differs: which table the row comes from, and that the\nfile on disk is named by its own primary key rather than by a tracker's\nid. The media type it carries was chosen by the person who picked the\nfile rather than by a tracker \u2014 a different author, the same trust level.",
+        "operationId": "get_comment_upload_api_issues__issue_id__uploads__upload_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Comment Upload",
         "tags": [
           "issues"
         ]
@@ -62036,7 +63372,7 @@
         ]
       },
       "put": {
-        "description": "Edit a flea-market entity. Owner or admin.\n\nv37 edit feature semantics:\n\n* **Type is locked** \u2014 passing ``type`` that differs from the\n  stored row returns 400 ``type_locked``. Replacing one form\n  factor with another is a fresh upload, not an edit.\n* **Display-name change** is allowed. Without a bundle change it\n  flips the live slug immediately (mirrors rename-on-archive).\n  Combined with a bundle change the rename is deferred \u2014 only the\n  staged version dir is renamed; live keeps the prior slug until\n  promotion, so existing installers never see a slug\u2260content pair\n  mid-review.\n* **Bundle change** creates a new version: bake into\n  ``versions/v<N+1>/plugin/``, run guardrails, on approval copy\n  to the live ``plugin/`` dir + bump ``version_no`` + append\n  ``version_history``. The prior version dir stays so rollback\n  can copy it forward.\n* **Block-while-pending**: gates on the latest submission's status\n  directly (``status IN ('pending_inline','pending_llm')``),\n  independent of ``visibility_status``. Under deferred promotion\n  v2+ edits leave the entity ``approved`` through the LLM review\n  window, so a visibility-only check would never fire. Returns 409\n  ``prior_version_pending``; owner waits for the verdict; the\n  detail page auto-refreshes.\n* **Metadata-only edit** (no ``file`` posted) skips the bundle\n  pipeline and the version bump.",
+        "description": "Edit a flea-market entity. Owner or admin.\n\nv37 edit feature semantics:\n\n* **Type is locked** \u2014 passing ``type`` that differs from the\n  stored row returns 400 ``type_locked``. Replacing one form\n  factor with another is a fresh upload, not an edit.\n* **Display-name change** is allowed. Without a bundle change it\n  flips the live slug immediately (mirrors rename-on-archive).\n  Combined with a bundle change the rename is deferred \u2014 only the\n  staged version dir is renamed; live keeps the prior slug until\n  promotion, so existing installers never see a slug\u2260content pair\n  mid-review.\n* **Bundle change** creates a new version: bake into\n  ``versions/v<N+1>/plugin/``, run guardrails, on approval copy\n  to the live ``plugin/`` dir + bump ``version_no`` + append\n  ``version_history``. The prior version dir stays so rollback\n  can copy it forward.\n* **Access-tier change** (``private`` <-> ``everyone``, issue #1133):\n  private\u2192everyone re-enters the same guardrail/LLM review pipeline a\n  fresh ``access=everyone`` upload does and lands on ``pending`` \u2014 it\n  NEVER jumps straight to ``approved``, which would publish an\n  unreviewed bundle. everyone\u2192private is cheap: a plain visibility\n  flip, no review. See :func:`_apply_access_tier_change`.\n* **Block-while-pending**: gates on the latest submission's status\n  directly (``status IN ('pending_inline','pending_llm')``),\n  independent of ``visibility_status``. Under deferred promotion\n  v2+ edits leave the entity ``approved`` through the LLM review\n  window, so a visibility-only check would never fire. Returns 409\n  ``prior_version_pending``; owner waits for the verdict; the\n  detail page auto-refreshes.\n* **Metadata-only edit** (no ``file`` posted) skips the bundle\n  pipeline and the version bump.",
         "operationId": "update_entity_api_store_entities__entity_id__put",
         "parameters": [
           {

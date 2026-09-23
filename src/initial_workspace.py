@@ -660,6 +660,93 @@ def resolve_prompt(kind: str, conn=None) -> tuple[Optional[str], str]:
     return (meta.get("content"), "editor")
 
 
+def _agent_bindings_repo():
+    """Indirection point so tests can substitute a fake without reaching into
+    the registry. Kept module-level (not inlined) for that reason."""
+    from src.repositories import agent_prompt_bindings_repo
+
+    return agent_prompt_bindings_repo()
+
+
+def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
+    """Content of the repo file an agent's system prompt is bound to, or
+    ``None`` to use ``agents.system_prompt``.
+
+    ``None`` is returned for every non-git outcome — unbound, editor mode, no
+    IWT clone, file absent, unreadable, empty after trimming, path escaping
+    the clone, or a DuckDB app-state backend with no bindings table to
+    consult. The caller always has
+    ``agents.system_prompt`` to fall back to, and an agent spawned with a
+    stale prompt beats one spawned with no persona at all.
+
+    The containment check is repeated here rather than trusted from bind
+    time: ``git_path`` comes from the database, and bind-time validation is
+    not a substitute for a read-time check (same reasoning as
+    :func:`resolve_prompt`).
+    """
+    agent_id = agent_row.get("id")
+    if not agent_id:
+        return None
+
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        meta = _agent_bindings_repo().get(str(agent_id))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.exception("resolve_agent_prompt(%s): binding lookup failed", agent_id)
+        return None
+
+    if (meta.get("source_mode") or "editor") != "git":
+        return None
+    rel_path = meta.get("git_path")
+    if not rel_path:
+        return None
+
+    iwt_root = _iwt_snapshot()
+    if iwt_root is None:
+        return None
+    target = iwt_root / rel_path
+    if _is_within(iwt_root, target) and target.is_file():
+        # Bind-time validation proved the file READABLE then, not now: a later
+        # sync can replace it with invalid UTF-8 or something unreadable. An
+        # escaping exception would surface far from here — the chat manager
+        # catches it around the whole profile build and ships a static
+        # profile, Kai ships no overlay — so the persona would be lost by a
+        # route that never mentions prompts. Funnel it into the fallback.
+        try:
+            content = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            logger.warning(
+                "resolve_agent_prompt(%s): git-bound to %r but the file could not be read — "
+                "falling back to the stored prompt",
+                agent_id,
+                rel_path,
+            )
+            return None
+        # A blank bound file is not a persona. Returning it would be truthy
+        # at the callsite, suppress the stored fallback, and then strip to
+        # empty — leaving the agent with no profile at all.
+        if not content.strip():
+            logger.warning(
+                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — "
+                "falling back to the stored prompt",
+                agent_id,
+                rel_path,
+            )
+            return None
+        return content
+
+    logger.warning(
+        "resolve_agent_prompt(%s): git-bound to %r but the file is absent from the IWT clone — "
+        "falling back to the stored prompt",
+        agent_id,
+        rel_path,
+    )
+    return None
+
+
 def list_seed_files(rel_dir: str) -> List[Path]:
     """Enumerate seed files under a repo-relative directory, with IWT
     clone winning over the bundle as a whole. Used by the connector

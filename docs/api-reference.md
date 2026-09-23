@@ -1333,9 +1333,29 @@ the owner route does.
 
 ### `/api/admin/sessions` — Session management (admin)
 
+`GET /list`, `/kpis` and `/facets` read `usage_session_summary`; `/search`
+also reads the transcripts themselves. It matches the session id, the
+session-analysis task label/summary, and then the file's own text — on
+demand, never indexed — for the sessions the other filters select, and
+reports what it could NOT read (`candidates`, `scanned`, `unsearched`,
+`unreadable`, `complete`, `stopped`) so a bounded scan cannot pass for an
+exhaustive one. `q` needs two characters. See
+[`observability.md`](observability.md) → *Finding a session by what it was
+about*.
+
+`PUT`/`DELETE …/{username}/{session_file}/annotation` carry the one thing on
+the page a person writes rather than a machine: tags, a note, a review state
+and a good/bad call, with who/when. The PUT is **partial** — only the fields
+in the body are written, and `null` clears a field where leaving it out
+leaves it alone — so rating a session never drops somebody else's tags.
+Postgres-only (`session_annotations`, 0138); a DuckDB instance answers the
+typed `501`.
+
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
 - /api/admin/sessions/list
+- /api/admin/sessions/search
+- /api/admin/sessions/{username}/{session_file}/annotation
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 
@@ -1432,6 +1452,14 @@ synced IWT clone for the bind-git file picker.
 - /api/admin/prompts/{kind}/source
 - /api/admin/prompts/{kind}/bind-git
 - /api/admin/prompts/{kind}/preview
+- /api/admin/agents/{agent_id}/prompt-binding
+- /api/admin/agents/prompt-bindings
+
+An agent profile's system prompt binds the same way (`GET`/`PUT`/`DELETE` on
+`/api/admin/agents/{agent_id}/prompt-binding`, admin-only): `PUT` points it at
+a file in the IWT clone, after which the prompt is read from the repo on every
+spawn and the agent's owner gets `409 source_owned` from
+`PUT /api/v1/agents/{id}`. Requires the Postgres app-state backend.
 
 ### `/api/admin/bigquery` — BigQuery diagnostics
 
@@ -3142,7 +3170,10 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues
 - /api/issues/{issue_id}
 - /api/issues/{issue_id}/screenshot
+- /api/issues/{issue_id}/attachments/{attachment_id}
+- /api/issues/{issue_id}/uploads/{upload_id}
 - /api/issues/{issue_id}/comments
+- /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
@@ -3191,12 +3222,53 @@ the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
 `404 issue_not_found`, never `403` — ids must not be probeable.
 `POST /api/issues/{issue_id}/comments` (`{body}`) adds a follow-up; the
 reporter's own comment is stamped `author_kind: "reporter"`, an admin's
-`"admin"`.
+`"admin"`. A third value, `"support"`, is written only by the inbound tracker
+push and means the comment was written on the support tracker rather than on
+this instance: `admin` is an administrator HERE, who on a customer-run
+instance is the customer's own staff, and one word for both named the wrong
+organisation. Both of the first two reach the tracker; `support` never goes
+back to it.
 
 `PUT /api/issues/{issue_id}/screenshot` (raw `image/png` body, owner only)
 attaches one PNG (magic-byte checked, 3 MiB cap) under
 `{DATA_DIR}/issues/{id}/screenshot.png`; `GET .../screenshot` streams it back
 (reporter or admin) with a `frame-ancestors 'self'` CSP header.
+
+`GET /api/issues/{issue_id}/attachments/{attachment_id}` (reporter or admin)
+streams a file that came with a comment synced from the external support
+tracker. The push names each file as a ref and this instance fetches the
+bytes once, storing them under
+`{DATA_DIR}/issues/{id}/attachments/{attachment_id}`; the route answers `404`
+for a file that does not exist, one whose bytes have not been fetched yet and
+one that could not be fetched at all, because they are one answer to a reader
+and the thread says which by naming the file in the picture's place. Only
+allowlisted image types are served with their own media type and shown
+inline — everything else, `image/svg+xml` included, is handed back as
+`application/octet-stream` with a download disposition.
+
+`POST /api/issues/{issue_id}/comments/{comment_id}/uploads?filename=&media_type=`
+(reporter or admin, on a comment they wrote themselves) attaches one file to
+a comment that already exists. The body is the raw file and the
+`Content-Type` must be `application/octet-stream` — not
+`multipart/form-data`, and that is what stands in for a CSRF token: a
+cross-origin HTML form cannot set that type or send a raw binary body, so the
+request is preflighted rather than simple. The file's own type travels as the
+`media_type` query parameter, where it is data rather than a transport
+instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
+allowlist on the way in (a log or a zip is the commonest attachment after a
+screenshot), `413 upload_too_large` pointing at email for anything over.
+`GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
+one back with the same allowlist, headers and 404 posture as the inbound
+attachment route above. **A separate route segment from `/attachments/` on
+purpose**: the two read different tables, and an id minted here may equal a
+tracker's, so one route trying both would authorize a file with the other
+direction's rules.
+
+`POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
+(default `0`) saying how many uploads are coming on follow-up requests. It is
+what stops the outbound mirror sending the comment before its files exist —
+the same deferral, and the same deadline, as `expect_screenshot` on the
+report.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -3343,8 +3415,12 @@ Three behaviours a caller depends on. A change whose `updated_at` is not
 snapshots racing on one ticket cannot walk `status` backwards. Comments
 deduplicate on the tracker's own comment id, so a re-pushed thread inserts
 nothing and a comment Agnes itself sent is never re-imported. `author_kind`
-is taken verbatim and an unrecognised value is refused rather than
-defaulted.
+comes from the sender and an unrecognised value is refused rather than
+defaulted. The sender's `"admin"` is stored as `"support"`, the vocabulary this
+side keeps, because its `admin` is a tracker-side agent while ours is an
+administrator of this instance. `"support"` is accepted as itself too: no
+sender says it today, and accepting it is what lets the translation be
+retired rather than making one wire word mean opposite parties by direction.
 
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
 comments_added}`; `401 unauthorized`; `400 invalid_payload` /
@@ -3753,7 +3829,29 @@ caller's unsaved copy, narrowed to the patchable keys and used only to build
 the prompt. With no AI credential configured the endpoint answers
 `503 builder_llm_unavailable` and the form stays fully usable by hand.
 
+`POST /api/agents/{agent_id}/builder/engine-reply` (owner only) is the
+engine-backed builder's half of the same contract. The `/agents` page
+prefers a real chat session on the turn engine (`POST /api/chat/sessions`
+with `profile: "agent-builder"` and a `profile_context` of
+`{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
+default agent — never as the agent being edited); the assistant's reply
+streams over the ordinary WebSocket. The assistant hands its configuration
+over through the `agent_builder_propose` MCP tool (its one output channel —
+the tool posts `{patch}` here under the caller's own credential), or, as the
+fallback the profile allows, by ending the reply with a fenced
+`builder_patch` block. The page posts each tool call's argument and each final
+reply here as `{patch?, text?, config, plugin_candidates}` and the server does
+the parsing: `patch` wins over a trailer in `text`, `next_actions` and the
+engine's `sources` trailer are stripped, the same sanitizer as the turn
+endpoint runs (with `plugin_candidates` omitted — the tool has no picker to
+consult — plugin ids pass through for the page's own call to gate), and the
+answer is the same `{reply, patch, agent, suggestions, slots, engine}`
+envelope with `engine: "engine"` and `agent` always `null` — there is no
+`apply` on this path; Save is the only write. When the session cannot be
+opened (chat disabled, no chat grant), the page falls back to `builder/turn`.
+
 - /api/agents/{agent_id}/builder/turn
+- /api/agents/{agent_id}/builder/engine-reply
 ### `/api/sharing` — Owner-initiated sharing of Library items
 
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator
@@ -5223,7 +5321,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args` | no |
 | `TOOL_CALL_END` | `result` | no |
-| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |

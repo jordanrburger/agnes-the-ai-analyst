@@ -27,6 +27,15 @@ def _auth_client(seeded_app, token: str):
     return client
 
 
+def _headers(html: str) -> list[str]:
+    """The list table's header cells, in order. Category is absent from both:
+    the seeded instance has no tracker that categorizes. The row's own order
+    is pinned in `tests/test_issue_row_identity.py`."""
+    thead = html[html.index('id="iss-table"') :]
+    thead = thead[: thead.index("</thead>")]
+    return re.findall(r"<th>([^<]*)</th>", thead)
+
+
 class TestMeIssuesPage:
     def test_renders_for_entitled_user(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
@@ -46,6 +55,7 @@ class TestMeIssuesPage:
         assert "My reports" in html
         # The reporter's own filings, not the admin queue's Reporter column.
         assert "<th>Reporter</th>" not in html
+        assert _headers(html) == ["ID", "Title", "Status", "Updated", "Created"]
 
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
@@ -77,7 +87,7 @@ class TestAdminIssuesPage:
 
         assert 'id="iss-page"' in html
         assert 'data-mode="admin"' in html
-        assert "<th>Reporter</th>" in html
+        assert _headers(html) == ["ID", "Title", "Reporter", "Status", "Updated", "Created"]
         assert 'id="iss-resolve-btn"' in html
         assert "issue_pages.js" in html
         assert "Issue reports" in html

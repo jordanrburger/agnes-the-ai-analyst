@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get
+from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
 sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
@@ -128,7 +128,7 @@ def list_sessions(
     category: str | None = typer.Option(
         None,
         "--category",
-        help="Analysed task category (see `/admin/session-analysis`). Needs Postgres.",
+        help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres.",
     ),
     q: str | None = typer.Option(
         None,
@@ -136,6 +136,16 @@ def list_sessions(
         "--query",
         "-q",
         help="Search session_id or filename",
+    ),
+    tag: str | None = typer.Option(None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."),
+    review: str | None = typer.Option(
+        None,
+        "--review",
+        help="Review queue: 'needs_review' (the extraction flagged it, or somebody asked), "
+        "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
+    ),
+    rating: str | None = typer.Option(
+        None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."
     ),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset"),
@@ -176,6 +186,12 @@ def list_sessions(
         params["only_errors"] = "true"
     if q:
         params["q"] = q
+    if tag:
+        params["tag"] = tag
+    if review:
+        params["review"] = review
+    if rating:
+        params["rating"] = rating
 
     resp = api_get("/api/admin/sessions/list", params=params)
     _handle_error(resp, "sessions list")
@@ -235,6 +251,216 @@ def list_sessions(
         f"Showing {shown_lo}–{shown_hi} of {total}."
         + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
     )
+
+
+@sessions_app.command("annotate")
+def annotate(
+    user: str = typer.Argument(..., help="The e-mail in the User column, or the on-disk session directory"),
+    session_file: str = typer.Argument(..., help="The session's filename, e.g. 8b1d-claude.jsonl"),
+    tag: list[str] = typer.Option(
+        None, "--tag", help="Set the tags (repeatable). Passing none leaves existing tags alone; --tag '' clears them."
+    ),
+    note: str | None = typer.Option(None, "--note", help="Free-text note. Pass '' to clear it."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed', or '' to say nothing either way."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="Your own call: 'good', 'bad', or '' for none."),
+    remove: bool = typer.Option(False, "--remove", help="Delete the annotation entirely."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Record what a human thinks of one session.
+
+    Partial by design: what you do not pass is left as it is, so adding a
+    rating never drops somebody else's tags. An empty string CLEARS a field
+    — that is a different instruction from leaving it out.
+
+    Needs the Postgres app-state backend (`session_annotations` is PG-only);
+    on a DuckDB instance this refuses with a typed 501 rather than
+    pretending to have stored something.
+    """
+    path = f"/api/admin/sessions/{_seg(user)}/{_seg(session_file)}/annotation"
+
+    if remove:
+        resp = api_delete(path)
+        _handle_error(resp, "session annotation")
+        # 204, no body: "already gone" and "just removed" are the same success.
+        # `--json` still has to emit JSON — a caller that asked for a parseable
+        # answer gets one on every path, or the flag is a promise the command
+        # keeps only sometimes.
+        if as_json:
+            typer.echo(json_lib.dumps({"removed": True, "session_file": session_file}, indent=2))
+            return
+        typer.echo("Annotation removed.")
+        return
+
+    body: dict = {}
+    if tag:
+        # `--tag ''` is the clear; anything else is the new set.
+        body["tags"] = [t for t in tag if t]
+    if note is not None:
+        body["note"] = note or None
+    if review is not None:
+        body["review_state"] = review or None
+    if rating is not None:
+        body["rating"] = rating or None
+    if not body:
+        typer.echo("Nothing to set. Pass --tag, --note, --review, --rating, or --remove.", err=True)
+        raise typer.Exit(2)
+
+    resp = api_put(path, json=body)
+    _handle_error(resp, "session annotation")
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"{data.get('session_file')}")
+    typer.echo(f"  tags    {', '.join(data.get('tags') or []) or '—'}")
+    typer.echo(f"  review  {data.get('review_state') or '—'}")
+    typer.echo(f"  rating  {data.get('rating') or '—'}")
+    if data.get("note"):
+        typer.echo(f"  note    {data['note']}")
+    # Who and when, always: an annotation nobody owns is a rumour.
+    typer.echo(f"  by      {data.get('updated_by_email') or '—'} at {data.get('updated_at') or '—'}")
+
+
+@sessions_app.command("search")
+def search_sessions(
+    term: str = typer.Argument(..., help="Text to look for in the transcripts, summaries and ids"),
+    since: str = typer.Option("7d", "--since", help="How far back to look (e.g. 1h, 24h, 7d, 30d)"),
+    anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: 'uploaded' (default) or 'started'"),
+    user: str | None = typer.Option(None, "--user", "-u", help="Filter to a single user (exact e-mail)"),
+    model: str | None = typer.Option(None, "--model", help="Filter by primary model name"),
+    source: str | None = typer.Option(None, "--source", help="'chat' (exported web chat) or 'cli' (Claude Code)"),
+    outcome: str | None = typer.Option(
+        None,
+        "--outcome",
+        help="Session-analysis verdict: 'succeeded', 'failed' or 'unknown'. Needs Postgres.",
+    ),
+    category: str | None = typer.Option(
+        None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
+    ),
+    errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
+    tag: str | None = typer.Option(None, "--tag", help="Only sessions carrying this reviewer tag. Needs Postgres."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed' or 'unreviewed'. Needs Postgres."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
+    limit: int = typer.Option(50, "--limit", help="Rows to print (1–200)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Find sessions by what they were ABOUT.
+
+    `list --q` matches session ids and filenames. This reads the transcripts
+    too — on demand, never indexed — for the sessions the other filters
+    select, plus the analysis pipeline's own task summaries where they exist.
+
+    The read budget is finite, and the coverage line says what it did NOT
+    read: a window too large to search looks exactly like a window with
+    nothing in it otherwise.
+
+    Scope: server, always, and there is no second one to choose between.
+    Every other user's transcripts exist only where they were collected, so
+    a `--scope local` would be an empty answer dressed as a search and a
+    `--scope auto` would be this. The command-UX standard's scope model
+    governs commands that must decide BETWEEN places to look (`agnes query`,
+    `agnes search`); what it asks of a single-scope command is that the
+    output say where it looked and never narrow silently — the `[scope]`
+    note below and the coverage line do exactly that.
+    """
+    params: dict = {
+        "q": term,
+        "since_minutes": _parse_since(since),
+        "anchor": anchor,
+        "limit": limit,
+    }
+    for key, value in (
+        ("username", user),
+        ("model", model),
+        ("source", source),
+        ("outcome", outcome),
+        ("category", category),
+        # The same filters the listing takes: a search is a narrowing of the
+        # same window, and a filter that exists on one and not the other
+        # sends the operator back to the page to do half the job.
+        ("tag", tag),
+        ("review", review),
+        ("rating", rating),
+    ):
+        if value:
+            params[key] = value
+    if errors_only:
+        params["only_errors"] = "true"
+
+    # Origin, stated rather than assumed — same `[scope]` convention as
+    # `agnes query`'s auto-fallback note.
+    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
+
+    resp = api_get("/api/admin/sessions/search", params=params)
+    _handle_error(resp, "sessions search")
+    data = resp.json()
+
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+
+    info = data.get("search") or {}
+    rows = data.get("rows", [])
+    if not rows:
+        # `!r` rather than hand-quoting: the repo's SQL-identifier guard reads
+        # a quoted `{…}` in a literal as a hand-escaped identifier, and it is
+        # right to — this is the one place in the file where it isn't one.
+        typer.echo(f"No session in this window mentions {term!r}.")
+        typer.echo(_coverage_line(info))
+        typer.echo("Widen the window with --since, or drop a filter, to search more sessions.")
+        return
+
+    header = f"{'When':<17} {'User':<20} {'Match':<11} {'File':<24} Evidence"
+    typer.echo(header)
+    typer.echo("-" * min(len(header) + 40, 120))
+    for r in rows:
+        when = _fmt_ts(r.get("started_at"))
+        uname = (r.get("username") or "—")[:20]
+        # WHERE it matched travels with the row: a hit in a filename and a
+        # hit in what someone actually asked are not the same evidence.
+        kind = {"name": "id", "summary": "summary", "transcript": "transcript"}.get(r.get("match"), "—")
+        fname = (r.get("session_file") or "").split("/")[-1][:24]
+        snippet = (r.get("snippet") or "").replace("\n", " ")[:60]
+        typer.echo(f"{when:<17} {uname:<20} {kind:<11} {fname:<24} {snippet}")
+
+    typer.echo("")
+    matched = info.get("matched", len(rows))
+    # One page, no cursor: matches are recomputed per request, so an offset
+    # would re-read the same transcripts only to skip them.
+    more = f" Only the first {len(rows)} are listed — narrow --since or a filter." if matched > len(rows) else ""
+    typer.echo(f"{matched} match(es). {_coverage_line(info)}{more}")
+
+
+def _coverage_line(info: dict) -> str:
+    """What the search read, and what it did not.
+
+    Printed on every search, hit or miss, because the honest answer to "is it
+    in there?" depends on how much of "there" was actually read.
+    """
+    candidates = info.get("candidates", 0)
+    if info.get("complete"):
+        return f"Searched every session in this window ({candidates})."
+    parts = []
+    if info.get("unsearched"):
+        names = {
+            "candidate_cap": "too many sessions in this window",
+            "file_cap": "the per-search file budget ran out",
+            "byte_cap": "the per-search read budget ran out",
+            "deadline": "the search ran out of time",
+        }
+        # Every cap that fired: two can bite in one request, and naming one
+        # sends the reader to narrow the wrong thing.
+        reasons = [names.get(r, r) for r in (info.get("stopped") or [])]
+        why = " and ".join(reasons) if reasons else "the search stopped early"
+        parts.append(f"{info['unsearched']} of {candidates} session(s) NOT searched — {why}")
+    if info.get("unreadable"):
+        parts.append(f"{info['unreadable']} transcript(s) could not be read")
+    parts.append(f"{info.get('scanned', 0)} transcript(s) read")
+    return "Partial: " + "; ".join(parts) + "."
 
 
 def _handle_transcript_error(resp) -> None:

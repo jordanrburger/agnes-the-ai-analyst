@@ -86,6 +86,43 @@
 .obs-table-footer { display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--border-light, #f3f4f6); }
 .obs-row-count { color: var(--text-secondary, #6b7280); font-size: 12px; }
+/* The annotation editor + the chips that stand in for it in the table. */
+.sx-annot { border:1px solid var(--ds-border); border-radius:10px; padding:0; max-width:520px; width:92vw;
+  background:var(--ds-surface); color:var(--ds-text-primary); }
+.sx-annot::backdrop { background:rgba(0,0,0,0.35); }
+.sx-annot-form { display:flex; flex-direction:column; gap:8px; padding:20px; }
+.sx-annot h2 { font-size:15px; margin:0; }
+.sx-annot-file { margin:0; font-size:12px; color:var(--ds-text-muted); word-break:break-all; }
+.sx-annot label { font-size:12px; font-weight:600; }
+.sx-annot-hint { font-weight:400; color:var(--ds-text-muted); }
+.sx-annot input[type="text"], .sx-annot textarea { width:100%; box-sizing:border-box; font:inherit;
+  padding:6px 8px; border:1px solid var(--ds-border); border-radius:6px;
+  background:var(--ds-surface); color:var(--ds-text-primary); }
+.sx-annot-group { border:1px solid var(--ds-border); border-radius:6px; padding:6px 10px; margin:0;
+  display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+.sx-annot-group legend { font-size:12px; font-weight:600; padding:0 4px; }
+.sx-annot-group label { font-weight:400; display:inline-flex; gap:4px; align-items:center; }
+.sx-annot-sig { margin:0; font-size:11px; color:var(--ds-text-muted); min-height:14px; }
+.sx-annot-error { margin:0; font-size:12px; color:var(--ds-accent-danger-ink); }
+.sx-annot-actions { display:flex; gap:8px; align-items:center; }
+.sx-annot-spacer { flex:1; }
+.sx-tagchip { display:inline-block; padding:1px 6px; margin:1px 2px 1px 0; border-radius:999px;
+  font-size:11px; border:1px solid var(--ds-border); color:var(--ds-text-secondary); }
+.sx-review-btn { background:none; border:1px dashed var(--ds-border); border-radius:6px; cursor:pointer;
+  font:inherit; font-size:11px; padding:2px 6px; color:var(--ds-text-muted); }
+.sx-review-btn:hover { border-style:solid; color:var(--ds-text-primary); }
+/* The search's honesty line: what was read, and what was not. */
+.sx-search-note { padding: 8px 12px; margin: 0 0 8px; border-radius: 6px; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); background: var(--ds-surface-subtle, #f9fafb);
+  border: 1px solid var(--ds-border, #e5e7eb); }
+.sx-search-note.is-partial { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  border-color: var(--ds-accent-warn-line); }
+.sx-snippet td { padding: 0 12px 10px 12px; border-top: 0; }
+.sx-snippet-body { display: flex; gap: 8px; align-items: baseline; font-size: 12px;
+  color: var(--ds-text-secondary, #6b7280); }
+.sx-snippet-body q { font-style: normal; }
+.sx-match { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 /* The stat tile's trend: a recessive 12-point line with the current period
    accented, per the dataviz stat-tile contract (value + trend). The line is
    a MARK, so it carries the colour; the tile's number and label stay in text
@@ -244,6 +281,30 @@ remain in the table above either way.">Failing tools in this window</h3>
                        {'value': 'unknown', 'label': 'Not analyzed'},
                      ]) }}
     </div>
+    {# Same rule as Outcome: hidden wholesale where annotations cannot be
+       read, because an always-empty filter is worse than no filter. #}
+    <div class="obs-filter" id="sx-review-cell" hidden>
+      <label for="sx-review">Review</label>
+      <select id="sx-review" class="obs-select ds-dropdown-native">
+        <option value="">Any</option>
+        <option value="needs_review">Needs review</option>
+        <option value="reviewed">Reviewed</option>
+        <option value="unreviewed">Not looked at</option>
+      </select>
+      {{ ds.dropdown(id='sx-review-dd', target='sx-review', aria_label='Filter by review state',
+                     options=[
+                       {'value': '', 'label': 'Any'},
+                       {'value': 'needs_review', 'label': 'Needs review'},
+                       {'value': 'reviewed', 'label': 'Reviewed'},
+                       {'value': 'unreviewed', 'label': 'Not looked at'},
+                     ]) }}
+    </div>
+    <div class="obs-filter" id="sx-tag-cell" hidden>
+      <label for="sx-tag">Tag</label>
+      <select id="sx-tag" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
+      {{ ds.dropdown(id='sx-tag-dd', target='sx-tag', aria_label='Filter by tag',
+                     options=[{'value': '', 'label': 'Any'}]) }}
+    </div>
     <div class="obs-filter">
       <label class="obs-checkbox">
         <input type="checkbox" id="sx-errors" />
@@ -251,8 +312,8 @@ remain in the table above either way.">Failing tools in this window</h3>
       </label>
     </div>
     <div class="obs-filter obs-filter-grow">
-      <label for="sx-q">Search (session id / filename)</label>
-      <input id="sx-q" type="search" placeholder="abc-123…" />
+      <label for="sx-q">Search (id, summary or transcript)</label>
+      <input id="sx-q" type="search" placeholder="revenue reconciliation…" />
     </div>
     <div class="obs-filter-actions">
       {{ ds.button('Reset', variant='secondary', size='sm',
@@ -260,7 +321,47 @@ remain in the table above either way.">Failing tools in this window</h3>
     </div>
   </section>
 
+  {# One editor, reused for whichever row is open: a per-row form would put
+     forty textareas in the DOM to serve the one somebody clicks. #}
+  <dialog id="sx-annot" class="sx-annot">
+    <form method="dialog" class="sx-annot-form">
+      <h2 id="sx-annot-title">Annotate session</h2>
+      <p class="sx-annot-file" id="sx-annot-file"></p>
+
+      <label for="sx-annot-tags">Tags <span class="sx-annot-hint">comma separated</span></label>
+      <input id="sx-annot-tags" type="text" placeholder="billing, escalation" />
+
+      <label for="sx-annot-note">Note</label>
+      <textarea id="sx-annot-note" rows="4" placeholder="What should the next person know?"></textarea>
+
+      <fieldset class="sx-annot-group">
+        <legend>Review</legend>
+        <label><input type="radio" name="sx-annot-review" value="" /> Not looked at</label>
+        <label><input type="radio" name="sx-annot-review" value="needs_review" /> Needs review</label>
+        <label><input type="radio" name="sx-annot-review" value="reviewed" /> Reviewed</label>
+      </fieldset>
+
+      <fieldset class="sx-annot-group">
+        <legend>Your call <span class="sx-annot-hint">separate from the analysis verdict</span></legend>
+        <label><input type="radio" name="sx-annot-rating" value="" /> No call</label>
+        <label><input type="radio" name="sx-annot-rating" value="good" /> Good</label>
+        <label><input type="radio" name="sx-annot-rating" value="bad" /> Bad</label>
+      </fieldset>
+
+      <p class="sx-annot-sig" id="sx-annot-sig"></p>
+      <p class="sx-annot-error" id="sx-annot-error" hidden></p>
+
+      <div class="sx-annot-actions">
+        {{ ds.button('Remove annotation', variant='secondary', size='sm', type='button', id='sx-annot-remove') }}
+        <span class="sx-annot-spacer"></span>
+        {{ ds.button('Cancel', variant='secondary', size='sm', type='button', id='sx-annot-cancel') }}
+        {{ ds.button('Save', variant='primary', size='sm', type='button', id='sx-annot-save') }}
+      </div>
+    </form>
+  </dialog>
+
   <section class="obs-table-wrap">
+    <div id="sx-search-note" class="sx-search-note" hidden></div>
     <table class="obs-table" id="sx-table">
       <thead id="sx-thead"></thead>
       <tbody id="sx-rows">
@@ -282,6 +383,13 @@ remain in the table above either way.">Failing tools in this window</h3>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script>
 (function() {
+  const MAX_TAG_LENGTH = 40;
+  // Mirrors `canonical_tags` + the API's bound, in that order. A value that
+  // is still too long after normalizing is dropped, not cut down.
+  function normalizeTag(raw) {
+    const tag = String(raw).replace(/\s+/g, ' ').trim().toLowerCase();
+    return tag.length > MAX_TAG_LENGTH ? '' : tag;
+  }
   const state = readUrl();
   function readUrl() {
     const p = new URLSearchParams(location.search);
@@ -295,6 +403,25 @@ remain in the table above either way.">Failing tools in this window</h3>
       // anchor gets two lines down.
       source:      ['chat', 'cli'].includes(p.get('source')) ? p.get('source') : '',
       outcome:     ['succeeded', 'failed', 'unknown'].includes(p.get('outcome')) ? p.get('outcome') : '',
+      // Whitelisted for the same reason as `source` above: a link carrying
+      // an unknown value must not turn the page into a 422 it swallows.
+      review:      ['needs_review', 'reviewed', 'unreviewed'].includes(p.get('review')) ? p.get('review') : '',
+      // A tag is free text, so there is no list to check it against. It IS
+      // normalized the way the server normalizes it — trimmed, whitespace
+      // collapsed, lowercased — because the server refuses a tag that
+      // normalizes to nothing or overruns the cap, and a 422 from a
+      // hand-edited link is swallowed by every loader below and leaves the
+      // page on "Loading…" for good.
+      //
+      // Normalize, then DROP what is too long — never truncate it.
+      // Lowercasing is not length-preserving in Unicode (`İ` lowercases to
+      // two code points), so slicing the result to the cap queries a PREFIX
+      // of what the link asked for, which can match a real but different
+      // tag: worse than showing nothing, because it looks like an answer.
+      // Same reasoning `canonical_tags` gives for keeping normalization and
+      // bounds apart on the server. The recovery further down clears the
+      // filter if the instance cannot serve annotation filters at all.
+      tag:         normalizeTag(p.get('tag') || ''),
       // The window anchor the API takes on /list, /kpis AND /facets. The page
       // has no control for it yet, but it is read here and sent on all three
       // so a deep link (or a future control) can never leave the dropdowns
@@ -313,6 +440,8 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
     if (state.outcome) p.set('outcome', state.outcome);
+    if (state.review) p.set('review', state.review);
+    if (state.tag) p.set('tag', state.tag);
     if (state.anchor !== 'uploaded') p.set('anchor', state.anchor);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
@@ -325,6 +454,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   const winSel = $('sx-window'), fUser = $('sx-user'), fModel = $('sx-model');
   const fSource = $('sx-source'), fOutcome = $('sx-outcome');
   const fErr = $('sx-errors'), fQ = $('sx-q'), fReset = $('sx-reset');
+  const fReview = $('sx-review'), fTag = $('sx-tag');
   const thead = $('sx-thead'), tbody = $('sx-rows');
   const rowCount = $('sx-row-count'), prevBtn = $('sx-prev'), nextBtn = $('sx-next');
   const narrative = $('sx-narrative');
@@ -358,6 +488,7 @@ remain in the table above either way.">Failing tools in this window</h3>
 
   setSelect(winSel, String(state.window));
   setSelect(fOutcome, state.outcome);
+  setSelect(fReview, state.review);
   fErr.checked = state.only_errors;
   fQ.value = state.q;
 
@@ -369,6 +500,8 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
     if (state.outcome) p.set('outcome', state.outcome);
+    if (state.review) p.set('review', state.review);
+    if (state.tag) p.set('tag', state.tag);
     if (state.only_errors) p.set('only_errors', 'true');
     if (state.q) p.set('q', state.q);
     return p;
@@ -405,11 +538,28 @@ remain in the table above either way.">Failing tools in this window</h3>
   function recoverFromUnsupportedOutcome(err) {
     const unsupported = err && err.status === 501
       && err.body && err.body.error === 'requires_postgres_backend';
-    if (!unsupported || !state.outcome) return false;
-    state.outcome = '';
-    setSelect(fOutcome, '');
-    $('sx-outcome-cell').hidden = true;
-    outcomesAvailable = false;
+    if (!unsupported) return false;
+    // Either family of Postgres-only filter can be the one this instance
+    // cannot serve, and a link can carry both. Drop whichever are set.
+    let dropped = false;
+    if (state.outcome) {
+      state.outcome = '';
+      setSelect(fOutcome, '');
+      $('sx-outcome-cell').hidden = true;
+      outcomesAvailable = false;
+      dropped = true;
+    }
+    if (state.review || state.tag) {
+      state.review = '';
+      state.tag = '';
+      setSelect(fReview, '');
+      setSelect(fTag, '');
+      $('sx-review-cell').hidden = true;
+      $('sx-tag-cell').hidden = true;
+      annotationsAvailable = false;
+      dropped = true;
+    }
+    if (!dropped) return false;
     writeUrl();
     refreshOnFilter();
     return true;
@@ -476,16 +626,43 @@ remain in the table above either way.">Failing tools in this window</h3>
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
     fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
+    // Tags come from the data (see /facets), which returns the most-used
+    // ones only. An applied tag outside that list would leave the control
+    // reading "Any" beside a filtered table — a filter nobody can see and
+    // nobody can clear — so it is added back, without a count, because the
+    // count is exactly what the vocabulary did not tell us.
+    // A vocabulary the server could not read is not an empty one. Rebuilding
+    // the dropdown from `[]` would wipe the options already on screen and
+    // read as "nobody has tagged anything", which invites tagging something
+    // rather than warning that the filter beside it cannot be trusted.
+    if (d.tags_read_failed) {
+      $('sx-tag-cell').title = 'The tag list could not be read — this filter may be incomplete.';
+    } else {
+      $('sx-tag-cell').title = '';
+      const tagOptions = (d.tags || []).map(t => ({ value: t.tag, count: t.count }));
+      if (state.tag && !tagOptions.some(t => t.value === state.tag)) {
+        tagOptions.unshift({ value: state.tag, count: null });
+      }
+      fillSelect(fTag, tagOptions, state.tag);
+    }
   }
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
   const SOURCE_LABELS = { chat: 'Web chat', cli: 'Claude Code' };
+  //  Mirrors the endpoint's own `q` minimum (`min_length=2`). Below it the
+  //  page must not call /search at all: the API answers 422 and the debounce
+  //  fires on the first keystroke.
+  const MIN_SEARCH_CHARS = 2;
   function fillSelect(sel, items, current, labels) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
       const o = document.createElement('option');
       o.value = it.value;
-      o.textContent = ((labels && labels[it.value]) || it.value) + ' (' + it.count + ')';
+      // A null count means "in use, but the vocabulary did not say how
+      // often" — an applied tag outside the top 50. `(null)` would be worse
+      // than no number at all.
+      const label = (labels && labels[it.value]) || it.value;
+      o.textContent = it.count == null ? label : label + ' (' + it.count + ')';
       sel.appendChild(o);
     });
     if (current) sel.value = current;
@@ -525,7 +702,13 @@ remain in the table above either way.">Failing tools in this window</h3>
     const seq = nextSeq('kpis');
     let d;
     try {
-      d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+      // The tiles describe the WINDOW, never the text match: their counters
+      // are SQL aggregates and cannot see inside a transcript, so narrowing
+      // them by a term the SQL matches differently would make the tiles and
+      // the rows beneath them describe two different populations.
+      const kp = buildBase();
+      kp.delete('q');
+      d = await get('/api/admin/sessions/kpis?' + kp.toString());
     } catch (e) {
       // Only the newest request may paint — an ERROR included. An older
       // request failing after a newer one succeeded would otherwise wipe
@@ -682,10 +865,15 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (state.model)       bits.push('model: ' + escapeHtml(state.model));
     if (state.source)      bits.push('surface: ' + escapeHtml(SOURCE_LABELS[state.source] || state.source));
     if (state.only_errors) bits.push('errors only');
-    if (state.q)           bits.push('search: "' + escapeHtml(state.q) + '"');
+    // NOT the search term. These totals come from `/kpis`, which is asked
+    // WITHOUT `q` on purpose (SQL aggregates cannot match inside a
+    // transcript) — listing it as a filter would put the whole window's
+    // numbers under a label claiming they describe the matches, while the
+    // search note three lines below says the opposite.
     const f = bits.length ? ' · filters: ' + bits.join(', ') : '';
+    const scope = state.q ? ' · whole window, not the text search' : '';
     if (d.sessions_total === 0) {
-      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + '.';
+      narrative.innerHTML = '<b>No sessions</b> in ' + win + f + scope + '.';
       return;
     }
     narrative.innerHTML =
@@ -693,18 +881,30 @@ remain in the table above either way.">Failing tools in this window</h3>
       ' · <b>' + fmtN(d.distinct_users) + '</b> users' +
       ' · <b>' + fmtN(d.error_sessions) + '</b> with errors' +
       ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' +
-      ' · ' + costPhrase(d) + f + '.';
+      ' · ' + costPhrase(d) + f + scope + '.';
   }
 
   async function loadTable() {
     const seq = nextSeq('table');
     tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">Loading…</td></tr>';
+    // A search term routes to /search, which reads the transcripts as well as
+    // the ids — /list's own `q` is an id/filename predicate in SQL and would
+    // answer without ever opening a file.
+    //
+    // Below the endpoint's own minimum the page must NOT call it: one
+    // character is a 422, and the debounce fires on the first keystroke, so
+    // every search began by replacing the rows with "Could not load these
+    // sessions". A one-character term falls back to the id/filename listing,
+    // which is what it can honestly answer, and the note says so.
+    const term = state.q || '';
+    const searching = term.length >= MIN_SEARCH_CHARS;
     const p = buildBase();
     p.set('sort', state.sort);
-    p.set('limit', '50'); p.set('offset', state.offset);
+    p.set('limit', '50');
+    if (!searching) p.set('offset', state.offset);
     let d;
     try {
-      d = await get('/api/admin/sessions/list?' + p.toString());
+      d = await get('/api/admin/sessions/' + (searching ? 'search' : 'list') + '?' + p.toString());
     } catch (e) {
       if (isStale('table', seq)) return;
       if (recoverFromUnsupportedOutcome(e)) return;
@@ -712,12 +912,76 @@ remain in the table above either way.">Failing tools in this window</h3>
       return;
     }
     if (isStale('table', seq)) return;
+    // The search returns everything it matched in one page, so the listing's
+    // offset/next cursor do not apply to it.
+    if (searching) {
+      d = Object.assign({}, d, { total: d.search.matched, next_offset: null });
+    }
+    renderSearchNote(searching ? d.search : (term ? { tooShort: true } : null), d.rows.length);
     renderTable(d);
+  }
+
+  // What was read, and what was not. A window too large to scan looks exactly
+  // like a window with nothing in it unless the page says which one it is.
+  function renderSearchNote(info, shown) {
+    const el = $('sx-search-note');
+    if (!info) { el.hidden = true; el.className = 'sx-search-note'; el.textContent = ''; return; }
+    if (info.tooShort) {
+      el.textContent = 'Matching session ids and filenames only — type at least '
+        + MIN_SEARCH_CHARS + ' characters to search summaries and transcripts.';
+      el.className = 'sx-search-note';
+      el.hidden = false;
+      return;
+    }
+    const bits = [];
+    bits.push(fmtN(info.matched) + (info.matched === 1 ? ' session matches ' : ' sessions match ')
+              + '“' + escapeHtml(info.q) + '”');
+    if (info.complete) {
+      bits.push('every session in this window was searched (' + fmtN(info.candidates) + ')');
+    } else {
+      // Say the number that is missing, not a reassuring one. Each cause is
+      // separate: a cap that bit, and files that would not open.
+      if (info.unsearched) {
+        const names = {
+          candidate_cap: 'too many sessions in this window',
+          file_cap: 'the per-search file budget ran out',
+          byte_cap: 'the per-search read budget ran out',
+          deadline: 'the search ran out of time',
+        };
+        // Every cap that fired. Two can bite in one request, and naming
+        // only one sends the reader to narrow the wrong thing.
+        const reasons = (info.stopped || []).map(r => names[r] || r);
+        const why = reasons.length ? reasons.join(' and ') : 'the search stopped early';
+        bits.push(fmtN(info.unsearched) + ' of ' + fmtN(info.candidates)
+                  + ' session(s) were NOT searched — ' + why
+                  + '. Narrow the window or the filters to search the rest');
+      }
+      if (info.unreadable) {
+        bits.push(fmtN(info.unreadable) + ' transcript(s) could not be read — those sessions are unanswered, not empty');
+      }
+      bits.push(fmtN(info.scanned) + ' transcript(s) read');
+    }
+    // One page, no cursor: the matches are recomputed per request, so an
+    // offset would re-read the same files to skip them. Say which ones are
+    // on screen instead of implying these are all of them.
+    if (shown != null && info.matched > shown) {
+      bits.push('only the first ' + fmtN(shown) + ' are listed — narrow the filters to see the rest');
+    }
+    // Tiles above describe the window, never the text match: the counters
+    // behind them are SQL aggregates and cannot see inside a transcript.
+    bits.push('the tiles above cover the whole window');
+    el.innerHTML = bits.join(' · ');
+    el.className = 'sx-search-note' + (info.complete ? '' : ' is-partial');
+    el.hidden = false;
   }
   // Declared by the server: `session_facets` is Postgres-only, so on the
   // frozen DuckDB app-state backend there is nothing to show and the column
   // and its filter stay off the page rather than rendering a wall of dashes.
   let outcomesAvailable = false;
+  //  Annotations are Postgres-only too, and degrade the same way: the column
+  //  and both filters leave the page entirely rather than rendering a row of
+  //  dashes nobody can act on.
+  let annotationsAvailable = false;
   // Returns true when it dropped a filter the server could not honour AND
   // re-issued the request — in which case the caller must not paint.
   //
@@ -728,6 +992,25 @@ remain in the table above either way.">Failing tools in this window</h3>
   // carried the same filter) on screen is the worst of both — a filtered
   // view with nothing on the page admitting to a filter, and no way to undo
   // one that is no longer visible.
+  function applyAnnotationAvailability(d) {
+    const meta = d.annotations || {};
+    annotationsAvailable = !!meta.available;
+    $('sx-review-cell').hidden = !annotationsAvailable;
+    $('sx-tag-cell').hidden = !annotationsAvailable;
+    if (!annotationsAvailable && (state.review || state.tag)) {
+      // Same reasoning as the outcome branch below: the rows in hand were
+      // selected by a filter the page is about to stop showing.
+      state.review = '';
+      state.tag = '';
+      setSelect(fReview, '');
+      setSelect(fTag, '');
+      writeUrl();
+      refreshOnFilter();
+      return true;
+    }
+    return false;
+  }
+
   function applyOutcomeAvailability(d) {
     const meta = d.outcomes || {};
     outcomesAvailable = !!meta.available;
@@ -748,6 +1031,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     // A reload is already in flight and these rows are stale by definition;
     // the table keeps its "Loading…" line until the honest answer lands.
     if (applyOutcomeAvailability(d)) return;
+    if (applyAnnotationAvailability(d)) return;
     thead.innerHTML =
       '<tr>' +
       '<th data-sort="started_at"><button type="button">When <span class="obs-sort-arrow"></span></button></th>' +
@@ -757,6 +1041,9 @@ remain in the table above either way.">Failing tools in this window</h3>
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
       (outcomesAvailable
         ? '<th title="From session analysis — whether the conversation achieved what it set out to do. A dash means nobody has analyzed it.">Outcome</th>'
+        : '') +
+      (annotationsAvailable
+        ? '<th title="What a person decided about this session: tags, a note, whether anybody has reviewed it, and their own good/bad call.">Review</th>'
         : '') +
       '<th data-sort="total_tokens" class="obs-num"><button type="button">Tokens <span class="obs-sort-arrow"></span></button></th>' +
       // Cost is derived from the row\'s tokens and its model, and pricing
@@ -772,9 +1059,12 @@ remain in the table above either way.">Failing tools in this window</h3>
     wireSort();
 
     if (!d.rows.length) {
-      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">No sessions match these filters.</td></tr>';
+      const empty = (state.q || '').length >= MIN_SEARCH_CHARS
+        ? 'No session in this window mentions “' + escapeHtml(state.q) + '”.'
+        : 'No sessions match these filters.';
+      tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">' + empty + '</td></tr>';
       rowCount.textContent = '0 of 0';
-      prevBtn.hidden = state.offset === 0;
+      prevBtn.hidden = (state.q || '').length >= MIN_SEARCH_CHARS || state.offset === 0;
       nextBtn.hidden = true;
       return;
     }
@@ -858,27 +1148,50 @@ remain in the table above either way.">Failing tools in this window</h3>
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
         (outcomesAvailable ? '<td>' + outcomeCell(r) + '</td>' : '') +
+        (annotationsAvailable ? '<td class="sx-annot-cell">' + annotationCell(r) + '</td>' : '') +
         '<td class="obs-num"' + tokensTitle + '>' + escapeHtml(fmtTokens(r.total_tokens)) + '</td>' +
         '<td class="obs-num"' + costTitle + '>' + escapeHtml(costText) + '</td>' +
         '<td>' + escapeHtml(r.primary_model || '—') + '</td>' +
         '<td><a href="' + viewerHref + '">View transcript</a></td>';
       tr.addEventListener('click', e => {
         if (e.target.tagName === 'A') return; // let link handle itself
+        // The annotation button edits in place; navigating away from under
+        // the click would be the opposite of what it says it does.
+        if (e.target.closest('[data-annot]')) { openAnnotation(r); return; }
         window.location.href = viewerHref;
       });
       tbody.appendChild(tr);
+      // The evidence, under the row it justifies. A hit in a filename and a
+      // hit in what someone actually asked are not the same finding, so the
+      // row says which of the two it was.
+      if (r.match) {
+        const label = { name: 'id', summary: 'summary', transcript: 'transcript' }[r.match] || r.match;
+        const ev = document.createElement('tr');
+        ev.className = 'sx-snippet';
+        ev.innerHTML = '<td colspan="' + colSpan() + '">'
+          + '<div class="sx-snippet-body"><span class="sx-match">matched in ' + escapeHtml(label) + '</span>'
+          + (r.snippet ? '<q>' + escapeHtml(r.snippet) + '</q>' : '')
+          + (r.match_role ? '<span class="sx-match">' + escapeHtml(r.match_role) + '</span>' : '')
+          + '</div></td>';
+        ev.addEventListener('click', () => { window.location.href = viewerHref; });
+        tbody.appendChild(ev);
+      }
     });
 
-    rowCount.textContent = 'Showing ' + (state.offset + 1) + '–' +
-      (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
-    prevBtn.hidden = state.offset === 0;
-    nextBtn.hidden = d.next_offset == null;
+    // A search answers in one page: its own note carries the totals, and a
+    // pager over a set the server did not page would lie about both ends.
+    const searching = (state.q || '').length >= MIN_SEARCH_CHARS;
+    rowCount.textContent = searching
+      ? 'Showing ' + fmtN(d.rows.length) + ' of ' + fmtN(d.total) + ' matched'
+      : 'Showing ' + (state.offset + 1) + '–' + (state.offset + d.rows.length) + ' of ' + fmtN(d.total);
+    prevBtn.hidden = searching || state.offset === 0;
+    nextBtn.hidden = searching || d.next_offset == null;
   }
 
   // Each area owns its own failure. One shared handler had a successful KPI
   // load overwrite the table's error line with a confident summary sentence
   // while the table underneath said it had loaded nothing.
-  function colSpan() { return outcomesAvailable ? 10 : 9; }
+  function colSpan() { return 9 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0); }
   function renderTableError() {
     tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">'
       + 'Could not load these sessions. Check the filters in the URL, or reload.'
@@ -911,6 +1224,32 @@ remain in the table above either way.">Failing tools in this window</h3>
   // session analysis, not a guess from the error count beside it, so the
   // tooltip names the deciding rule and the confidence rather than asking
   // anyone to take the chip on trust.
+  // The cell is a BUTTON, not a link: the row navigates to the transcript,
+  // and an annotation is the one thing on it you change in place.
+  function annotationCell(r) {
+    const a = r.annotation;
+    const bits = [];
+    if (a && a.review_state === 'reviewed') bits.push('<span class="sx-tagchip">reviewed</span>');
+    if (a && a.review_state === 'needs_review') bits.push('<span class="sx-tagchip">needs review</span>');
+    // Words, not pictographs: the emoji guard is right that a thumb renders
+    // differently everywhere and reads as nothing to a screen reader.
+    if (a && a.rating) bits.push('<span class="sx-tagchip">' + escapeHtml(a.rating) + '</span>');
+    (a && a.tags ? a.tags : []).forEach(t => bits.push('<span class="sx-tagchip">' + escapeHtml(t) + '</span>'));
+    if (a && a.note) bits.push('<span class="sx-tagchip" title="' + escapeHtml(a.note) + '">note</span>');
+    const label = bits.length ? bits.join('') : 'annotate';
+    const title = a && a.updated_by_email
+      ? 'Last changed by ' + a.updated_by_email + ' ' + fmtWhen(a.updated_at)
+      : 'Nobody has annotated this session';
+    return '<button type="button" class="sx-review-btn" data-annot="1" title="' + escapeHtml(title) + '">'
+      + label + '</button>';
+  }
+
+  function fmtWhen(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return isNaN(d) ? '' : 'on ' + d.toLocaleString();
+  }
+
   function outcomeCell(r) {
     const o = r.outcome;
     if (!o) {
@@ -964,8 +1303,8 @@ remain in the table above either way.">Failing tools in this window</h3>
         // no-op: user is already in the facet dropdown
         fUser.focus(); return;
       } else {
-        Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'' });
-        [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+        Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', only_errors:false, q:'' });
+        [fUser, fModel, fSource, fOutcome, fReview, fTag].forEach(sel => setSelect(sel, ''));
         fErr.checked = false; fQ.value = '';
       }
       state.offset = 0; writeUrl(); refreshAll();
@@ -977,15 +1316,17 @@ remain in the table above either way.">Failing tools in this window</h3>
   fModel.addEventListener('change', () => { state.model = fModel.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fSource.addEventListener('change', () => { state.source = fSource.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fOutcome.addEventListener('change', () => { state.outcome = fOutcome.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fReview.addEventListener('change', () => { state.review = fReview.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fTag.addEventListener('change', () => { state.tag = fTag.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fErr.addEventListener('change',   () => { state.only_errors = fErr.checked; state.offset = 0; writeUrl(); refreshOnFilter(); });
   let qDebounce;
   fQ.addEventListener('input', () => {
     clearTimeout(qDebounce);
-    qDebounce = setTimeout(() => { state.q = fQ.value; state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
+    qDebounce = setTimeout(() => { state.q = fQ.value.trim(); state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
-    Object.assign(state, { username:'', model:'', source:'', outcome:'', only_errors:false, q:'', offset:0 });
-    [fUser, fModel, fSource, fOutcome].forEach(sel => setSelect(sel, ''));
+    Object.assign(state, { username:'', model:'', source:'', outcome:'', review:'', tag:'', only_errors:false, q:'', offset:0 });
+    [fUser, fModel, fSource, fOutcome, fReview, fTag].forEach(sel => setSelect(sel, ''));
     fErr.checked = false; fQ.value = '';
     writeUrl(); refreshAll();
   });
@@ -994,6 +1335,228 @@ remain in the table above either way.">Failing tools in this window</h3>
 
   // A failed load paints an error instead of leaving the spinner up. Facets
   // fail quietly — an empty dropdown is a degraded filter, not a dead page.
+  // -- the annotation editor -------------------------------------------
+  //
+  // One dialog for whichever row is open. It writes the fields the operator
+  // actually touched, not every field on the form: a PUT carrying the whole
+  // shape would silently overwrite a tag somebody else added between this
+  // page load and the save.
+  let annotEditing = null;      // {row, before}
+  const annotDlg = $('sx-annot');
+
+  function openAnnotation(r) {
+    const a = r.annotation || {};
+    annotEditing = { row: r, before: a };
+    $('sx-annot-file').textContent = r.session_file || '';
+    $('sx-annot-tags').value = (a.tags || []).join(', ');
+    $('sx-annot-note').value = a.note || '';
+    setRadio('sx-annot-review', a.review_state || '');
+    setRadio('sx-annot-rating', a.rating || '');
+    $('sx-annot-sig').textContent = a.updated_by_email
+      ? 'Last changed by ' + a.updated_by_email + ' ' + fmtWhen(a.updated_at)
+      : 'Not annotated yet';
+    $('sx-annot-error').hidden = true;
+    $('sx-annot-remove').hidden = !a.updated_at;
+    annotDlg.showModal();
+  }
+
+  function setRadio(name, value) {
+    document.querySelectorAll('input[name="' + name + '"]').forEach(el => { el.checked = el.value === value; });
+  }
+  function readRadio(name) {
+    const el = document.querySelector('input[name="' + name + '"]:checked');
+    return el ? el.value : '';
+  }
+
+  function parseTags(text) {
+    // No client-side cap. Silently dropping the thirteenth tag and then
+    // reporting success is the same lie the API stopped telling when it
+    // started refusing over-long input: the server rejects it, the dialog
+    // stays open, and the operator sees WHY rather than a saved annotation
+    // missing tags they typed.
+    return text.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+  }
+
+  function annotationUrl(r) {
+    const dir = r.session_dir || '_';
+    const name = (r.session_file || '').split('/').pop();
+    return '/api/admin/sessions/' + encodeURIComponent(dir) + '/' + encodeURIComponent(name) + '/annotation';
+  }
+
+  // What the form says right now, in the annotation's own shape.
+  function formValues() {
+    return {
+      tags: parseTags($('sx-annot-tags').value),
+      note: $('sx-annot-note').value,
+      review_state: readRadio('sx-annot-review'),
+      rating: readRadio('sx-annot-rating'),
+    };
+  }
+
+  function storedValues(a) {
+    return {
+      tags: (a && a.tags) || [],
+      note: (a && a.note) || '',
+      review_state: (a && a.review_state) || '',
+      rating: (a && a.rating) || '',
+    };
+  }
+
+  function sameValue(field, left, right) {
+    return field === 'tags' ? JSON.stringify(left) === JSON.stringify(right) : left === right;
+  }
+
+  // Put a field's stored value back into its control.
+  function showField(field, value) {
+    if (field === 'tags') $('sx-annot-tags').value = (value || []).join(', ');
+    else if (field === 'note') $('sx-annot-note').value = value || '';
+    else if (field === 'review_state') setRadio('sx-annot-review', value || '');
+    else if (field === 'rating') setRadio('sx-annot-rating', value || '');
+  }
+
+  const ANNOT_FIELDS = ['tags', 'note', 'review_state', 'rating'];
+
+  async function saveAnnotation() {
+    if (!annotEditing) return;
+    const { row, before } = annotEditing;
+    const now = formValues();
+    const was = storedValues(before);
+
+    // What differs from the CURRENT baseline is what gets written — always
+    // recomputed, never remembered.
+    //
+    // Two bugs lived here in turn. Diffing against a stale baseline made a
+    // conflict retry revert the other reviewer's fields; remembering the
+    // first attempt's field list then dropped any edit made AFTER the
+    // conflict. Both disappear once the 409 handler repaints the untouched
+    // controls BEFORE this runs: a repainted field then equals the new
+    // baseline (so it is not sent), the operator's own edits differ (so
+    // they are), and so does anything they change afterwards.
+    const touched = ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]));
+    if (!touched.length) { annotDlg.close(); return; }
+
+    // `null` clears a field; leaving it out leaves it be. The note is
+    // compared RAW and sent trimmed — a stored note with trailing
+    // whitespace read as changed on every open otherwise.
+    const body = {};
+    touched.forEach(f => {
+      if (f === 'tags') body.tags = now.tags;
+      else if (f === 'note') body.note = now.note.trim() || null;
+      else body[f] = now[f] || null;
+    });
+
+    // Say which version this edit was made against, so the server can
+    // refuse a write onto a newer one. Opening on a session with NO
+    // annotation asserts exactly that — otherwise the first write races
+    // unchecked, which is the common case rather than the exotic one.
+    if (before.updated_at) body.expected_updated_at = before.updated_at;
+    else body.expect_absent = true;
+
+    try {
+      const resp = await fetch(annotationUrl(row), {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (resp.status === 409) {
+        // Somebody else got there first. Rebase on what is stored: their
+        // values fill the fields this operator did NOT touch, this
+        // operator's edits stay in the ones they did, and the retry sends
+        // only those — so saving again applies this edit on top of their
+        // work instead of reverting it.
+        const conflict = await resp.json().catch(() => null);
+        const stored = (conflict && conflict.detail && conflict.detail.current) || null;
+        const theirs = storedValues(stored);
+        ANNOT_FIELDS.filter(f => touched.indexOf(f) === -1).forEach(f => showField(f, theirs[f]));
+        annotEditing = { row: row, before: stored || {} };
+        $('sx-annot-sig').textContent = stored && stored.updated_by_email
+          ? 'Changed by ' + stored.updated_by_email + ' ' + fmtWhen(stored.updated_at)
+          : 'This annotation was removed while you had it open';
+        const err = $('sx-annot-error');
+        err.textContent = 'Somebody changed this while you had it open — their values are shown above, '
+          + 'and your ' + touched.map(f => f.replace('_', ' ')).join(' and ')
+          + ' is still here. Save again to apply it on top.';
+        err.hidden = false;
+        return;
+      }
+      if (!resp.ok) {
+        // The API's own sentence when it has one — "at most 12 tags" is
+        // actionable where "could not save" is not.
+        const detail = await resp.json().then(b => b && b.detail).catch(() => null);
+        const err = $('sx-annot-error');
+        err.textContent = typeof detail === 'string'
+          ? detail
+          : 'Could not save this annotation. It is still here — try again, or copy the note out.';
+        err.hidden = false;
+        return;
+      }
+      annotDlg.close();
+      annotEditing = null;
+      // `refreshAll`, not `refreshOnFilter`: a tag invented just now belongs
+      // in the Tag dropdown immediately. Reloading only the rows left the
+      // operator tagging a session and then unable to filter by that tag
+      // until they reloaded the page.
+      refreshAll();
+    } catch (e) {
+      // Stay open with the text still in the box: a dialog that closes on a
+      // failed save loses what the operator typed.
+      const err = $('sx-annot-error');
+      err.textContent = 'Could not save this annotation. It is still here — try again, or copy the note out.';
+      err.hidden = false;
+    }
+  }
+
+  async function removeAnnotation() {
+    if (!annotEditing) return;
+    try {
+      // Assert the version being deleted, exactly as the save does: a
+      // dialog opened before somebody else wrote must not delete their work.
+      const stamp = (annotEditing.before && annotEditing.before.updated_at) || '';
+      const url = annotationUrl(annotEditing.row)
+        + (stamp ? '?expected_updated_at=' + encodeURIComponent(stamp) : '');
+      const resp = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
+      if (resp.status === 409) {
+        const conflict = await resp.json().catch(() => null);
+        const stored = (conflict && conflict.detail && conflict.detail.current) || null;
+        // EVERY control, not just the baseline. Adopting the new version
+        // while the dialog still showed the old values meant a second
+        // Remove click passed the server's check and deleted an annotation
+        // the operator had never seen — "look again" with nothing new to
+        // look at. There is nothing to preserve here: a delete has no
+        // half-typed edit to lose.
+        const theirs = storedValues(stored);
+        ANNOT_FIELDS.forEach(f => showField(f, theirs[f]));
+        $('sx-annot-sig').textContent = stored && stored.updated_by_email
+          ? 'Changed by ' + stored.updated_by_email + ' ' + fmtWhen(stored.updated_at)
+          : 'This annotation was removed while you had it open';
+        $('sx-annot-remove').hidden = !stored;
+        annotEditing = { row: annotEditing.row, before: stored || {} };
+        const err = $('sx-annot-error');
+        err.textContent = stored
+          ? 'Somebody changed this while you had it open — their version is shown above. '
+            + 'Remove again to delete THAT.'
+          : 'Somebody already removed this annotation.';
+        err.hidden = false;
+        return;
+      }
+      if (!resp.ok) throw new Error('delete failed: ' + resp.status);
+      annotDlg.close();
+      annotEditing = null;
+      // Removing the last session carrying a tag retires it from the
+      // dropdown by the same read.
+      refreshAll();
+    } catch (e) {
+      const err = $('sx-annot-error');
+      err.textContent = 'Could not remove this annotation.';
+      err.hidden = false;
+    }
+  }
+
+  $('sx-annot-save').addEventListener('click', saveAnnotation);
+  $('sx-annot-remove').addEventListener('click', removeAnnotation);
+  $('sx-annot-cancel').addEventListener('click', () => { annotDlg.close(); annotEditing = null; });
+
   function refreshOnFilter() { loadKpis().catch(()=>{}); loadTable().catch(()=>{}); }
   function refreshAll() { loadKpis().catch(()=>{}); loadFacets().catch(()=>{}); loadTable().catch(()=>{}); }
   refreshAll();

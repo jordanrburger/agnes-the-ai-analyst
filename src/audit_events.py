@@ -254,6 +254,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent_prompt.bind": AuditEvent(
+        "agent_prompt.bind",
+        "mutation",
+        "An agent's system prompt was bound to a template-repo file.",
+    ),
+    "agent_prompt.unbind": AuditEvent(
+        "agent_prompt.unbind",
+        "mutation",
+        "An agent's system-prompt git binding was removed.",
+    ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
     ),
@@ -1167,6 +1177,24 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.session_annotated": AuditEvent(
+        "admin.session_annotated",
+        "mutation",
+        "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_annotation_cleared": AuditEvent(
+        "admin.session_annotation_cleared",
+        "mutation",
+        "An admin removed a session's annotation entirely — distinct from clearing its fields, "
+        "which leaves a row saying somebody looked and decided nothing.",
+    ),
+    "admin.sessions_search": AuditEvent(
+        "admin.sessions_search",
+        "read",
+        "An admin searched session transcripts from the session browser. Distinct "
+        "from `admin.sessions_browse` because this one READS conversation text off "
+        "disk and returns snippets of it, rather than only the summary counters.",
+    ),
     "admin.agents_browse": AuditEvent(
         "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
     ),
@@ -1659,6 +1687,9 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment_upload": AuditEvent(
+        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
+    ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",

@@ -1,8 +1,8 @@
 """Tests for #11 — user management (active flag, safeguards, endpoints)."""
 
 import tempfile
-import pytest
 
+import pytest
 
 from src.db import get_schema_version
 
@@ -20,7 +20,7 @@ def fresh_db(monkeypatch):
 
 
 def test_schema_v5_adds_active_column(fresh_db):
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:
@@ -38,8 +38,9 @@ def test_schema_v5_adds_active_column(fresh_db):
 def test_schema_v5_backfill_keeps_existing_users_active(fresh_db):
     """Simulate upgrading from v4: insert a user pre-migration, verify active=TRUE afterwards."""
     import uuid
-    import duckdb as _duckdb
     from pathlib import Path
+
+    import duckdb as _duckdb
 
     # 1. Create a v4-era DB by hand.
     db_dir = Path(fresh_db) / "state"
@@ -64,7 +65,7 @@ def test_schema_v5_backfill_keeps_existing_users_active(fresh_db):
         conn.close()
 
     # 2. Now let the app open it — schema should migrate to v5 and backfill active=TRUE.
-    from src.db import get_system_db, close_system_db, get_schema_version
+    from src.db import close_system_db, get_schema_version, get_system_db
 
     close_system_db()
     conn = get_system_db()
@@ -80,7 +81,8 @@ def test_schema_v5_backfill_keeps_existing_users_active(fresh_db):
 
 def test_repository_update_accepts_active(fresh_db):
     import uuid
-    from src.db import get_system_db, close_system_db
+
+    from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
     conn = get_system_db()
@@ -100,7 +102,8 @@ def test_repository_update_accepts_active(fresh_db):
 def test_repository_count_admins(fresh_db):
     """v12: count_admins counts users in the Admin system group, not users.role."""
     import uuid
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db, close_system_db
+
+    from src.db import SYSTEM_ADMIN_GROUP, close_system_db, get_system_db
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.users import UserRepository
 
@@ -134,10 +137,11 @@ def app_client(fresh_db, monkeypatch):
 def _seed_admin(fresh_db):
     """Create an admin user (in Admin user_group) and return (id, bearer_token)."""
     import uuid
+
+    from app.auth.jwt import create_access_token
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
 
     conn = get_system_db()
     try:
@@ -153,6 +157,7 @@ def _seed_admin(fresh_db):
 
 def test_patch_user_updates_role(app_client, fresh_db):
     import uuid
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 
@@ -214,9 +219,10 @@ def test_cannot_delete_last_admin(app_client, fresh_db):
 def test_deactivated_user_cannot_authenticate(app_client, fresh_db):
     """A deactivated user's old JWT must be rejected."""
     import uuid
+
+    from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
 
     conn = get_system_db()
     try:
@@ -319,9 +325,10 @@ class TestAdminUsersGroupFilterDropdown:
 
 def test_admin_users_page_denies_non_admin(app_client, fresh_db):
     import uuid
+
+    from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
 
     conn = get_system_db()
     try:
@@ -344,9 +351,10 @@ def test_admin_users_page_denies_non_admin(app_client, fresh_db):
 def test_deactivated_admin_rejected_by_active_check(app_client, fresh_db):
     """Deactivating an admin must cause their token to be rejected as 401 (not succeed)."""
     import uuid
+
+    from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
 
     # Seed two admins so we can deactivate one without tripping the last-admin rule.
     admin_id, admin_token = _seed_admin(fresh_db)
@@ -413,10 +421,49 @@ def test_cannot_remove_last_admin_via_group_members(app_client, fresh_db):
     assert "last admin" in resp.json()["detail"].lower()
 
 
+def test_remove_everyone_membership_via_group_members_returns_409(app_client, fresh_db):
+    """DELETE /api/admin/groups/{group_id}/members/{user_id} on the seeded
+    Everyone group must say WHY (automatic membership), not 404 as though
+    the caller simply picked the wrong user/group pair."""
+    from src.db import get_system_db
+
+    admin_id, token = _seed_admin(fresh_db)
+    conn = get_system_db()
+    try:
+        everyone_gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
+    finally:
+        conn.close()
+    resp = app_client.delete(
+        f"/api/admin/groups/{everyone_gid}/members/{admin_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 409, resp.text
+    assert "automatic" in resp.json()["detail"].lower()
+
+
+def test_remove_everyone_membership_via_user_memberships_returns_409(app_client, fresh_db):
+    """Group-keyed mirror of the above for the user-centric endpoint."""
+    from src.db import get_system_db
+
+    admin_id, token = _seed_admin(fresh_db)
+    conn = get_system_db()
+    try:
+        everyone_gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
+    finally:
+        conn.close()
+    resp = app_client.delete(
+        f"/api/admin/users/{admin_id}/memberships/{everyone_gid}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 409, resp.text
+    assert "automatic" in resp.json()["detail"].lower()
+
+
 def test_can_remove_admin_when_another_active_admin_exists(app_client, fresh_db):
     """Sanity: with two active admins, demoting one via the membership
     endpoint must succeed — the guard fires only at count_admins <= 1."""
     import uuid
+
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.users import UserRepository

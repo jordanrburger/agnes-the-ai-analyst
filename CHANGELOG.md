@@ -20,6 +20,856 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [1.2.0] - 2026-09-19
+
+### Added
+- **`agnes watch`** polls `GET /api/catalog/tables` on a 10s interval and
+  prints a notification when a table's sync completes — a polling re-scope
+  of #412 (no persisted notifications backlog exists yet, so a WebSocket
+  push channel could never let a client catch up on missed events anyway).
+  Supports `--once` for a single poll-and-print, and `--json` for raw
+  per-tick output.
+- `GET /api/catalog/tables` now reports `last_sync` and `last_sync_status`
+  per table (`"ok" | "error" | "skipped" | "pending"`), sourced from the
+  same batched `sync_state` read the admin registry endpoint already uses.
+- **`agnes pull` no longer silently skips an access-policied table.** Follow-up
+  to #1979: the first time an analyst has no local copy of a `server_only`
+  table carrying a table access policy, `agnes pull` now auto-fetches their
+  own filtered slice via the same `POST /api/v2/scan` mechanism `agnes
+  snapshot create` uses, claiming the table's own bare name so `agnes query
+  "SELECT * FROM <table>"` (scope local) just works afterward. Refresh is
+  manual only — an existing auto-snapshot is left alone on later pulls, still
+  subject to the existing policy/group-membership staleness check. Gated by a
+  new cost cap, `access_policies.max_bytes_per_auto_snapshot` (default 10
+  GiB, matching `data_source.bigquery.max_bytes_per_materialize`'s own
+  default; `0` disables auto-snapshot entirely). Exceeding the cap, or the
+  table's engine being unable to price the scan, is never a silent skip —
+  `agnes pull` names the table and points at `agnes snapshot create <table>
+  --select ... --where ...` for a narrower fetch. See
+  [`docs/table-access-policies.md`](../docs/table-access-policies.md) →
+  *`agnes pull` auto-snapshot*. The cost cap also weighs the table's known
+  size, not only the upstream scan estimate (which is always `0` for a
+  local/materialized row, since there's no billable scan to price); a
+  damaged or orphaned local snapshot sidecar is treated as recoverable and
+  re-fetched rather than either blocking forever or aborting the whole
+  pull; the parquet write is atomic (no reader ever observes a partial
+  file); and a table that turns policied the same pull it was previously
+  distributed correctly shows its fresh auto-snapshot instead of leaving it
+  blocked.
+- **`/admin/issues` now shows which reports the support mirror gave up on, and
+  can return them to the queue.** A report the outbound sender stamped
+  permanently (`external_error`) leaves the send queue and nothing puts it back
+  on its own, so a misclassified failure left an operator with no way to see
+  that the report had never reached support, or why. The queue marks such a row
+  **Parked** and the detail drawer's new **External tracker** panel shows the
+  tracker's refusal verbatim, alongside a Clear control wired to the existing
+  `POST /api/admin/issues/{id}/unlink-external`.
+- **Clearing stays deliberate.** The Clear button ships disabled, nothing
+  prefills or defaults the required `reason`, and it arms only from what an
+  admin has typed - clearing releases the report and its comment thread from
+  the tracker and returns both to the outbound queue, and the reason is the
+  only thing the audit row (`issue.external_unlinked`) can say about why.
+- **A turn driven over the agent-session API can now ask a human.** Approval
+  cards, AskUserQuestion cards and the tool-call-budget confirmation reach
+  `POST /api/v1/sessions/{id}/messages`' SSE stream as five new AG-UI events
+  (`APPROVAL_REQUEST`, `APPROVAL_RESOLVED`, `QUESTION_REQUEST`,
+  `QUESTION_RESOLVED`, `CONFIRMATION_REQUIRED`) once the caller opts in with
+  `"interactive": true`; without it, nothing changes. Answer them with
+  `POST /api/v1/sessions/{id}/approvals/{request_id}` or
+  `.../questions/{request_id}`. See `docs/api-reference.md`.
+- `agnes chat <slug>` prompts for an approval or a question inline while the
+  turn keeps streaming — `[a]llow / [s]ession / [d]eny`, numbered question
+  options, an empty line dismisses. Only on a real terminal, never with
+  `--once`.
+- `agnes chat --jsonl` gains `send {"interactive": true}` plus the `approve`,
+  `answer` and `artifacts` ops, and lists them in `HELLO.capabilities`. The
+  three ops run on their own bounded, single-flight lane, separate from the
+  `cancel`/`delete` control lane, so a burst of card answers can never delay
+  those; an op past that lane's depth is refused with
+  `CLI_ERROR reason="busy"` rather than queued. The protocol major stays
+  `1`. There is no live artifact event on any surface: artifacts are harvested
+  after the turn ends, so a client lists them once the turn's terminal event
+  has arrived. See `docs/cli-chat-jsonl.md`.
+- `agnes chat <slug> --jsonl`: a machine-readable, long-lived session mode for
+  desktop and editor clients — JSON commands on stdin (`send`, `cancel`,
+  `upload`, `history`, `delete`, `exit`), AG-UI events and `TURN_END`
+  completion records on stdout, one per line. Fails closed
+  (`session_uncertain`) when the server cannot confirm a run stopped. See
+  `docs/cli-chat-jsonl.md`. Closes #1345.
+- `agnes chat --session <id>`: resume an existing agent session (REPL or
+  `--jsonl`); a resumed session is never deleted on exit.
+- `agnes chat sessions [--limit N] [--json]`: list your conversations, the
+  same rows as the web history rail.
+- `agnes chat --session <id>` prints the last 20 persisted messages before the prompt, so a resumed conversation (even one continued on the web) opens with its context visible.
+- Two controls over where an admin-editable config field may send a server-held credential (#2515). `ai.base_url` receives the resolved `ai.api_key` as a bearer token under `ai.provider: openai_compat`; its host must now be named in the new, **default-closed** `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (comma-separated `host[:port]`), enforced both when the admin config editor saves it and when the LLM client is built. The shipped `ai.provider: anthropic` ignores `base_url`, so a default-configured instance is unaffected; a deployment pointing at a LiteLLM/vLLM/OpenRouter endpoint names that host once.
+- `AGNES_CONFIG_ENDPOINT_LOCKS` pins the credential endpoints whose value is a fact about the deployment rather than a knob — `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host` (format: `<dotted.key.path>=<value>`, comma-separated). A pinned leaf wins over `instance.yaml` and the admin overlay at read time, the server-config panel renders it read-only as "Set by deployment (Terraform)", and both the editor and the `/configure` wizard refuse a save that touches it (409 `field_locked_by_deployment`). Opt-in: an instance that sets nothing behaves exactly as before.
+- **`agnes library` — one view of everything your agents can draw on.** `list`,
+  `show`, `add`, `remove` and `upload` over the new `GET /api/library`, which
+  serves the same rows the web Library page renders for the same caller, with
+  a structured access model (`member`, `requirement`, `actions` with reasons)
+  and server-provided labels. `POST`/`DELETE /api/library/{kind}/{item_id}/
+  membership` dispatch to the same underlying service each specialist page
+  already uses (data packages/memory domains via `/api/stack/subscribe`,
+  skills/agent templates/plugins via the store or curated marketplace
+  install), returning the row's freshly re-read, authoritative state — never
+  an optimistic guess. The specialist commands (`agnes stack`, `agnes
+  marketplace`, `agnes my-stack`, `agnes catalog`) are unchanged and
+  cross-link the new façade. `library_list`/`library_show`/`library_add`/
+  `library_remove` are its MCP foundation-tool siblings. `agnes library
+  upload <path>` composes the same two calls the web's "+ Add -> Upload a
+  file" modal posts to (`POST /api/collections` + `POST /api/collections/{id}
+  /files`), distinct from the chat composer's per-conversation file attach.
+  `agnes library list` takes its search term positionally (`agnes library
+  list plugin`), with `--query` as the option form, and is server-only (no
+  `--scope`: Library rows are never pulled locally).
+  Reference: `docs/cli-library.md`.
+- **Conversation management from the CLI.** `agnes chat sessions` now pages on
+  the SERVER — `--limit`/`--cursor` are the route's own, replacing the interim
+  local slice the listing shipped with — alongside `--archived`/`--all`
+  filters (rows also carry `pinned`, `archived` and `agent_label`, pinned
+  first then by last message); `pin`/`unpin`/`rename`/`archive`/
+  `unarchive`/`delete [--permanent]` act on one, `files [download]` reaches
+  the Files drawer, and `agnes chat transcript <id>` prints the whole thread
+  (never capped) in the web's Copy transcript markdown layout. `agnes chat
+  suggestions` and the `chat_suggestions` MCP tool serve chat starter
+  prompts from the new `app.chat.suggestions.build_suggestions`, so a CLI or
+  MCP caller no longer has to invent its own opening questions.
+- **`GET /api/me`, `agnes whoami [--json]`, and the `whoami` MCP tool.** One
+  call to learn who you are signed in as and what this instance offers you:
+  account id, display name, email, admin/elevation state, credential kind
+  (`session` | `user_pat` | `stack_pat` | `agent_pat`), the rail's own
+  feature flags, the instance's brand and externally reachable `web_url`,
+  linked external identity, and onboarding journey progress. `agnes whoami`
+  is now a top-level alias of `agnes auth whoami` (same command, two names,
+  like `self-upgrade`/`self-update`); `agnes status --json` gains `api_url`,
+  `account_id` and `instance_id`.
+- **`agnes auth status [--json]`** — a narrow, never-failing read of this
+  machine's sign-in state (signed in, as which account/credential, until
+  when), exit code 0 either way — distinct from `whoami`'s fuller identity
+  payload and non-zero exit on a rejected credential. `agnes auth logout`
+  gains `--json`, reporting `{"signed_out": true, "server_token_revoked":
+  <bool>}` (local-first: the token file is cleared before the network call).
+- **Shared typed credential errors.** `cli/auth_errors.py` gives every CLI
+  command (not only `auth`/`library`/`chat`) one vocabulary for a rejected or
+  missing credential: `not_signed_in`, `credential_expired` (needs renewing),
+  and `credential_rejected` (a structural refusal, server message shown
+  verbatim). Raised directly by `cli/v2_client.py` for every 401.
+- **`GET /api/knowledge/search` and `agnes search` results gain an additive
+  `open` field** — each hit now says whether a client should open it
+  natively (`{"native": {"destination": "library", "key": "<kind>:<id>"}}`,
+  for a hit whose type is a Library kind) or in the browser (`{"path": "<web
+  path>"}`), mirroring the rail combobox's own routing.
+- **`GET`/`POST`/`PUT /api/v1/agents*` rows gain an additive `card` field**
+  (`app.agents_model.build_agent_card`) — the same status/role/counts/
+  ownership/management projection the `/agents` web page's cards now render
+  from, so the page, the API, and `agnes agent list --json` can never
+  disagree about whether an agent is ready, whose it is, or why a PAT caller
+  cannot edit or delete it from here.
+- **The issue thread on `/me/issues` and `/admin/issues` renders markdown.** A
+  report body or a reply now shows links, code blocks, inline code, bold,
+  italic and lists instead of their raw syntax, and a one-line hint under the
+  reply box says so. One renderer for the whole thread: the reporter's report,
+  the reporter's comment and the reply synced back from a support tracker are
+  the same words in the same place and read the same way. Images are
+  deliberately not rendered (attachments are not fetched, so there is nothing
+  to show) and links open in a new tab; a destination that is not http, https,
+  mailto or relative — `javascript:`, `data:`, a protocol-relative `//host` or
+  its backslash spellings — builds no anchor at all and the source text stands
+  where the link would have been. The renderer parses to an AST and builds the
+  DOM node by node (`js/issue_markdown.js`), so these pages still contain no
+  `innerHTML` and there is no sanitizer blocklist to be incomplete; every scan
+  it makes is bounded, because a comment synced from a customer's tracker is
+  written by whoever can reach that tracker.
+- **An ordered runbook for deploying on your own infrastructure**, at
+  [`docs/on-prem-deployment.md`](docs/on-prem-deployment.md). It walks the
+  Docker Compose path in phases — host preparation, secrets, bring-up, TLS from
+  an internal CA, auth, the skill repository, analyst workstations, a
+  verification checklist — and leads with the traps that fail *silently* off the
+  managed path: a partial `COMPOSE_FILE` chain (which resolves the app service
+  to no image at all and moves both data paths onto boot-disk volumes), `/data`
+  ownership (uid 999 for the app, uid 70 for Postgres, and why a blanket
+  recursive chown must never cross the two), Caddy started before its
+  certificates exist, `auth.providers: []` failing open in raw YAML, and `chat:`
+  written to the static config where it is inert. Closes with an egress
+  inventory suitable for a security review. Phases 1-3 and most of the
+  verification checklist were exercised against a live stack.
+  [`DEPLOYMENT.md`](docs/DEPLOYMENT.md) §2 remains the reference for the compose
+  syntax and now links to it.
+- **A secret can be mapped into one VM's `.env` instead of the whole fleet's.**
+  `runtime_secret_env` is now also a per-VM field on the customer-instance
+  module's `prod_instance` / `dev_instances`, merged over the module-wide map
+  for that instance only. Until now the map was a single input for every VM a
+  module call builds, so turning a feature on for one dev box meant turning it
+  on for production too, under one shared credential — which is why an
+  operator's only option was to hand-append the line to `/opt/agnes/.env` on
+  the VM, where the startup script's every-boot rewrite silently drops it at
+  the next reboot. It scopes which VM *holds* the value, not which may read
+  the secret: every VM in a module call shares one service account, so the
+  `secretAccessor` grant stays module-wide and a per-VM SA remains tracked
+  separately. A per-VM entry overrides by secret name; pointing one at an env
+  var the module-wide map already writes is refused at plan time rather than
+  resolved, because the two would otherwise be ordered by the secret names
+  alone. Startup-script-owned, so it lands on VM recreate rather than on
+  apply.
+- **Issue reports are mirrored out to a configured support tracker.** The
+  outbound half of the mirror whose receiver shipped earlier: a report filed
+  after `support.cutover_at` is sent to `support.intake_url`, and the
+  reporter's own follow-up comments go with it. There is no queue table — a
+  report with no `external_key` and a comment with no `external_comment_id`
+  are what the retry path looks for — so a send that fails is picked up again
+  rather than lost. `external_error` records only failures a retry cannot fix
+  and is clearable, so one bad afternoon cannot strand a report permanently.
+  An instance that configures no tracker sends nothing and the feature is
+  absent. Off unless `AGNES_SUPPORT_INTAKE_SECRET` and an intake URL are set.
+
+- **A `support-sync` worker retries what the immediate send did not
+  complete.** Runs on `support.retry_interval` (default 15 min) and calls the
+  same delivery path the write paths do, so the two cannot drift. Reports
+  before comments (a comment cannot land until its report has filed); one
+  issue's thread stops at its first failure so a tracker reading it backwards
+  is impossible, while other issues continue; and a tick stops at a deadline
+  rather than overrunning its own interval when the tracker is unreachable.
+  The scheduler row is omitted entirely on an instance with no tracker
+  configured.
+
+### Changed
+- The "Tracked as ..." banner on `/admin/issues` points at that panel instead
+  of telling a web-only admin to go and run `agnes admin issue unlink`.
+- **`agnes search` defaults to `--scope auto`** — the server answers (only it
+  has the knowledge base, catalog, metrics and glossary), and when the server
+  cannot be reached the workspace's own pulled documents answer instead,
+  saying so. `--scope server` / `--scope local` pin it explicitly, `--local`
+  still works, and every result set now names its origin (`source`) in
+  `--json` too.
+- **Chat starter prompts are available off the web page.** `GET /api/chat/
+  suggestions` serves them to the CLI, the MCP tool and any other caller.
+  The web `/chat` landing keeps its own agent-scoped starters, which are
+  resolved server-side per selected agent and embedded in the page.
+- **Agents cards come from one projection** (see above).
+- **Search results say how to open them** — `open.native` for a Library row,
+  `open.path` for a web page.
+- **`GET /api/chat/sessions` and `GET /api/chat/sessions/{id}/messages`
+  accept optional paging** (`limit`/`cursor`, plus `archived`/`all` on the
+  sessions route) and return `{"sessions"|"messages": [...], "next_cursor":
+  ...}` when any of those is passed — the historical bare-array response is
+  unchanged for every existing caller that passes none of them.
+  An out-of-range `limit` on either route now answers the typed
+  `400 invalid_query` the Library uses (previously a bare `422`); the
+  ceilings stay 200 sessions and 500 messages per page.
+- **A report is now named by its support-tracker key and classified by the
+  tracker's triage category, on every surface.** `/me/issues` and
+  `/admin/issues` show `external_key` once the outbound send has landed and
+  fall back to `#42` until then, so nothing implies a ticket exists while the
+  report is still in the outbound queue; the drawer keeps the local `#42` in
+  view whenever its title is showing a key, because that is the id
+  `agnes issue show` accepts. The old **Kind** column is now **Category**
+  and renders `external_category`, and it is left off the table entirely on
+  an instance with no support tracker configured to push, since the inbound
+  push is the only thing that ever writes one. `agnes issue list` and
+  `agnes admin issue list` gained `TICKET` and `CATEGORY` columns in place of
+  `KIND`, and both `show` commands lead with `#42` before naming the key and
+  the category.
+- **The operator chat mirror no longer prints a classification.** Its
+  headline was `New issue #42 (bug) …` on every message once no caller sent a
+  kind; it now reads `New issue #42 from <reporter>`.
+- **The upgrade tick now installs the TLS rotator onto the host**, alongside
+  the self-update it already does for itself. `agnes-tls-rotate.sh` runs from
+  `/usr/local/bin/`, which only the boot script ever wrote, so a fix to it
+  waited for a reboot while the compose overlays and the shared resolver
+  landed within five minutes. It is deliberately not part of `CONFIG_FILES`:
+  those are hashed as container config, and a host-script change must not
+  trigger a container recreate.
+
+### Fixed
+- **`/admin/semantic-sources`' "N models" count now opens exactly those
+  models.** The link used to land on `/semantic-layer?tab=models` with every
+  model the caller could read, which could not distinguish two configured
+  sources of the same connector type. A new `source_ref` query param on the
+  Models tab narrows the list to one source's own models, RBAC still applied
+  underneath, with a removable banner naming the source (#2534).
+- **A stale table's sync bookkeeping can no longer be served as a different,
+  live table's.** `sync_state.table_id` holds either a `table_registry.id` or
+  a bare table name, and the row said nothing about which — so a leftover row
+  named `sales`, from a source that is no longer connected, was resolved
+  id-first onto a live table registered as `Sales` (id `sales`). The manifest
+  advertised that table with the stale row's hash and a parquet that does not
+  exist; `/api/admin/registry`, `agnes catalog`, the package pages and the
+  distribution mirror reported the same row as its status. A new
+  `sync_state.key_kind` records which of the two a writer stored, and every
+  reader resolves through one shared helper that refuses a match the row's own
+  provenance contradicts. A name-keyed row that no registered table backs is
+  now omitted from the manifest and skipped by the mirror rather than
+  advertised under someone else's identity. The detail surfaces are covered
+  too — the catalog table page, the chat citation panel, the support bundle,
+  the Tables lens delivery map and the incremental-sync watermark read, where
+  a foreign row would have moved `changedSince` forward and silently skipped
+  rows rather than merely displaying the wrong number — and the per-table
+  **cadence gates** — both the connector path's and the materialized pass's
+  own — where a foreign `last_sync` suppressed the sync outright, so the live
+  table was never synced at all.
+- **The manifest now names the one collision it cannot decide** instead of
+  resolving it silently. A row with no provenance keyed by the `id` of a
+  differently-named table is either that table's row or an orphan named after
+  its id; it is still served (withholding would cost a live table its manifest
+  entry until a sync no rebuild triggers), but the warning lets an operator
+  end the ambiguity by syncing that table.
+- A row written before this release carries no provenance and keeps its
+  previous id-first resolution, so nothing changes for it until its next sync
+  — as does every row on the DuckDB app-state backend, where the column does
+  not exist (Postgres-only under the PG-first ratchet; see
+  `docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3) pair"). The
+  migration's backfill labels only rows that match no registered table at all,
+  and never guesses on one that might belong to a live one.
+- **Unregistering a table now clears its sync bookkeeping under both its id
+  and its name, and only where it can prove the row is that table's.**
+  Clearing by name alone left the id-keyed row of a table whose `id` and `name`
+  differ behind, under a string any later table is free to be named — which is
+  how these stale rows came to exist. Clearing blindly by both, however, would
+  delete the current state *and the whole sync history* of a different table
+  that is still registered, since the id and name namespaces are allowed to
+  overlap; a candidate row any still-registered table resolves to is now left
+  alone, and the check plus the delete run under the registry write lock for
+  that key so a concurrent re-registration cannot lose its fresh state.
+- **A sync write can no longer land on another table's row.** A write from the
+  name-fallback branch is dropped when the key it targets already belongs to a
+  table that resolved it as its registry id, and a row that legitimately
+  changes hands takes neither the previous table's data nor its sync history
+  with it. (Postgres only — the frozen DuckDB app-state backend stores no
+  provenance and behaves exactly as before.)
+- **Chat configured for a Vertex multi-region (`eu`) now reaches Vertex at
+  all.** A configured region was turned into a hostname in two places, and
+  both composed `eu-aiplatform.googleapis.com` — not a host Vertex serves. The
+  multi-regions have their own endpoint namespace
+  (`aiplatform.eu.rep.googleapis.com`), which the global host answers with
+  `501 UNIMPLEMENTED` when asked for a `locations/eu` path, so the failure
+  looked like the region being unsupported rather than the URL being wrong.
+  The pinned Anthropic SDK has the same gap: it builds the correct host for
+  `us` but the broken one for `eu`, which reached auto-title, vision OCR and
+  the readiness probes even where the broker was right. One function now
+  decides the host for all of them. `global` and every real region are
+  unchanged.
+- **A conversation that runs without an agent profile can now be resumed
+  through the v1 session API.** Its creator can stream a turn, read the
+  history, cancel, delete and list artifacts on `/api/v1/sessions/{id}*`,
+  where every one of those routes previously answered `404` — the case that
+  made Slack DMs and older web conversations visible in `agnes chat
+  sessions` but impossible to open. Everyone else still gets the same `404` a
+  nonexistent id gets; co-sessions and agent tokens stay out; a memory write
+  answers `409 no_agent`.
+- **Deleting a session now harvests its output files the same way the end of
+  a turn does** — attributed to whoever created the session (previously the
+  agent's owner, which mis-filed files on a shared agent), reading an
+  engine-backed sandbox through the engine adapter instead of skipping it,
+  and honoring what the session has already harvested.
+- **Two harvests of the same session can no longer file the same deliverable
+  twice.** A delete arriving while the turn-end harvest was still running — or
+  a one-shot `responses` run, whose completion harvests on its own path — let
+  both list the session's outputs before either recorded anything, so every
+  file was stored, and counted against the session's file budget, twice.
+- **Deleting a session from a replica that is not hosting it no longer loses
+  its output files.** The teardown was forwarded to the replica that owns the
+  sandbox, but the harvest was not, so anything the session had produced
+  since its last turn was destroyed with the sandbox. The owning replica now
+  harvests before it tears the sandbox down.
+- A long agent-session turn no longer loses its exclusivity: the per-session
+  turn lease is renewed every 60 s while the response is open (its TTL is
+  wall-clock, and the runner's idle watchdog pauses while a human decides). A
+  renewal that proves the lease is gone (expired, released, or another
+  holder's) ends the stream with `RUN_ERROR{code: "lease_lost"}` immediately,
+  instead of letting a second turn run on the same runner alongside it; only an
+  unreachable coordination backend — where ownership is unknown — is retried
+  for the lease's remaining lifetime before giving up with the same error.
+- An agent-session stream emits a `: keepalive` comment every 15 s and stretches
+  its idle window while a card is pending, so a turn waiting on a person is no
+  longer cut off as a wedged turn — nor left unbounded.
+- A duplicate approval decision on the embedded engine no longer terminates the
+  stream: the request id is claimed once, and a second decision for it is
+  dropped instead of being posted upstream a second time.
+- A turn's lease is renewed from the moment it is acquired, not from the first
+  byte of the response, so a slow sandbox spawn can no longer let it lapse and
+  admit a second turn.
+- Shutdown no longer lets a turn finishing mid-drain start a harvest against a
+  sandbox being torn down, and it settles harvests until none are left rather
+  than in a single pass.
+- A turn stopped by the idle watchdog delivers its partial answer to the caller:
+  the saved text is emitted before the terminal error instead of after it, where
+  no client could still read it.
+- Correcting the same deliverable over and over no longer exhausts a session's
+  artifact budget — only the newest version of each filename counts against it,
+  with a looser ceiling on the whole version history. A session that has hit
+  the cap still harvests rewrites of the files it already has (a rewrite
+  replaces its predecessor rather than adding to the set, and one that shrinks
+  a file frees room); only genuinely new files are refused there.
+- A large deliverable rewritten to the same length is harvested again: the
+  cheap "unchanged" check needs the file's size AND its modification time to
+  match what was stored, not the size alone.
+- An artifact listing cursor whose timestamp was altered is refused, not paged
+  from — both halves of the key are checked, not just the id.
+- A long turn keeps its lease while a slow client drains the stream: renewal
+  runs on its own task instead of between the stream's own yields, so
+  backpressure can no longer let the lease lapse and admit a second turn.
+- An approval decision that cannot be handed to the engine now says so against
+  the card it belongs to (`card_state: "delivery_failed"` on the error event).
+  The resolution event means the decision was submitted, which is now written
+  down in the API reference and the `--jsonl` protocol doc.
+- A deliverable the agent rewrites in a later turn is harvested again instead
+  of being skipped by filename, so downloads stop serving the first version
+  forever. Each version is stored under its own key, and the listing shows
+  them oldest-first.
+- Deleting a session no longer races its own artifact harvest: the background
+  turn-end harvest is joined, and no new one starts, before the sandbox is
+  torn down.
+- Shutdown waits for in-flight artifact harvests (within the existing drain
+  budget) instead of tearing storage down under them.
+- An artifact listing cursor that names a row this session does not have is
+  refused with `invalid_cursor` instead of paging from a position that means
+  nothing.
+- Downloading a session artifact no longer stalls the rest of the API while it
+  transfers, and no longer holds the whole file in memory: the object store is
+  read lazily, a chunk at a time, off the event loop.
+- A turn that lost its lease can no longer cancel the turn that replaced it —
+  the turn it means is now verified inside the runner's own lock, together with
+  the cancel.
+- An approval card is retired the moment the decision is taken, ahead of the
+  round trip to the engine, so a tool line can never complete on screen under a
+  card that still has live buttons. A decision that then fails to reach the
+  engine still ends with the error frame that says so.
+- An answer that cannot be delivered to the engine now resolves its card BEFORE
+  the terminal error, so the card is retired on screen instead of sitting there
+  with live buttons over a tool call that will never be answered.
+- A human-input card is no longer published into an agent-session stream that
+  has already overflowed (a client that stopped reading): the stream reports
+  that it can no longer carry cards, so the card is resolved immediately with
+  the typed `unattended` decision instead of parking the turn until the card's
+  own timeout — up to 30 minutes for a question.
+- `agnes chat`'s REPL never sends two decisions for one card. If a newer card
+  supersedes one whose answer is still being submitted, the answer stands
+  instead of racing an automatic decline.
+- `GET /api/v1/sessions/{id}/artifacts` is paged (`limit`, default 50/max 200,
+  plus an opaque `cursor`). The per-harvest file cap never bounded a session's
+  total, so a long interactive session's listing grew without a ceiling. The
+  page is fetched by the database query, so one request costs one page rather
+  than the session's whole artifact history.
+- `agnes chat --jsonl`'s `artifacts` op takes the same `cursor` and `limit`, so
+  a client can read past the first page instead of seeing only its first 50
+  artifacts.
+- A question answered promptly on the embedded engine no longer leaves its
+  timeout backstop running for the rest of the (up to 30-minute) window.
+- An agent-session turn that provably loses its lease now also stops the runner
+  it started — but only while that runner is still on this turn, never a newer
+  holder's.
+- An approval or question answered the instant its card appears is no longer
+  lost. The runner's gate now registers the pending request before it emits
+  the card, and the session registers it before the card is sent to any
+  client, so an answer can never arrive "too early" and leave the turn parked
+  until its timeout.
+- An answer for a card the session is not holding — never raised, or already
+  resolved — is refused with `outcome: "failed", reason: "unknown_request"` on
+  both runtimes, instead of a hollow acceptance for a write the gate drops.
+- Answering an AskUserQuestion card the engine no longer holds (already
+  answered, timed out, or never raised by this turn) now comes back as
+  `outcome: "failed", reason: "unknown_request"` on
+  `POST /api/v1/sessions/{id}/questions/{request_id}` and on the CLI's
+  `answer` op. It used to report a clean acceptance for an answer the engine
+  drops silently, leaving the caller waiting for a resolution that could never
+  arrive — the approval route already refused unknown ids this way.
+- A transport failure on the `approve`/`answer`/`artifacts` lane of
+  `agnes chat --jsonl` carries NO `reason`, the same as every other lane —
+  `reason="deadline"` means the op outran its wall clock and may still be
+  running, and the two mean opposite things to a client deciding whether to
+  retry. An expired card op is also actively cancelled (its HTTP client is
+  closed) rather than left unwinding, and is refused up front with
+  `reason="abandoned_backlog"` when too many earlier ones are still doing so.
+- When a second card arrives while `agnes chat`'s REPL is still holding the
+  first, the earlier card is now declined explicitly (deny for an approval,
+  dismiss for a question) and said so on screen — it used to be left open on
+  the server with no way to answer it from the terminal until it timed out.
+- `agnes chat`'s REPL no longer drops a queued command when a card is
+  resolved at the same moment: lines set aside for the prompt are kept in
+  order instead of the newest overwriting the one already waiting.
+- `RUN_ERROR` carries the frame's `code` (falling back to its `kind`) instead of
+  dropping both. Informational and unstable — clients must tolerate unknown
+  values.
+- `agnes chat --jsonl`: `approve`, `answer` and `artifacts` enforce their
+  published deadline as a wall clock from dispatch too. Their lane is
+  single-flight, so a slowly progressing response used to hold the only
+  answer thread indefinitely and every card behind it was refused
+  `CLI_ERROR reason="busy"`.
+- `agnes chat --jsonl`: a signal sent the moment the client reads `HELLO` —
+  the documented way to abort a slow startup — could race the signal-handler
+  install and kill the process with the raw signal instead of emitting
+  `CLI_EXIT`. Handlers are now armed before `HELLO` is written, so reading
+  `HELLO` is proof they are in place.
+- `agnes chat --jsonl`: an over-long stdin line is now rejected without being
+  read into memory first, and the reader's hand-off queue is bounded, so a
+  client that floods stdin can no longer grow the CLI's memory without limit.
+- `agnes chat --jsonl`: a redirect refusal or a server-enforced version floor
+  hit while the session is being opened now produces `FATAL` + `CLI_EXIT`, the
+  same framing the identical response produces mid-turn, instead of `HELLO`
+  followed by EOF.
+- `agnes chat --jsonl`: `exit` or a closed stdin sent right after `HELLO` now
+  aborts startup instead of being applied only after the session was created,
+  resumed and announced; the created session, if any, is reported in
+  `CLI_EXIT.session_id`.
+- `agnes chat --jsonl`: a `SIGINT`/`SIGTERM` during a startup request slower
+  than the shutdown deadline now still writes `CLI_EXIT`, instead of exiting
+  silently as if the process had died.
+- `agnes chat --jsonl`: every published operation deadline (`cancel`,
+  `history`, `delete`, `upload`) is enforced as a wall clock from dispatch,
+  so a slowly progressing response can no longer leave a cancel pending
+  (blocking later sends), occupy a worker, or leave a `delete` that never
+  ends the process.
+- `agnes chat --jsonl`: an operation that hits its deadline now has its HTTP
+  request cancelled, so a slow server can no longer leave one blocked thread,
+  socket and upload file handle behind per command.
+- `agnes chat --jsonl`: `op_id` has a published 128-byte limit
+  (`bad_request reason=op_id_too_long`) and the duplicate check keeps a
+  documented window of the last 4096 ids, so a long session's memory no longer
+  grows with every completed command.
+- `agnes chat --jsonl`: a malformed `exit` line sent during startup is rejected
+  as `bad_request` instead of shutting the process down cleanly.
+- `agnes chat --jsonl`: a non-finite or non-positive `AGNES_CHAT_JSONL_*`
+  deadline override falls back to the documented default instead of failing the
+  first operation with `FATAL internal`.
+- `agnes chat --jsonl`: only an actual deadline expiry is reported as
+  `reason=deadline`; an immediate network failure is no longer disguised as one.
+- `agnes chat --jsonl`: an `op_id` reused after the duplicate-check window now
+  behaves like a fresh one end to end, instead of being accepted by the parser
+  and then silently ignored, which left the session unable to run further turns.
+- `agnes chat --jsonl`: a `cancel` still queued when shutdown begins reports
+  `request_sent: false`, so a client is no longer told the server was asked to
+  stop a turn that is in fact still running.
+- `agnes chat --jsonl`: a `TURN_END` written while shutting down reports the SSE
+  records already dropped and `stream_complete: false`, instead of claiming a
+  complete stream for an answer the CLI knows is partial.
+- Every host allowlist in `src/orchestrator_security.py` — the connector ATTACH, semantic-git, anonymization-LLM and new `ai.base_url` matchers — now splits `host[:port]` through one IPv6-aware helper. Splitting at the first colon cut an IPv6 literal at its own address separator, so a bracketed endpoint an operator had allowlisted (`[2001:db8::1]:8443`) could never match and its client could not be built.
+- `AGNES_CONFIG_ENDPOINT_LOCKS` (#2515) now reaches the connection registry, not only the `instance.yaml` leaf. The per-source settings resolvers are row-first — `resolve_databricks_settings` consults `instance.yaml` only when no `source_connections` row exists — so on any instance that had registered a connection the pin governed a field nothing reads, and a stored credential could still be redirected by editing the admin-editable row. Storing a row whose `config.stack_url`/`config.host` contradicts the pin is now refused, and any attempt to reach an off-pin endpoint is refused in the client constructor — `KeboolaClient`, `KeboolaStorageClient`, `DatabricksStatementClient` — which is the one place an endpoint and a credential are paired to make a request and the only one a caller cannot route around. Refused, never retargeted: the registry holds several rows per type on purpose (the Keboola login flow provisions one per project), so rewriting a host would send one connection's token to a stack it is not for. Pin a type only where every connection of that type shares one endpoint; the Terraform flag defaults off and says so.
+- The Terraform inputs that reach the VM's `.env` (`config_endpoint_locks`, `llm_base_url_host_allowlist`, `keboola_stack_url`) are held to the alphabet their syntax actually uses. That file is written into an unquoted heredoc and later sourced with `set -a; . .env` before `docker compose up`, so a value carrying `$(...)` or a backtick executed as root during VM startup. The rendered lines are double-quoted as well.
+- Both ends of every endpoint-pin comparison now normalize the URL — whitespace, scheme and host case, an explicit default port, trailing slashes. The Databricks client runs its host through `validate_workspace_host`, which lowercases it, so a pin written with an uppercase hostname stored fine and was then refused at construction.
+- **A paused conversation's sandbox is released before the conversation is
+  deleted.** A paused sandbox is tracked only by the conversation's own row,
+  so deleting the row left it allocated with nothing able to reclaim it; the
+  delete now frees it first, or refuses when no process can.
+- **A rating or comment can no longer outlive the conversation it was about**
+  — a feedback write racing a permanent delete is now rejected by the
+  database itself.
+- **Archiving a conversation cannot leave its sandbox running unnoticed.**
+  Archiving takes a conversation out of your history, so if its sandbox
+  cannot be stopped (or, on a split deployment, the process that owns it
+  does not confirm) the request is now refused and the conversation stays
+  visible, instead of disappearing with a runner still attached.
+- **On a split deployment, permanently deleting a conversation stops its
+  sandbox.** Whenever another process is the one running the conversation —
+  whether or not this one could run conversations at all — the delete asks
+  that process to stop it and waits for it to confirm the sandbox is actually
+  gone, refusing (retryably) when it reports a failure, does not answer, or
+  when the coordination service is down and it cannot even be established
+  which process owns the conversation. It previously assumed the sandbox was
+  gone in all three cases.
+- **A private Store item shared with your group is in your Library.** Skills,
+  plugins and agent templates shared through a grant were missing from the
+  Library (and from `show`/`add`/`remove`) even though the Store itself served
+  them.
+- **Paging the Library survives a whole section emptying out.** When every row
+  of a section disappeared between pages, the sections after it could stop
+  being delivered.
+- **An instance with more than a thousand skills, plugins or agent templates
+  of one kind sees all of them.** The Library listed only the first page the
+  store returns, so the rest were missing from the page, from `agnes library
+  list`, and from `show`/`add`/`remove`, which reported them as not found.
+- **Restoring a conversation while it is being permanently deleted keeps its
+  messages too.** On the DuckDB backend the transcript could already be gone
+  by the time the delete refused itself; archive, restore and delete are now
+  serialized so the conversation survives whole.
+- **Paging the Library keeps up with a row that is renamed mid-traversal.**
+  Under a sort, a row renamed between pages moved the page boundary with it
+  and the rows in between were never delivered.
+- **A slow instance-id repair is no longer overtaken.** A repair that took
+  more than a couple of seconds could have its lock broken by another
+  starter, which then published a second id for the same instance.
+- **CLI commands handle ids with awkward characters.** `agnes library
+  show|add|remove|upload` and the per-conversation `agnes chat sessions`
+  commands put the id straight into the request URL, so a collection or
+  conversation id containing a space, `/`, `?` or `#` failed or reached the
+  wrong endpoint — the MCP tools for the same actions already escaped it.
+- **Restoring a conversation while it is being permanently deleted now wins.**
+  The "archived only" condition is applied by the delete itself, so a restore
+  arriving during the sandbox teardown means the delete refuses instead of
+  erasing a live conversation.
+- **A conversation whose sandbox could not be stopped is no longer deleted.**
+  The delete answers a typed, retryable refusal and keeps the conversation,
+  which is the only way an operator can still find that sandbox.
+- **`GET /api/me` no longer advertises chat when chat is off or ungranted.**
+  `features.can_chat` was always true; it now comes from the same gate the
+  web chrome uses.
+- **A conversations page is now one page of work**, not a scan of the whole
+  history, and a paging token from "all conversations" can no longer be used
+  to continue the live-only or archived-only list (it says so instead).
+- **A memory domain's detail no longer shows other people's personal notes.**
+  Reaching a domain is a domain-level grant, but a personal item inside it
+  belongs to whoever contributed it; both the domain page's API and the new
+  Library detail now apply the same per-item rule the memory browse already
+  applied (admins, as ever, see everything).
+- **Paging the Library no longer repeats or loses rows** when something is
+  added, removed or installed between pages. The continuation token is now a
+  position in the list rather than a row count, and it belongs to the search
+  and filters it was issued for — reusing it with different ones says so
+  instead of quietly paging a different list.
+- **A conversation's transcript can no longer be cut short by another
+  conversation's paging token.** A cursor (or `after_id`) from a different
+  conversation resolved that conversation's position and silently dropped
+  the older half of the transcript it was used on; a cursor now belongs to
+  one conversation and anything else answers `invalid_cursor`.
+- **Paging the conversations list no longer repeats or loses rows when the
+  list reorders.** Pinning a conversation, or receiving an answer in one,
+  while paging used to hand back a row the previous page had already shown.
+- **`agnes library upload` streams the file** instead of reading all of it
+  into memory first, so a large artifact no longer costs its own size in RAM.
+- **`GET /api/me` always tells a client where to open this instance.**
+  `instance.web_url` was empty unless an operator had configured a public
+  URL; it now falls back to the address the request itself came in on.
+- **Two replicas starting at once cannot give one instance two identities**,
+  including on storage that does not support hard links (the fallback used
+  when publishing the id file was last-writer-wins) and including when both
+  are repairing the same leftover empty file at the same time.
+- **An interrupted first boot can no longer leave this instance without an
+  identity.** The instance id file was created and only then written to, so a
+  crash in between left an empty file that every later start read as an empty
+  id — identity and Library responses stayed broken until someone deleted it
+  by hand. The id is now written in full before it takes its final name, and
+  an empty file left by an older build repairs itself on the next start.
+- **"More rows" now prints a command that actually continues the same list.**
+  The continuation for a filtered or searched page carried only the cursor,
+  so running it paged the unfiltered list instead; it now repeats every
+  option that shaped the page (`agnes chat sessions` likewise keeps
+  `--archived`/`--all`/`--limit`).
+- **`agnes auth logout` now really revokes the server-side token.** The
+  revocation request was sent after the local credential was cleared and
+  therefore carried no credential of its own, so it always failed and the
+  token stayed usable until it expired. It now authenticates with the token
+  being revoked, and a refused revocation is still reported as
+  `server_token_revoked: false` rather than claimed as success.
+- **A conversation longer than 500 messages exports in full.** `agnes chat
+  transcript` (and any paged read of a conversation's messages) stopped at
+  the first 500 messages while reporting itself complete. Paging a long conversation
+  now also costs one read per page instead of re-reading the whole thread
+  for every page.
+- **A corrupted paging cursor is refused instead of silently becoming a
+  different page.** Junk characters were discarded during decoding, so a
+  damaged cursor could decode to a valid offset; it now answers
+  `invalid_cursor`.
+- **An overwritten download keeps the file's own permissions** — a private
+  (0600) or executable (0755) destination came back with default
+  permissions after `--force`.
+- **A failed download no longer destroys the file it was replacing.** `agnes
+  chat sessions files download --force` (and every other streamed download)
+  wrote straight into the destination, so a connection dropped mid-transfer
+  left a partial file where a complete one had been. The stream now lands
+  beside the destination and replaces it only once the whole file arrived.
+- **A rejected credential on a download says so.** A 401 during a streamed
+  download reported a generic failure instead of the shared
+  `not_signed_in` / `credential_expired` / `credential_rejected` vocabulary
+  every other command uses.
+- **"Permanently delete an archived conversation only" is now enforced by the
+  server.** `agnes chat sessions delete --permanent` checked the archived
+  state in a separate request, so a conversation restored from another client
+  in between was still erased. The delete request now carries that condition
+  and the server refuses a live conversation with a typed `not_archived`
+  answer. The web Chats page's own Delete is unchanged — it deliberately
+  offers permanent delete on live conversations behind its confirmation.
+- **`GET /api/library/{kind}/{item_id}` no longer fails, or over-answers, for
+  an agent-scoped session.** Skill, plugin, agent-template, recipe and
+  hosted-app rows an agent could see returned a 500 on `show` (their detail
+  builders are owner-oriented and expect a full user record), and a builder
+  that re-derives access from that owner identity could have answered beyond
+  the agent's own scope. The detail model is now withheld (`detail: null`)
+  for those kinds when the caller is an agent-scoped run; the row and its
+  access block still answer in full, from the agent's own scope.
+- **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly
+  classified as an agent credential everywhere, not silently read back as a
+  full-authority session.** `generated_for.credential` (and every other
+  `classify_credential` consumer) previously misread a durable agent PAT as
+  a regular session — the widest authority any credential holds — because
+  nothing stamped its kind onto the resolved user. No route accepted agent
+  PATs before this change, so this was latent, not exploitable; it is fixed
+  now so it stays correct as new routes (including the Library) are added.
+- **A Terraform-deployed VM keeps its Let's Encrypt certificate across a VM
+  replacement.** Caddy's storage (`/data` in the container — issued
+  certificates and the ACME account key) moves from the `caddy_data` named
+  volume on the boot disk to `/data/caddy` on the persistent data disk, which
+  a replacement does not touch. Previously every replacement ordered a fresh
+  certificate, and Let's Encrypt allows five per exact set of identifiers per
+  seven days — counted across accounts, refilling one slot every 34 hours. The
+  module pre-creates the directory `0700 root:root` and keeps it out of the
+  startup script's boot-time `chown -R 999:999`, so the private keys stay
+  unreadable to the application container. Deployments that pin the module and
+  the image separately must take the module first, with a VM replacement, and
+  the image second — see `docs/DEPLOYMENT.md`. Unchanged for local development
+  and the flat layout, which keep the named volume.
+- **Marketplace and initial-workspace PAT storage was documented as plaintext
+  when it is vaulted.** Six operator-facing passages said those tokens live in
+  `${DATA_DIR}/state/.env_overlay`; with `AGNES_VAULT_KEY` set — the normal
+  case — `persist_overlay_token` Fernet-encrypts them into `system_secrets`
+  instead, the overlay file is the keyless fallback, and a malformed key refuses
+  the write rather than downgrading to plaintext. `marketplace.md` now describes
+  all three key states and the rest point at it. The operationally harmful one
+  was `PLATFORM_SETUP.md`'s "rotate PATs: update `.env_overlay`": on a vaulted
+  instance the boot-time file load is overwritten by the vault sweep, so that
+  edit silently rotates nothing — it now says to rotate through the admin UI or
+  `PATCH /api/marketplaces/{id}`.
+- **A semicolon inside a SQL comment no longer fails a query as
+  multi-statement.** Header comments such as `-- generated by tool;
+  do not edit` (common in LLM-generated and dbt-style SQL) are accepted on
+  `/api/query`, `agnes query --remote`, the snapshot `--from-query` path, and
+  the hybrid BigQuery path — comments no longer have to be stripped in flight.
+  Only the `;` token is masked inside comments: every other blocked keyword is
+  still scanned there, so `-- drop this table` and `/* delete */ SELECT 1` stay
+  refused, a genuine second statement (including one hidden behind a comment)
+  stays refused, and an unterminated comment still fails closed.
+- The BigQuery remote-query guard also recognizes `#` line comments (BigQuery's
+  third comment style, alongside `--` and `/* */`) — a `;` inside a `#`-style
+  header comment no longer fails the guard, and a leading `#` comment no longer
+  defeats the SELECT/WITH check. DuckDB-path queries are unaffected — DuckDB
+  does not treat `#` as a comment.
+- **Security fix:** the BigQuery remote-query guard's `;` scan now lexes SQL
+  with BigQuery's own comment/string rules instead of DuckDB's. DuckDB nests
+  block comments, has no backslash-escaped string quotes, and ends a line
+  comment only at `\n` — none of which is true for BigQuery, so a statement
+  shaped to exploit one of those differences (a non-nesting block comment, a
+  `\'`-escaped quote ahead of a `#`, or a bare `\r` ending a comment) could
+  carry a live second statement past the guard undetected. BigQuery SQL is now
+  lexed with the engine-accurate scanner already used elsewhere for remote
+  rewrites.
+- A trailing `;` immediately followed by a comment that itself contains a `;`
+  (e.g. `SELECT 1; -- generated;`) is now accepted instead of refused: the
+  guard previously stripped the LAST `;` in the raw text, which picked the one
+  inside the comment and left the real terminator in place.
+- Fixed a regression from the above: a query accepted because of a trailing
+  line comment (e.g. `SELECT 1; -- generated;`) could still fail as a backend
+  syntax error once embedded in a `SELECT ... FROM (<query>) AS alias` wrap —
+  the comment ran on into the wrapper's own closing paren and suffix, making
+  them inert. Every such wrap site now guarantees a newline before the
+  closing paren.
+- A BigQuery query starting with a `--`/`#` header comment that ends in a
+  bare `\r` (no `\n`) is now accepted instead of wrongly refused as not
+  starting with SELECT/WITH — the guard's comment-stripping now matches
+  BigQuery's own line-ending rule for this comment style. DuckDB-path
+  queries are unaffected.
+- The snapshot `--from-query` path now normalizes the tolerated trailing `;`
+  away exactly as `/api/query` does, so a statement its guard accepted reaches
+  the engine in the same shape from either entry point — `SELECT 1; -- note;`
+  no longer passed the guard and then failed at the warehouse inside the
+  Databricks subquery wrap, which now also picks the real terminator rather
+  than the last `;` in the raw text (it strips against a Spark-SQL-masked
+  copy).
+- The admin unlink route (`POST /api/admin/issues/{id}/unlink-external`) now
+  also releases a report the outbound sender stamped with a permanent failure,
+  not only one holding a tracker key. Such a report never got a key, so the
+  old condition refused exactly the rows that most needed releasing — a
+  mistyped intake URL could stamp a backlog with raw SQL as the only way back.
+
+- **A report that keeps failing no longer blocks the ones behind it.** A
+  transient send failure now records the attempt and schedules the next one
+  with bounded exponential backoff (migration `0126_issue_send_backoff`).
+  Before this the window was oldest-first with a limit and a transient failure
+  wrote nothing, so reports the tracker kept refusing held the head of the
+  queue indefinitely and newer reports were never attempted at all — outbound
+  support stopped entirely, silently.
+- **A report whose screenshot is still uploading is no longer filed without
+  it.** The expectation is persisted, so the retry worker defers the same way
+  the write path does instead of racing the upload and recording a key the
+  attachment can never be added to. Bounded, so a capture that never arrives
+  costs a delay rather than the report.
+- The admin unlink route also releases the report's comments from their own
+  permanent send failures (`released_comments` in the response). That stamp was
+  documented as clearable and had no route back short of SQL.
+
+- **A stuck comment thread no longer starves newer ones.** The mirror of the
+  report backoff, for the half the first fix missed (migration
+  `0127_issue_comment_send_backoff`): threads whose oldest reply the tracker
+  keeps refusing filled every tick and a newer thread's reply was never
+  attempted. The schedule governs which threads are offered, never the order
+  within one — a reordered thread is permanent.
+- **Resolving a report while it is being filed now wins.** The outbound
+  request can take 30 seconds and the local Resolve was free to commit during
+  it, after which the tracker took ownership of a report Agnes had closed and
+  its next snapshot reopened it. The filing UPDATE and `resolve()` now guard on
+  each other, so exactly one lands.
+
+- A backed-off comment thread now stands down as a whole. Holding back only
+  its oldest reply left the later ones in the window, where delivery refused
+  every one for not being the thread's oldest unsent comment — so a stalled
+  thread still consumed its slice of every tick without sending anything.
+- A report can no longer end up both filed and permanently failed. Two senders
+  in flight, one answered with a key and one refused, used to be able to write
+  both markers: the report then looked filed (so the local Resolve was
+  refused) while its comment thread was dropped from the outbound queue for
+  ever. The two writes now guard on each other.
+- **The daily TLS rotator no longer recreates the stack from a compose overlay
+  chain of its own.** When a new certificate landed while Caddy was not running
+  — the designed bring-up path on a corp-PKI VM, where the boot script leaves
+  the `tls` profile inactive until certs exist — `scripts/ops/agnes-tls-rotate.sh`
+  ran `docker compose up -d` against a hardcoded `base:prod:host-mount:tls`
+  list. That omitted both Postgres overlays, so `app` and `scheduler` were
+  recreated without `DATABASE_URL` (the overlay is the only source of it on a
+  self-hosted install — `config/.env.template` ships it commented out), and it
+  omitted every deploy-layer overlay. The chain now comes from the one shared
+  resolver (`scripts/ops/agnes-compose-file.sh`), reconciled against
+  `/opt/agnes/.env` exactly as `agnes-auto-upgrade.sh` does it. A missing
+  resolver no longer blocks the `SIGUSR1` reload of an already-running Caddy —
+  it only refuses the recreate. On a role-split (`docker-compose.mtier.yml`)
+  chain the rotator now stands down entirely: TLS is terminated upstream of the
+  base `caddy` service there, and that overlay leaves `depends_on` edges
+  dangling under the `tls` profile, so no compose call over that chain is even
+  valid. Because the recreate is project-wide, it now also carries the two
+  lifecycle rules `agnes-auto-upgrade.sh` applies to every bare `up -d`: it
+  re-asserts `--scale extraction-worker=$AGNES_EXTRACTION_WORKER_REPLICAS`
+  rather than collapsing a multi-replica extraction lane to one container, and
+  it brings the base stack up without the optional `docker-compose.kai-agent.yml`
+  overlay before retrying the full chain tolerantly, so a failing engine
+  migration can no longer leave Caddy down until someone notices. It also
+  folds `COMPOSE_PROFILES` and the derived `apps` / `chat-docker-egress`
+  profiles into explicit flags the way the boot script and the upgrade tick
+  do — Compose ignores `COMPOSE_PROFILES` entirely once any `--profile` flag
+  is passed, so a recovery that found Caddy and the apps-runner or egress
+  proxy all down used to bring back only the base and TLS services.
+
+### Removed
+- **BREAKING** The kind picker is gone from every input surface: the four
+  radios in the "Report a problem" dialog, `agnes issue report --kind`, and
+  the `kind` argument of the `report_issue` MCP tool on both servers.
+  `agnes issue report --kind bug` now exits 2, and an MCP client passing
+  `kind` fails argument validation on either transport. Removed rather than
+  deprecated-and-ignored on purpose: a flag that is silently dropped is worse
+  than one that is gone, because the caller believes the classification they
+  typed is on the report. Reporters picked it unreliably; the classification
+  that counts is the one applied during triage in the support tracker.
+  `POST /api/issues` still accepts `kind` and the column is unchanged
+  (`NOT NULL`, default `bug`), so the REST API is not affected and
+  programmatic callers can still set it.
+- **`issue.kind` is off the outbound support-tracker contract.** `post_file`
+  no longer sends it. The receiver never mapped it to anything — there is no
+  kind-to-request-type mapping — and all it did was head the ticket's context
+  blob with `kind: <value>`, which with the picker gone would have read
+  `kind: bug` above every feature request. No `CONTRACT_VERSION` bump: the
+  field was always read with an optional-string reader, so an absent one has
+  always been a supported shape.
+
+### Internal
+- `scripts/typecheck-core.sh` runs mypy with `--follow-imports=silent`, so the typed-core gate judges the modules it lists rather than whatever they happen to import. Adding one import to a core module pulled ~20 unrelated files into its verdict and failed CI on pre-existing errors nobody had touched; it also made the result depend on how far imports resolved, which differs between a local checkout and CI.
+- The exhaustiveness-gate tests that spawn mypy get a 300s timeout instead of the suite-wide 60s. They measure ~1.3s, but one blew the default on a contended CI runner, which truncated the real mypy output into a bare timeout.
+- The Library page model moved to `app/library_model.py::build_library_model`,
+  which takes an explicit `AuthContext` (credential kind, principal, feature
+  flags); the page route and the API are both callers, and a parity test
+  asserts they show the same rows for the same user.
+- `clients/shared/vocabulary.json` holds the chrome strings the web and the
+  desktop share, checked against the rendered pages.
+- Two partial indexes back the outbound send queue (migration
+  `0125_issue_send_queue_indexes`). Rows leave the pending set permanently
+  once sent, so the queue stays near-empty while `issue_reports` /
+  `issue_comments` grow — without these, every retry tick was a full scan of
+  both tables to find nothing.
+
 ## [1.1.0] - 2026-09-18
 
 ### Added

@@ -185,3 +185,9 @@
 0131_issue_external_key_lookup
 0132_merge_dpkg_issue_extkey
 0133_chat_messages_client_msg_id
+0134_issue_comment_attachments
+0135_issue_comment_support_kind
+0136_session_facets_llm_failure
+0137_issue_comment_uploads
+0138_session_annotations
+0139_comment_uploads_pending

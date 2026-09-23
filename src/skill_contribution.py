@@ -33,7 +33,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.utils import get_marketplaces_dir
 from src.marketplace import _lock, _refresh_plugin_cache, is_valid_slug
@@ -81,7 +81,7 @@ def _slugify(value: str) -> str:
     return s[:64]
 
 
-def _ensure_registry_row(registered_by: Optional[str]) -> None:
+def _ensure_registry_row(registered_by: str | None) -> None:
     """Idempotently upsert the contributed-marketplace registry row."""
     from src.repositories import marketplace_registry_repo
 
@@ -109,7 +109,7 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
     manifest_path = repo_root / ".claude-plugin" / "marketplace.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
 
-    data: Dict[str, Any] = {}
+    data: dict[str, Any] = {}
     if manifest_path.is_file():
         try:
             loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -137,7 +137,7 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def _grant_to_group(group_name: str, plugin_name: str) -> bool:
+def _grant_to_group(group_name: str, plugin_name: str, assigned_by: str | None = None) -> bool:
     """Grant the plugin to a group so it appears in the served marketplace.
 
     Returns False (and logs) when the group does not exist — the skill is
@@ -153,6 +153,7 @@ def _grant_to_group(group_name: str, plugin_name: str) -> bool:
         group_id=group["id"],
         resource_type="marketplace_plugin",
         resource_id=f"{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}",
+        assigned_by=assigned_by,
         source=GRANT_SOURCE,
     )
     return True
@@ -161,9 +162,9 @@ def _grant_to_group(group_name: str, plugin_name: str) -> bool:
 def contribute_skill(
     skill_md: str,
     *,
-    registered_by: Optional[str] = None,
+    registered_by: str | None = None,
     grant_group: str = DEFAULT_GRANT_GROUP,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Publish a single pasted ``SKILL.md`` into the contributed marketplace.
 
     Wraps the skill in a minimal one-skill plugin, refreshes the plugin cache,
@@ -222,7 +223,7 @@ def contribute_skill(
         plugin_count = _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
 
         # 5. Grant so it shows up in the served feed + browse page.
-        granted = _grant_to_group(grant_group, plugin_name)
+        granted = _grant_to_group(grant_group, plugin_name, assigned_by=registered_by)
 
     detail_url = f"/marketplace/curated/{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}"
     skill_url = f"{detail_url}/skill/{plugin_name}"

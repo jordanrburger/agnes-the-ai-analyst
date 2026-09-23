@@ -444,6 +444,11 @@ class TestFeedbackAndMemoryJoins:
                 "verdict": "down",
                 "comment": "wrong number",
                 "created_at": _dt("2026-01-01T10:05:00"),
+                # A verdict FLIP rewrites `updated_at` and leaves
+                # `created_at` alone, so only the former can order two
+                # snapshots of one feedback row. Session analysis uses it to
+                # decide which of two competing verdicts saw newer feedback.
+                "updated_at": _dt("2026-01-01T10:06:00"),
             }
         ]
         record = build_conversation_record(_session(), [_msg()], None, feedback, [], content_mode="full")
@@ -454,8 +459,15 @@ class TestFeedbackAndMemoryJoins:
                 "verdict": "down",
                 "comment": "wrong number",
                 "created_at": "2026-01-01T10:05:00+00:00",
+                "updated_at": "2026-01-01T10:06:00+00:00",
             }
         ]
+
+    def test_feedback_without_an_updated_at_still_maps(self):
+        """Not every caller's row carries it; the key is present as None."""
+        feedback = [{"turn_id": "t1", "verdict": "up", "created_at": _dt("2026-01-01T10:05:00")}]
+        record = build_conversation_record(_session(), [_msg()], None, feedback, [], content_mode="full")
+        assert record["feedback_json"][0]["updated_at"] is None
 
     def test_memory_rows_map_to_the_spec_shape_without_the_content_itself(self):
         memories = [
