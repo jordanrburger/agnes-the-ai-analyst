@@ -75,10 +75,45 @@ def _uploaded_sessions_dir(user_id: str) -> Path:
     return data_dir / "user_sessions" / user_id
 
 
+def _since(days: Optional[int]) -> Optional[datetime]:
+    """`?days=N` → the UTC cutoff, or None for the unbounded (legacy) read.
+
+    The Activity center applies ONE period to every block on the page, so its
+    four detail reads take the same `days` the strip and leaderboard use.
+    Omitted keeps the pre-period behaviour for older callers."""
+    # Tests call these handlers directly, so `days` may arrive as the unfilled
+    # `Query(...)` default rather than an int — treat anything but a positive
+    # int as "no window".
+    if not isinstance(days, int) or days <= 0:
+        return None
+    from datetime import UTC, timedelta
+
+    return datetime.now(UTC) - timedelta(days=days)
+
+
+def _on_or_after(value, since: Optional[datetime]) -> bool:
+    """True when a row's timestamp (datetime or ISO text) is inside the window."""
+    if since is None:
+        return True
+    if value is None:
+        return False
+    if not hasattr(value, "tzinfo"):
+        try:
+            value = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return False
+    if value.tzinfo is None:
+        from datetime import UTC
+
+        value = value.replace(tzinfo=UTC)
+    return value >= since
+
+
 @router.get("/sessions")
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    days: Optional[int] = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -193,6 +228,9 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
+    since = _since(days)
+    if since is not None:
+        all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
     all_rows.sort(
         key=lambda r: r.get("started_at") or "",
         reverse=True,
@@ -285,6 +323,7 @@ def list_self_queries(
     limit: int = Query(50, ge=1, le=200),
     cursor_ts: Optional[datetime] = None,
     cursor_id: Optional[str] = None,
+    days: Optional[int] = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -300,6 +339,7 @@ def list_self_queries(
     rows, next_cursor = audit_repo().query(
         user_id=user["id"],
         action_prefix="query.",
+        since=_since(days),
         cursor=cursor,
         limit=limit,
     )
@@ -316,6 +356,7 @@ def list_self_sync_activity(
     limit: int = Query(50, ge=1, le=200),
     cursor_ts: Optional[datetime] = None,
     cursor_id: Optional[str] = None,
+    days: Optional[int] = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -337,7 +378,10 @@ def list_self_sync_activity(
         limit=limit,
     )
     # Filter to this user — query_actions doesn't take user_id.
-    user_rows = [r for r in actions_seen if r.get("user_id") == user["id"]]
+    since = _since(days)
+    user_rows = [
+        r for r in actions_seen if r.get("user_id") == user["id"] and _on_or_after(r.get("timestamp"), since)
+    ]
 
     row = users_repo().get_by_id(user["id"])
     last_pull_at = row.get("last_pull_at") if row else None

@@ -1,119 +1,69 @@
 {% extends "base_index.html" %}
 {% import "macros/_icon.html" as ico %}
-{# Activity — the caller's own sessions, token usage, data access and syncs.
+{# Activity center — the caller's own activity, then (opt-in) how the
+   workspace is doing, then the record behind the numbers.
 
-   Shares /me/profile's chrome, because it is the same subject seen from the
-   other side: the `base_index.html` shell (one unbroken --ds-surface, no
-   floating hero over a grey canvas), an identity-led head band, the tab strip
-   as the head's last row, and the SHARED `.dsec` section card
-   (css/section_card.css) around every block of content. Before this the page
-   floated the blue gradient hero and set its sub-headings as inline-styled
-   uppercase micro-caps — the two habits the issue-896 redesign retired
-   everywhere else. (Written without a leading hash: the design-system contract
-   guard reads a 3-digit issue reference as a raw hex literal.)
+   Three sections, ONE control model, every control visibly attached to the
+   thing it changes — the shape a 2026-09 UX audit asked for after the page
+   was promoted to a rail destination (docs/superpowers/specs/
+   2026-09-23-named-browse-destinations-design.md §3.6):
+
+     1. The PERIOD (7 / 30 / 90 days) lives in the page head and applies to
+        every block below — the strip, the leaderboard AND the four detail
+        views. Before this, the strip had its own picker, token usage was
+        hard-coded to 30 days and the logs were unbounded, so "30d" meant
+        three different things on one page.
+     2. "Your activity" and the community panels sit together: they answer
+        the same question ("how am I doing") and are what a non-technical
+        reader came for. The leaderboard used to be orphaned under the logs.
+     3. "The record behind the numbers" is ONE card whose segmented control
+        sits INSIDE its head, so it is obvious the control switches this card
+        and nothing else. The old tab strip sat between two cards and looked
+        like page navigation while swapping only one of them. Every view is
+        a real URL (`?view=`), so bookmarks and the back button work.
+
+   No collapsible chrome anywhere: a view the reader chose must not arrive
+   half-folded. Shares /me/profile's shell (`base_index.html`, the `.dsec`
+   section card from css/section_card.css) and the design-system tokens.
+   (Written without a leading hash on issue numbers: the design-system
+   contract guard reads a 3-digit reference as a raw hex literal.)
 
    Reachable by any signed-in user (the route gates on `get_current_user`
    only), so it is not admin chrome — /admin/activity is the separate audit
    log. #}
 
-{% block title %}My activity — {{ instance_brand }}{% endblock %}
+{% block title %}Activity center — {{ instance_brand }}{% endblock %}
 
 {% block head_extra %}
-{# Same two shared sheets /me/profile loads: the `.dsec` section card and the
-   `.cc-btn` control. #}
 <link rel="stylesheet" href="{{ static_url('css/section_card.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <style>
-/* Page-specific styles only. Cards are the shared `.dsec`, tables the
-   canonical `.data-table`, tiles `.stat-card`, paginators `.btn`. What remains
-   here is genuinely page-specific: the head band, panel show/hide, the token
-   chart, pipeline badges, and the download link. */
-
-/* ── Head band — the same anatomy as /me/profile's ── */
+/* Page-specific only — tables ride the canonical `.data-table`, tiles
+   `.stat-card`, cards `.dsec`, buttons `.cc-btn`. */
 .act-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 2px 0 0; }
-.act-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-agnes); }
-.act-head-acts { display: flex; align-items: center; gap: 10px; flex-shrink: 0; margin-top: 4px; }
-/* The tab strip is the head band's last row, so the shell flushes it against
-   the content band below. It carries a top margin instead of the component's
-   default bottom one. */
-.act-head-tabs { margin: 22px 0 0; }
-.act-head-tabs .tab-strip { margin-bottom: 0; }
+.act-head .page-lede { max-width: 62ch; }
 
-/* A wide table has to scroll inside its own card, never widen the page. */
-.act-tablewrap { overflow-x: auto; }
-/* The legend that explains the pipeline column's vocabulary. Sits above the
-   table it annotates, inside the card, as a note rather than as body copy. */
-.act-note { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; padding: 10px 13px; margin: 14px 0 14px; }
-.act-note code { background: var(--ds-surface); padding: 1px 5px; border-radius: 4px; }
-.act-note strong { color: var(--ds-text-primary); font-weight: 650; }
-
-.stats-panel { display: none; }
-.stats-panel.is-active { display: block; }
-.stats-loading { color: var(--ds-text-muted); font-style: italic; padding: 16px 0 4px; }
-.stats-error { color: var(--ds-accent-danger-ink); padding: 16px 0 4px; }
-.stats-empty { color: var(--ds-text-muted); padding: 24px 0; }
-
-/* Canonical .data-table is left-aligned; numeric columns opt into
-   right-alignment per-page via .num (matches the pre-migration look). */
-.data-table th.num, .data-table td.num { text-align: right; }
-
-/* Layout-only wrappers — the tiles/buttons inside are canonical. */
-.stats-paginate {
-    display: flex; gap: 8px; justify-content: flex-end; padding: 12px 0;
-}
-.stats-overview {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;
-}
-@media (max-width: 720px) { .stats-overview { grid-template-columns: repeat(2, 1fr); } }
-
-/* Capped: the viewBox is stretched (`preserveAspectRatio="none"`), so at the
-   full 1400px band a 30-bar daily chart renders as a hero graphic rather than
-   as the small-multiple trend it is. */
-.tok-chart { display: block; width: 100%; max-width: 760px; height: 150px; margin: 14px 0 4px; }
-.tok-chart rect { fill: var(--ds-primary); opacity: 0.85; }
-.tok-chart .axis text { font-size: 10px; fill: var(--ds-text-muted); }
-
-.badge {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 500;
-}
-.badge-pending   { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-.badge-processed { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-.badge-extracted { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-
-.dl-link {
-    display: inline-block; padding: 4px 10px;
-    border: 1px solid var(--ds-border); border-radius: 6px;
-    color: inherit; text-decoration: none; font-size: 12px; font-weight: 500;
-    background: var(--ds-surface);
-    transition: background 0.15s, border-color 0.15s;
-}
-.dl-link:hover {
-    background: var(--ds-border-light);
-    border-color: var(--ds-primary);
-    color: var(--ds-primary);
-}
-
-/* ── "Your activity" strip (page head, above the tab strip) ── */
-.act-strip { margin: 16px 0 0; }
-.act-strip-head {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; flex-wrap: wrap;
-}
-.act-period { display: inline-flex; gap: 4px; }
-.act-period__item {
-    padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+/* ONE segmented control, used twice: the period (head) and the detail views
+   (record card). Same anatomy so the reader learns it once. */
+.act-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.act-seg__item {
+    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
     border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
-    text-decoration: none; background: var(--ds-surface);
+    text-decoration: none; background: var(--ds-surface); white-space: nowrap;
     transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.act-period__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
-.act-period__item.is-active {
+.act-seg__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-seg__item.is-active {
     background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse);
 }
-.act-strip-stats {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 14px 0;
-}
+.act-period { margin-top: 4px; flex-shrink: 0; }
+
+.activity-page { display: flex; flex-direction: column; gap: 16px; }
+.activity-page .dsec { margin: 0; }
+.act-tablewrap { overflow-x: auto; }
+
+/* Your activity */
+.act-strip-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 14px; }
 @media (max-width: 720px) { .act-strip-stats { grid-template-columns: repeat(2, 1fr); } }
 .act-milestones { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .act-milestone {
@@ -128,10 +78,17 @@
     border-color: var(--ds-accent-success-line);
 }
 .act-milestone--too_far { color: var(--ds-text-muted); }
+.act-rhythm { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .act-prompts { font-size: 13px; color: var(--ds-text-secondary); margin: 0; }
 .act-prompts strong { color: var(--ds-text-primary); }
+.act-spark { display: block; width: 260px; max-width: 100%; height: 36px; }
+.act-spark rect { fill: var(--ds-primary); opacity: 0.85; }
+.act-spark rect.is-zero { fill: var(--ds-border); opacity: 1; }
+.act-spark-cap { font-size: 11.5px; color: var(--ds-text-muted); margin: 4px 0 0; text-align: right; }
 
-/* ── Community leaderboard (bottom of the page, activity_leaderboard switch) ── */
+/* Community: leaderboard beside the team panel, stacking below 960px. */
+.act-community { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+@media (max-width: 960px) { .act-community { grid-template-columns: 1fr; } }
 .act-lb-you { background: var(--ds-primary-light); }
 .act-lb-rank { font-variant-numeric: tabular-nums; color: var(--ds-text-muted); }
 .act-lb-you-badge {
@@ -139,398 +96,359 @@
     font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase;
     background: var(--ds-primary); color: var(--ds-text-inverse);
 }
-.act-team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-.act-team-card {
-    border: 1px solid var(--ds-border); border-radius: 10px; padding: 12px 14px;
-    background: var(--ds-surface-sunken);
+.act-team-list { display: flex; flex-direction: column; gap: 10px; }
+.act-team { border: 1px solid var(--ds-border); border-radius: 10px; padding: 10px 14px; background: var(--ds-surface-sunken); }
+.act-team__top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.act-team__name { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); margin: 0; }
+.act-team__avg { font-size: 13px; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
+.act-team__avg small { color: var(--ds-text-muted); font-size: 11.5px; margin-left: 3px; }
+.act-team__bar { height: 6px; border-radius: 999px; background: var(--ds-border); margin: 8px 0 6px; overflow: hidden; }
+.act-team__bar span { display: block; height: 100%; background: var(--ds-primary); border-radius: 999px; }
+.act-team__meta { font-size: 12px; color: var(--ds-text-secondary); margin: 0; }
+
+/* The record: a section heading, then one card whose view control sits in
+   its own head. */
+.act-record-intro { margin: 10px 0 -4px; }
+.act-record-intro h2 { font-size: 16px; font-weight: 650; margin: 0 0 4px; color: var(--ds-text-primary); }
+.act-record-intro p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
+.act-record .dsec-head { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.act-record .act-seg { flex: 1 1 auto; }
+.act-record .act-record-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-muted); margin: 0; flex: 0 0 auto; }
+.act-view { display: none; }
+.act-view.is-active { display: block; }
+.act-view-sub { font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.act-view-sub strong { color: var(--ds-text-primary); font-weight: 600; }
+.act-legend { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 0; }
+.act-legend strong { color: var(--ds-text-secondary); font-weight: 600; }
+.act-sub-h { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); margin: 18px 0 8px; }
+.act-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 960px) { .act-two-col { grid-template-columns: 1fr; } }
+.act-note { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; padding: 10px 13px; margin: 0 0 14px; }
+.act-note code { background: var(--ds-surface); padding: 1px 5px; border-radius: 4px; }
+.act-note strong { color: var(--ds-text-primary); font-weight: 650; }
+.stats-loading { color: var(--ds-text-muted); font-style: italic; padding: 8px 0 4px; }
+.stats-error { color: var(--ds-accent-danger-ink); padding: 8px 0 4px; }
+.stats-empty { color: var(--ds-text-muted); padding: 24px 0; }
+.data-table th.num, .data-table td.num { text-align: right; }
+.stats-paginate { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 0 0; }
+.stats-overview { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 8px; }
+@media (max-width: 720px) { .stats-overview { grid-template-columns: repeat(2, 1fr); } }
+.tok-chart { display: block; width: 100%; max-width: 760px; height: 120px; margin: 6px 0 4px; }
+.tok-chart rect { fill: var(--ds-primary); opacity: 0.85; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; }
+.badge-pending   { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.badge-processed { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
+.badge-extracted { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.dl-link {
+    display: inline-block; padding: 4px 10px; border: 1px solid var(--ds-border); border-radius: 6px;
+    color: inherit; text-decoration: none; font-size: 12px; font-weight: 500; background: var(--ds-surface);
+    transition: background 0.15s, border-color 0.15s;
 }
-.act-team-card__name { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); margin: 0 0 6px; }
-.act-team-card__row { font-size: 12.5px; color: var(--ds-text-secondary); display: flex; justify-content: space-between; }
+.dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
 </style>
 {% endblock %}
 
 {% block page_head %}
+{% set _view_labels = {'sessions': 'Sessions', 'tokens': 'Tokens & cost', 'queries': 'Data you read', 'sync': 'Workspace syncs'} %}
 <div class="act-head">
   <div>
-    <div class="act-kicker">Your account</div>
     <h1 class="page-title">Activity center</h1>
-    <p class="page-lede">What you have been doing with Agnes: your sessions, what they cost, the data they read, and when your workspace last synced.</p>
+    <p class="page-lede">What you have been doing with {{ instance_brand_short }} in the last {{ period_days }} days: how often you show up, what your sessions cost, the data they read, and when your workspace last synced.</p>
   </div>
-  <div class="act-head-acts">
-    <a class="cc-btn" href="/me/profile">Profile</a>
-  </div>
-</div>
-
-{# "Your activity" strip — server-rendered from app.services.activity_summary,
-   no client-side fetch. Sits above the tab strip because it summarises the
-   whole page rather than belonging to any one tab. #}
-<div class="act-strip dsec" aria-label="Your activity">
-  <div class="dsec-body">
-    <div class="act-strip-head">
-      <h3>Your activity</h3>
-      <nav class="act-period" aria-label="Time range">
-        {% for d in period_days_choices %}
-        <a class="act-period__item{% if d == activity_strip.days %} is-active{% endif %}"
-           href="/me/activity?days={{ d }}"
-           aria-current="{{ 'true' if d == activity_strip.days else 'false' }}">{{ d }}d</a>
-        {% endfor %}
-      </nav>
-    </div>
-    <div class="act-strip-stats">
-      <div class="stat-card"><div class="stat-card__label">Active days</div><div class="stat-card__value">{{ activity_strip.active_days }}</div></div>
-      <div class="stat-card"><div class="stat-card__label">Sessions</div><div class="stat-card__value">{{ activity_strip.sessions }}</div></div>
-      <div class="stat-card"><div class="stat-card__label">Tools per session</div><div class="stat-card__value">{{ activity_strip.tools_per_session if activity_strip.tools_per_session is not none else "–" }}</div></div>
-      <div class="stat-card"><div class="stat-card__label">Data read</div><div class="stat-card__value">{{ activity_strip.distinct_resources }}</div></div>
-    </div>
-    <div class="act-milestones" aria-label="Active-day milestones">
-      {% for m in activity_strip.milestones %}
-      <span class="act-milestone act-milestone--{{ m.state }}">
-        {% if m.state == 'reached' %}{{ ico.icon('check-circle', 13) }}<span>{{ m.threshold }} active days — reached</span>
-        {% elif m.state == 'remaining' %}<span>{{ m.threshold }} active days — {{ m.remaining }} to go</span>
-        {% else %}<span>{{ m.threshold }} active days — choose a longer range</span>
-        {% endif %}
-      </span>
-      {% endfor %}
-    </div>
-    <p class="act-prompts">
-      <strong>{{ activity_strip.prompts.total }}</strong> prompts across
-      <strong>{{ activity_strip.prompts.prompted_sessions }}</strong> prompted sessions{% if activity_strip.prompts.per_session is not none %},
-      {{ activity_strip.prompts.per_session }} per session{% endif %}.
-    </p>
-  </div>
-</div>
-
-{# The tab strip closes the head band; the shell's `.idx-head > :last-child`
-   rule flushes it against the content band, so the tabs sit directly on the
-   surface they switch. #}
-<div class="act-head-tabs">
-  <nav class="tab-strip" role="tablist" aria-label="Activity sections">
-      <button type="button" role="tab" class="tab-strip__item is-active"
-              data-tab="sessions" aria-selected="true">Sessions</button>
-      <button type="button" role="tab" class="tab-strip__item"
-              data-tab="tokens" aria-selected="false">Token usage</button>
-      <button type="button" role="tab" class="tab-strip__item"
-              data-tab="queries" aria-selected="false">Data access</button>
-      <button type="button" role="tab" class="tab-strip__item"
-              data-tab="sync" aria-selected="false">Sync activity</button>
+  {# THE period. One control, page-level, applies to everything below. Each
+     link keeps the current view so changing the range never loses the
+     reader's place. #}
+  <nav class="act-seg act-period" aria-label="Time range">
+    {% for d in period_days_choices %}
+    <a class="act-seg__item{% if d == period_days %} is-active{% endif %}"
+       href="/me/activity?days={{ d }}&view={{ activity_view }}"
+       aria-current="{{ 'true' if d == period_days else 'false' }}">{{ d }} days</a>
+    {% endfor %}
   </nav>
 </div>
 {% endblock %}
 
 {% block page_surface %}
-{# `.activity-page` is the JS root (`document.querySelector('.activity-page')`)
-   — keep the class even though the shell now owns the width and padding. #}
-<div class="activity-page">
-    <section class="stats-panel is-active" id="panel-sessions" role="tabpanel" aria-labelledby="tab-sessions">
-        <details class="dsec" open aria-label="Claude Code sessions">
-            <summary>
-                <div class="dsec-head">
-                    <span class="dsec-ico">{{ ico.icon('rows', 14) }}</span>
-                    <div class="dsec-grow">
-                        <h3>Sessions</h3>
-                        <div class="dsec-sub">Every session from your Claude Code workspace, newest first.</div>
-                    </div>
-                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                </div>
-            </summary>
-            <div class="dsec-body">
-                {# The legend for the Pipeline / Items columns. It was body copy
-                   at the top of the page, where it read as the page's
-                   introduction rather than as the key to two of its columns. #}
-                <p class="act-note">
-                    <strong>Items extracted = 0</strong> means the verification detector ran
-                    successfully but the LLM didn't find anything worth tracking — expected for
-                    sessions that are mostly tool calls or coding without confident factual
-                    claims. <strong>Pending</strong> means the file is on disk but the scheduler
-                    hasn't processed it yet (next tick: every 15 min by default).
-                </p>
-                <div class="stats-loading" data-state="loading">Loading sessions…</div>
-                <div data-state="ready" hidden>
-                    <div class="act-tablewrap">
-                        <table class="data-table">
-                            <thead><tr>
-                                <th>Started</th><th>Model</th>
-                                <th class="num">Prompts</th><th class="num">Tools</th>
-                                <th class="num">Tokens</th>
-                                <th>Pipeline</th><th class="num">Items</th>
-                                <th></th>
-                            </tr></thead>
-                            <tbody data-rows></tbody>
-                        </table>
-                    </div>
-                    <div class="stats-paginate">
-                        {{ ds.button('‹ Prev', variant='secondary', size='sm',
-                                     type='button', attrs='data-action="prev"') }}
-                        {{ ds.button('Next ›', variant='secondary', size='sm',
-                                     type='button', attrs='data-action="next"') }}
-                    </div>
-                </div>
-            </div>
-        </details>
+{% set _view_labels = {'sessions': 'Sessions', 'tokens': 'Tokens & cost', 'queries': 'Data you read', 'sync': 'Workspace syncs'} %}
+{# `.activity-page` is the JS root; `data-days` / `data-view` are what the
+   scripts below read, so the page and its fetches always agree on the period
+   and the open view. #}
+<div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}">
+
+  {# ── 1. Your activity ─────────────────────────────────────────────── #}
+  <section class="dsec" aria-labelledby="act-you-h">
+    <div class="dsec-head">
+      <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
+      <div class="dsec-grow">
+        <h3 id="act-you-h">Your activity</h3>
+        <div class="dsec-sub">Your own {{ period_days }}-day picture. An active day is a day with at least one session.</div>
+      </div>
+    </div>
+    <div class="dsec-body">
+      <div class="act-strip-stats">
+        <div class="stat-card"><div class="stat-card__label">Active days</div><div class="stat-card__value">{{ activity_strip.active_days }}</div></div>
+        <div class="stat-card"><div class="stat-card__label">Sessions</div><div class="stat-card__value">{{ activity_strip.sessions }}</div></div>
+        <div class="stat-card"><div class="stat-card__label">Tools per session</div><div class="stat-card__value">{{ activity_strip.tools_per_session if activity_strip.tools_per_session is not none else "–" }}</div></div>
+        <div class="stat-card"><div class="stat-card__label">Data sources read</div><div class="stat-card__value">{{ activity_strip.distinct_resources }}</div></div>
+      </div>
+      <div class="act-milestones" aria-label="Active-day milestones">
+        {% for m in activity_strip.milestones %}
+        <span class="act-milestone act-milestone--{{ m.state }}">
+          {% if m.state == 'reached' %}{{ ico.icon('check-circle', 13) }}<span>{{ m.threshold }} active days — reached</span>
+          {% elif m.state == 'remaining' %}<span>{{ m.threshold }} active days — {{ m.remaining }} to go</span>
+          {% else %}<span>{{ m.threshold }} active days — choose a longer range</span>
+          {% endif %}
+        </span>
+        {% endfor %}
+      </div>
+      <div class="act-rhythm">
+        <p class="act-prompts">
+          <strong>{{ activity_strip.prompts.total }}</strong> prompts across
+          <strong>{{ activity_strip.prompts.prompted_sessions }}</strong> sessions{% if activity_strip.prompts.per_session is not none %},
+          {{ activity_strip.prompts.per_session }} per session{% endif %}.
+        </p>
+        {% if activity_strip.daily %}
+        {# Sessions per day, one bar per day of the period — the shape of
+           "active days", drawn server-side so it never waits on a fetch. #}
+        {% set _max = (activity_strip.daily | map(attribute='sessions') | max) or 1 %}
+        {% set _n = activity_strip.daily | length %}
+        <div>
+          <svg class="act-spark" viewBox="0 0 {{ _n * 6 }} 36" preserveAspectRatio="none" role="img"
+               aria-label="Sessions per day over the last {{ period_days }} days">
+            {% for d in activity_strip.daily %}
+            {% set _h = (d.sessions / _max * 32) | round(1) if d.sessions else 2 %}
+            <rect class="{{ 'is-zero' if not d.sessions }}" x="{{ loop.index0 * 6 + 1 }}" y="{{ 36 - _h }}" width="4" height="{{ _h }}"><title>{{ d.day }}: {{ d.sessions }} session{{ '' if d.sessions == 1 else 's' }}</title></rect>
+            {% endfor %}
+          </svg>
+          <p class="act-spark-cap">Sessions per day</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  {# ── 2. The workspace (opt-in) ─────────────────────────────────────
+     Behind `activity_leaderboard` (app/switches.py, default off): the
+     context is `None` when the switch is off, so nothing here renders — not
+     even a placeholder. Beside the personal strip because it answers the
+     same question; the reader's own row is marked. #}
+  {% if activity_leaderboard %}
+  <div class="act-community">
+    <section class="dsec" aria-labelledby="act-lb-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('users', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-lb-h">A little friendly competition</h3>
+          <div class="dsec-sub">Everyone in the workspace, ranked by active days in the last {{ period_days }} days. Ties share a rank.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        {% if activity_leaderboard.state == 'unavailable' %}
+        <div class="dsec-empty"><strong>The leaderboard is unavailable right now</strong>
+          Something went wrong reading this period's activity — that is different from nobody being active. Try again in a moment.</div>
+        {% elif activity_leaderboard.state == 'empty' %}
+        <div class="dsec-empty"><strong>The leaderboard is waiting for its first names</strong>
+          No one has recorded activity in the last {{ period_days }} days. Start a session and you will be first.</div>
+        {% else %}
+        <div class="act-tablewrap">
+          <table class="data-table">
+            <thead><tr>
+              <th>Rank</th><th>Name</th><th>Team</th>
+              <th class="num">Active days</th><th class="num">Sessions</th>
+            </tr></thead>
+            <tbody>
+            {% for row in activity_leaderboard.rows %}
+            <tr{% if row.is_me %} class="act-lb-you"{% endif %}>
+              <td class="act-lb-rank">{{ row.rank }}</td>
+              <td>{{ row.display_name }}{% if row.is_me %}<span class="act-lb-you-badge">You</span>{% endif %}</td>
+              <td>{{ row.team_label }}</td>
+              <td class="num">{{ row.active_days }}</td>
+              <td class="num">{{ row.sessions }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
     </section>
 
-    <section class="stats-panel" id="panel-tokens" role="tabpanel" aria-labelledby="tab-tokens">
+    <section class="dsec" aria-labelledby="act-team-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-team-h">Better together</h3>
+          <div class="dsec-sub">Average active days per member, and how many of each team showed up.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
+        {% set _top = (activity_leaderboard.teams | map(attribute='avg_active_days') | max) or 1 %}
+        <div class="act-team-list">
+          {% for team in activity_leaderboard.teams %}
+          <div class="act-team">
+            <div class="act-team__top">
+              <p class="act-team__name">{{ team.name }}</p>
+              <span class="act-team__avg">{{ team.avg_active_days }}<small>avg days</small></span>
+            </div>
+            <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.avg_active_days / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
+            <p class="act-team__meta">{{ team.active_members }} of {{ team.members }} active · {{ team.participation_pct }}% participation</p>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="dsec-empty"><strong>No teams to compare yet</strong>
+          Teams come from the groups an admin sets up; participation shows here once people in them are active.</div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+  {% endif %}
+
+  {# ── 3. The record behind the numbers ────────────────────────────── #}
+  <div class="act-record-intro">
+    <h2>The record behind the numbers</h2>
+    <p>Every session, what it cost, the data it read and your workspace syncs — the last {{ period_days }} days, newest first.</p>
+  </div>
+  <section class="dsec act-record" aria-labelledby="act-record-h">
+    <div class="dsec-head">
+      <span class="dsec-ico">{{ ico.icon('rows', 14) }}</span>
+      <h3 id="act-record-h" class="act-record-label">View</h3>
+      {# The view control lives INSIDE the card it switches. Real links —
+         `?view=` is validated server-side and the script below swaps views in
+         place and keeps the URL in step, so a bookmark or the back button
+         lands on the same view. #}
+      <nav class="act-seg act-views" role="tablist" aria-label="Detail view">
+        {% for v in activity_views %}
+        <a class="act-seg__item{% if v == activity_view %} is-active{% endif %}"
+           role="tab" data-view="{{ v }}" id="tab-{{ v }}"
+           aria-selected="{{ 'true' if v == activity_view else 'false' }}"
+           aria-controls="panel-{{ v }}"
+           href="/me/activity?days={{ period_days }}&view={{ v }}">{{ _view_labels[v] }}</a>
+        {% endfor %}
+      </nav>
+    </div>
+    <div class="dsec-body">
+
+      <div class="act-view{% if activity_view == 'sessions' %} is-active{% endif %}" id="panel-sessions" role="tabpanel" aria-labelledby="tab-sessions">
+        <p class="act-view-sub"><span>Every session from your Claude Code workspace in the last <strong>{{ period_days }} days</strong>.</span></p>
+        <div class="stats-loading" data-state="loading">Loading sessions…</div>
+        <div data-state="ready" hidden>
+          <div class="act-tablewrap">
+            <table class="data-table">
+              <thead><tr>
+                <th>Started</th><th>Model</th>
+                <th class="num">Prompts</th><th class="num">Tools</th>
+                <th class="num">Tokens</th>
+                <th title="Whether the session has been read for facts worth remembering">Processing</th><th class="num" title="Facts the processor kept from this session">Facts kept</th>
+                <th></th>
+              </tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+          <p class="act-legend"><strong>Waiting</strong> means the session is on the server but has not been read yet (it runs every 15 minutes). <strong>0 facts</strong> after processing is normal for sessions that were mostly tool calls or coding.</p>
+          <div class="stats-paginate">
+            {{ ds.button('‹ Newer', variant='secondary', size='sm', type='button', attrs='data-action="prev"') }}
+            {{ ds.button('Older ›', variant='secondary', size='sm', type='button', attrs='data-action="next"') }}
+          </div>
+        </div>
+      </div>
+
+      <div class="act-view{% if activity_view == 'tokens' %} is-active{% endif %}" id="panel-tokens" role="tabpanel" aria-labelledby="tab-tokens">
+        <p class="act-view-sub"><span>Tokens your sessions spent in the last <strong>{{ period_days }} days</strong>, and what that is worth.</span><span>Estimated cost <strong data-tok-cost>—</strong></span></p>
         <div class="stats-loading" data-state="loading">Loading token usage…</div>
         <div data-state="ready" hidden>
-            {# Empty state, rendered server-side because the one fact that makes
-               it useful — whether this account ever pushed a session HERE — is
-               not in the tokens API. "Zero tokens" reads as a bug until the page
-               says whether the server ever received anything; the most common
-               cause is a workspace pointed at a different instance. #}
-            <p class="act-note" data-tok-empty hidden>
-                {% if last_session_upload_at %}
-                No token usage has been recorded for your account yet. Your most recent
-                session upload to this server was <strong>{{ last_session_upload_at }}</strong> —
-                tokens appear once the usage processor has read it.
-                {% else %}
-                <strong>No sessions have been uploaded to this server yet.</strong>
-                Run <code>agnes push</code> from your workspace (the Claude Code session-end
-                hook does it for you), and check that the workspace points at this server if
-                you expected to see history here.
-                {% endif %}
-            </p>
-            {# Three cards where there used to be one panel with two
-               inline-styled uppercase <h3>s: the totals + trend, the per-model
-               split, and the heaviest sessions are three different questions.
-
-               The first stays OPEN and the two breakdowns are collapsed. On
-               this page a tab click is already the disclosure, so a tab whose
-               only card is closed answers the click with nothing — but where a
-               tab holds several cards, the headline one leads and the detail
-               waits to be asked for. #}
-            <details class="dsec" open aria-label="Token usage over the last 30 days">
-                <summary>
-                    <div class="dsec-head">
-                        <span class="dsec-ico">{{ ico.icon('data', 14) }}</span>
-                        <div class="dsec-grow">
-                            <h3>Last 30 days</h3>
-                            <div class="dsec-sub">Tokens your sessions spent, and the daily shape of it.</div>
-                        </div>
-                        <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                    </div>
-                </summary>
-                <div class="dsec-body">
-                    <div class="stats-overview">
-                        <div class="stat-card"><div class="stat-card__label">Input</div><div class="stat-card__value" data-tok-total="input">—</div></div>
-                        <div class="stat-card"><div class="stat-card__label">Output</div><div class="stat-card__value" data-tok-total="output">—</div></div>
-                        <div class="stat-card"><div class="stat-card__label">Cache read</div><div class="stat-card__value" data-tok-total="cache_read">—</div></div>
-                        <div class="stat-card"><div class="stat-card__label">Cache creation</div><div class="stat-card__value" data-tok-total="cache_creation">—</div></div>
-                    </div>
-                    <svg class="tok-chart" data-tok-chart viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
-                </div>
-            </details>
-
-            <details class="dsec" aria-label="Token usage by model">
-                <summary>
-                    <div class="dsec-head">
-                        <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
-                        <div class="dsec-grow">
-                            <h3>By model</h3>
-                            <div class="dsec-sub">Which models did the work, what each cost in tokens, and what that is worth in dollars.</div>
-                        </div>
-                        {# The headline answer lives in the head so it survives the
-                           section being collapsed — same rule as the Sync tab's
-                           "Last pull". It is the sum of the Cost column below,
-                           never a separately-computed figure. #}
-                        <span class="dsec-sum">Cost <span data-tok-cost>—</span></span>
-                        <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                    </div>
-                </summary>
-                <div class="dsec-body">
-                    <div class="act-tablewrap">
-                        <table class="data-table">
-                            <thead><tr>
-                                <th>Model</th><th class="num">Sessions</th>
-                                <th class="num">Input</th><th class="num">Output</th>
-                                <th class="num">Cache R/W</th><th class="num">Total</th>
-                                <th class="num">Cost</th>
-                            </tr></thead>
-                            <tbody data-tok-model></tbody>
-                        </table>
-                    </div>
-                    {# Prices are list rates for the model, applied to stored token
-                       counts at render time — an estimate, not an invoice. #}
-                    <p class="act-note">
-                        Cost is computed from the tokens above at this instance's configured
-                        model rates (cached reads priced separately from fresh input). It is an
-                        estimate for comparing sessions, not a bill.
-                    </p>
-                </div>
-            </details>
-
-            <details class="dsec" aria-label="Heaviest sessions by token usage">
-                <summary>
-                    <div class="dsec-head">
-                        <span class="dsec-ico">{{ ico.icon('chat', 14) }}</span>
-                        <div class="dsec-grow">
-                            <h3>Top sessions</h3>
-                            <div class="dsec-sub">The individual sessions that spent the most.</div>
-                        </div>
-                        <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                    </div>
-                </summary>
-                <div class="dsec-body">
-                    <div class="act-tablewrap">
-                        <table class="data-table">
-                            <thead><tr>
-                                <th>Started</th><th>Model</th>
-                                <th class="num">Input</th><th class="num">Output</th>
-                                <th class="num">Cache</th><th class="num">Total</th>
-                                <th class="num">Cost</th>
-                            </tr></thead>
-                            <tbody data-tok-top></tbody>
-                        </table>
-                    </div>
-                </div>
-            </details>
+          {# Server-rendered empty state: the one fact that makes it useful —
+             whether this account ever pushed a session HERE — is not in the
+             tokens API. #}
+          <p class="act-note" data-tok-empty hidden>
+            {% if last_session_upload_at %}
+            No token usage has been recorded for your account yet. Your most recent
+            session upload to this server was <strong>{{ last_session_upload_at }}</strong> —
+            tokens appear once the usage processor has read it.
+            {% else %}
+            <strong>No sessions have been uploaded to this server yet.</strong>
+            Run <code>agnes push</code> from your workspace (the Claude Code session-end
+            hook does it for you), and check that the workspace points at this server if
+            you expected to see history here.
+            {% endif %}
+          </p>
+          <div class="stats-overview">
+            <div class="stat-card"><div class="stat-card__label">Input</div><div class="stat-card__value" data-tok-total="input">—</div></div>
+            <div class="stat-card"><div class="stat-card__label">Output</div><div class="stat-card__value" data-tok-total="output">—</div></div>
+            <div class="stat-card"><div class="stat-card__label">Cache read</div><div class="stat-card__value" data-tok-total="cache_read">—</div></div>
+            <div class="stat-card"><div class="stat-card__label">Cache creation</div><div class="stat-card__value" data-tok-total="cache_creation">—</div></div>
+          </div>
+          <svg class="tok-chart" data-tok-chart viewBox="0 0 600 160" preserveAspectRatio="none" aria-label="Tokens per day"></svg>
+          <div class="act-two-col">
+            <div>
+              <h4 class="act-sub-h">By model</h4>
+              <div class="act-tablewrap">
+                <table class="data-table">
+                  <thead><tr>
+                    <th>Model</th><th class="num">Sessions</th>
+                    <th class="num">Input</th><th class="num">Output</th>
+                    <th class="num">Cache</th><th class="num">Total</th>
+                    <th class="num">Cost</th>
+                  </tr></thead>
+                  <tbody data-tok-model></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h4 class="act-sub-h">Heaviest sessions</h4>
+              <div class="act-tablewrap">
+                <table class="data-table">
+                  <thead><tr>
+                    <th>Started</th><th>Model</th>
+                    <th class="num">Total</th><th class="num">Cost</th>
+                  </tr></thead>
+                  <tbody data-tok-top></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p class="act-legend">Cost is estimated from the tokens above at this instance's configured model prices — a guide, not an invoice.</p>
         </div>
-    </section>
+      </div>
 
-    <section class="stats-panel" id="panel-queries" role="tabpanel" aria-labelledby="tab-queries">
-        <details class="dsec" open aria-label="Data access">
-            <summary>
-                <div class="dsec-head">
-                    <span class="dsec-ico">{{ ico.icon('database', 14) }}</span>
-                    <div class="dsec-grow">
-                        <h3>Data access</h3>
-                        <div class="dsec-sub">Every query and catalog read logged against your account.</div>
-                    </div>
-                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                </div>
-            </summary>
-            <div class="dsec-body">
-                <div class="stats-loading" data-state="loading">Loading queries…</div>
-                <div data-state="ready" hidden>
-                    <div class="act-tablewrap">
-                        <table class="data-table">
-                            <thead><tr>
-                                <th>When</th><th>Action</th><th>Resource</th>
-                                <th>Result</th><th class="num">Duration (ms)</th>
-                            </tr></thead>
-                            <tbody data-rows></tbody>
-                        </table>
-                    </div>
-                    <div class="stats-paginate">
-                        {{ ds.button('Older ›', variant='secondary', size='sm',
-                                     type='button', attrs='data-action="next"') }}
-                    </div>
-                </div>
-            </div>
-        </details>
-    </section>
+      <div class="act-view{% if activity_view == 'queries' %} is-active{% endif %}" id="panel-queries" role="tabpanel" aria-labelledby="tab-queries">
+        <p class="act-view-sub"><span>Every query and catalog read logged against your account in the last <strong>{{ period_days }} days</strong>.</span></p>
+        <div class="stats-loading" data-state="loading">Loading…</div>
+        <div data-state="ready" hidden>
+          <div class="act-tablewrap">
+            <table class="data-table">
+              <thead><tr>
+                <th>When</th><th>What</th><th>Data</th>
+                <th>Result</th><th class="num">Took (ms)</th>
+              </tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+          <div class="stats-paginate">
+            {{ ds.button('Older ›', variant='secondary', size='sm', type='button', attrs='data-action="next"') }}
+          </div>
+        </div>
+      </div>
 
-    <section class="stats-panel" id="panel-sync" role="tabpanel" aria-labelledby="tab-sync">
-        <details class="dsec" open aria-label="Sync activity">
-            <summary>
-                <div class="dsec-head">
-                    <span class="dsec-ico">{{ ico.icon('refresh', 14) }}</span>
-                    <div class="dsec-grow">
-                        <h3>Sync activity</h3>
-                        <div class="dsec-sub">When your workspace last pulled parquets, and every sync since.</div>
-                    </div>
-                    {# The headline answer lives in the head, so it survives the
-                       section being collapsed. #}
-                    <span class="dsec-sum">Last pull <span data-sync-last-pull>—</span></span>
-                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                </div>
-            </summary>
-            <div class="dsec-body">
-                <div class="stats-loading" data-state="loading">Loading sync activity…</div>
-                <div data-state="ready" hidden>
-                    <div class="act-tablewrap">
-                        <table class="data-table">
-                            <thead><tr>
-                                <th>When</th><th>Action</th><th>Source</th>
-                                <th>Result</th>
-                            </tr></thead>
-                            <tbody data-rows></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </details>
-    </section>
+      <div class="act-view{% if activity_view == 'sync' %} is-active{% endif %}" id="panel-sync" role="tabpanel" aria-labelledby="tab-sync">
+        <p class="act-view-sub"><span>Every time your workspace pulled data or pushed sessions in the last <strong>{{ period_days }} days</strong>.</span><span>Last pull <strong data-sync-last-pull>—</strong></span></p>
+        <div class="stats-loading" data-state="loading">Loading…</div>
+        <div data-state="ready" hidden>
+          <div class="act-tablewrap">
+            <table class="data-table">
+              <thead><tr>
+                <th>When</th><th>What</th><th>From</th>
+                <th>Result</th>
+              </tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
 
-    {# "A little friendly competition" — behind the activity_leaderboard
-       switch, off by default (it names colleagues and teams). Not one of
-       the four tab panels: it always shows, below every tab, when the
-       switch is on. `activity_leaderboard` is `None` when the switch is
-       off — no placeholder renders in that case, per design 2026-09-23
-       §3.6's four states. #}
-    {% if activity_leaderboard %}
-    <section class="act-community" aria-label="A little friendly competition">
-        <details class="dsec" open aria-label="Leaderboard">
-            <summary>
-                <div class="dsec-head">
-                    <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
-                    <div class="dsec-grow">
-                        <h3>A little friendly competition</h3>
-                        <div class="dsec-sub">Ranked by active days in the selected period. Ties share a rank.</div>
-                    </div>
-                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                </div>
-            </summary>
-            <div class="dsec-body">
-                {% if activity_leaderboard.state == 'unavailable' %}
-                <div class="dsec-empty"><strong>Leaderboard unavailable</strong>
-                    Something went wrong reading this period's activity — that is different
-                    from no one having been active. Try again shortly.</div>
-                {% elif activity_leaderboard.state == 'empty' %}
-                <div class="dsec-empty"><strong>No activity yet</strong>
-                    No one has recorded activity in this period.</div>
-                {% else %}
-                <div class="act-tablewrap">
-                    <table class="data-table">
-                        <thead><tr>
-                            <th>Rank</th><th>Name</th><th>Team</th>
-                            <th class="num">Active days</th><th class="num">Sessions</th>
-                        </tr></thead>
-                        <tbody>
-                        {% for row in activity_leaderboard.rows %}
-                        <tr{% if row.is_me %} class="act-lb-you"{% endif %}>
-                            <td class="act-lb-rank">{{ row.rank }}</td>
-                            <td>{{ row.display_name }}{% if row.is_me %}<span class="act-lb-you-badge">You</span>{% endif %}</td>
-                            <td>{{ row.team_label }}</td>
-                            <td class="num">{{ row.active_days }}</td>
-                            <td class="num">{{ row.sessions }}</td>
-                        </tr>
-                        {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-                {% endif %}
-            </div>
-        </details>
-
-        {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
-        <details class="dsec" aria-label="Better together">
-            <summary>
-                <div class="dsec-head">
-                    <span class="dsec-ico">{{ ico.icon('users', 14) }}</span>
-                    <div class="dsec-grow">
-                        <h3>Better together</h3>
-                        <div class="dsec-sub">Team participation over the same period.</div>
-                    </div>
-                    <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
-                </div>
-            </summary>
-            <div class="dsec-body">
-                <div class="act-team-grid">
-                    {% for team in activity_leaderboard.teams %}
-                    <div class="act-team-card">
-                        <p class="act-team-card__name">{{ team.name }}</p>
-                        <div class="act-team-card__row"><span>Members</span><span>{{ team.members }}</span></div>
-                        <div class="act-team-card__row"><span>Active</span><span>{{ team.active_members }}</span></div>
-                        <div class="act-team-card__row"><span>Avg active days</span><span>{{ team.avg_active_days }}</span></div>
-                        <div class="act-team-card__row"><span>Participation</span><span>{{ team.participation_pct }}%</span></div>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </details>
-        {% endif %}
-    </section>
-    {% endif %}
+    </div>
+  </section>
 </div>
 {% endblock %}
 
@@ -539,6 +457,7 @@
 (function () {
     const root = document.querySelector('.activity-page');
     if (!root) return;
+    const DAYS = root.dataset.days || '30';
 
     function fmtNum(n) {
         if (n == null) return '—';
@@ -548,10 +467,6 @@
         return String(n);
     }
 
-    // Cost is an estimate down to the microdollar; rendering it at cent
-    // precision would print "$0.00" for a whole tab's worth of cheap sessions,
-    // so anything under a cent says so explicitly instead of rounding to zero.
-    // `null` means "could not be computed", which is not the same as free.
     function fmtUsd(v) {
         if (v == null) return '—';
         if (v === 0) return '$0.00';
@@ -598,27 +513,28 @@
         loading.textContent = msg;
     }
 
-    // ----- Sessions tab -----
-
+    // ── Sessions ────────────────────────────────────────────────────────
     const sessionsState = { offset: 0, limit: 25, total: 0 };
 
+    // Plain words for the processing state: "waiting" is the honest name for
+    // a file the processor has not read yet.
     function pipelineBadge(status) {
-        if (status === 'extracted') return '<span class="badge badge-extracted">extracted</span>';
+        if (status === 'extracted') return '<span class="badge badge-extracted">processed</span>';
         if (status === 'processed') return '<span class="badge badge-processed">processed</span>';
-        return '<span class="badge badge-pending">pending</span>';
+        return '<span class="badge badge-pending">waiting</span>';
     }
 
     async function loadSessions() {
         const panel = document.getElementById('panel-sessions');
         try {
             const data = await fetchJSON(
-                `/api/me/stats/sessions?offset=${sessionsState.offset}&limit=${sessionsState.limit}`
+                `/api/me/stats/sessions?offset=${sessionsState.offset}&limit=${sessionsState.limit}&days=${DAYS}`
             );
             sessionsState.total = data.total;
             const tbody = panel.querySelector('[data-rows]');
             tbody.innerHTML = '';
             if (data.rows.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="stats-empty">No sessions yet — start Claude Code in a workspace and they\'ll appear here.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" class="stats-empty">No sessions in this period — open Claude Code in your workspace and they appear here.</td></tr>';
             }
             for (const r of data.rows) {
                 const tr = document.createElement('tr');
@@ -627,7 +543,7 @@
                     : '';
                 tr.innerHTML = `
                     <td>${fmtTimestamp(r.started_at)}</td>
-                    <td>${r.primary_model || '<em style="color:var(--ds-text-muted);">unprocessed</em>'}</td>
+                    <td>${r.primary_model ? escapeHtml(r.primary_model) : '<span style="color:var(--ds-text-muted);">—</span>'}</td>
                     <td class="num">${fmtNum(r.user_messages)}</td>
                     <td class="num" title="${(r.tool_calls || 0)} native · ${(r.mcp_calls || 0)} MCP · ${(r.subagent_dispatches || 0)} subagent">${fmtNum((r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0))}</td>
                     <td class="num">${fmtNum(r.tokens_total)}</td>
@@ -656,21 +572,16 @@
         loadSessions();
     });
 
-    // ----- Token usage tab -----
-
+    // ── Tokens & cost ───────────────────────────────────────────────────
     async function loadTokens() {
         const panel = document.getElementById('panel-tokens');
         try {
-            const data = await fetchJSON('/api/me/stats/tokens?days=30');
+            const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`);
             for (const key of ['input', 'output', 'cache_read', 'cache_creation']) {
-                panel.querySelector(`[data-tok-total="${key}"]`).textContent =
-                    fmtNum(data.totals[key]);
+                panel.querySelector(`[data-tok-total="${key}"]`).textContent = fmtNum(data.totals[key]);
             }
             panel.querySelector('[data-tok-cost]').textContent = fmtUsd(data.totals.cost_usd);
 
-            // The server-rendered hint explains an empty tab (nothing uploaded
-            // here yet, or uploaded but not processed); show it only when there
-            // is genuinely nothing to explain away.
             const emptyHint = panel.querySelector('[data-tok-empty]');
             if (emptyHint) emptyHint.hidden = (data.totals.sessions || 0) > 0;
 
@@ -687,7 +598,9 @@
                     rect.setAttribute('y', String(160 - h));
                     rect.setAttribute('width', String(Math.max(1, w - 2)));
                     rect.setAttribute('height', String(h));
-                    rect.setAttribute('title', `${d.day}: ${d.total}`);
+                    const t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+                    t.textContent = `${d.day}: ${fmtNum(d.total)} tokens`;
+                    rect.appendChild(t);
                     chart.appendChild(rect);
                 });
             }
@@ -695,13 +608,10 @@
             const modelTbody = panel.querySelector('[data-tok-model]');
             modelTbody.innerHTML = '';
             if (data.by_model.length === 0) {
-                modelTbody.innerHTML = '<tr><td colspan="7" class="stats-empty">No token data yet.</td></tr>';
+                modelTbody.innerHTML = '<tr><td colspan="7" class="stats-empty">No token data in this period.</td></tr>';
             }
             for (const m of data.by_model) {
                 const tr = document.createElement('tr');
-                // `sessions` is null when the split came from per-turn records
-                // (finer attribution than a session's modal model); `turns` then
-                // carries the count instead.
                 const grainCount = m.sessions != null ? m.sessions : m.turns;
                 tr.innerHTML = `
                     <td>${escapeHtml(m.model)}</td>
@@ -718,16 +628,13 @@
             const topTbody = panel.querySelector('[data-tok-top]');
             topTbody.innerHTML = '';
             if (data.top_sessions.length === 0) {
-                topTbody.innerHTML = '<tr><td colspan="7" class="stats-empty">No sessions yet.</td></tr>';
+                topTbody.innerHTML = '<tr><td colspan="4" class="stats-empty">No sessions in this period.</td></tr>';
             }
             for (const s of data.top_sessions) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>${fmtTimestamp(s.started_at)}</td>
                     <td>${escapeHtml(s.primary_model || '')}</td>
-                    <td class="num">${fmtNum(s.input)}</td>
-                    <td class="num">${fmtNum(s.output)}</td>
-                    <td class="num">${fmtNum(s.cache_read + s.cache_creation)}</td>
                     <td class="num"><strong>${fmtNum(s.total)}</strong></td>
                     <td class="num">${fmtUsd(s.cost_usd)}</td>
                 `;
@@ -740,14 +647,13 @@
         }
     }
 
-    // ----- Queries tab -----
-
+    // ── Data you read ───────────────────────────────────────────────────
     const queriesState = { cursor: null };
 
     async function loadQueries(append) {
         const panel = document.getElementById('panel-queries');
         try {
-            const params = new URLSearchParams({ limit: '50' });
+            const params = new URLSearchParams({ limit: '50', days: DAYS });
             if (queriesState.cursor) {
                 params.set('cursor_ts', queriesState.cursor.timestamp);
                 params.set('cursor_id', queriesState.cursor.id);
@@ -756,15 +662,15 @@
             const tbody = panel.querySelector('[data-rows]');
             if (!append) tbody.innerHTML = '';
             if (data.rows.length === 0 && !append) {
-                tbody.innerHTML = '<tr><td colspan="5" class="stats-empty">No queries logged for your account yet.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="5" class="stats-empty">No data reads logged for your account in this period.</td></tr>';
             }
             for (const r of data.rows) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>${fmtTimestamp(r.timestamp)}</td>
-                    <td><code>${r.action}</code></td>
-                    <td>${r.resource || ''}</td>
-                    <td>${r.result || ''}</td>
+                    <td><code>${escapeHtml(r.action)}</code></td>
+                    <td>${escapeHtml(r.resource || '')}</td>
+                    <td>${escapeHtml(r.result || '')}</td>
                     <td class="num">${r.duration_ms != null ? r.duration_ms : ''}</td>
                 `;
                 tbody.appendChild(tr);
@@ -773,7 +679,7 @@
             panel.querySelector('[data-action="next"]').disabled = !queriesState.cursor;
             setReady(panel);
         } catch (e) {
-            setError(panel, 'Could not load queries: ' + e.message);
+            setError(panel, 'Could not load data reads: ' + e.message);
         }
     }
 
@@ -781,26 +687,24 @@
         loadQueries(true);
     });
 
-    // ----- Sync tab -----
-
+    // ── Workspace syncs ─────────────────────────────────────────────────
     async function loadSync() {
         const panel = document.getElementById('panel-sync');
         try {
-            const data = await fetchJSON('/api/me/stats/sync?limit=50');
-            panel.querySelector('[data-sync-last-pull]').textContent =
-                fmtRelative(data.last_pull_at);
+            const data = await fetchJSON(`/api/me/stats/sync?limit=50&days=${DAYS}`);
+            panel.querySelector('[data-sync-last-pull]').textContent = fmtRelative(data.last_pull_at);
             const tbody = panel.querySelector('[data-rows]');
             tbody.innerHTML = '';
             if (data.rows.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="4" class="stats-empty">No sync activity yet.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="4" class="stats-empty">No syncs in this period.</td></tr>';
             }
             for (const r of data.rows) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>${fmtTimestamp(r.timestamp)}</td>
-                    <td><code>${r.action}</code></td>
-                    <td>${r.client_kind || ''}</td>
-                    <td>${r.result || ''}</td>
+                    <td><code>${escapeHtml(r.action)}</code></td>
+                    <td>${escapeHtml(r.client_kind || '')}</td>
+                    <td>${escapeHtml(r.result || '')}</td>
                 `;
                 tbody.appendChild(tr);
             }
@@ -810,38 +714,47 @@
         }
     }
 
-    // ----- Tab switching -----
-
+    // ── One view at a time, URL kept in step ───────────────────────────
     const loaded = new Set();
-    const loaders = {
-        sessions: loadSessions,
-        tokens: loadTokens,
-        queries: loadQueries,
-        sync: loadSync,
-    };
+    const loaders = { sessions: loadSessions, tokens: loadTokens, queries: loadQueries, sync: loadSync };
 
-    function activate(name) {
-        document.querySelectorAll('.tab-strip__item').forEach((b) => {
-            const on = b.dataset.tab === name;
-            b.classList.toggle('is-active', on);
-            b.setAttribute('aria-selected', on ? 'true' : 'false');
+    function activate(name, pushUrl) {
+        document.querySelectorAll('.act-views [data-view]').forEach((a) => {
+            const on = a.dataset.view === name;
+            a.classList.toggle('is-active', on);
+            a.setAttribute('aria-selected', on ? 'true' : 'false');
         });
-        document.querySelectorAll('.stats-panel').forEach((p) => {
+        document.querySelectorAll('.act-view').forEach((p) => {
             p.classList.toggle('is-active', p.id === 'panel-' + name);
         });
+        if (pushUrl) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('view', name);
+            url.searchParams.set('days', DAYS);
+            history.replaceState(null, '', url);
+            // The period links keep the reader's view when the range changes.
+            document.querySelectorAll('.act-period a').forEach((a) => {
+                const u = new URL(a.getAttribute('href'), window.location.origin);
+                u.searchParams.set('view', name);
+                a.setAttribute('href', u.pathname + u.search);
+            });
+        }
         if (!loaded.has(name)) {
             loaded.add(name);
             loaders[name]();
         }
     }
 
-    document.querySelectorAll('.tab-strip__item').forEach((b) => {
-        b.addEventListener('click', () => activate(b.dataset.tab));
+    document.querySelectorAll('.act-views [data-view]').forEach((a) => {
+        a.addEventListener('click', (ev) => {
+            if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+            ev.preventDefault();
+            activate(a.dataset.view, true);
+        });
     });
 
-    // URL hash support: /me/activity?tab=sessions
-    const urlTab = new URLSearchParams(window.location.search).get('tab');
-    activate(urlTab && loaders[urlTab] ? urlTab : 'sessions');
+    const initial = root.dataset.view;
+    activate(initial && loaders[initial] ? initial : 'sessions', false);
 })();
 </script>
 {% endblock %}

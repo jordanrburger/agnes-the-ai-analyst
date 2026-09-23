@@ -11,6 +11,8 @@ selector, and the real HTML shape of the leaderboard + team roll-up).
 
 from __future__ import annotations
 
+import re
+
 from datetime import UTC, datetime
 
 import duckdb
@@ -295,14 +297,60 @@ class TestMeActivityPageRendering:
         headers = _auth(seeded_app["analyst_token"])
         resp = client.get("/me/activity?days=999", headers=headers)
         assert resp.status_code == 200
-        # An invalid value falls back to the default (30d marked active),
+        # An invalid value falls back to the default (30 days marked active),
         # rather than 500ing or silently accepting an arbitrary window.
-        assert "30d</a>" in resp.text
+        assert re.search(r'class="act-seg__item is-active"[^>]*>30 days</a>', resp.text)
+        assert 'data-days="30"' in resp.text
 
         for days in (7, 30, 90):
             resp = client.get(f"/me/activity?days={days}", headers=headers)
             assert resp.status_code == 200
-            assert f"{days}d</a>" in resp.text
+            assert re.search(rf'class="act-seg__item is-active"[^>]*>{days} days</a>', resp.text)
+            # ONE period for the whole page: the lede, the strip and the
+            # record section all name the same window.
+            assert f"in the last {days} days" in resp.text
+            assert f'data-days="{days}"' in resp.text
+
+    def test_view_param_selects_the_open_view_and_is_validated(self, seeded_app):
+        """`?view=` (and the older `?tab=`) opens that detail view; anything
+        unknown falls back to Sessions rather than echoing caller text."""
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["analyst_token"])
+        resp = client.get("/me/activity?view=tokens", headers=headers)
+        assert resp.status_code == 200
+        assert 'data-view="tokens"' in resp.text.split('class="activity-page"', 1)[1][:80]
+        assert re.search(r'id="panel-tokens"[^>]*class="[^"]*is-active|class="act-view is-active" id="panel-tokens"', resp.text)
+        # Period links keep the reader's view.
+        assert 'href="/me/activity?days=7&view=tokens"' in resp.text
+        resp = client.get("/me/activity?tab=queries", headers=headers)
+        assert 'class="act-view is-active" id="panel-queries"' in resp.text
+        resp = client.get("/me/activity?view=<script>", headers=headers)
+        assert resp.status_code == 200
+        assert "<script>" not in resp.text.split('class="activity-page"', 1)[1][:200]
+        assert 'class="act-view is-active" id="panel-sessions"' in resp.text
+
+    def test_one_view_control_inside_the_record_card_no_tab_strip_between_cards(self, seeded_app):
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        text = resp.text
+        # The old page-level tab strip is gone …
+        assert 'class="act-head-tabs"' not in text
+        assert "<details" not in text.split('class="activity-page"', 1)[1]
+        # … and the four views are real links inside the record card's head.
+        record = text.split('class="dsec act-record"', 1)[1]
+        for v, label in (("sessions", "Sessions"), ("tokens", "Tokens &amp; cost"), ("queries", "Data you read"), ("sync", "Workspace syncs")):
+            assert f'href="/me/activity?days=30&view={v}">{label}</a>' in record, v
+        assert "The record behind the numbers" in text
+        # No account chrome left over from the profile-menu days (the rail's
+        # own account menu still links the profile — that is chrome, not page).
+        head = text.split('class="act-head"', 1)[1].split('class="activity-page"', 1)[0]
+        assert "Your account" not in head
+        assert 'href="/me/profile"' not in head
+
+    def test_strip_draws_a_sessions_per_day_sparkline(self, seeded_app):
+        resp = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"]))
+        text = resp.text
+        assert 'class="act-spark"' in text
+        assert text.count('<rect class=') == 7  # one bar per day of the period
 
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
         resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))

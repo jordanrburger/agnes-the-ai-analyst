@@ -76,9 +76,11 @@ from app.library_model import (
     _library_type_map,
 )
 from app.services.activity_summary import (
+    ACTIVITY_VIEWS,
     PERIOD_DAYS_CHOICES,
     build_activity_leaderboard,
     build_activity_strip,
+    resolve_activity_view,
     resolve_period_days,
 )
 from app.web import vocabulary
@@ -1939,7 +1941,12 @@ async def me_activity_page(
         last_session_upload_at=last_session_upload_at,
         activity_strip=activity_strip,
         activity_leaderboard=activity_leaderboard,
+        period_days=period_days,
         period_days_choices=PERIOD_DAYS_CHOICES,
+        # Which detail view opens — `?view=` (or the older `?tab=`), validated
+        # against the closed set so what reaches the template is never caller text.
+        activity_view=resolve_activity_view(request.query_params.get("view") or request.query_params.get("tab")),
+        activity_views=ACTIVITY_VIEWS,
     )
     return templates.TemplateResponse(request, "me_activity.html", ctx)
 

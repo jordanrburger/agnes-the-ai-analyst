@@ -41,6 +41,21 @@ logger = logging.getLogger(__name__)
 #: missing value silently falls back to :data:`DEFAULT_PERIOD_DAYS` rather
 #: than erroring the page.
 PERIOD_DAYS_CHOICES = (7, 30, 90)
+
+#: The four detail views of "The record behind the numbers" — one segmented
+#: control inside the card they switch, each a real URL (`?view=<key>`), so a
+#: view is bookmarkable and the back button works. Keys are stable wire
+#: values; the labels the page shows live in the template.
+ACTIVITY_VIEWS = ("sessions", "tokens", "queries", "sync")
+_LEGACY_VIEW_ALIASES = {"token": "tokens", "data": "queries", "syncs": "sync"}
+
+
+def resolve_activity_view(raw: str | None) -> str:
+    """Validate `?view=` (or the older `?tab=`) against the closed set; an
+    unknown value falls back to the first view rather than echoing caller text."""
+    key = (raw or "").strip().lower()
+    key = _LEGACY_VIEW_ALIASES.get(key, key)
+    return key if key in ACTIVITY_VIEWS else ACTIVITY_VIEWS[0]
 DEFAULT_PERIOD_DAYS = 30
 
 #: Active-day milestones shown in the "Your activity" strip, ascending.
@@ -122,10 +137,43 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
     except Exception:
         logger.warning("could not read query events for %s", user_id, exc_info=True)
 
+    # Sessions per calendar day across the whole period — the strip's
+    # sparkline. Bucketed here from the caller's own session rows (the same
+    # rows the Sessions view lists) so the picture and the table agree; every
+    # day in the range is present, zero or not, so gaps read as gaps.
+    daily: list[dict[str, Any]] = []
+    try:
+        from app.services import usage_stats
+
+        by_day: dict[str, int] = {}
+        for row in usage_stats.sessions_for_user(user_id):
+            started = row.get("started_at")
+            if hasattr(started, "date"):
+                started_dt = started
+            else:
+                try:
+                    started_dt = datetime.fromisoformat(str(started))
+                except (TypeError, ValueError):
+                    continue
+            if started_dt.tzinfo is None:
+                started_dt = started_dt.replace(tzinfo=UTC)
+            if started_dt < since:
+                continue
+            key = started_dt.astimezone(UTC).date().isoformat()
+            by_day[key] = by_day.get(key, 0) + 1
+        today = datetime.now(UTC).date()
+        for offset in range(period_days - 1, -1, -1):
+            day = (today - timedelta(days=offset)).isoformat()
+            daily.append({"day": day, "sessions": by_day.get(day, 0)})
+    except Exception:
+        logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
+        daily = []
+
     return {
         "days": period_days,
         "active_days": active_days,
         "sessions": sessions,
+        "daily": daily,
         # `tools_used` sums each session's own distinct-tool count, so across a
         # window it is NOT a distinct count — two sessions that each used the
         # same three tools sum to six. Shown as a per-session average, which the
