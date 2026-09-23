@@ -246,6 +246,44 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.summary_active_days_by_user``. See that
+        docstring for the ``tools_used`` approximation and the two callers
+        (self strip / community leaderboard)."""
+        where = ["user_id IS NOT NULL", "started_at >= :since"]
+        params: dict = {"since": since}
+        if user_id is not None:
+            where.append("user_id = :user_id")
+            params["user_id"] = user_id
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT
+                            user_id,
+                            COUNT(DISTINCT CAST((started_at AT TIME ZONE 'UTC') AS DATE)) AS active_days,
+                            COUNT(*) AS sessions,
+                            COALESCE(SUM(user_messages), 0) AS prompts,
+                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
+                            COALESCE(SUM(distinct_tools), 0) AS tools_used
+                        FROM usage_session_summary
+                        WHERE {" AND ".join(where)}
+                        GROUP BY user_id
+                        ORDER BY active_days DESC, sessions DESC"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "user_id": r[0],
+                "active_days": int(r[1] or 0),
+                "sessions": int(r[2] or 0),
+                "prompts": int(r[3] or 0),
+                "prompted_sessions": int(r[4] or 0),
+                "tools_used": int(r[5] or 0),
+            }
+            for r in rows
+        ]
+
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
         # Python percentile helper so DuckDB and PG return identical shapes.
@@ -706,9 +744,7 @@ class UsagePgRepository:
                 # whose absence `unknown` asserts.
                 where.append("1 = 0")
             else:
-                corpus = (
-                    "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
-                )
+                corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
                 terms = [
                     "f.thread_id = usage_session_summary.session_id",
                     f"f.source = {corpus}",

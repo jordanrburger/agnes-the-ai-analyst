@@ -1,0 +1,273 @@
+"""Server-rendered summaries for ``/me/activity``: the "Your activity" strip
+and, behind the ``activity_leaderboard`` switch, the "A little friendly
+competition" community section.
+
+No new ``/api/*`` routes back this module deliberately — a new endpoint here
+would trip the triple-surface (REST×CLI×MCP) guard for a read that only ever
+needs to answer one page's own render, so both entry points below are called
+directly from ``app.web.router.me_activity_page`` and return template-ready
+dicts rather than JSON.
+
+**Identity.** Every read keys on ``users.id``, same rule as
+``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
+
+**Governance.** Nothing here reads or returns prompt text, session titles, or
+a per-session row for anyone but the caller. The community section carries
+only the counts ``summary_active_days_by_user`` already aggregates per user —
+active days and sessions — plus display names and team labels. Counts are
+operational telemetry (``src/observability/content_policy.py`` draws exactly
+that line); there is no text to export, so ``observability.content_export``
+is not consulted here.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.repositories import (
+    audit_repo,
+    usage_repo,
+    user_group_members_repo,
+    user_groups_repo,
+    users_repo,
+)
+
+logger = logging.getLogger(__name__)
+
+#: The only accepted ``?days=`` values for the period selector. This is a
+#: page query param, not a validated API contract, so an unrecognised or
+#: missing value silently falls back to :data:`DEFAULT_PERIOD_DAYS` rather
+#: than erroring the page.
+PERIOD_DAYS_CHOICES = (7, 30, 90)
+DEFAULT_PERIOD_DAYS = 30
+
+#: Active-day milestones shown in the "Your activity" strip, ascending.
+MILESTONES = (5, 10, 20)
+
+#: How many query-event rows to scan for "distinct data packages/tables
+#: read". Bounded rather than exhaustive — a heavier analyst undercounts
+#: slightly past this many queries in the window, which is an acceptable
+#: trade for not adding a dedicated aggregate read.
+_QUERY_EVENTS_SCAN_LIMIT = 500
+
+#: Top-N cutoff for the community leaderboard. A tie AT the cutoff keeps
+#: every tied row (competition ranking — see ``_ranked``), so the rendered
+#: list can be slightly longer than this.
+_LEADERBOARD_TOP_N = 10
+
+
+def resolve_period_days(raw: str | None) -> int:
+    """Parse and validate ``?days=``, falling back to the default on
+    anything that isn't one of :data:`PERIOD_DAYS_CHOICES`."""
+    if raw is None:
+        return DEFAULT_PERIOD_DAYS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_PERIOD_DAYS
+    return value if value in PERIOD_DAYS_CHOICES else DEFAULT_PERIOD_DAYS
+
+
+def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
+    """One row per milestone in :data:`MILESTONES`: ``reached`` once active
+    days meets the threshold, ``remaining`` with the days still needed, or
+    ``too_far`` when the threshold cannot possibly be reached within the
+    selected period (e.g. 20 active days over a 7-day window) — the caller
+    is told to choose a longer range rather than shown a countdown that can
+    never finish."""
+    rows = []
+    for threshold in MILESTONES:
+        if threshold > period_days:
+            rows.append({"threshold": threshold, "state": "too_far", "remaining": None})
+        elif active_days >= threshold:
+            rows.append({"threshold": threshold, "state": "reached", "remaining": 0})
+        else:
+            rows.append({"threshold": threshold, "state": "remaining", "remaining": threshold - active_days})
+    return rows
+
+
+def build_activity_strip(user_id: str, period_days: int) -> dict:
+    """The caller's own "Your activity" strip for ``[now - period_days,
+    now)``: active days, sessions, tool variety, distinct tables/data
+    packages read, milestones, and prompt counts.
+
+    Best-effort like this page's existing ``last_session_upload_at``: a read
+    failure degrades to the all-zero shape rather than taking the page down.
+    """
+    since = datetime.now(UTC) - timedelta(days=period_days)
+
+    try:
+        rows = usage_repo().summary_active_days_by_user(since, user_id=user_id)
+    except Exception:
+        logger.warning("could not read summary_active_days_by_user for %s", user_id, exc_info=True)
+        rows = []
+    mine: dict[str, Any] = rows[0] if rows else {}
+    active_days = int(mine.get("active_days", 0) or 0)
+    sessions = int(mine.get("sessions", 0) or 0)
+    prompts = int(mine.get("prompts", 0) or 0)
+    prompted_sessions = int(mine.get("prompted_sessions", 0) or 0)
+    tools_used = int(mine.get("tools_used", 0) or 0)
+
+    distinct_resources = 0
+    try:
+        query_rows, _next_cursor = audit_repo().query(
+            user_id=user_id,
+            action_prefix="query.",
+            since=since,
+            limit=_QUERY_EVENTS_SCAN_LIMIT,
+        )
+        distinct_resources = len({r.get("resource") for r in query_rows if r.get("resource")})
+    except Exception:
+        logger.warning("could not read query events for %s", user_id, exc_info=True)
+
+    return {
+        "days": period_days,
+        "active_days": active_days,
+        "sessions": sessions,
+        # `tools_used` sums each session's own distinct-tool count, so across a
+        # window it is NOT a distinct count — two sessions that each used the
+        # same three tools sum to six. Shown as a per-session average, which the
+        # summed column does support honestly.
+        "tools_per_session": round(tools_used / sessions, 1) if sessions else None,
+        "distinct_resources": distinct_resources,
+        "milestones": _milestone_rows(active_days, period_days),
+        "prompts": {
+            "total": prompts,
+            "prompted_sessions": prompted_sessions,
+            "per_session": round(prompts / sessions, 1) if sessions else None,
+        },
+    }
+
+
+def _display_name(info: dict | None, fallback_id: str) -> str:
+    """A display name, never a raw email when a name exists: the account's
+    ``name`` field, else the local part of its email, else the bare id (a
+    row the users table itself no longer has, which should not happen in
+    practice since every row here came from a real usage_session_summary
+    ``user_id``)."""
+    if info:
+        name = (info.get("name") or "").strip()
+        if name:
+            return name
+        email = info.get("email") or ""
+        if email:
+            return email.split("@")[0]
+    return fallback_id
+
+
+def _ranked(rows: list[dict]) -> list[dict]:
+    """Competition ranking (1224-style) over rows already sorted descending
+    by ``active_days``: equal active_days share one rank, and the next
+    distinct value's rank is its 1-based position in the sequence — so a
+    3-way tie for 1st is followed by rank 4, never rank 2."""
+    ranked = []
+    rank = 0
+    prev: Any = object()
+    for position, row in enumerate(rows, start=1):
+        if row["active_days"] != prev:
+            rank = position
+            prev = row["active_days"]
+        ranked.append({**row, "rank": rank})
+    return ranked
+
+
+def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
+    member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
+    members = len(member_ids)
+    active_members = sum(1 for d in member_days if d > 0)
+    return {
+        "name": name,
+        "members": members,
+        "active_members": active_members,
+        "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
+        "participation_pct": round(active_members / members * 100) if members else 0,
+    }
+
+
+def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
+    """The "A little friendly competition" section: a top-10 leaderboard by
+    active days plus a per-team participation roll-up.
+
+    Returns ``None`` when the ``activity_leaderboard`` switch is off — the
+    caller must not render the section at all in that case, not even a
+    placeholder. Otherwise returns one of three states:
+
+    - ``"unavailable"`` — a read failed; no totals or rankings are shown.
+      Deliberately distinct from ``"empty"``: a read failure is not the same
+      claim as "no one has been active".
+    - ``"empty"`` — no user has any session in the selected period.
+    - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
+      always present even when outside the top 10) and ``teams`` (every
+      non-system group's roll-up, plus a synthetic "No team" bucket for
+      anyone in zero groups).
+
+    Teams are the instance's non-system ``user_groups``; a person in several
+    groups counts toward each, and "No team" catches everyone in none.
+    """
+    from app.switches import switch_value
+
+    if not switch_value("activity_leaderboard"):
+        return None
+
+    since = datetime.now(UTC) - timedelta(days=period_days)
+    try:
+        rows = usage_repo().summary_active_days_by_user(since)
+        groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
+        members_by_group: dict[str, list[dict]] = {
+            g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups
+        }
+        all_users = users_repo().list_all()
+    except Exception:
+        logger.warning("could not build the activity leaderboard", exc_info=True)
+        return {"state": "unavailable", "rows": [], "teams": []}
+
+    if not rows:
+        return {"state": "empty", "rows": [], "teams": []}
+
+    info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
+    activity_by_user = {r["user_id"]: r for r in rows}
+
+    teams_for_user: dict[str, list[str]] = {}
+    grouped_user_ids: set[str] = set()
+    for g in groups:
+        for m in members_by_group.get(g["id"], []):
+            teams_for_user.setdefault(m["id"], []).append(g["name"])
+            grouped_user_ids.add(m["id"])
+
+    ranked_all = _ranked(rows)  # rows arrive sorted DESC by active_days from the repo
+    top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
+    top_ids = {r["user_id"] for r in top}
+
+    def _row_payload(r: dict) -> dict:
+        info = info_by_id.get(r["user_id"])
+        return {
+            "rank": r["rank"],
+            "user_id": r["user_id"],
+            "display_name": _display_name(info, r["user_id"]),
+            "team_label": ", ".join(teams_for_user.get(r["user_id"], [])) or "No team",
+            "active_days": r["active_days"],
+            "sessions": r["sessions"],
+            "is_me": r["user_id"] == current_user_id,
+        }
+
+    leaderboard_rows = [_row_payload(r) for r in top]
+    if current_user_id not in top_ids and current_user_id in activity_by_user:
+        mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
+        leaderboard_rows.append(_row_payload(mine))
+
+    team_rollup = [
+        _team_stats(g["name"], [m["id"] for m in members_by_group.get(g["id"], [])], activity_by_user)
+        for g in groups
+        if members_by_group.get(g["id"])
+    ]
+    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
+    if no_team_ids:
+        team_rollup.append(_team_stats("No team", no_team_ids, activity_by_user))
+
+    return {
+        "state": "ready",
+        "rows": leaderboard_rows,
+        "teams": team_rollup,
+    }

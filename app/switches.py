@@ -894,6 +894,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_leaderboard",
+        config_keys=("instance", "activity_leaderboard"),
+        env_var="AGNES_ACTIVITY_LEADERBOARD",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a top-10 leaderboard and per-team participation panel to the bottom "
+            "of /me/activity, ranked by active days in the selected period. Off by "
+            "default: it names colleagues and their teams, which is a deliberate "
+            "opt-in for an instance culture that wants gamified engagement, not a "
+            "default every workspace should get. The caller's own numbers (active "
+            "days, sessions, prompt counts) keep showing in the 'Your activity' "
+            "strip regardless of this switch — only the cross-user ranking and team "
+            "roll-up are gated."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
         config_keys=("acl_sync", "sweep_interval_days"),
         env_var="AGNES_ACL_SWEEP_INTERVAL_DAYS",
