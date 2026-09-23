@@ -133,7 +133,13 @@ def _user_facing_page_routes() -> set[str]:
             continue  # test_web_admin_nav.py owns these
         if "get_current_user" not in body:
             continue  # pre-auth page: no chrome to be reachable from
-        if "templates.TemplateResponse(" not in body:
+        # A page is anything that ends in a template render — directly, or
+        # through `_render_library(...)`, the shared renderer the named browse
+        # destinations (/marketplace, /data-packages, /memory) go through.
+        # Matching only the literal `templates.TemplateResponse(` let those
+        # three ship invisible to this sweep: real pages with no door would
+        # have passed as "just redirects".
+        if "templates.TemplateResponse(" not in body and "_render_library(" not in body:
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:

@@ -15503,6 +15503,28 @@
         ]
       }
     },
+    "/activity": {
+      "get": {
+        "description": "``/activity`` \u2192 ``/me/activity`` \u2014 a plain alias for whoever types the\nrail's label rather than following its link, in EITHER\n`named_browse_destinations` state (design doc \u00a73.6). The route stays\ndistinct from `/me/stats` (a legacy rename, 301) because this one is not\ncorrecting an old URL, only meeting a guess; 302 either way, so it is\nnever cached against a page this module might one day want to render at\nthis path instead.\n\nDeliberately NOT `/activity-center`: that path is a permanently-cached\n308 to `/admin/activity` (see that route's own docstring) and repointing\nit would strand everyone who has ever followed it \u2014 this is a new path\nprecisely to avoid touching that one.",
+        "operationId": "activity_alias_activity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activity Alias",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/activity-center": {
       "get": {
         "description": "Legacy URL \u2014 redirect to /admin/activity.",
@@ -71311,7 +71333,7 @@
     },
     "/catalog": {
       "get": {
-        "description": "The Catalog is folded into the Library.\n\nIt browsed the same rows the Library already renders \u2014 data packages,\nmemory domains, marketplace plugins and recipes, off the same\n``StackResolver.browse()`` \u2014 sliced by kind tabs where the Library groups\nby type into collapsible sections. Two destinations for one list, which is\nthe split the Library/Memory/Data-apps merge already named as the problem\n(spec 2026-08-12) and never got round to closing here.\n\nThe one thing this page had that the list did not is the \"what could I\nadd\" question, which is now the Library's \"Not in stack yet\" filter \u2014\nthe `?scope=available` this sends arrives with that toggle applied.\n\n302, not 308, so a reversal is not cached permanently \u2014 same reasoning as\nthe /corporate-memory, /apps and /stack retirements. The route stays\nregistered so bookmarks and old links do not 404, and every detail route\nunder it (``/catalog/p/{slug}``, ``/catalog/t/{id}``, ``/catalog/r/{slug}``,\n``/catalog/semantics``) is untouched: this folds the browse SHELL only.",
+        "description": "The Catalog is folded into the Library.\n\nIt browsed the same rows the Library already renders \u2014 data packages,\nmemory domains, marketplace plugins and recipes, off the same\n``StackResolver.browse()`` \u2014 sliced by kind tabs where the Library groups\nby type into collapsible sections. Two destinations for one list, which is\nthe split the Library/Memory/Data-apps merge already named as the problem\n(spec 2026-08-12) and never got round to closing here.\n\nThe one thing this page had that the list did not is the \"what could I\nadd\" question, which is now the Library's \"Not in stack yet\" filter \u2014\nthe `?scope=available` this sends arrives with that toggle applied.\n\n302, not 308, so a reversal is not cached permanently \u2014 same reasoning as\nthe /corporate-memory, /apps and /stack retirements. The route stays\nregistered so bookmarks and old links do not 404, and every detail route\nunder it (``/catalog/p/{slug}``, ``/catalog/t/{id}``, ``/catalog/r/{slug}``,\n``/catalog/semantics``) is untouched: this folds the browse SHELL only.\n\nWith ``named_browse_destinations`` on, the browse the Library used to\nabsorb is now Data packages' own page, so this 302s there instead\n(design doc \u00a73.7) \u2014 the recipe rows this route also carried moved with\nit (Data packages holds ``data_package`` and ``recipe`` both).",
         "operationId": "catalog_catalog_get",
         "parameters": [
           {
@@ -72195,6 +72217,56 @@
         "summary": " Data Apps Git"
       }
     },
+    "/data-packages": {
+      "get": {
+        "description": "Data packages \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.3): governed\n`data_package` rows plus the `recipe` rows that run on them, narrowed\nout of the Library the same way Marketplace is. 302 to the equivalent\nLibrary band when the switch is off, matching /corporate-memory and\n/apps's own conditional-retirement shape \u2014 except unconditional, since\nthis route did not exist before the switch and so carries no bookmark\nto preserve.",
+        "operationId": "data_packages_listing_data_packages_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Packages Listing",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/documentation/api": {
       "get": {
         "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
@@ -72414,7 +72486,7 @@
     },
     "/library": {
       "get": {
-        "description": "Library \u2014 everything the caller has: artifacts, skills, and agents.\n\nThis is the renamed and widened former ``/artefacts`` surface. It answers\n\"what do I have?\" across every kind Agnes governs \u2014 the caller's own things\nplus everything shared with them:\n\n  - **Artifacts** \u2014 ``file_corpora`` uploads: images, documents, data\n    files, and multi-file collections, whether *uploaded* by a person or\n    *generated* by an agent (the Source facet).\n  - **Skills** \u2014 the caller's own store entities of type ``skill``, i.e.\n    what the Skill builder (/skills) publishes.\n  - **Granted resources** \u2014 governed **data packages**, **memory\n    domains**, **recipes** and curated **marketplace plugins** granted to\n    one of the caller's groups, plus the community-store items they have\n    **installed**. These are not the caller's to re-share, so they carry no\n    Share action; the grant belongs to an admin.\n\nAgents are deliberately NOT here \u2014 they have their own home at ``/agents``\n(they are still real server-side rows in the v103 ``agents`` registry, and\n``/api/v1/agents`` reads honour agent grants; the Library just isn't their\nlisting surface).\n\nScope is grant-aware: items you OWN plus anything shared into a group you\nbelong to, tagged ``mine`` / ``shared_with_me`` / ``shared_by_me`` so the\ntoolbar can slice by ownership. The grant-backed kinds \u2014 data packages,\nmemory domains, recipes, marketplace plugins \u2014 stay grant-scoped even for\nan admin: an admin's OWN Library still only lists what an admin (possibly\nthemselves) has granted a group of theirs, matching ``/admin/access``'s\ngrant model.\n\nArtefacts are the one exception, matching ``can_access_collection``\n(``app/auth/access.py``): an admin sees every live collection here, not\njust the ones they own or were granted, so a live instance where 395 of\n397 collections sat ungranted no longer reads as \"1238 files\" to the one\nperson who could actually reach all of them via URL. A collection an\nadmin can only see through admin authority \u2014 no ownership, no grant \u2014 is\ntagged ``ownership=\"admin_visible\"`` and carries a \"Not shared with you\"\nnote in its meta line, so the admin can tell at a glance what an ordinary\nuser in this same Library would NOT see.\n\nEvery row carries its real visibility (Private / Shared / Workspace) and,\nfor the grant-backed kinds, a Share action writing through\n``PUT /api/sharing/{resource_type}/{resource_id}``. Skills are the\nexception: an approved store entity is already readable by every\nauthenticated user, so the row reports that state rather than offering a\ngroup grant nothing would read.\n\nRendering is server-side; the toolbar (search, ownership segments, Type +\nSource facets, sort, and the table \u21c4 grid switch) is client-side over\nthose rows.",
+        "description": "`/library` itself \u2014 see `_render_library` for the shared renderer\nevery named destination (`/marketplace`, `/data-packages`, `/memory`)\nalso calls. `destination=None` here is what keeps this route's own\nbehavior EXACTLY what it was before named destinations existed when the\n`named_browse_destinations` switch is off \u2014 `_render_library` only\nsubstitutes the narrowed on-state Library destination, or 302s away,\nwhen that switch is on (see its own docstring).",
         "operationId": "library_page_library_get",
         "parameters": [
           {
@@ -73046,7 +73118,7 @@
     },
     "/marketplace": {
       "get": {
-        "description": "The Marketplace browse is folded into the Library.\n\nIts two tabs were Browse and My Stack \u2014 \"everything there is\" and \"what I\nhave\" \u2014 over store entities and curated plugins the Library already lists\nin full (`store_entities_repo().list(visibility_status=['approved'])`, plus\nevery granted `marketplace_plugin`). That is the same list under a second\nroof, and the tab pair is the same question the Library now asks of one\nlist: `?tab=my` maps to `scope=mine` (the In stack segment) and the\ndefault browse tab to `scope=available` (the \"Not in stack yet\" filter),\nso an old link lands where it meant to.\n\n302 and the route stays registered, per the /corporate-memory, /apps and\n/stack retirements. Every detail and sub-route is untouched \u2014\n`/marketplace/curated/{...}`, `/marketplace/flea/{id}`, the edit pages \u2014\nbecause this folds the browse SHELL, not the store.",
+        "description": "The Marketplace \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.2), folded into the\nLibrary when it is off.\n\nOn: renders `library.html` narrowed to the `skill`/`plugin`/`agent`\nsections, with its own Verified/Community tab strip (real URLs,\n`?tab=verified|community` \u2014 see `_render_library`). `?tab=my`, the old\nMy Stack tab, 302s onto this page's own \"In stack only\" toggle\n(`?stack=in_stack`) rather than being read as a trust tab, so an old\nlink still lands on the equivalent state.\n\nOff: its two tabs were Browse and My Stack \u2014 \"everything there is\" and\n\"what I have\" \u2014 over store entities and curated plugins the Library\nalready lists in full (`store_entities_repo().list(visibility_status=\n['approved'])`, plus every granted `marketplace_plugin`). That is the\nsame list under a second roof, and the tab pair is the same question\nthe Library now asks of one list: `?tab=my` maps to `scope=mine` (the\nIn stack segment) and the default browse tab to `scope=available` (the\n\"Not in stack yet\" filter), so an old link lands where it meant to.\n\n302 and the route stays registered, per the /corporate-memory, /apps and\n/stack retirements. Every detail and sub-route is untouched \u2014\n`/marketplace/curated/{...}`, `/marketplace/flea/{id}`, the edit pages \u2014\nbecause this folds the browse SHELL, not the store.",
         "operationId": "marketplace_listing_marketplace_get",
         "parameters": [
           {
@@ -74414,6 +74486,56 @@
           }
         },
         "summary": "Me Stats Redirect",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/memory": {
+      "get": {
+        "description": "Memory \u2014 its own named destination when `named_browse_destinations`\nis on (design doc \u00a73.4): the `memory_domain` section, narrowed out of\nthe Library the same way Marketplace and Data packages are. Distinct\nfrom `/corporate-memory`, the older per-item Memory browse, which now\n302s HERE (unconditionally) rather than to the Library band \u2014 see that\nroute. Off: this route 302s to the Library band, same shape as the new\n`/data-packages` route above.",
+        "operationId": "memory_listing_memory_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Listing",
         "tags": [
           "web"
         ]
