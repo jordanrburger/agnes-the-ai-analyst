@@ -1,21 +1,20 @@
 # Artifacts demo kit
 
-Seeds the local Publications compose stack (`tests/e2e/publications/`) with demo
-data, people, groups, a service account and one artifact per life situation, so
-every Artifacts wave-2 behaviour (live data, row policies, public links, comments,
-readership, webhooks, the audience rule) can be clicked through by hand.
-The walkthrough itself is [`LIFE_SITUATIONS.md`](LIFE_SITUATIONS.md), a
-step-by-step test script; the seed publishes it as the artifact **"Artifacts —
-life situations"**, with the link table on top and every `{{A_PAGE}}`-style
-placeholder replaced by this stack's real link (an unknown placeholder stops
-the seed). A fresh stack gets the guide as a one-line v1 plus the full text as
-v2, so its own "compare versions" step has something to compare.
+Seeds the local Publications compose stack (`tests/e2e/publications/`) with the
+Artifacts **user-test set**: demo data, people, groups, two service accounts and
+thirteen test artifacts ("Test 01 — …" to "Test 13 — …", plus "Test 14" left in
+the trash), so every Artifacts behaviour (live data, row policies, public links
+and passwords, roles and comments, watches, webhooks, readership, the audience
+rule, lifecycle, version history) can be clicked through by hand.
+The walkthrough is [`LIFE_SITUATIONS.md`](LIFE_SITUATIONS.md); the seed
+publishes it as the artifact **"Artifacts — user test guide"**, with the link
+table on top and every `{{P01_PAGE}}`-style placeholder replaced by this
+stack's real link (an unknown placeholder stops the seed).
 
-Every demo page reads like a real document for its story (the board pack and
-the Finance dashboard show live KPI numbers with "Data as of" and Refresh) and
-opens with a light-blue **Demo note** box (`pages.demo_note`): what the
-artifact demonstrates, who should open it, what to try. Keep new pages to that
-shape: an explanation that looks like an error message confuses testers.
+Every test page reads like a real document for its story and opens with a
+light-blue **Test note** box (`pages.note_box`): one short statement of what
+the artifact shows and who should open it. The steps live in the guide, not in
+the documents.
 
 Nothing here ships: `tests/` is excluded from the Docker image.
 
@@ -28,10 +27,15 @@ From the repository root, with the project venv:
 .venv/bin/python tests/e2e/publications/demo/seed.py
 ```
 
-Idempotent: re-run it any time. It reuses what exists, restores sharing and
-settings the walkthrough changes, and pushes a new artifact version only when a
-page's content changed (tracked in `demo/.state.json`, git-ignored). It prints a
-table of situation, artifact page, reader link and who to sign in as.
+**It deletes every artifact on the instance that is not in the test set** (any
+owner; trashed, then purged; each removal is printed). Idempotent otherwise:
+re-run it any time. It reuses what exists, restores sharing and settings,
+pushes a new version only when a page's content changed (tracked in
+`demo/.state.json`, git-ignored), and rebuilds an artifact with a scripted
+history (Tests 05, 06, 11, 12) only when that history is incomplete. It also
+resets the tester's watches, watch channels and throwaway watcher agents, and
+deactivates the `e2e-artifact-data-*` service accounts the e2e suite leaves
+behind. It prints a table of every artifact with its page and reader link.
 
 What it creates:
 
@@ -41,10 +45,17 @@ What it creates:
 | Tables | `demo_kpis` (local), `demo_sales` (local, `server_only`) registered via `POST /api/admin/register-table`; sync triggered with `POST /api/sync/trigger?source=local` |
 | Row policy | on `demo_sales`: `rep_email = $user_email`, or everything for Finance/Leadership. `access_policies.enabled` is switched on through `/api/admin/server-config` (a live flag, no restart, no `instance.yaml` change) |
 | Data package | `Demo sales` (both tables) granted to Finance, Sales, Leadership |
-| Groups | Finance, Sales, Leadership |
-| Users | alice@example.com (Finance), bob@example.com and carol@example.com (Sales) |
-| Service account | `artifacts-demo` (member of Finance), artifact audience Finance + Leadership |
-| Artifacts | A. Finance dashboard, B. Sales rep view, C. Public report, D. Review with comments, E. Access analytics + webhook, F. Over-sharing guard (a board pack with live numbers under the service account; the seed runs its first refresh, then tries the two changes the audience rule must refuse), plus the life-situations guide |
+| Groups | Finance, Sales, Leadership, AI assistants |
+| People | alice@example.com (Finance), bob@example.com and carol@example.com (Sales), dan@example.com (Leadership); the tester is dev@localhost (Admin) |
+| Service accounts | `artifacts-demo` (member of Finance, artifact audience Finance + Leadership) runs shared live data; `review-assistant` (member of AI assistants) is the identity the seeded assistant comments are written under |
+| Artifacts | 01 Finance dashboard (shared live data), 02 Sales rep view (each reader's own data), 03 Public report, 04 Password-protected public link, 05 Review with comments, 06 Editors-only comments, 07 Shared with me (owned by Alice, for watching), 08 Webhook and access analytics, 09 Over-sharing guard, 10 Company knowledge (Final), 11 Long history (7 versions), 12 Agent exchange, 13 Draft in progress (private), 14 In the trash, plus the guide |
+
+Who does what: the admin's calls go to the main origin (dev mode signs them in
+as `dev@localhost`); everything a non-admin does (passage and document
+comments, a comment status change by an Editor, reads) goes to the reader host
+with that person's PAT. Test 07 is created by the admin and handed to Alice
+with the admin ownership transfer, because dev mode cannot sign the main origin
+in as anyone else.
 
 The app container keeps `/data` in its own layer, not a volume: if the
 container is recreated, the extract disappears while Postgres keeps the
@@ -57,12 +68,13 @@ registry. Just re-run `seed.py`; it rewrites the files.
 .venv/bin/python tests/e2e/publications/demo/simulate.py new-day
 .venv/bin/python tests/e2e/publications/demo/simulate.py reset
 .venv/bin/python tests/e2e/publications/demo/simulate.py show
-.venv/bin/python tests/e2e/publications/demo/simulate.py requery   # stale-token test
+.venv/bin/python tests/e2e/publications/demo/simulate.py requery      # stale-token test (Test 02)
+.venv/bin/python tests/e2e/publications/demo/simulate.py new-version  # next travel-policy version (Test 07 watch)
 ```
 
 `bump`, `new-day` and `reset` rewrite the parquet files in the container and
 trigger the sync. They do not touch the artifacts: press **Refresh** in the
-Finance dashboard to see the new numbers (add `--refresh` to do that from the
+Finance dashboard (Test 01) to see the new numbers (add `--refresh` to do that from the
 command line; it prints the new revenue by region). The dashboard refreshes at
 most once a minute.
 
@@ -126,7 +138,7 @@ DEMO_WEBHOOK_SECRET='<secret from the seed output>' \
   .venv/bin/python tests/e2e/publications/demo/webhook_receiver.py --port 8765
 ```
 
-Then read the "Access analytics + webhook" artifact, add a comment, or push a
+Then read "Test 08 — Webhook and access analytics", add a comment, or push a
 version: the receiver prints `artifact.changed` with the event kinds and
 `signature: valid`. Deliveries run as `artifact-webhook-deliver` worker jobs,
 so allow a few seconds.
@@ -135,9 +147,9 @@ so allow a few seconds.
 
 | File | Purpose |
 |---|---|
-| `seed.py` | creates everything above; prints the summary table |
-| `simulate.py` | changes the demo data; `requery` publishes a changed query set |
+| `seed.py` | sweeps the instance, creates everything above, prints the summary table |
+| `simulate.py` | changes the demo data; `requery` publishes a changed query set; `new-version` a new travel-policy version |
 | `webhook_receiver.py` | prints and verifies webhook deliveries |
-| `demo_common.py` | HTTP + `docker compose exec` helpers, the in-container data writer |
-| `pages.py` | the artifact pages (demo-note box, inline SVG charts, `Agnes.data` / `Agnes.refresh`) |
-| `LIFE_SITUATIONS.md` | the walkthrough, also published as an artifact |
+| `demo_common.py` | HTTP + `docker compose exec` helpers, PAT minting, the reader-host client, the in-container data writer |
+| `pages.py` | the artifact pages (test-note box, inline SVG charts, `Agnes.data` / `Agnes.refresh`) |
+| `LIFE_SITUATIONS.md` | the user test guide, also published as an artifact |

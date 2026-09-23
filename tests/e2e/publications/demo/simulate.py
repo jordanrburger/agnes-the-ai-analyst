@@ -7,6 +7,7 @@
     simulate.py reset                       # back to the seeded baseline
     simulate.py show                        # print current totals only
     simulate.py requery                     # new Sales rep view version with changed SQL
+    simulate.py new-version                 # new revision of the travel policy (Test 07)
 
 Each command rewrites the parquet files and extract.duckdb inside the app
 container (/data/extracts/demo/), then triggers the `local` sync so the
@@ -28,10 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import demo_common as dc
 
-FINANCE_TITLE = "Demo: Finance dashboard"
-
-
-SALES_TITLE = "Demo: Sales rep view"
+FINANCE_TITLE = "Test 01 — Finance dashboard"
+SALES_TITLE = "Test 02 — Sales rep view"
+TRAVEL_TITLE = "Test 07 — Shared with me (watch)"
 
 
 def find(c, title: str) -> dict:
@@ -77,6 +77,30 @@ def requery(c) -> None:
     print("An open Sales rep view page now gets 'reload the document' on its next Refresh.")
 
 
+def new_version(c) -> None:
+    """Publish the next revision of Alice's travel policy (Test 07), so a
+    reader's watch on it has a change to report. Published by the admin,
+    who is an Editor of every artifact."""
+    import pages
+
+    art = find(c, TRAVEL_TITLE)
+    revision = int(art["head_version"]) + 1
+    dc.expect(
+        c.post(
+            f"/api/artifacts/{art['id']}/versions",
+            json={
+                "base_version": art["head_version"],
+                "markdown": pages.travel_policy(revision),
+                "note": f"Daily allowance raised (revision {revision})",
+            },
+        ),
+        200,
+        201,
+    )
+    print(f"Travel policy: version {revision} published (daily allowance {45 + 5 * (revision - 1)} EUR).")
+    print("A watch on it reports the change within a minute or so.")
+
+
 def refresh_finance(c) -> None:
     art = find(c, FINANCE_TITLE)
     before = dc.expect(c.get(f"/api/artifacts/{art['id']}/data"), 200)
@@ -110,6 +134,7 @@ def main() -> None:
     sub.add_parser("reset", help="restore the seeded baseline")
     sub.add_parser("show", help="print the current totals without changing anything")
     sub.add_parser("requery", help="publish a Sales rep view version with changed SQL (stale-token test)")
+    sub.add_parser("new-version", help="publish a new revision of the travel policy (Test 07, watch test)")
     for sp in sub.choices.values():
         sp.add_argument("--refresh", action="store_true", help="also refresh the Finance dashboard")
     args = p.parse_args()
@@ -117,6 +142,9 @@ def main() -> None:
     c = dc.api()
     if args.cmd == "requery":
         requery(c)
+        return
+    if args.cmd == "new-version":
+        new_version(c)
         return
     if args.cmd == "bump":
         if args.region and args.region not in set(dc.REPS.values()):

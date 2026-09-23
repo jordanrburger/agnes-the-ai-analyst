@@ -215,3 +215,26 @@ res = mint_pat(u["id"], u["email"], CreateTokenRequest(name=sys.argv[2], expires
 print(res.token)
 """
     return compose_exec_python(script, email, name).strip().splitlines()[-1]
+
+
+def mint_service_account_pat(client: httpx.Client, sa_id: str, name: str = "demo-kit") -> str:
+    """Mint a 7-day PAT for a service account through the admin API (the
+    supported path: an admin mints tokens FOR a service account). Kept in
+    memory only."""
+    body = expect(
+        client.post(f"/api/admin/service-accounts/{sa_id}/tokens", json={"name": name, "expires_in_days": 7}),
+        200,
+        201,
+    )
+    return body["token"]
+
+
+def reader_as(pat: str) -> httpx.Client:
+    """A client on the reader host that authenticates as the PAT's owner
+    (`Authorization: Bearer`, which the reader host accepts for reads,
+    comments and comment status changes)."""
+    return httpx.Client(
+        base_url=READER,
+        timeout=60.0,
+        headers={"Accept": "application/json", "Authorization": f"Bearer {pat}"},
+    )

@@ -13,8 +13,8 @@ checks for `window.Agnes` on DOMContentLoaded (by then the appended script
 has run): no `Agnes` means an anonymous public-link reader, and every data panel
 says "Sign in to see the data".
 
-Every page also opens with a "Demo note" box (`demo_note`, light blue):
-what the artifact demonstrates, who should open it, what to try. The rest
+Every page also opens with a "Test note" box (`note_box`, light blue):
+what the artifact demonstrates and who should open it. The rest
 reads like a real document for its story, so a tester never mistakes an
 explanation for an error message.
 """
@@ -145,23 +145,22 @@ document.addEventListener("DOMContentLoaded", function () {
 """
 
 
-def demo_note(demonstrates: str, who: str, try_items: list[str]) -> str:
-    """The demo-note box: plain words, info style, never phrased as an error.
+def note_box(shows: str, who: str) -> str:
+    """The test-note box: one short, plain statement of what the artifact
+    demonstrates and who should open it. Info style, never phrased as an
+    error. The steps themselves live in the test plan, not in the document.
 
     Plain HTML with inline styles, so the same box works inside a Markdown
     artifact (the renderer allows raw HTML) as well as in an HTML one.
     """
-    items = "".join(f'<li style="margin:2px 0">{t}</li>' for t in try_items)
     return (
         '<div class="demo-note" style="background:#eef5ff;border:1px solid #c6daf8;'
-        "border-left:5px solid #2f6fde;border-radius:10px;padding:12px 16px;margin:0 0 22px;"
+        "border-left:5px solid #2f6fde;border-radius:10px;padding:10px 16px;margin:0 0 22px;"
         'font-size:14px;color:#1d2433;line-height:1.45">'
         '<div class="dn-label" style="font-size:11px;font-weight:700;letter-spacing:.06em;'
-        'text-transform:uppercase;color:#2f6fde">Demo note &middot; not part of the document</div>'
-        f'<p style="margin:4px 0"><b>What this shows:</b> {demonstrates}</p>'
-        f'<p style="margin:4px 0"><b>Who should open it:</b> {who}</p>'
-        '<p style="margin:4px 0 0"><b>What to try:</b></p>'
-        f'<ul style="margin:4px 0 0 18px;padding:0">{items}</ul>'
+        'text-transform:uppercase;color:#2f6fde">Test note &middot; not part of the document</div>'
+        f'<p style="margin:4px 0"><b>What this shows:</b> {shows}</p>'
+        f'<p style="margin:4px 0 0"><b>Who should open it:</b> {who}</p>'
         "</div>"
     )
 
@@ -186,6 +185,20 @@ var PANELS = {panels_js};
 """
 
 
+def _static_page(title: str, meta: str, note: str, body: str) -> str:
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>{_CSS}</style></head>
+<body>
+{note}
+<h1>{title}</h1>
+<p class="meta">{meta}</p>
+{body}
+</body></html>
+"""
+
+
 # KPI cards in a fixed, human order (the query returns them alphabetically).
 _KPI_JS = """function (s, el) {
     var order = ["total_revenue", "revenue_last_7d", "deals", "avg_deal"];
@@ -201,6 +214,10 @@ _BARS_JS = (
     "function (s, el) { bars(el, s.rows.map(function (r) { return r[0]; }), "
     "s.rows.map(function (r) { return r[1]; })); }"
 )
+
+# ---------------------------------------------------------------------------
+# 01 Finance dashboard — shared mode (same numbers for everyone)
+# ---------------------------------------------------------------------------
 
 FINANCE_QUERIES = [
     {"name": "kpis", "sql": "SELECT metric, value, as_of FROM demo_kpis ORDER BY metric", "max_rows": 20},
@@ -220,23 +237,12 @@ FINANCE_QUERIES = [
 FINANCE_HTML = _page(
     "Weekly finance review",
     "Sales performance for the Finance and Leadership teams. Prepared by Finance.",
-    demo_note(
-        "<b>Same data for everyone.</b> The numbers are computed once under the technical account "
-        "<b>artifacts-demo</b> and stored, so every reader sees exactly the same figures without "
-        "needing access to the raw sales table.",
-        "you (admin) and Alice (Finance). Bob and Carol (Sales) are deliberately not shared on it: "
-        "for them the link says the artifact does not exist.",
-        [
-            (
-                "Note the EU bar, run <code>simulate.py bump --region EU --pct 15</code>, then press "
-                "<b>Refresh</b> here: the EU bar grows and &ldquo;Data as of&rdquo; moves forward."
-            ),
-            (
-                "Press <b>Refresh</b> again at once: it is disabled for a minute "
-                "(&ldquo;Next refresh possible at &hellip;&rdquo;)."
-            ),
-            "Reload the page: same numbers, same time. Reloading reads the stored numbers, it does not re-run the queries.",
-        ],
+    note_box(
+        "live data that is the <b>same for everyone</b>. The numbers are computed once under the "
+        "technical account <b>artifacts-demo</b> and stored; readers do not need access to the raw "
+        "sales table. Finance are Commenters, Leadership are Readers.",
+        "you (admin), Alice (Finance, Commenter), Dan (Leadership, Reader). Bob (Sales) has no "
+        "access: for him the link does not exist.",
     ),
     """
 <div class="grid" id="panel-kpis"></div>
@@ -251,6 +257,10 @@ FINANCE_HTML = _page(
   daily_revenue: function (s, el) { line(el, s.rows.map(function (r) { return r[0]; }), s.rows.map(function (r) { return r[1]; })); }
 }""",
 )
+
+# ---------------------------------------------------------------------------
+# 02 Sales rep view — viewer mode (each reader sees their own)
+# ---------------------------------------------------------------------------
 
 SALES_QUERIES = [
     {
@@ -275,18 +285,12 @@ SALES_QUERIES = [
 SALES_HTML = _page(
     "My sales — last four weeks",
     "Your closed deals, revenue by product and latest wins. One link for the whole sales team.",
-    demo_note(
-        "<b>Each reader sees their own.</b> The queries run as the person reading. A row policy on "
-        "the sales table lets a sales rep see only their own deals; Finance sees every rep.",
-        "Bob and Carol (Sales): each sees only their own deals. Alice (Finance) and you (admin) see all reps.",
-        [
-            (
-                "View as Bob, then as Carol: compare the <b>Rep</b> column in &ldquo;Latest deals&rdquo;. "
-                "Each sees only their own email."
-            ),
-            "View as Alice: every rep and region appears.",
-            "The first open can say &ldquo;No data yet&rdquo; for a moment, then fills in by itself.",
-        ],
+    note_box(
+        "live data where <b>each reader sees their own</b>. The queries run with the reader's own "
+        "access; a row policy on the sales table shows a sales rep only their own deals, while "
+        "Finance sees every rep.",
+        "Bob (EU) and Carol (NA) from Sales, Readers: each sees only their own rows. Alice "
+        "(Finance, Commenter) and you see every rep.",
     ),
     """
 <div class="grid" id="panel-my_summary"></div>
@@ -305,6 +309,10 @@ SALES_HTML = _page(
 }""",
 )
 
+# ---------------------------------------------------------------------------
+# 03 Public report — public link, numbers only for signed-in readers
+# ---------------------------------------------------------------------------
+
 PUBLIC_QUERIES = [
     {
         "name": "region_totals",
@@ -316,20 +324,10 @@ PUBLIC_QUERIES = [
 PUBLIC_HTML = _page(
     "Q3 market update",
     "Quarterly note from the Marketing team. Anyone with the link can read it.",
-    demo_note(
-        "<b>A public link.</b> The text is for anyone, including people without an account. The live "
-        "panel shows numbers only to signed-in readers, each with their own access.",
-        "an anonymous visitor (a private window), Bob (sees EU only) and Alice (sees every region).",
-        [
-            (
-                "Open the link in a private window without signing in: the text reads, the panel says "
-                "&ldquo;Sign in to see the data&rdquo;, and there is no Refresh button."
-            ),
-            (
-                "Set a password (artifact page, <b>&middot;&middot;&middot;</b> menu, <b>Set password</b>) and "
-                "open the link in a new private window: you are asked for it. As admin or owner you are never asked."
-            ),
-        ],
+    note_box(
+        "a <b>public link</b>. The text is for anyone, including people without an account. The "
+        "live panel shows numbers only to signed-in readers, each with their own access.",
+        "an anonymous visitor (a private window), Bob (sees EU only) and you (every region).",
     ),
     """
 <div class="panel"><h2>Revenue by region (live, as your account sees it)</h2><div id="panel-region_totals"></div></div>
@@ -345,57 +343,55 @@ The pricing change announced for October 1 is not yet reflected in these figures
 """,
 )
 
-ANALYTICS_HTML = (
-    """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>New pricing goes live on October 1</title>
-<style>"""
-    + _CSS
-    + """</style></head>
-<body>
-"""
-    + demo_note(
-        "<b>Who read it, and telling another system.</b> Reader recording is on for this artifact "
-        "(the reader menu says so), and the owner can add a webhook that fires on reads, new versions, "
-        "and comments.",
-        "anyone signed in. Open it as Bob and as Carol, then check <b>Access analytics</b> on the "
-        "artifact page as admin.",
-        [
-            "After Bob and Carol have opened it, the artifact page lists them by name, with the version they read.",
-            "On the artifact page, add a webhook with your https://webhook.site address and press <b>Send test</b>.",
-        ],
-    )
-    + """
-<h1>New pricing goes live on October 1</h1>
-<p class="meta">Announcement from People &amp; Operations &middot; please read by September 30</p>
+# ---------------------------------------------------------------------------
+# 04 Password-protected public link
+# ---------------------------------------------------------------------------
+
+PASSWORD_HTML = _static_page(
+    "Partner price sheet 2027",
+    "For reseller partners &middot; valid from January 1, 2027 &middot; do not forward",
+    note_box(
+        "a <b>public link with a password</b>. Anyone with the link is asked for the password "
+        "first; you, as owner or admin, are never asked.",
+        "an anonymous visitor in a private window (the password is in the test plan).",
+    ),
+    """
 <div class="doc">
-<p>From October 1 the Pro plan includes the reporting add-on at no extra cost. Enterprise
-contracts renewing after that date move to the new price book automatically.</p>
-<p>What you need to do: nothing for existing Pro customers. For Enterprise renewals, use the new
-price book in quotes dated October 1 or later.</p>
-<p>Questions: reply in the comments on this page.</p>
+<table>
+<thead><tr><th>Plan</th><th class="num">List price / month</th><th class="num">Partner discount</th><th class="num">Partner price</th></tr></thead>
+<tbody>
+<tr><td>Starter</td><td class="num">$400</td><td class="num">15 %</td><td class="num">$340</td></tr>
+<tr><td>Pro</td><td class="num">$1,500</td><td class="num">20 %</td><td class="num">$1,200</td></tr>
+<tr><td>Enterprise</td><td class="num">$6,000</td><td class="num">25 %</td><td class="num">$4,500</td></tr>
+</tbody></table>
 </div>
-</body></html>
-"""
+<div class="doc">
+<p><b>Terms.</b> Partner prices apply to new contracts signed from January 1, 2027. Existing
+contracts keep their current price until renewal. Volume above 20 Enterprise seats is quoted
+individually.</p>
+</div>
+""",
 )
 
-REVIEW_MARKDOWN = (
-    demo_note(
-        "<b>A review with comments.</b> Colleagues comment on a selected passage, or send one "
-        "document comment &mdash; often written by their assistant, sometimes the complete suggested "
-        "text. Only an Editor publishes versions: the author folds the comments into the next "
-        "version and marks each one addressed in it.",
-        "everyone signed in reads it; Sales (Bob, Carol) are Commenters. Someone outside Agnes "
-        "can only read, through a public link (situation C).",
-        [
-            "Select a sentence on the review page and add a comment.",
-            "Post a document comment; as admin, publish v2 and mark it <b>addressed in v2</b>.",
-        ],
-    )
+# ---------------------------------------------------------------------------
+# 05 Review with comments (comments visible to everyone who can open it)
+# ---------------------------------------------------------------------------
+
+_REVIEW_NOTE = note_box(
+    "a <b>review with comments</b>. Colleagues comment on a selected passage; an assistant sends a "
+    "document comment in full Markdown. Only an Editor publishes versions and sets each comment "
+    "to addressed (in vN) or dismissed. Comments are visible to everyone who can open it.",
+    "Alice (Finance, Editor), Bob and Carol (Sales, Commenters), Dan (Leadership, Reader: reads "
+    "the comments but cannot write one).",
+)
+
+REVIEW_V1 = (
+    _REVIEW_NOTE
     + """
 
 # Partner onboarding guide
 
-*Status: draft for external review.*
+*Status: draft for review.*
 
 ## 1. Before the kickoff call
 
@@ -405,43 +401,209 @@ REVIEW_MARKDOWN = (
 
 ## 2. First week
 
-1. We create your partner workspace.
+1. We create your partner workspace within five working days.
 2. Your technical contact gets a sandbox login.
 3. We run a 60-minute walkthrough together.
 
-## 3. Open questions for the reviewer
+## 3. Support
 
-- Is the NDA step in the right place, or should it come after the first call?
-- Is a 60-minute walkthrough enough?
+Partners open support requests by email. We answer within two working days.
 """
 )
+
+REVIEW_V2 = (
+    _REVIEW_NOTE
+    + """
+
+# Partner onboarding guide
+
+*Status: draft for review, version 2.*
+
+## 1. Before the kickoff call
+
+- Sign the mutual NDA.
+- Send us the list of people who need access.
+- Pick one technical contact on your side.
+
+## 2. First week
+
+1. We create your partner workspace within two working days.
+2. Your technical contact gets a sandbox login.
+3. We run a 60-minute walkthrough together.
+
+## 3. Support
+
+Partners open support requests by email. We answer within two working days.
+"""
+)
+
+# The passages the seeded comments quote (each must occur in v1's text).
+REVIEW_QUOTE_BOB_1 = "We create your partner workspace within five working days."
+REVIEW_QUOTE_BOB_2 = "Sign the mutual NDA."
+REVIEW_QUOTE_ALICE = "We answer within two working days."
+
+REVIEW_AGENT_TITLE = "Suggested rewrite of section 3 (Support)"
+REVIEW_AGENT_BODY = """## Suggested text for section 3
+
+I compared the guide with the current support process. Section 3 leaves out the portal and the
+priority levels partners ask about most. A complete replacement:
+
+> ## 3. Support
+>
+> Partners open support requests in the **partner portal** (preferred) or by email.
+>
+> | Priority | Example | First answer |
+> |---|---|---|
+> | P1 | Production is down | 4 hours, every day |
+> | P2 | A feature does not work as documented | 1 working day |
+> | P3 | Questions and requests | 2 working days |
+>
+> Every request gets a ticket number. Quote it in follow-up emails.
+
+### Why
+
+- Three of the last five partner escalations were P1 issues reported by email over a weekend.
+- The table matches the SLA in the partner contract, so the guide and the contract agree.
+"""
+
+# ---------------------------------------------------------------------------
+# 06 Editors-only comments (comments NOT visible to everyone)
+# ---------------------------------------------------------------------------
+
+HIRING_MD = (
+    note_box(
+        "comments that <b>only Editors see in full</b>. The switch &ldquo;Comments are visible to "
+        "everyone who can open it&rdquo; is off: each person sees only their own comments; "
+        "Editors see all of them.",
+        "Alice (Finance, Editor: sees every comment), Bob and Carol (Sales, Commenters: each sees "
+        "only their own), Dan (Leadership, Reader: sees none).",
+    )
+    + """
+
+# Hiring plan H1 2027 — for comments
+
+*Confidential draft. Comments on this document are private to their author and the editors.*
+
+## Headcount
+
+| Team | Today | End of June | Change |
+|---|---|---|---|
+| Sales EU | 6 | 8 | +2 |
+| Sales NA | 5 | 7 | +2 |
+| Customer success | 4 | 5 | +1 |
+| Finance | 3 | 3 | 0 |
+
+## Budget
+
+The plan adds five roles at a loaded cost of about $610,000 for the half year.
+
+## Timing
+
+Sales roles open in January, the customer success role in March.
+"""
+)
+
+HIRING_QUOTE_BOB = "Sales roles open in January"
+HIRING_QUOTE_CAROL = "The plan adds five roles at a loaded cost of about $610,000 for the half year."
+HIRING_AGENT_TITLE = "Budget check against the Q4 forecast"
+HIRING_AGENT_BODY = """## Budget check
+
+The loaded cost in the plan assumes an average of **$122,000** per role for six months. That is
+consistent with the Q4 forecast for EU roles, but NA sales roles are forecast at **$131,000**.
+
+Suggested change to the *Budget* section:
+
+> The plan adds five roles at a loaded cost of about **$630,000** for the half year
+> (two NA sales roles at the higher NA rate).
+"""
+
+# ---------------------------------------------------------------------------
+# 07 Shared with me (owned by Alice) — the travel policy the tester watches
+# ---------------------------------------------------------------------------
+
+
+def travel_policy(revision: int = 1) -> str:
+    """The travel policy, revision `revision` (1 = the seeded one).
+
+    simulate.py `new-version` publishes revision N+1 so a watch has
+    something to report: the per-diem rises by 5 EUR per revision."""
+    per_diem = 45 + 5 * (revision - 1)
+    changed = (
+        ""
+        if revision == 1
+        else f"\n> **What changed in revision {revision}:** the daily allowance is now {per_diem} EUR.\n"
+    )
+    return (
+        note_box(
+            "an artifact <b>someone else owns</b> (Alice) that is shared with you. You cannot edit "
+            "it, but you can <b>watch</b> it: pick where changes should reach you, or create a "
+            "watcher agent with one click.",
+            "you (admin). It appears under &ldquo;Shared with me&rdquo;.",
+        )
+        + f"""
+
+# Travel policy
+{changed}
+*Owner: Alice, Finance. Applies to all employees from October 1, 2026.*
+
+## Booking
+
+- Book flights and hotels through the travel portal at least 14 days ahead.
+- Economy class for flights under 6 hours; premium economy above that.
+- Hotels up to 150 EUR per night in most cities, 220 EUR in London, Paris and New York.
+
+## Allowances
+
+- Daily allowance: **{per_diem} EUR** for a full travel day.
+- Taxis are fine after 9 pm or with luggage; otherwise public transport.
+
+## Expenses
+
+Submit receipts within 30 days of returning. Expenses above 500 EUR need your manager's approval
+before you book.
+"""
+    )
+
+
+# ---------------------------------------------------------------------------
+# 08 Own artifact with webhook + access analytics
+# ---------------------------------------------------------------------------
+
+ANALYTICS_HTML = _static_page(
+    "New pricing goes live on October 1",
+    "Announcement from People &amp; Operations &middot; please read by September 30",
+    note_box(
+        "<b>access analytics and a webhook</b>. Reader recording is on, so the artifact page lists "
+        "who opened it and which version. The owner can add a webhook that fires on reads, new "
+        "versions and comments.",
+        "anyone signed in; Bob and Carol have already opened it. You read the analytics as owner.",
+    ),
+    """
+<div class="doc">
+<p>From October 1 the Pro plan includes the reporting add-on at no extra cost. Enterprise
+contracts renewing after that date move to the new price book automatically.</p>
+<p>What you need to do: nothing for existing Pro customers. For Enterprise renewals, use the new
+price book in quotes dated October 1 or later.</p>
+<p>Questions: add a comment on this page.</p>
+</div>
+""",
+)
+
+# ---------------------------------------------------------------------------
+# 09 Over-sharing guard — board pack under the technical account
+# ---------------------------------------------------------------------------
 
 BOARD_QUERIES = [FINANCE_QUERIES[0], FINANCE_QUERIES[1]]
 
 BOARD_HTML = _page(
     "Board pack — preliminary numbers",
     "Prepared by Finance for the board meeting. Confidential: Finance and Leadership only.",
-    demo_note(
-        "<b>The over-sharing guard.</b> This board pack takes its numbers from the technical account "
-        "<b>artifacts-demo</b>, which the admin allowed to serve <b>Finance and Leadership only</b>. "
-        "So Agnes will not let anyone share this artifact with Sales or make it public: that would hand "
-        "the account's numbers to people it was never approved for. Your own access is fine; the "
-        "refusal is the feature being shown.",
-        "you (admin) and Alice (Finance) read it normally. The interesting part is on the artifact page.",
-        [
-            (
-                "On the artifact page press <b>Share</b>, tick <b>Sales</b>, press <b>Save</b>: the change is "
-                "refused and the sharing stays as it was."
-            ),
-            (
-                "In <b>Settings</b> set &ldquo;Who can open the link&rdquo; to <b>Public</b> and press "
-                "<b>Save settings</b>: also refused."
-            ),
-            (
-                "Add Sales to the account's artifact audience (Admin &rarr; Users &rarr; Service accounts, "
-                "<b>Set audience</b>) and share again: now it works. Re-run the seed to undo."
-            ),
-        ],
+    note_box(
+        "the <b>over-sharing guard</b>. The numbers come from the technical account "
+        "<b>artifacts-demo</b>, which the admin allowed to serve Finance and Leadership only. So "
+        "Agnes refuses to share this artifact with Sales or make it public. The refusal is the "
+        "feature.",
+        "you (admin) on the artifact page; Alice and Dan read it normally.",
     ),
     """
 <div class="grid" id="panel-kpis"></div>
@@ -452,4 +614,226 @@ biggest share of growth. Figures are preliminary until the month-end close and m
 </div>
 """,
     "{\n  kpis: " + _KPI_JS + ",\n  revenue_by_region: " + _BARS_JS + "\n}",
+)
+
+# ---------------------------------------------------------------------------
+# 10 Company knowledge (Final)
+# ---------------------------------------------------------------------------
+
+KNOWLEDGE_SUMMARY = (
+    "The company-wide definition of an active customer: a paying account with at least one "
+    "signed-in user in the last 30 days. Use it for every churn, retention and NRR figure."
+)
+KNOWLEDGE_KEYWORDS = ["active-customer", "definitions", "churn"]
+
+KNOWLEDGE_MD = (
+    note_box(
+        "a <b>Final</b> artifact: settled company knowledge. It has an author-written summary, "
+        "and a Final artifact takes no new comments.",
+        "anyone signed in (everyone is a Reader).",
+    )
+    + """
+
+# What counts as an active customer
+
+*Approved by Finance and Customer Success, September 2026.*
+
+## Definition
+
+An **active customer** is an account that
+
+1. has a paid subscription on the last day of the period, and
+2. had at least one signed-in user in the 30 days before that day.
+
+Trial accounts, internal test accounts and partners' demo accounts are never active customers.
+
+## Where it is used
+
+- Monthly churn and retention reports.
+- Net revenue retention (NRR) in the board pack.
+- Customer success health scores.
+
+## Examples
+
+| Account | Paid on Sept 30 | Last sign-in | Active? |
+|---|---|---|---|
+| Northwind | yes | Sept 28 | yes |
+| Contoso | yes | July 2 | no (no sign-in in 30 days) |
+| Fabrikam | trial | Sept 29 | no (trial) |
+"""
+)
+
+# ---------------------------------------------------------------------------
+# 11 Long history — seven versions with visible changes
+# ---------------------------------------------------------------------------
+
+
+def runbook_versions() -> list[tuple[str, str]]:
+    """Seven (note, markdown) versions of an on-call runbook; each changes
+    something a side-by-side comparison makes obvious."""
+    note = note_box(
+        "a <b>long history</b>: seven versions, each with a visible change, for the version list, "
+        "paging and the side-by-side comparison.",
+        "anyone signed in.",
+    )
+    steps = [
+        "Acknowledge the page within 15 minutes.",
+        "Open an incident channel named after the date.",
+        "Post a first status update to customers within 30 minutes.",
+    ]
+    contacts = ["Primary on-call: Ops rota", "Escalation: Head of Engineering"]
+    extra: list[str] = []
+    out: list[tuple[str, str]] = []
+
+    def render(n: int) -> str:
+        body = [
+            note,
+            "",
+            "# On-call runbook — quarterly edition",
+            "",
+            f"*Revision {n}.*",
+            "",
+            "## When you are paged",
+            "",
+        ]
+        body += [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+        body += ["", "## Contacts", ""] + [f"- {c}" for c in contacts]
+        if extra:
+            body += ["", "## Lessons from the last quarter", ""] + [f"- {e}" for e in extra]
+        return "\n".join(body) + "\n"
+
+    out.append(("First edition", render(1)))
+    steps[0] = "Acknowledge the page within 5 minutes."
+    out.append(("Faster acknowledgement: 5 minutes instead of 15", render(2)))
+    steps.insert(2, "Assign an incident lead; the person paged is not automatically the lead.")
+    out.append(("Added the incident-lead step", render(3)))
+    contacts.append("Customer communication: Support duty manager")
+    out.append(("Added the customer-communication contact", render(4)))
+    extra.append("Two incidents ran long because nobody owned the status page.")
+    out.append(("Lessons learned section", render(5)))
+    steps[-1] = "Post a first status update to customers within 20 minutes, then every hour."
+    out.append(("Status updates: 20 minutes, then hourly", render(6)))
+    extra.append("Write the post-mortem within five working days.")
+    out.append(("Post-mortem deadline", render(7)))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 12 Agent exchange — a session result, an agent's answer, a revised version
+# ---------------------------------------------------------------------------
+
+_SESSION_NOTE = note_box(
+    "an <b>exchange with an agent</b>. The owner shared the result of an analysis session in "
+    "Markdown; an assistant answered with a document comment holding its own result; the owner "
+    "published version 2 and marked the comment addressed in v2.",
+    "you (owner). Everyone can read it; the assistant is a Commenter.",
+)
+
+SESSION_V1 = (
+    _SESSION_NOTE
+    + """
+
+# Churn drivers — session result
+
+*Shared from an analysis session, September 22.*
+
+## Question
+
+Why did churn in the Starter plan rise in August?
+
+## Findings
+
+- Churn in Starter rose from 2.1 % to 3.4 % month over month.
+- Most churned accounts had no signed-in user for 45 days or more.
+- Accounts that finished onboarding churned half as often.
+
+## Next step
+
+Ask the product team whether onboarding changed in July.
+"""
+)
+
+SESSION_V2 = (
+    _SESSION_NOTE
+    + """
+
+# Churn drivers — session result
+
+*Shared from an analysis session, September 22. Revised with the assistant's check.*
+
+## Question
+
+Why did churn in the Starter plan rise in August?
+
+## Findings
+
+- Churn in Starter rose from 2.1 % to 3.4 % month over month.
+- Most churned accounts had no signed-in user for 45 days or more.
+- Accounts that finished onboarding churned half as often.
+- **The rise is concentrated in accounts created after July 8**, when the onboarding email
+  sequence was shortened from five emails to two.
+
+## Next step
+
+Restore the five-email onboarding sequence for new Starter accounts and compare September cohorts.
+"""
+)
+
+SESSION_AGENT_TITLE = "Cohort check: the rise starts with July sign-ups"
+SESSION_AGENT_BODY = """## Result of my check
+
+I split the August Starter churn by sign-up cohort.
+
+| Cohort | Accounts | Churned in August | Churn |
+|---|---|---|---|
+| Before July 8 | 1,240 | 25 | 2.0 % |
+| From July 8 | 610 | 38 | 6.2 % |
+
+**The rise comes almost entirely from accounts created after July 8.** On that date the onboarding
+email sequence was shortened from five emails to two (release note 2026-07-08).
+
+### Suggested addition to *Findings*
+
+> The rise is concentrated in accounts created after July 8, when the onboarding email sequence
+> was shortened from five emails to two.
+
+### Suggested *Next step*
+
+> Restore the five-email onboarding sequence for new Starter accounts and compare September cohorts.
+"""
+
+# ---------------------------------------------------------------------------
+# 13 Draft in progress (private) and 14 the artifact in the trash
+# ---------------------------------------------------------------------------
+
+DRAFT_MD = (
+    note_box(
+        "a <b>private Draft</b>: not shared with anyone, so only you (the owner) and admins can open it.",
+        "you. Anyone else gets &ldquo;not found&rdquo;.",
+    )
+    + """
+
+# Q1 2027 planning notes
+
+*Work in progress, not ready for review.*
+
+- Revisit the regional targets once the Q4 close is final.
+- Decide whether customer success reports to Sales or to Operations.
+- Open question: one planning cycle for both halves of the year, or two?
+"""
+)
+
+TRASH_MD = (
+    note_box(
+        "an artifact <b>in the trash</b>. Its reader link does not answer; the owner can restore "
+        "it (it comes back as a Draft) or delete it for good.",
+        "you, from the Trash filter of the artifacts list.",
+    )
+    + """
+
+# Retired FAQ: the old expense tool
+
+This FAQ described the expense tool we retired in June. It is kept only in case someone needs
+the old answers.
+"""
 )
