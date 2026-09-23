@@ -221,3 +221,27 @@ def test_the_legacy_export_sweep_skips_builders_too(repo):
 
     assert plain.id in ids
     assert builder.id not in ids
+
+
+def test_a_builder_session_with_no_subject_stays_in_the_history(repo):
+    """Hiding is earned by reachability, and the lookup keys on the subject.
+
+    `POST /api/chat/sessions` accepts `profile` without `profile_context`, so
+    a builder session can exist with no subject at all — hidden by profile
+    alone it would be reachable from nowhere (Devin Review, #2736).
+    """
+    orphan = repo.create_session(
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Agent builder · Untitled",
+        profile=AGENT,
+        profile_subject_id=None,
+    )
+    hidden = _builder(repo, subject="agent-1")
+
+    listed = [s.id for s in repo.list_sessions("owner@x")]
+
+    assert orphan.id in listed
+    assert hidden.id not in listed
+    # It is still a builder conversation for every other purpose.
+    assert repo.get_session(orphan.id).profile == AGENT

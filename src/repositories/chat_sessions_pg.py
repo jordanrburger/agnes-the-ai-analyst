@@ -153,7 +153,11 @@ class ChatSessionPgRepository:
             # it (Devin Review, #2736).
             from app.chat.profiles import RESUMABLE_PROFILES
 
-            sql += " AND (profile IS NULL OR profile <> ALL(:resumable))"
+            # ...and only a row the lookup can actually return: the subject is
+            # what it keys on, so a builder session created without a context
+            # (`profile` set, `profile_subject_id` NULL) is reachable from
+            # nowhere else and stays in the rail (Devin Review, #2736).
+            sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
         if archived_only:
             sql += " AND archived = TRUE"
