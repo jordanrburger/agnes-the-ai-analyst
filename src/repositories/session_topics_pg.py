@@ -168,25 +168,46 @@ class SessionTopicsPgRepository:
             conn.execute(stmt)
         return len(rows)
 
-    def delete_assignments_for(self, keys: list[tuple[str, str]]) -> int:
-        """Drop every run's assignments for these conversations.
+    def delete_orphaned_assignments(self, run_id: str) -> int:
+        """Drop this run's assignments for conversations with no embedding left.
 
-        Called when a conversation's facet text becomes empty and its
-        embedding is retracted: without this the conversation keeps its
-        membership, and because topic sizes are now counted LIVE from
-        assignment rows, an excluded conversation would still inflate its
-        topic until some unrelated age or drift trigger forced a refit.
+        The second half of a retraction: ``_embed_pending`` deletes the
+        embedding of a conversation whose facet text composed to nothing,
+        and this deletes the topic membership that would otherwise outlive
+        it. Topic sizes are counted LIVE from assignment rows, so a
+        conversation left assigned keeps inflating its topic until some
+        unrelated age or drift trigger forces a refit.
 
-        Across every run, not just the active one — a superseded run's
-        membership is history, but a conversation that is no longer
-        clusterable was never validly in it either.
+        Two properties, both of them Devin-review findings on PR #2746 that
+        an earlier key-list version of this method got wrong:
+
+        RUN-SCOPED. A completed run is a clustering snapshot — its topics,
+        counts and medoids describe the corpus AT FIT TIME, and that is what
+        makes a past run reproducible. Deleting across every run would
+        rewrite superseded history to match today's corpus, and the deleted
+        rows cannot be reconstructed from current facets. Only the caller's
+        run (in practice the active one) is a live answer worth correcting.
+
+        DISCOVERED BY ANTI-JOIN, not from a key list. The embedding delete
+        and this one commit in separate transactions, so a crash between
+        them used to strand the assignment forever: the next tick derived
+        its keys from embeddings that still EXISTED, and this conversation's
+        was already gone. Asking the assignment table which of its own rows
+        have no embedding is idempotent — every tick rediscovers the
+        leftover and converges, whatever happened last time.
+
+        The predicate is "no embedding row at all", deliberately not "none
+        at the current ``embedding_version``": a version bump leaves every
+        row present but stale, and scoping by version would delete the
+        active run's ENTIRE membership on the tick the version changed,
+        blanking the page until the refit lands.
         """
-        if not keys:
-            return 0
+        from src.models.session_topics import SessionFacetEmbedding
+
         a = SessionTopicAssignment
-        stmt = delete(a.__table__).where(
-            sa.tuple_(a.source, a.thread_id).in_([(s, t) for s, t in keys])
-        )
+        e = SessionFacetEmbedding
+        orphan = ~sa.exists().where((e.source == a.source) & (e.thread_id == a.thread_id))
+        stmt = delete(a.__table__).where(a.run_id == run_id).where(orphan)
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).rowcount or 0)
 

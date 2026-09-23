@@ -565,7 +565,9 @@ def test_a_facet_losing_its_text_loses_its_topic_membership_too(
     Topic sizes are counted LIVE from assignment rows, so an embedding
     deleted without its assignment leaves an excluded conversation still
     inflating its topic until an unrelated age or drift trigger forces a
-    refit (Devin review PR #2746).
+    refit (Devin review PR #2746). End-to-end here; the two properties of
+    the sweep that does it — run-scoped, and rediscovered from the
+    assignment side every tick — have a test each below.
     """
     from src.repositories import session_facets_repo, session_topics_repo
 
@@ -596,4 +598,94 @@ def test_a_facet_losing_its_text_loses_its_topic_membership_too(
     assert repo.drift_for(run_id)["total"] == before - 1, (
         "a conversation with no clusterable text must lose its topic membership, "
         "not just its embedding"
+    )
+
+
+def test_a_superseded_runs_membership_survives_a_retraction(pg_app, clustering_on, fake_embedder, seed_facets):
+    """Today's retraction must not rewrite yesterday's snapshot.
+
+    A completed run's topics, counts and medoids describe the corpus at fit
+    time, and its assignment rows are the only record of that — nothing can
+    rebuild them from current facets. The sweep is therefore scoped to the
+    run it is correcting (Devin review PR #2746).
+    """
+    from src.repositories import session_facets_repo, session_topics_repo
+
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+    worker.run_assign({})
+    worker.run_fit({})
+    repo = session_topics_repo()
+    superseded = repo.active_run()["id"]
+    worker.run_fit({})
+    active = repo.active_run()["id"]
+    assert active != superseded
+
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t2",
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": None,
+            "task_summary": None,
+            "conversation_end": NOW,
+        }
+    )
+    worker.run_assign({})
+
+    assert repo.drift_for(active)["total"] == 2
+    assert repo.drift_for(superseded)["total"] == 3, (
+        "a superseded run is a historical snapshot; retracting a conversation today "
+        "must not delete it from the answer a past fit already gave"
+    )
+
+
+def test_an_assignment_stranded_by_a_half_finished_retraction_is_swept_next_tick(
+    pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """The embedding delete and the membership delete commit separately.
+
+    So a crash between them leaves an assignment with no embedding behind
+    it. Discovery used to run off the embedding side — the next tick built
+    its key list from embeddings that still EXISTED, and this one was
+    already gone, so the leftover was permanent. The sweep asks the
+    assignment table instead, which makes the repair retryable (Devin review
+    PR #2746).
+    """
+    from src.repositories import (
+        session_facet_embeddings_repo,
+        session_facets_repo,
+        session_topics_repo,
+    )
+
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+    worker.run_assign({})
+    worker.run_fit({})
+    repo = session_topics_repo()
+    run_id = repo.active_run()["id"]
+
+    # The crash: `_embed_pending` committed `delete_many`, then died. Note
+    # that the next tick's orphan discovery can no longer see this key at
+    # all — `get_states()` has nothing for it.
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t2",
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": None,
+            "task_summary": None,
+            "conversation_end": NOW,
+        }
+    )
+    session_facet_embeddings_repo().delete_many([("chat", "t2")])
+    assert repo.drift_for(run_id)["total"] == 3, "the stranded assignment is still there"
+
+    result = worker.run_assign({})
+
+    assert result["retracted"] == 1
+    assert repo.drift_for(run_id)["total"] == 2, (
+        "a cleanup interrupted after the embedding committed must finish on the next tick"
     )

@@ -379,6 +379,73 @@ def test_a_second_completed_run_supersedes_the_first(pg_app):
     assert repo.active_run()["id"] == "r2"
 
 
+def test_delete_orphaned_assignments_drops_only_rows_whose_embedding_is_gone(pg_app):
+    """The retraction sweep, discovered from the assignment side.
+
+    ``_embed_pending`` deletes the embedding of a conversation whose facet
+    text composed to nothing; this finds the membership that outlived it.
+    Deriving the victims by anti-join rather than from the caller's key list
+    is what makes the sweep idempotent — asserted here by running it twice
+    (Devin review PR #2746).
+    """
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+    repo = _complete_a_run("r1", keys=(("chat", "t1"), ("chat", "t2")))
+    assert repo.drift_for("r1")["total"] == 2
+
+    # t2 is re-extracted with no clusterable text: the embedding goes first,
+    # in its own transaction, exactly as the worker does it.
+    session_facet_embeddings_repo().delete_many([("chat", "t2")])
+
+    assert repo.delete_orphaned_assignments("r1") == 1
+    assert repo.drift_for("r1")["total"] == 1
+    assert repo.delete_orphaned_assignments("r1") == 0, "the sweep must converge, not re-delete"
+
+
+def test_delete_orphaned_assignments_leaves_a_superseded_runs_history_alone(pg_app):
+    """A completed run is a snapshot of the corpus AT FIT TIME.
+
+    Its topics, counts and medoids are only reproducible while its
+    assignment rows survive, and they cannot be rebuilt from current facets.
+    Retracting today's membership must not rewrite yesterday's answer
+    (Devin review PR #2746).
+    """
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+    _complete_a_run("r1", keys=(("chat", "t1"), ("chat", "t2")))
+    repo = _complete_a_run("r2", keys=(("chat", "t1"), ("chat", "t2")))
+    assert repo.active_run()["id"] == "r2"
+
+    session_facet_embeddings_repo().delete_many([("chat", "t2")])
+    repo.delete_orphaned_assignments("r2")
+
+    assert repo.drift_for("r2")["total"] == 1
+    assert repo.drift_for("r1")["total"] == 2, (
+        "a superseded run's membership is a historical record, not a view of today's corpus"
+    )
+
+
+def test_delete_orphaned_assignments_keeps_a_merely_stale_embedding(pg_app):
+    """Stale is not absent, and the difference is the whole active run.
+
+    An ``EMBEDDING_VERSION`` bump (or a model switch) leaves every embedding
+    row present and every vector obsolete. Scoping the orphan predicate to
+    the current version would therefore read the entire corpus as retracted
+    and blank the active run's membership on the tick the version changed —
+    so the predicate is "no embedding row AT ALL".
+    """
+    _facet(pg_app, "chat", "t1")
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1", version=1)])
+    repo = _complete_a_run("r1", keys=(("chat", "t1"),))
+
+    session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1", version=2, model="other")])
+
+    assert repo.delete_orphaned_assignments("r1") == 0
+    assert repo.drift_for("r1")["total"] == 1
+
+
 def test_fail_run_leaves_the_previous_active_run_intact(pg_app):
     """The invariant that makes run-scoped assignments worth their key."""
     _facet(pg_app, "chat", "t1")

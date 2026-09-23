@@ -203,6 +203,15 @@ def run_assign(payload: dict[str, Any]) -> dict[str, Any]:
         raise EmbedderDegraded(f"embedder_degraded: {_DEGRADATION['detail']}")
 
     run = topics.active_run()
+    # Retract the membership of anything `_embed_pending` just un-embedded —
+    # and of anything a previous tick un-embedded but failed to finish
+    # retracting. The sweep asks the assignment table which of ITS rows have
+    # no embedding, so it is idempotent and self-healing rather than a
+    # one-shot handoff; it is scoped to this run so superseded snapshots keep
+    # their history (Devin review PR #2746). Unconditional on `refit_reason`:
+    # a conversation with no embedding at all holds no valid membership in
+    # any vector space, compatible or not.
+    retracted = topics.delete_orphaned_assignments(run["id"]) if run is not None else 0
     refit_reason = _refit_reason(run, topics, cfg)
     assigned = 0
     # Suppress assignment ONLY when the stored centroids are in a vector
@@ -225,6 +234,7 @@ def run_assign(payload: dict[str, Any]) -> dict[str, Any]:
         "reason": None,
         "embedded": embedded,
         "assigned": assigned,
+        "retracted": retracted,
         "refit_enqueued": refit_reason,
     }
 
@@ -248,6 +258,10 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     wipes ``task_label``/``task_summary`` must retract the stale vector, not
     just skip re-embedding it — otherwise it keeps being loaded into every
     future fit under a corpus row that no longer has any text behind it.
+    The topic membership that vector earned is retracted too, but by
+    ``run_assign`` rather than here, and derived from the assignment table
+    instead of from this key list — see
+    ``SessionTopicsPgRepository.delete_orphaned_assignments``.
     """
     states = embeddings.get_states()
     pending: list[tuple[tuple[str, str], str, str]] = []
@@ -278,11 +292,11 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
 
     if orphaned:
         embeddings.delete_many(orphaned)
-        # ...and their topic membership with them. Topic sizes are counted
-        # LIVE from assignment rows, so an embedding retracted without its
-        # assignment would leave an excluded conversation inflating its topic
-        # until some unrelated age or drift trigger forced a refit.
-        session_topics_repo().delete_assignments_for(orphaned)
+        # Their topic membership goes too, but NOT from here — `run_assign`
+        # sweeps it run-scoped, from the assignment side. See
+        # `delete_orphaned_assignments`: doing it here, from this key list,
+        # made the cleanup one-shot, and a crash between the two commits
+        # stranded the assignment for good.
 
     if not pending:
         return 0
