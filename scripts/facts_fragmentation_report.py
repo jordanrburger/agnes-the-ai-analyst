@@ -209,9 +209,17 @@ def _load(conn) -> _Graph:
 
 def _collections_for(conn, fact_ids: Sequence[str]) -> dict[str, frozenset]:
     """The collections whose evidence touches each fact — own claims plus
-    any incident edge's claims, the same union the read path's existence
-    gate uses. A cluster whose facts have disjoint sets is the dangerous
-    merge."""
+    the claims of every incident edge THAT IS NOT ITSELF WITHHELD, which is
+    the union the read path's existence gate actually uses (see
+    ``src/repositories/facts_pg.py``'s module docstring, "Endpoint
+    evidence").
+
+    The exclusion is the point, not a detail: an edge under a ``wrong`` or
+    ``restricted`` correction is invalid evidence, and counting its claim
+    here let it manufacture an overlap between two facts whose VALID
+    evidence is disjoint — quietly suppressing a real `cross-coll`, the
+    most safety-sensitive number this report produces.
+    """
     if not fact_ids:
         return {}
     rows = conn.execute(
@@ -221,7 +229,12 @@ def _collections_for(conn, fact_ids: Sequence[str]) -> dict[str, frozenset]:
             "SELECT f.id, c.corpus_id FROM facts f "
             "  JOIN edges e ON (e.src = f.id OR e.dst = f.id) "
             "  JOIN claims c ON c.edge_id = e.id "
-            "WHERE f.id = ANY(:ids)"
+            "WHERE f.id = ANY(:ids) "
+            "  AND NOT EXISTS ("
+            "    SELECT 1 FROM corrections co "
+            "    WHERE co.subject_kind = 'edge' AND co.subject_id = e.id "
+            "      AND co.verdict IN ('wrong', 'restricted')"
+            "  )"
         ),
         {"ids": list(fact_ids)},
     ).all()

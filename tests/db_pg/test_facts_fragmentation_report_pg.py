@@ -523,3 +523,96 @@ def test_two_types_sharing_a_natural_key_do_not_corrupt_each_other(pg_env):
 
     assert report["by_type"]["client"]["redundant_facts"] == 1
     assert report["by_type"]["organization"]["redundant_facts"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Devin fourth pass on #2752 — withheld incident edges.
+# ---------------------------------------------------------------------------
+
+
+def _seed_edge_claim(conn, *, edge_id: str, src: str, dst: str, corpus_id: str, type: str = "related_to") -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'u') ON CONFLICT DO NOTHING"
+        ),
+        {"id": corpus_id},
+    )
+    file_id = "cf_" + secrets.token_hex(6)
+    conn.execute(
+        sa.text(
+            "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+            "VALUES (:id, :c, :fn, :sha, 'indexed')"
+        ),
+        {"id": file_id, "c": corpus_id, "fn": f"{file_id}.md", "sha": "sha_" + file_id},
+    )
+    conn.execute(
+        sa.text("INSERT INTO edges (id, src, dst, type) VALUES (:id, :src, :dst, :type)"),
+        {"id": edge_id, "src": src, "dst": dst, "type": type},
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO claims (id, edge_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) "
+            "VALUES (:id, :edge, :cf, :c, :sha, 'q', :qh)"
+        ),
+        {
+            "id": "c_" + secrets.token_hex(6),
+            "edge": edge_id,
+            "cf": file_id,
+            "c": corpus_id,
+            "sha": "sha_" + file_id,
+            "qh": secrets.token_hex(8),
+        },
+    )
+
+
+def _withhold(conn, *, subject_kind: str, subject_id: str, verdict: str) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO corrections (subject_kind, subject_id, natural_keys, verdict, reason, decided_by) "
+            "VALUES (:k, :i, CAST('[]' AS JSONB), :v, 'test', 'admin1')"
+        ),
+        {"k": subject_kind, "i": subject_id, "v": verdict},
+    )
+
+
+def _two_facts_in_disjoint_collections(conn) -> None:
+    _seed_fact(conn, fact_id="f1", type="client", natural_key="client:acme-corp")
+    _seed_fact(conn, fact_id="f2", type="client", natural_key="client:acme-corporation")
+    _seed_claim(conn, fact_id="f1", corpus_id="col_a")
+    _seed_claim(conn, fact_id="f2", corpus_id="col_b")
+
+
+def test_an_incident_edge_legitimately_creates_collection_overlap(pg_env):
+    """Control for the test below: a LIVE incident edge's claim really does
+    evidence both endpoints, so its collection belongs to both and the two
+    facts are no longer disjoint."""
+    with pg_env.begin() as conn:
+        _two_facts_in_disjoint_collections(conn)
+        _seed_edge_claim(conn, edge_id="e1", src="f1", dst="f2", corpus_id="col_shared")
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    assert report["by_type"]["client"]["cross_collection_clusters"] == 0
+
+
+def test_an_edge_withheld_by_a_correction_does_not_hide_a_collection_split(pg_env):
+    """`wrong`/`restricted` edges are excluded from the read path's own
+    existence union (see facts_pg.py's module docstring). Counting their
+    claims here let invalid shared evidence manufacture an overlap between
+    facts whose VALID evidence is disjoint — suppressing the report's most
+    safety-sensitive number.
+    """
+    for verdict in ("wrong", "restricted"):
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("DELETE FROM corrections"))
+            conn.execute(sa.text("DELETE FROM claims"))
+            conn.execute(sa.text("DELETE FROM edges"))
+            conn.execute(sa.text("DELETE FROM fact_aliases"))
+            conn.execute(sa.text("DELETE FROM facts"))
+            _two_facts_in_disjoint_collections(conn)
+            _seed_edge_claim(conn, edge_id="e1", src="f1", dst="f2", corpus_id="col_shared")
+            _withhold(conn, subject_kind="edge", subject_id="e1", verdict=verdict)
+        with pg_env.connect() as conn:
+            report = _audit(conn)
+
+        assert report["by_type"]["client"]["cross_collection_clusters"] == 1, verdict
