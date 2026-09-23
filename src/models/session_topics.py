@@ -24,7 +24,7 @@ proportion. Note this is NOT the reason ``corpus_chunks.embedding`` uses
 round-trip parity, which a PG-only table has no need of.
 
 Every ``server_default`` below mirrors the literal in
-``migrations/versions/0140_session_topics.py`` exactly —
+``migrations/versions/0144_session_topics.py`` exactly —
 ``compare_server_default=True`` in ``tests/db_pg/test_alembic_roundtrip.py``
 diffs the two, so a client-side-only ``default=`` reads as drift even when
 type and nullability already agree.
@@ -69,7 +69,7 @@ class SessionFacetEmbedding(Base):
     text_sha256: Mapped[str] = mapped_column(String, nullable=False)
     embedding_version: Mapped[int] = mapped_column(Integer, nullable=False)
     #: The model that produced ``embedding`` (``src.ingest.embeddings.
-    #: embedding_model_name()``), added in ``0141_facet_embedding_model``
+    #: embedding_model_name()``), added in ``0145_facet_embedding_model``
     #: (Devin review, PR #2746 / FIX 1). ``AGNES_EMBED_MODEL`` lets an
     #: operator switch models independently of ``embedding_version``, so the
     #: cache identity needs this third field or a model switch would silently

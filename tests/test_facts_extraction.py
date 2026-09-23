@@ -34,8 +34,13 @@ from connectors.sharepoint.facts_extraction import (
     _facts_cache_key,
     _facts_llm_cache_enabled,
     _fact_key,
+    _user_turn_cache_enabled,
     _resolve_llm_cache,
     _retry_mode,
+    chunks_within,
+    duplicated_overlap_chars,
+    empty_quote_stats,
+    fold_quote_lengths,
     _normalize_evidence_doc_ids,
     build_system_prompt,
     build_user_message,
@@ -47,6 +52,7 @@ from connectors.sharepoint.facts_extraction import (
     repair_verbatim_failures,
     resolve_concurrency,
     resolve_retry_mode,
+    resolve_user_turn_cache,
     snap_quote_to_source,
     verbatim_failures,
 )
@@ -54,6 +60,7 @@ from connectors.sharepoint.facts_prompt import (
     DEFAULT_EXTRACTION_PROMPT,
     PROMPT_KEY,
     PROMPT_KIND,
+    QUOTE_MAX_CHARS,
     prompt_fingerprint,
     resolve_extraction_prompt,
 )
@@ -78,9 +85,10 @@ class _Usage:
 
 
 class _Response:
-    def __init__(self, text: str, usage: _Usage | None = None) -> None:
+    def __init__(self, text: str, usage: _Usage | None = None, stop_reason: str = "end_turn") -> None:
         self.content = [_Block(text)]
         self.usage = usage or _Usage()
+        self.stop_reason = stop_reason
 
 
 class _Messages:
@@ -122,7 +130,7 @@ class StubExtractor:
         #: the document id through without instrumenting `trace_generation`.
         self.subject_ids_seen: list[str | None] = []
 
-    def call(self, user_message: str, *, subject_id: str | None = None) -> str:
+    def call(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None, **_kw) -> str:
         if self._delay:
             time.sleep(self._delay)
         with self._lock:
@@ -259,8 +267,17 @@ def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
 
 def test_the_system_prompt_is_sent_once_with_a_cache_breakpoint():
     """The prompt + ontology prefix is identical for every document, so it
-    carries a cache breakpoint — the single largest cost lever this stage
-    has on a corpus pass."""
+    carries a cache breakpoint.
+
+    It is INERT on the default model and this docstring used to claim it
+    was "the single largest cost lever this stage has" — a live
+    187-document pass then measured cache_creation and cache_read tokens of
+    exactly ZERO (cost-levers spec 2026-09-02 §6): the minimum cacheable
+    prefix is 4,096 tokens on the Haiku tier this stage defaults to, and
+    this prefix renders to roughly 1,900-2,450. The breakpoint stays
+    because it costs nothing and starts paying if the prefix grows or the
+    model changes. What the test pins is the request SHAPE, not a saving.
+    """
     client = FakeClient(_Response("NODES\nEDGES\n"))
     extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
     extractor.call("first")
@@ -3299,3 +3316,673 @@ class TestFailedBatchResultsReachTheLedger:
         assert collector.count("record_generation_for_batch_message(") == 1, (
             "an answer whose document vanished must still record its real usage"
         )
+
+
+# ---------------------------------------------------------------------------
+# Output wire format — the model no longer restates `doc_id` on every
+# evidence entry (cost-levers spec 2026-09-02 §3, recommendation #5).
+# ---------------------------------------------------------------------------
+
+
+def test_the_prompt_no_longer_asks_the_model_to_emit_a_doc_id():
+    """~11.6% of this stage's output characters were a `doc_id` the caller
+    already held and overwrote unconditionally on arrival."""
+    assert '"evidence": [{"quote": "..."}]' in DEFAULT_EXTRACTION_PROMPT
+    assert '{"doc_id": "...", "quote": "..."}' not in DEFAULT_EXTRACTION_PROMPT
+    assert "Never write a `doc_id`" in DEFAULT_EXTRACTION_PROMPT
+
+
+def test_an_evidence_entry_with_no_doc_id_is_filled_in_for_free():
+    """The shape the prompt now asks for. The citation still ships — it is
+    injected — and injecting it is not a mis-citation."""
+    node = {"id": "engagement:x", "evidence": [{"quote": "q"}]}
+    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert rewritten == 0
+
+
+def test_an_evidence_entry_naming_another_document_is_still_corrected_and_counted():
+    """The counter keeps its original, narrow meaning: a reply that named
+    the WRONG document (a content-hash cache replay, or a model ignoring
+    rule 2) is corrected before shipping AND stays visible."""
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "some-other-doc", "quote": "q"}]}
+    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert rewritten == 1
+
+
+def test_an_evidence_entry_already_naming_this_document_is_left_alone():
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "doc1", "quote": "q"}]}
+    assert _normalize_evidence_doc_ids([node], [], "doc1") == 0
+
+
+# ---------------------------------------------------------------------------
+# Generation-side quote-length ceiling. There was none: the model emitted
+# quotes of any length, the pass paid output tokens for all of them, and
+# `facts_pg.INLINE_QUOTE_MAX_CHARS` then truncated them for DISPLAY only.
+# ---------------------------------------------------------------------------
+
+
+def test_the_prompt_states_the_quote_length_ceiling():
+    assert f"{QUOTE_MAX_CHARS} characters" in DEFAULT_EXTRACTION_PROMPT
+    assert "SHORTEST span that states the fact" in DEFAULT_EXTRACTION_PROMPT
+
+
+def test_the_quote_ceiling_is_not_enforced_in_process():
+    """Stated to the model, never applied to a reply. Truncating a quote
+    after the fact would keep it verbatim (a prefix of a substring is still
+    a substring) while silently turning a fact-stating quote into a
+    co-occurrence one — exactly what prompt rule 11 exists to prevent."""
+    long_quote = "x" * (QUOTE_MAX_CHARS + 500)
+    work = _work(text=long_quote)
+    extractor = StubExtractor([_stream(_node(long_quote))])
+    result = extract_one(extractor, work)
+    assert result.nodes[0]["evidence"][0]["quote"] == long_quote
+    assert result.dropped == 0
+
+
+def test_the_ceiling_sits_above_the_repos_own_eval_corpus_quotes():
+    """A ceiling on WASTE, not a budget an honest quote should feel. The
+    planted eval corpus's fact-stating quotes top out at 152 characters."""
+    import json
+
+    ground_truth = json.loads(
+        (Path(__file__).parent / "fixtures/eval/planted_corpus_small/ground_truth.json").read_text()
+    )
+    quotes: list[str] = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if key == "quote" and isinstance(value, str):
+                    quotes.append(value)
+                else:
+                    walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(ground_truth)
+    assert quotes, "the fixture should carry planted quotes"
+    assert max(len(q) for q in quotes) < QUOTE_MAX_CHARS
+
+
+# ---------------------------------------------------------------------------
+# Quote-length distribution in the run report — the one input the
+# cost-levers measurement could not get (spec §8).
+# ---------------------------------------------------------------------------
+
+
+def test_fold_quote_lengths_buckets_counts_and_totals():
+    stats = empty_quote_stats()
+    fold_quote_lengths([_node("a" * 30), _node("b" * 200), _node("c" * 500)], stats)
+    assert stats["count"] == 3
+    assert stats["chars"] == 730
+    assert stats["max"] == 500
+    assert stats["buckets"] == {"<=40": 1, "<=240": 1, ">400": 1}
+
+
+def test_fold_quote_lengths_ignores_a_fact_with_no_usable_evidence():
+    stats = empty_quote_stats()
+    fold_quote_lengths([{"id": "x"}, {"id": "y", "evidence": [{"quote": ""}]}], stats)
+    assert stats == empty_quote_stats()
+
+
+def test_the_run_report_carries_the_quote_length_histogram():
+    report = fe._Report()
+    fold_quote_lengths([_node("q" * 50)], report.facts_quote_chars)
+    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
+    assert rendered["facts_quote_chars"]["count"] == 1
+    assert rendered["facts_quote_chars"]["buckets"] == {"<=80": 1}
+
+
+# ---------------------------------------------------------------------------
+# Chunk-overlap inflation, MEASURED (cost-levers spec §4). The spec's 14.3%
+# is a ceiling only long-form prose reaches, and it asks for the real share
+# to be measured before any de-duplication work — not after.
+# ---------------------------------------------------------------------------
+
+
+def _real_chunks(length: int):
+    """Chunks the REAL windower produces — the only shape this counter is
+    ever run against in production."""
+    from src.ingest.chunking import _OVERLAP_CHARS, _TARGET_CHARS, _window
+
+    # Locally distinctive text, so a match found is a match the chunker
+    # actually created rather than a coincidence of repeated filler.
+    text = "".join(f"{i:07d}|" for i in range(length // 8))
+    return _window(text, _TARGET_CHARS, _OVERLAP_CHARS), _OVERLAP_CHARS
+
+
+def test_duplicated_overlap_chars_measures_what_the_chunker_duplicated():
+    chunks, overlap = _real_chunks(10_000)
+    assert len(chunks) > 2, "the fixture must actually be windowed"
+    assert duplicated_overlap_chars(chunks) == (len(chunks) - 1) * overlap
+
+
+def test_duplicated_overlap_chars_is_zero_for_short_non_overlapping_elements():
+    """`_window` returns an element shorter than the target WHOLE, with no
+    overlap at all — a deck or a table of short elements pays nothing."""
+    assert duplicated_overlap_chars(["a short element", "another one", "a third"]) == 0
+
+
+def test_two_short_elements_sharing_an_edge_are_not_counted_as_duplication():
+    """Suffix/prefix equality alone does not prove duplication. Separate
+    structural elements are never overlapped by the chunker, so two short
+    table elements that happen to share an edge must count zero — an
+    inflated number here would argue for building a lever worth less than
+    it appears."""
+    row = "Quarter | Revenue"
+    assert duplicated_overlap_chars([row, row]) == 0
+    assert duplicated_overlap_chars([f"...{row}", f"{row}..."]) == 0
+
+
+def test_duplicated_overlap_chars_is_zero_for_a_single_chunk():
+    assert duplicated_overlap_chars(["only one"]) == 0
+
+
+def test_duplicated_overlap_chars_never_exceeds_the_configured_overlap():
+    from src.ingest.chunking import _OVERLAP_CHARS, _TARGET_CHARS
+
+    # A full window whose tail repeats far more than the overlap: still
+    # only the configured overlap may ever be attributed to one boundary.
+    shared = "Z" * _TARGET_CHARS
+    assert duplicated_overlap_chars([shared, shared]) == _OVERLAP_CHARS
+
+
+# ---------------------------------------------------------------------------
+# `stop_reason == "max_tokens"` — cost-levers spec §3.1. Not a cost lever;
+# an honesty one. A truncated reply parses as if it were complete.
+# ---------------------------------------------------------------------------
+
+
+def test_a_reply_cut_off_at_max_tokens_is_counted():
+    client = FakeClient(_Response("NODES\nEDGES\n", stop_reason="max_tokens"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("doc")
+    assert extractor.truncated_replies == 1
+
+
+def test_a_complete_reply_is_not_counted_as_truncated():
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("doc")
+    assert extractor.truncated_replies == 0
+
+
+def test_a_truncated_reply_still_ships_the_facts_before_the_cut():
+    """The counter records the loss; it does not change what happens to the
+    facts that did arrive — that would be a silent behaviour change on top
+    of a silent data loss."""
+    reply = _stream(_node("The Northwind rollout began in March.")) + '\n{"id": "engagement:cut-o'
+    client = FakeClient(_Response(reply, stop_reason="max_tokens"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    nodes, _edges, parse_errors = parse_streams(extractor.call("doc"))
+    assert len(nodes) == 1
+    assert parse_errors == 1
+    assert extractor.truncated_replies == 1
+
+
+def test_the_run_report_carries_the_truncated_reply_counter():
+    report = fe._Report()
+    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
+    assert rendered["facts_replies_truncated"] == 0
+
+
+# ---------------------------------------------------------------------------
+# The user-turn cache breakpoint (`extraction.facts.cache_user_turn`) —
+# cost-levers spec §6.1. OFF by default: the 1.25x cache WRITE is paid on
+# every document while the 0.1x read is only collected on a RETRIED one, so
+# below a 27.8% retry rate this is a net loss.
+# ---------------------------------------------------------------------------
+
+
+def test_the_user_turn_cache_is_off_by_default(monkeypatch):
+    _config(monkeypatch, {})
+    assert _user_turn_cache_enabled() is False
+    assert resolve_user_turn_cache("on_gate_fail") == (False, "config")
+    assert resolve_user_turn_cache("on_gate_fail", None) == (False, "config")
+
+
+def test_the_user_turn_cache_can_be_turned_on(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert _user_turn_cache_enabled() is True
+    assert resolve_user_turn_cache("on_gate_fail") == (True, "config")
+
+
+def test_the_user_turn_cache_is_forced_off_when_no_retry_can_ever_fire(monkeypatch):
+    """Arithmetic, not policy: with `retry_mode: off` nothing ever re-sends
+    the prefix, so the write is paid on every document and never read."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("off") == (False, "retry_mode_off")
+
+
+def test_the_user_turn_is_a_plain_string_when_the_breakpoint_is_off():
+    """The default request shape is byte-for-byte what it always was."""
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
+    extractor.call("the document", cache_prefix="the document")
+    assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
+
+
+def test_the_breakpoint_splits_the_retry_at_the_base_user_message():
+    """The retry re-sends the base message byte-identically and appends its
+    failing-quote listing, so the cached prefix is the document itself."""
+    client = FakeClient(_Response("NODES\nEDGES\n"), _Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, cache_user_turn=True)
+    extractor.call("BASE", cache_prefix="BASE")
+    extractor.call("BASE-and-the-failing-quote-listing", cache_prefix="BASE")
+
+    first, second = client.calls
+    assert first["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "BASE", "cache_control": {"type": "ephemeral"}}]}
+    ]
+    assert second["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "BASE", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "-and-the-failing-quote-listing"},
+            ],
+        }
+    ]
+    # The cached prefix block is byte-identical across the two calls — which
+    # is the only thing that makes the second one a cache READ.
+    assert first["messages"][0]["content"][0] == second["messages"][0]["content"][0]
+
+
+def test_the_breakpoint_is_skipped_when_the_prefix_is_not_a_prefix():
+    """Never guessed: a `cache_prefix` the message does not actually start
+    with would split the turn at the wrong place."""
+    client = FakeClient(_Response("NODES\nEDGES\n"))
+    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, cache_user_turn=True)
+    extractor.call("the document", cache_prefix="something else")
+    assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
+
+
+# ---------------------------------------------------------------------------
+# Citation injection is the SHARED fold's job, not one transport's.
+#
+# Regression (Devin review on #2739): dropping `doc_id` from the prompt broke
+# the BATCH transport and not the sync one. `extract_one` injects the
+# citation; the batch path's own two parse sites deliberately duplicate its
+# RULES rather than sharing its code, so nothing injected there — and
+# `facts_pg._write_evidence` resolves each evidence item from `ev["doc_id"]`
+# alone, so every batch claim would have been rejected `unresolved_doc_id`.
+# ---------------------------------------------------------------------------
+
+
+def _fold(result):
+    """Drive `_fold_accepted_result` with throwaway collaborators."""
+
+    class _Shipper:
+        def __init__(self):
+            self.added = []
+
+        def add(self, **kwargs):
+            self.added.append(kwargs)
+
+    report = fe._Report()
+    shipper = _Shipper()
+    fe._fold_accepted_result(
+        report=report, shipper=shipper, docs_state={}, result=result, model="claude-haiku-4-5", fingerprint="fp"
+    )
+    return report, shipper
+
+
+def _doc_result(nodes, *, evidence_doc_id_rewritten=0, work=None):
+    return fe._DocResult(
+        work=work if work is not None else _work(),
+        nodes=nodes,
+        edges=[],
+        dropped=0,
+        retried=False,
+        repaired=0,
+        parse_errors=0,
+        seconds=0.0,
+        evidence_doc_id_rewritten=evidence_doc_id_rewritten,
+    )
+
+
+def test_the_shared_fold_injects_the_citation_before_shipping():
+    """What a batch-transport `_DocResult` looks like: parsed straight from
+    the reply, never through `extract_one`, so its evidence carries no
+    doc_id at all."""
+    node = {"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": [{"quote": "q"}]}
+    report, shipper = _fold(_doc_result([node]))
+
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    shipped = shipper.added[0]["nodes"][0]
+    assert shipped["evidence"][0]["doc_id"] == "doc1", "ingest resolves evidence from doc_id alone"
+    # Injection is the normal path now, not a mis-citation.
+    assert report.facts_evidence_doc_id_rewritten == 0
+
+
+def test_the_shared_fold_still_corrects_a_wrong_citation_and_counts_it():
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "a-different-doc", "quote": "q"}]}
+    report, _shipper = _fold(_doc_result([node]))
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert report.facts_evidence_doc_id_rewritten == 1
+
+
+def test_the_shared_fold_does_not_double_count_what_extract_one_already_fixed():
+    """The sync path normalizes in `extract_one` and reports the count on
+    the result; the fold's own re-run must find nothing left to do."""
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "doc1", "quote": "q"}]}
+    report, _shipper = _fold(_doc_result([node], evidence_doc_id_rewritten=3))
+    assert report.facts_evidence_doc_id_rewritten == 3
+
+
+def test_extract_one_output_carries_a_citation_end_to_end():
+    """The sync path's own guarantee, stated as a test rather than implied."""
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = StubExtractor([_stream(_node("The Northwind rollout began in March."))])
+    result = extract_one(extractor, work)
+    assert result.nodes[0]["evidence"][0]["doc_id"] == "doc1"
+
+
+# ---------------------------------------------------------------------------
+# The overlap counters measure what was SENT (Devin review on #2739): a
+# document skipped outright contributes nothing, a truncated one only the
+# part that survived.
+# ---------------------------------------------------------------------------
+
+
+def test_chunks_within_keeps_only_whole_chunks_that_fit():
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    chunks = ["a" * 10, "b" * 10, "c" * 10]
+    joined = CHUNK_JOIN_SEPARATOR.join(chunks)
+    assert chunks_within(chunks, len(joined)) == chunks
+    # One character short of the third chunk's end — the sent HEAD of that
+    # chunk is kept, because the head is where its overlap lives.
+    assert chunks_within(chunks, len(joined) - 1) == [*chunks[:2], "c" * 9]
+    assert chunks_within(chunks, 5) == ["aaaaa"]
+    assert chunks_within(chunks, 0) == []
+
+
+def test_chunks_within_is_empty_for_nothing_sent():
+    assert chunks_within(["abc", "def"], 0) == []
+
+
+# ---------------------------------------------------------------------------
+# Per-connection override for the user-turn cache (Devin review on #2739).
+# The break-even is per-connection — a 40%-retry connection pays for itself
+# while a 5% one does not — so an instance-only switch would charge the
+# second to pay for the first.
+# ---------------------------------------------------------------------------
+
+
+def _conn(value, connection_id="conn-1"):
+    return {"id": connection_id, "config": {"extraction": {"facts": {"cache_user_turn": value}}}}
+
+
+def test_a_connection_can_turn_the_cache_on_while_the_instance_leaves_it_off(monkeypatch):
+    _config(monkeypatch, {})
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
+    # ...and its neighbours are untouched.
+    assert resolve_user_turn_cache("on_gate_fail", {"id": "conn-2", "config": {}}) == (False, "config")
+
+
+def test_a_connection_can_turn_the_cache_off_while_the_instance_leaves_it_on(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (False, "connection")
+
+
+def test_a_connection_with_no_override_falls_back_to_the_instance(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", {"id": "c", "config": {"extraction": {"facts": {}}}}) == (
+        True,
+        "config",
+    )
+
+
+def test_a_non_boolean_connection_override_is_ignored_and_logged(monkeypatch, caplog):
+    _config(monkeypatch, {})
+    with caplog.at_level(logging.WARNING):
+        enabled, source = resolve_user_turn_cache("on_gate_fail", _conn("yes"))
+    assert (enabled, source) == (False, "invalid")
+    assert "cache_user_turn" in caplog.text
+
+
+def test_retry_mode_off_still_wins_over_a_connection_override(monkeypatch):
+    """Arithmetic, not policy — it outranks every source of the value."""
+    _config(monkeypatch, {})
+    assert resolve_user_turn_cache("off", _conn(True)) == (False, "retry_mode_off")
+
+
+# ---------------------------------------------------------------------------
+# `chunks_within` keeps the sent HEAD of the chunk the cap lands inside —
+# that head is exactly where its overlap with the previous chunk lives, so
+# dropping it whole lost one real, genuinely-sent overlap per truncated
+# document (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def test_the_overlap_at_a_truncation_boundary_is_still_counted():
+    """The boundary chunk's HEAD is where its overlap lives, so keeping it
+    is what makes a truncated document's last real overlap countable."""
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    chunks, overlap = _real_chunks(10_000)
+    first_two = CHUNK_JOIN_SEPARATOR.join(chunks[:2])
+    # Cap lands inside the THIRD chunk, past its duplicated head.
+    sent = len(first_two) + len(CHUNK_JOIN_SEPARATOR) + overlap + 50
+    kept = chunks_within(chunks, sent)
+    assert len(kept) == 3
+    assert kept[2] == chunks[2][: overlap + 50]
+    # Two boundaries survive: c0|c1 and c1|c2.
+    assert duplicated_overlap_chars(kept) == 2 * overlap
+
+
+def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
+    """The documented residual. A head that is a PREFIX of the overlap is no
+    longer a SUFFIX of the previous chunk, so the suffix/prefix test cannot
+    see it. Left uncounted on purpose: a substring search would count
+    coincidental repeats, and under-counting is the safe direction for a
+    number whose job is to size a lever."""
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    chunks, overlap = _real_chunks(10_000)
+    first = chunks[0]
+    # Only 4 characters of the second chunk's duplicated head made it.
+    sent = len(first) + len(CHUNK_JOIN_SEPARATOR) + 4
+    kept = chunks_within(chunks, sent)
+    assert kept[1] == chunks[1][:4]
+    assert duplicated_overlap_chars(kept) == 0
+
+
+# ---------------------------------------------------------------------------
+# The reported cache status may not claim what the transport ignores, and
+# the input counters must survive a resumed batch (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def test_the_cache_is_reported_off_on_the_batch_transport(monkeypatch):
+    """The breakpoint lives in `_Extractor._create`, which the batch
+    transport does not build its requests through. A configured-but-inert
+    `true` is the exact shape of claim this stage was audited for."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", None, "batch") == (False, "transport_batch")
+    assert resolve_user_turn_cache("on_gate_fail", None, "sync") == (True, "config")
+
+
+def test_retry_mode_off_outranks_the_transport_reason(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("off", None, "batch") == (False, "retry_mode_off")
+
+
+def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
+    """A batch still in flight when a pass's deadline expires is collected
+    by a LATER pass, which rebuilds the document through
+    `_load_work_for_file` and never walks the plan. Folding the counters at
+    the plan made such a pass report `docs_extracted: N` beside
+    `facts_document_chars: 0`."""
+    chunks, overlap = _real_chunks(10_000)
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    joined = CHUNK_JOIN_SEPARATOR.join(chunks)
+    work = _work(
+        chunk_texts=chunks,
+        sent_chars=len(joined),
+        overlap_chars=duplicated_overlap_chars(chunks_within(chunks, len(joined))),
+    )
+    report, _shipper = _fold(_doc_result([], work=work))
+
+    assert report.facts_document_chars == len(joined)
+    assert report.facts_overlap_chars == (len(chunks) - 1) * overlap
+
+
+def test_a_work_item_that_sent_nothing_contributes_nothing():
+    report, _shipper = _fold(_doc_result([], work=_work(chunk_texts=["abc"], sent_chars=0)))
+    assert report.facts_document_chars == 0
+    assert report.facts_overlap_chars == 0
+
+
+# ---------------------------------------------------------------------------
+# A reply the model cut off at `max_tokens` must never become the CACHED
+# answer for every byte-identical document (Devin review on #2739). The
+# cache is keyed on the document, not on the reply, so one truncation would
+# otherwise replay incomplete facts indefinitely — and silently, since the
+# counter fires per model call and a cache hit makes none.
+# ---------------------------------------------------------------------------
+
+
+class _TruncatingExtractor(StubExtractor):
+    """Reports truncation through `call`'s `meta` sink, as `_Extractor` does."""
+
+    def __init__(self, replies, *, truncate_calls=(1,)):
+        super().__init__(replies)
+        self._truncate_calls = set(truncate_calls)
+
+    def call(self, user_message, *, subject_id=None, cache_prefix=None, meta=None, **_kw):
+        reply = super().call(user_message, subject_id=subject_id)
+        if len(self.seen) in self._truncate_calls and isinstance(meta, dict):
+            meta["truncated"] = True
+        return reply
+
+
+def test_a_truncated_reply_is_never_written_to_the_response_cache():
+    cache = FakeCache()
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = _TruncatingExtractor([_stream(_node("The Northwind rollout began in March."))])
+    result = extract_one(extractor, work, fingerprint="fp", cache=cache)
+
+    # The facts that did arrive still ship — unchanged behaviour.
+    assert len(result.nodes) == 1
+    assert cache.puts == [], "a prefix of an answer must not become the answer for other documents"
+
+
+def test_a_complete_reply_is_still_cached():
+    cache = FakeCache()
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = _TruncatingExtractor([_stream(_node("The Northwind rollout began in March."))], truncate_calls=())
+    extract_one(extractor, work, fingerprint="fp", cache=cache)
+    assert cache.puts, "an untruncated reply must still be cached"
+
+
+def test_a_vertex_connection_configured_for_batch_still_reports_the_cache_on(monkeypatch):
+    """`provider: vertex` has no Batches API, so `_resolve_run_transport`
+    downgrades such a pass to sync — where the breakpoint DOES run. Reading
+    the CONFIGURED transport would tell that admin the exact opposite of
+    what their passes do (Devin review on #2739)."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    effective = fe._resolve_run_transport(
+        connection_id="c1", transport=None, connection=None, effective_provider="vertex"
+    )
+    assert effective == "sync"
+    assert resolve_user_turn_cache("on_gate_fail", None, effective) == (True, "config")
+
+
+def test_the_submitted_length_is_recorded_on_the_work_item_at_plan_time():
+    """What `_submit_and_track` persists into the batch's state entry, so a
+    document edited during the batch's round trip is not measured at its
+    NEW length when a later pass collects it."""
+    work = _work(sent_chars=1234)
+    assert work.sent_chars == 1234
+
+
+def test_the_fold_never_recomputes_the_overlap_from_collection_time_chunks():
+    """Both numbers travel on the work item as a PAIR (Devin review on
+    #2739). A batch collected by a later pass rebuilds `chunk_texts` from
+    the CURRENT document, so recomputing the overlap at fold time would
+    pair a submitted length with collection-time chunks and describe
+    neither version. The fold adds what was measured, and nothing else."""
+    stale_chunks, _overlap = _real_chunks(10_000)
+    work = _work(chunk_texts=stale_chunks, sent_chars=4321, overlap_chars=765)
+    report, _shipper = _fold(_doc_result([], work=work))
+
+    assert report.facts_document_chars == 4321
+    assert report.facts_overlap_chars == 765
+
+
+# ---------------------------------------------------------------------------
+# A deployment that exports the env var owns the knob — a per-connection
+# override must not reach past it (Devin review on #2739). The server-config
+# env lock refuses a save for the same reason; a connection row must not be
+# the hole in the same fence.
+# ---------------------------------------------------------------------------
+
+
+def test_a_deployment_pin_outranks_a_connection_override(monkeypatch):
+    _config(monkeypatch, {})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "0")
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (False, "deployment")
+
+
+def test_a_deployment_pin_that_enables_it_also_wins(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): False})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
+    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (True, "deployment")
+
+
+def test_a_deployment_pin_still_yields_to_the_forcing_rules(monkeypatch):
+    """`retry_mode: off` and the batch transport are arithmetic, not policy
+    — they outrank every source of the value, the deployment pin included."""
+    _config(monkeypatch, {})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
+    assert resolve_user_turn_cache("off", None) == (False, "retry_mode_off")
+    assert resolve_user_turn_cache("on_gate_fail", None, "batch") == (False, "transport_batch")
+
+
+def test_without_the_env_var_the_connection_override_still_wins(monkeypatch):
+    _config(monkeypatch, {})
+    monkeypatch.delenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", raising=False)
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
+
+
+# ---------------------------------------------------------------------------
+# Restoring a batch entry's measurements (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def _restore(entry, work):
+    """The REAL collect-path restore step — the function `_collect_batch`
+    itself calls, not a copy of it."""
+    fe.restore_recorded_measurements(entry, work)
+    return work
+
+
+def test_a_recorded_pair_is_restored_whole():
+    chunks, _overlap = _real_chunks(10_000)
+    work = _restore({"sent_chars": 4321, "overlap_chars": 765}, _work(chunk_texts=chunks))
+    assert (work.sent_chars, work.overlap_chars) == (4321, 765)
+
+
+def test_an_entry_with_only_a_length_keeps_the_length():
+    """The one-release window where `sent_chars` shipped ahead of
+    `overlap_chars`. Discarding the length would report a document that
+    GREW in flight at its new size against a request that sent the old
+    one — strictly worse than a re-derived overlap bounded to it."""
+    chunks, overlap = _real_chunks(10_000)
+    work = _restore({"sent_chars": 6000}, _work(chunk_texts=chunks))
+    assert work.sent_chars == 6000
+    assert work.overlap_chars == duplicated_overlap_chars(chunks_within(chunks, 6000))
+    # Bounded to what was sent, never the whole current document.
+    assert work.overlap_chars < (len(chunks) - 1) * overlap
+
+
+def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
+    chunks, _overlap = _real_chunks(10_000)
+    work = _restore({}, _work(chunk_texts=chunks, sent_chars=111, overlap_chars=22))
+    assert (work.sent_chars, work.overlap_chars) == (111, 22)

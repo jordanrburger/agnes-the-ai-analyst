@@ -2663,6 +2663,7 @@ class TestIssueReportsSmoke:
         "GET /api/issues/{issue_id}/attachments/{attachment_id}",
         "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
         "GET /api/issues/{issue_id}/uploads/{upload_id}",
+        "DELETE /api/issues/{issue_id}/uploads/{upload_id}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -2767,6 +2768,7 @@ class TestIssueReportsSmoke:
                 )
             )
             _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
+            _assert_issue_501(s["client"].delete("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
             return
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         row = self._file(s).json()
@@ -2794,6 +2796,10 @@ class TestIssueReportsSmoke:
         thread = s["client"].get(f"/api/issues/{row['id']}", headers=_analyst_headers(s))
         assert thread.status_code == 200, thread.text
         assert [u["filename"] for u in thread.json()["comments"][0]["uploads"]] == ["console.png"]
+
+        # Unsent, so its uploader may take it back.
+        gone = s["client"].delete(f"/api/issues/{row['id']}/uploads/{up.json()['id']}", headers=_analyst_headers(s))
+        assert gone.status_code == 204, gone.text
 
     def test_admin_queue_and_resolve(self, seeded_app_both):
         s = seeded_app_both
