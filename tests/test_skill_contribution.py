@@ -78,6 +78,26 @@ def test_contribute_publishes_files_and_grants(e2e_env):
     assert (CONTRIBUTED_MARKETPLACE_SLUG, pname) in {(g["marketplace_id"], g["name"]) for g in served}
 
 
+def test_contribute_stamps_assigned_by_on_the_grant(e2e_env):
+    """TCRD-347 item 10: `_grant_to_group` used to call `ensure_grant`
+    without `assigned_by`, so a contributed skill's group grant carried no
+    provenance — unlike every other grant-writing surface."""
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    contribute_skill(_SKILL, registered_by="tester@test", grant_group="Admin")
+
+    admin = user_groups_repo().get_by_name("Admin")
+    grants = resource_grants_repo().list_for_groups([admin["id"]])
+    matching = [
+        g
+        for g in grants
+        if g["resource_type"] == "marketplace_plugin"
+        and g["resource_id"].startswith(f"{CONTRIBUTED_MARKETPLACE_SLUG}/")
+    ]
+    assert matching, "expected the contributed plugin's grant row"
+    assert matching[0]["assigned_by"] == "tester@test"
+
+
 def test_contribute_is_idempotent(e2e_env):
     from src.repositories import marketplace_plugins_repo
 
@@ -99,10 +119,11 @@ def test_contribute_rejects_empty(e2e_env):
 
 
 def test_rest_delete_removes_plugin_and_grants(e2e_env):
+    from fastapi.testclient import TestClient
+
     from app.auth.jwt import create_access_token
     from app.main import create_app
     from app.utils import get_marketplaces_dir
-    from fastapi.testclient import TestClient
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories import resource_grants_repo
     from src.repositories.user_group_members import UserGroupMembersRepository

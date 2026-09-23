@@ -2327,6 +2327,31 @@ _QUEUE_ITEM_STATE: dict[str, str] = {
     "archived": "Archived",
 }
 
+#: What the SUBMISSION's own review status means, for the review queue's
+#: "Status" column (TCRD-347 item 14). Distinct from `_QUEUE_ITEM_STATE`
+#: above (#2356's "Item state" column) — that one answers what the ENTITY
+#: currently shows the world; this one answers where this one submitted
+#: version sits in the automated-review pipeline (`src.store` /
+#: `app.api.store`'s status machine). A status this map does not cover
+#: (a future addition to that machine) falls back to the raw value rather
+#: than hiding it.
+_SUBMISSION_STATUS_LABEL: dict[str, str] = {
+    "pending_inline": "In review",
+    "pending_llm": "In review",
+    "approved": "Approved",
+    "blocked_inline": "Blocked",
+    "blocked_llm": "Blocked",
+    "review_error": "Review error",
+    "overridden": "Overridden",
+    "archived": "Archived",
+    "deleted": "Deleted",
+    # `UNPUBLISHED_SUBMISSION_STATUS` (src/repositories/store_submissions.py) —
+    # a draft held back from review, not yet in the pipeline this map
+    # otherwise describes. Named here so it reads like every other status
+    # instead of falling back to the raw enum (Devin review, #2732).
+    "unpublished": "Unpublished",
+}
+
 
 def _library_entry_tab(
     *,
@@ -11117,6 +11142,9 @@ async def admin_store_submissions_page(
 
     _adverse: dict[str, bool] = {}
     for _item in items:
+        # The submission's OWN status — distinct from entity_visibility_label
+        # below, which is resolved off the joined entity, not this row.
+        _item["status_label"] = _SUBMISSION_STATUS_LABEL.get(_item.get("status") or "", _item.get("status") or "")
         _eid = _item.get("entity_id")
         if not _eid:
             # No item at all: the bundle was TTL-purged or predates entities.

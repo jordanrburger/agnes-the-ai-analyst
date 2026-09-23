@@ -490,7 +490,7 @@
      title drifted to "Users & Access", a section name that stopped existing
      when People and Access split. #}
   {% set page_hero_title = "People" %}
-  {% set page_hero_subtitle = "Personal access tokens across all users — for incident response and offboarding. Accounts and group membership are on the People tab." %}
+  {% set page_hero_subtitle = "Personal access tokens across all users — for incident response and offboarding. A token carries the issuing user's own access: whatever they can reach through group membership and resource grants, the token can reach too, until it expires or is revoked. Accounts and group membership are on the People tab." %}
   {% set page_hero_plain = True %}
   {% include "_page_hero.html" %}
 
@@ -984,6 +984,23 @@ function renderList() {
   list.innerHTML = "";
 
   if (filtered.length === 0) {
+    // "No tokens match these filters" + a Clear filters button is honest
+    // only when a filter is actually narrowing the list — with none set,
+    // it told an admin on an instance with zero tokens issued to go clear
+    // filters that were never applied.
+    const filtersActive = filters.status !== "all" || !!filters.user;
+    const emptyTitle = document.querySelector("#tokens-empty .empty-title");
+    const emptyBody = document.querySelector("#tokens-empty .empty-body");
+    const emptyClearBtn = document.getElementById("clear-filters-btn");
+    if (filtersActive) {
+      emptyTitle.textContent = "No tokens match these filters.";
+      emptyBody.textContent = "Adjust the filters or clear them to see everything.";
+      emptyClearBtn.style.display = "";
+    } else {
+      emptyTitle.textContent = "No tokens issued yet.";
+      emptyBody.textContent = "Personal access tokens appear here once a user issues one.";
+      emptyClearBtn.style.display = "none";
+    }
     empty.style.display = "block";
     list.style.display = "none";
     return;
