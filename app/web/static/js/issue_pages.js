@@ -397,6 +397,11 @@
     var wrap = document.getElementById("iss-table-wrap");
     var tbody = document.getElementById("iss-tbody");
     if (!quiet) {
+      // The table is about to be hidden, so nothing on screen matches any
+      // signature any more. Kept, a failed load followed by a quiet refresh
+      // bringing back the same rows took the no-repaint shortcut and left
+      // the table hidden (Devin review, #2748).
+      listSignature = null;
       loading.hidden = false;
       empty.hidden = true;
       wrap.hidden = true;
@@ -895,7 +900,7 @@
       var empty = box.querySelector(".iss-comments-empty");
       if (empty) empty.remove();
       var card = renderComment(c);
-      box.insertBefore(card, firstCardAfter(box, c.created_at));
+      box.insertBefore(card, firstCardAfter(box, c));
       last = card;
       if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([c]);
     });
@@ -903,13 +908,18 @@
     return last;
   }
 
-  // The first card created after `iso`, or null for the end of the thread.
-  function firstCardAfter(box, iso) {
-    var at = Date.parse(iso);
+  // The first card that sorts after `c`, or null for the end of the thread.
+  // `(created_at, id)`, the order `list_comments` returns, so two comments
+  // stamped the same second land where a reload would put them.
+  function firstCardAfter(box, c) {
+    var at = Date.parse(c.created_at);
     if (isNaN(at)) return null;
     var cards = box.children;
     for (var i = 0; i < cards.length; i++) {
-      if (Date.parse(cards[i].getAttribute("data-created-at")) > at) return cards[i];
+      var other = Date.parse(cards[i].getAttribute("data-created-at"));
+      if (other > at || (other === at && (cards[i].getAttribute("data-comment-id") || "") > (c.id || ""))) {
+        return cards[i];
+      }
     }
     return null;
   }

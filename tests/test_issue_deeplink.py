@@ -726,6 +726,45 @@ def test_a_late_delivered_reply_takes_its_place_by_time_not_arrival():
     assert res["comments"] == ["c0", "c1"]
 
 
+def test_a_same_second_reply_breaks_the_tie_by_id_as_the_server_does():
+    """`list_comments` orders `created_at, id`. A late comment stamped the
+    same second as one on screen must land where a reload would put it."""
+    b = {**_COMMENT, "id": "isc_b", "created_at": "2026-09-10T12:00:00Z"}
+    a = {**_REPLY, "id": "isc_a", "created_at": "2026-09-10T12:00:00Z"}
+    res = _run(
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [
+                {"status": 200, "body": {**_ROW, "comments": [b]}},
+                {"status": 200, "body": {**_ROW, "comments": [a, b]}},
+            ],
+        },
+    )
+    assert res["comments"] == ["isc_a", "isc_b"]
+
+
+def test_a_quiet_refresh_after_a_failed_filter_load_shows_the_table_again():
+    """A loud load hides the table first, so nothing on screen matches the
+    last signature any more. The quiet refresh bringing the same rows back
+    must repaint rather than take the no-change shortcut (Devin review)."""
+    res = _run(
+        'const seg = byId("iss-status-filter").appendChild(new El("button"));\n'
+        'seg.className = "fbar-seg__btn";\nseg.setAttribute("data-status", "active");\n'
+        "boot();\nawait settle();\nclick(seg);\nawait settle();\n"
+        "const hiddenAfterFailure = byId(\"iss-table-wrap\").hidden;\n"
+        "tick(3);\nawait settle();\nemit({hiddenAfterFailure});\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: [_LIST_OK, {"throws": True}, _LIST_OK]},
+    )
+    assert res["hiddenAfterFailure"] is True, "sanity: the failed load hid the table"
+    assert res["tableHidden"] is False
+    # The last row: the harness's `textContent = ""` keeps old children, so a
+    # repaint stacks rather than replaces here.
+    assert res["rows"][-1:] == ["iss_abc123"]
+
+
 def test_a_refresh_during_a_failed_open_paints_nothing_onto_the_last_report():
     """Opening another report drops the previous row at once. Kept, the tick
     during a slow or failed open merged the new report onto the old one."""

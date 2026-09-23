@@ -1297,6 +1297,10 @@
       if (retries < ATTACHMENT_RETRY_MS.length) {
         var delay = ATTACHMENT_RETRY_MS[retries++];
         setTimeout(function () {
+          // A card that has left the page (the drawer moved on, the thread
+          // was repainted) stops asking. Compared to `false`, not falsy, so
+          // a DOM without `isConnected` still retries.
+          if (img.isConnected === false) return;
           img.setAttribute("src", node.src + (node.src.indexOf("?") === -1 ? "?" : "&") + "retry=" + retries);
         }, delay);
         return;
