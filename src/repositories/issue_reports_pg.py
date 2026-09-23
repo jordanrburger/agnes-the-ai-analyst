@@ -1012,6 +1012,196 @@ class IssueReportsPgRepository:
             )
             return dict(row) if row else None
 
+    # -- uploads: the SEND queue (step 3) ------------------------------
+    #
+    # The absence of ``external_attachment_id`` is the queue, the way a NULL
+    # ``external_comment_id`` is for comments; ``external_error`` is for
+    # non-retryable outcomes only. Same exponential backoff as every other
+    # queue here, and for the same starvation.
+
+    def list_pending_uploads(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Files that are SENDABLE NOW, oldest schedule first.
+
+        **Joined to the comment and the report, so this means "sendable" and
+        not merely "unsent"**, for the reason ``list_pending_comments`` gives
+        plus one of its own:
+
+        * the report must have filed. The receiver resolves the ticket from
+          the report's own record and answers ``unknown_issue`` — which it
+          marks NON-retryable — for one it has not filed, so sending early
+          would stamp the file permanently for arriving too soon;
+        * the comment must still be unsent. The receiver draws a file into a
+          comment AT COMMENT WRITE TIME, so a file whose comment has already
+          gone can never appear in the thread; sending it would only put an
+          orphan in the ticket's attachment panel.
+
+        **Whether the comment's OTHER files have landed is deliberately not a
+        condition.** Sending a file early posts nothing — measured, the upload
+        endpoint writes no comment — so there is no reason to hold file one
+        while file two is still on its way to this instance. It is the comment
+        that waits, not its files.
+
+        Selecting is not claiming, the trade ``list_pending_attachments``
+        already documents: a concurrent drain can send the same file twice,
+        and the receiver answers the second with a replay of the same id
+        because it keys idempotency on this row's id.
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""
+                    SELECT u.id, u.comment_id, u.issue_id, u.filename, u.media_type, u.attempts
+                      FROM issue_comment_uploads u
+                      JOIN issue_comments c ON c.id = u.comment_id
+                      JOIN issue_reports r ON r.id = u.issue_id
+                     WHERE u.external_attachment_id IS NULL
+                       AND u.external_error IS NULL
+                       AND u.next_attempt_at <= current_timestamp
+                       AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
+                       AND c.external_comment_id IS NULL
+                       AND c.external_error IS NULL
+                       AND r.external_key IS NOT NULL
+                       AND r.external_error IS NULL
+                     ORDER BY u.next_attempt_at, u.created_at
+                     LIMIT :limit
+                    """
+                ),
+                {"limit": max(1, min(int(limit), 500))},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def list_comment_uploads(self, comment_id: str) -> list[dict[str, Any]]:
+        """Every file on one comment with its send state, in attach order.
+
+        What the comment's own delivery reads before it posts: which files
+        the tracker already holds (their ids go on the comment), which are
+        stamped (they never will), and which are still owed. ``due`` is
+        computed by the database rather than compared here, so the schedule
+        is judged by the same clock that wrote it.
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, comment_id, issue_id, filename, media_type, external_attachment_id,
+                           external_error, attempts, (next_attempt_at <= current_timestamp) AS due
+                      FROM issue_comment_uploads
+                     WHERE comment_id = :id
+                     ORDER BY created_at, id
+                    """
+                ),
+                {"id": comment_id},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def mark_upload_external(self, upload_id: str, *, external_attachment_id: str) -> None:
+        """Record the id the tracker gave a file. The row leaves the queue.
+
+        ``attempts`` is reset for the reason ``mark_attachment_stored`` gives:
+        it paces retries, and a delivered file has nothing left to pace.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads "
+                    "SET external_attachment_id = :ext, attempts = 0 WHERE id = :id"
+                ),
+                {"id": upload_id, "ext": external_attachment_id},
+            )
+
+    def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """A transient send failure: back off, and leave the file queued.
+
+        The same exponential shape as :meth:`record_failed_attachment_fetch`,
+        for the same starvation: the window is ``ORDER BY next_attempt_at
+        LIMIT n``, so a few files that keep failing would otherwise occupy
+        every tick. Returns the new attempt count, which the sender also uses
+        to decide when a file stops holding its comment back.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comment_uploads
+                           SET attempts = attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(attempts, 12))
+                                   )
+                               )
+                         WHERE id = :id
+                        RETURNING attempts
+                        """
+                    ),
+                    {
+                        "id": upload_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def mark_upload_external_error(self, upload_id: str, *, error: str | None) -> None:
+        """Stamp a NON-retryable outcome on one file. Clearable, like every
+        ``external_error``: :meth:`clear_external_link` releases it."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comment_uploads SET external_error = :err WHERE id = :id"),
+                {"id": upload_id, "err": error},
+            )
+
+    def abandon_unsent_uploads(self, comment_id: str, *, error: str) -> int:
+        """Stamp every file on a comment that has just gone without it.
+
+        Called only AFTER the comment is recorded as sent, never before: a
+        file is given up when the comment has actually left, not when it was
+        about to, so an outage that fails both loses nothing. Once the comment
+        is out the stamp is simply the truth — the receiver draws files at
+        comment write time, so nothing sent from here on could reach the
+        thread.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_uploads SET external_error = :err "
+                        "WHERE comment_id = :id AND external_attachment_id IS NULL AND external_error IS NULL"
+                    ),
+                    {"id": comment_id, "err": error},
+                ).rowcount
+                or 0
+            )
+
+    def record_dropped_uploads(self, comment_id: str, external_attachment_ids: list[str], *, error: str) -> int:
+        """Stamp the files the receiver named in ``dropped_attachment_ids``.
+
+        Those rows keep their ``external_attachment_id`` — the tracker DOES
+        hold the file, in its attachment panel — and gain an
+        ``external_error`` saying it is not in the thread. That pair is the
+        record of the two sides disagreeing, which is what the field exists
+        to report and what a log line alone would lose: the comment leaves the
+        queue the moment it is marked sent, so nothing would ever look again.
+
+        Returns how many rows matched, so the caller can say so when an id
+        the receiver named is not one this comment sent.
+        """
+        if not external_attachment_ids:
+            return 0
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_uploads SET external_error = :err "
+                        "WHERE comment_id = :id AND external_attachment_id = ANY(:ext)"
+                    ),
+                    {"id": comment_id, "ext": list(external_attachment_ids), "err": error},
+                ).rowcount
+                or 0
+            )
+
     def oldest_pending_comment_id(self, issue_id: str) -> str | None:
         """The id of the oldest not-yet-sent reporter comment on one issue.
 
@@ -1540,6 +1730,20 @@ class IssueReportsPgRepository:
                     {"id": issue_id},
                 ).rowcount
                 or 0
+            )
+            # **And their FILES**, for the same reason: a file refused with
+            # `unknown_issue` was refused through the same wrong link. Only on
+            # comments still unsent — a file whose comment has gone can never
+            # be drawn into it, so re-arming it would only ship an orphan.
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads u SET external_error = NULL, attempts = 0, "
+                    "       next_attempt_at = current_timestamp "
+                    "  FROM issue_comments c "
+                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                    "   AND u.external_error IS NOT NULL AND c.external_comment_id IS NULL"
+                ),
+                {"id": issue_id},
             )
             # The backoff is reset with the rest: a report whose attempts
             # pushed `next_attempt_at` hours out would otherwise be released

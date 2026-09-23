@@ -893,6 +893,7 @@ async def post_comment_upload(
     issue_id: str,
     comment_id: str,
     request: Request,
+    background: BackgroundTasks,
     filename: str,
     media_type: str | None = None,
     user: dict = Depends(get_current_user),
@@ -1022,6 +1023,21 @@ async def post_comment_upload(
         resource=row["id"],
         params={"comment_id": comment_id, "bytes": size},
     )
+
+    # **The upload that completes the announced set is what sends the
+    # comment.** Its own 201 scheduled a send that deferred — its files were
+    # still coming — so without this a reply carrying a picture would wait a
+    # whole worker interval to reach support. Only on the LAST one, so a
+    # comment with five files is not five concurrent sends racing each other
+    # to put the same files on the wire. `deliver_comment` re-checks every
+    # precondition itself (filed, oldest in its thread, not already sent),
+    # which is why this can be unconditional past the count. A comment that
+    # announced nothing (`0`, every non-web caller) went at its own 201 and is
+    # answered "already sent" here at the cost of one read.
+    if repo.count_uploads(comment_id) >= int(comment.get("attachments_expected") or 0):
+        from app.services.support_sender import deliver_comment
+
+        background.add_task(deliver_comment, repo.get_comment(comment_id) or comment)
     return upload
 
 

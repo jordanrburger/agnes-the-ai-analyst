@@ -1,0 +1,518 @@
+"""Step 3: a reporter's files reach the ticket, and the comment names them.
+
+Step 2 left files on this instance that support never learns of. This is the
+sender, and its whole difficulty is ORDER:
+
+1. every file first, one ``op: "comment_attachment"`` each, recording the
+   tracker's numeric id in ``external_attachment_id``;
+2. THEN the comment, carrying those ids in ``attachment_ids``.
+
+Getting it backwards is silent loss on the far side, because the receiver
+draws the pictures AT COMMENT WRITE TIME and nothing re-reads a comment
+afterwards: a comment sent before its files names nothing, and a file sent
+after its comment sits in the ticket's attachment panel with nothing in the
+conversation pointing at it.
+
+The HTTP layer (``post_comment_attachment`` / ``post_comment``) is stubbed
+throughout; what is under test is the layer that reads rows, orders the
+sends and records what each one meant.
+"""
+
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from tests.db_pg._issue_helpers import auth as _auth
+from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import repo as _repo
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _pg_only(state_backend):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+
+
+@pytest.fixture
+def configured(monkeypatch, tmp_path):
+    """Configured, with the real wire severed — see test_support_delivery_pg."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    import app.services.support_sender as sender
+
+    def _no_wire(*_a, **_kw):
+        raise AssertionError("a test reached the real HTTP layer")
+
+    monkeypatch.setattr(sender, "_post", _no_wire)
+
+
+class _Wire:
+    """Both HTTP calls, stubbed, recording the order they happened in."""
+
+    def __init__(self, monkeypatch):
+        import app.services.support_sender as sender
+
+        self.sender = sender
+        self.order: list[tuple[str, str]] = []
+        self.comment_ids: list[list[str]] = []
+        #: upload id -> the SendResult that file's send returns, else a fresh id.
+        self.file_results: dict[str, object] = {}
+        self.comment_result = None
+        self._next = 26872
+
+        def _file(row):
+            return sender.SendResult(external_id="SUP-7")
+
+        def _attachment(upload):
+            self.order.append(("file", str(upload["id"])))
+            if str(upload["id"]) in self.file_results:
+                return self.file_results[str(upload["id"])]
+            self._next += 1
+            return sender.SendResult(external_id=str(self._next))
+
+        def _comment(comment, attachment_ids=()):
+            self.order.append(("comment", str(comment["id"])))
+            self.comment_ids.append(list(attachment_ids))
+            return self.comment_result or sender.SendResult(external_id="120388")
+
+        monkeypatch.setattr(sender, "post_file", _file)
+        monkeypatch.setattr(sender, "post_comment_attachment", _attachment)
+        monkeypatch.setattr(sender, "post_comment", _comment)
+
+    def files(self) -> list[str]:
+        return [ref for kind, ref in self.order if kind == "file"]
+
+    def comments(self) -> list[str]:
+        return [ref for kind, ref in self.order if kind == "comment"]
+
+
+def _filed(client, token) -> dict:
+    row = _file(client, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    return row
+
+
+def _comment(client, token, issue_id, *, expect: int, body: str = "here is what I see") -> dict:
+    r = client.post(
+        f"/api/issues/{issue_id}/comments",
+        json={"body": body, "attachment_count": expect},
+        headers=_auth(token),
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _upload(client, token, issue_id, comment_id, *, name="console.png", media="image/png") -> dict:
+    r = client.post(
+        f"/api/issues/{issue_id}/comments/{comment_id}/uploads?filename={name}&media_type={media}",
+        content=PNG,
+        headers={**_auth(token), "Content-Type": "application/octet-stream"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _uploads(comment_id: str) -> list[dict]:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                sa.text("SELECT * FROM issue_comment_uploads WHERE comment_id = :id ORDER BY created_at, id"),
+                {"id": comment_id},
+            ).mappings()
+        ]
+
+
+def _comment_row(comment_id: str) -> dict:
+    return _repo().get_comment(comment_id)
+
+
+def _make_uploads_due() -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_comment_uploads SET next_attempt_at = current_timestamp"))
+        conn.execute(sa.text("UPDATE issue_comments SET next_attempt_at = current_timestamp"))
+
+
+def _staged(client, token, *, files: int = 2):
+    """A filed report and a comment announcing ``files`` uploads, all landed.
+
+    The write path's own sends run through whatever ``_Wire`` is installed,
+    so a test that wants to drive delivery itself stubs the file send to
+    fail transiently first, or resets what the background tasks recorded."""
+    row = _filed(client, token)
+    comment = _comment(client, token, row["id"], expect=files)
+    ups = [_upload(client, token, row["id"], comment["id"], name=f"shot{n}.png") for n in range(files)]
+    return row, _comment_row(comment["id"]), ups
+
+
+# ---------------------------------------------------------------------------
+# The order
+# ---------------------------------------------------------------------------
+
+
+class TestFilesGoFirst:
+    def test_every_file_is_sent_before_the_comment_and_the_comment_names_them(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, comment, ups = _staged(c, tok, files=2)
+        wire.order.clear()
+        wire.comment_ids.clear()
+        # Undo whatever the background tasks recorded, so this call is the
+        # one that orders the sends.
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("UPDATE issue_comment_uploads SET external_attachment_id = NULL"))
+            conn.execute(sa.text("UPDATE issue_comments SET external_comment_id = NULL"))
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is True
+
+        assert wire.order == [("file", ups[0]["id"]), ("file", ups[1]["id"]), ("comment", comment["id"])]
+        stored = [u["external_attachment_id"] for u in _uploads(comment["id"])]
+        assert all(stored), "each file's tracker id is recorded"
+        assert wire.comment_ids == [stored], "the comment names exactly the ids its files came back with"
+        assert _comment_row(comment["id"])["external_comment_id"] == "120388"
+
+    def test_the_last_upload_landing_is_what_sends_it(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """No worker tick in the loop: the comment's own 201 deferred (its
+        files were still coming), so the upload that completes the announced
+        set is the trigger. Without it a reply carrying a picture waits a
+        whole retry interval to reach support."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        assert wire.comments() == [], "the comment waits for its announced files"
+
+        _upload(c, tok, row["id"], comment["id"], name="a.png")
+        assert wire.comments() == [], "one of two is not the set"
+
+        _upload(c, tok, row["id"], comment["id"], name="b.png")
+        assert wire.comments() == [comment["id"]]
+        assert len(wire.files()) == 2 and wire.order[-1] == ("comment", comment["id"])
+        assert len(wire.comment_ids[-1]) == 2
+
+    def test_a_file_already_sent_is_not_sent_again(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """The receiver would replay it, but a replay still costs a whole
+        file on the wire."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, comment, ups = _staged(c, tok, files=1)
+        wire.order.clear()
+        _repo().mark_upload_external(ups[0]["id"], external_attachment_id="555")
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("UPDATE issue_comments SET external_comment_id = NULL"))
+
+        wire.sender.deliver_comment(_comment_row(comment["id"]))
+
+        assert wire.files() == []
+        assert wire.comment_ids[-1] == ["555"]
+
+    def test_no_file_is_sent_before_its_report_has_filed(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """The receiver resolves the ticket from ``idem:file:`` and answers
+        ``unknown_issue``, NON-retryable, for a report it has not filed — so
+        sending early would stamp every file permanently."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        monkeypatch.setattr(wire.sender, "post_file", lambda row: wire.sender.SendResult())  # never files
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        _upload(c, tok, row["id"], comment["id"])
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert wire.sender.send_pending_uploads() == 0
+        assert wire.files() == []
+        assert _repo().list_pending_uploads(limit=10) == []
+
+
+# ---------------------------------------------------------------------------
+# One file fails
+# ---------------------------------------------------------------------------
+
+
+class TestOneFileFailing:
+    def test_a_permanent_refusal_does_not_hold_the_words_hostage(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """The call this step makes: the comment still goes, with the files
+        that worked, and the refused one is stamped so the record says it
+        never reached the thread."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        bad = _upload(c, tok, row["id"], comment["id"], name="bad.png")
+        wire.file_results[bad["id"]] = wire.sender.SendResult(permanent_error="400 jira_rejected from support intake")
+        good = _upload(c, tok, row["id"], comment["id"], name="good.png")
+
+        assert wire.comments() == [comment["id"]]
+        by_id = {u["id"]: u for u in _uploads(comment["id"])}
+        assert by_id[bad["id"]]["external_error"] and by_id[bad["id"]]["external_attachment_id"] is None
+        assert wire.comment_ids[-1] == [by_id[good["id"]]["external_attachment_id"]]
+
+    def test_a_transient_failure_holds_the_comment_and_backs_the_file_off(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A blip must not cost the picture: the comment waits, because a
+        file sent after it is invisible."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        # The first send of the file blips; every later one works.
+        calls: list[str] = []
+        real = wire.sender.post_comment_attachment
+
+        def _first_fails(upload):
+            calls.append(upload["id"])
+            return wire.sender.SendResult() if len(calls) == 1 else real(upload)
+
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", _first_fails)
+        _upload(c, tok, row["id"], comment["id"])
+
+        assert wire.comments() == []
+        (up,) = _uploads(comment["id"])
+        assert up["attempts"] == 1 and up["external_error"] is None
+        assert up["next_attempt_at"] > datetime.now(UTC), "backed off, not retried in a hot loop"
+        assert _comment_row(comment["id"])["external_comment_id"] is None
+
+        # The blip passes; the next attempt carries it.
+        _make_uploads_due()
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is True
+        assert len(wire.comment_ids[-1]) == 1
+
+    def test_a_file_backing_off_is_not_retried_early(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        _upload(c, tok, row["id"], comment["id"])
+        calls: list[str] = []
+        monkeypatch.setattr(
+            wire.sender, "post_comment_attachment", lambda u: calls.append(u["id"]) or wire.sender.SendResult()
+        )
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert calls == [], "its schedule says not yet"
+
+    def test_the_hold_is_bounded_and_the_file_is_abandoned_only_when_the_comment_goes(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A file that never crosses must not hold the reply for ever. After
+        ``_UPLOAD_HOLD_ATTEMPTS`` failures it stops holding — but it is tried
+        once more right before the comment, and it is stamped only once the
+        comment has actually gone. During an outage the comment fails too, so
+        nothing is abandoned by an outage alone."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        up = _upload(c, tok, row["id"], comment["id"])
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comment_uploads SET attempts = :n, next_attempt_at = :later WHERE id = :id"),
+                {
+                    "n": wire.sender._UPLOAD_HOLD_ATTEMPTS,
+                    "later": datetime.now(UTC) + timedelta(hours=3),
+                    "id": up["id"],
+                },
+            )
+
+        # An outage: the comment fails too. Nothing is abandoned.
+        last_try: list[str] = []
+        monkeypatch.setattr(
+            wire.sender, "post_comment_attachment", lambda u: last_try.append(u["id"]) or wire.sender.SendResult()
+        )
+        wire.comment_result = wire.sender.SendResult()
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert last_try == [up["id"]], "one last try, schedule notwithstanding, before giving the file up"
+        assert _uploads(comment["id"])[0]["external_error"] is None
+
+        # The tracker is back for comments but still will not take the file.
+        wire.comment_result = None
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is True
+        assert wire.comment_ids[-1] == []
+        assert "without" in (_uploads(comment["id"])[0]["external_error"] or "")
+
+    def test_an_unconfigured_instance_records_no_attempt(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult(attempted=False))
+        _upload(c, tok, row["id"], comment["id"])
+
+        (up,) = _uploads(comment["id"])
+        assert up["attempts"] == 0
+        assert wire.comments() == []
+
+
+# ---------------------------------------------------------------------------
+# The receiver refused to draw one
+# ---------------------------------------------------------------------------
+
+
+def test_a_dropped_id_is_recorded_on_the_file_not_only_logged(state_backend, seeded_app_both, configured, monkeypatch):
+    """``dropped_attachment_ids`` means the two sides disagree: Agnes holds
+    the file as delivered and support never saw it. ``external_comment_id``
+    takes the comment out of the queue the moment this returns, so a log line
+    would be the only trace — which is no trace."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    comment = _comment(c, tok, row["id"], expect=2)
+    wire.comment_result = wire.sender.SendResult(external_id="120388", dropped_attachment_ids=("26874",))
+    _upload(c, tok, row["id"], comment["id"], name="a.png")  # -> 26873
+    _upload(c, tok, row["id"], comment["id"], name="b.png")  # -> 26874, dropped
+
+    by_ext = {u["external_attachment_id"]: u for u in _uploads(comment["id"])}
+    assert by_ext["26873"]["external_error"] is None
+    assert "dropped" in (by_ext["26874"]["external_error"] or "")
+    assert _comment_row(comment["id"])["external_comment_id"] == "120388", "the comment itself did go"
+
+
+# ---------------------------------------------------------------------------
+# The queue
+# ---------------------------------------------------------------------------
+
+
+class TestTheSendQueue:
+    def test_the_queue_is_the_absence_of_an_external_id(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, _cm, ups = _staged(c, tok, files=3)
+        _make_uploads_due()
+        _repo().mark_upload_external(ups[0]["id"], external_attachment_id="1")
+        _repo().mark_upload_external_error(ups[1]["id"], error="refused")
+
+        assert [u["id"] for u in _repo().list_pending_uploads(limit=10)] == [ups[2]["id"]]
+
+    def test_a_backed_off_file_yields_its_slot(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """The starvation guard ``0126`` and ``0134`` both carry: ordered by
+        the schedule, so a file that keeps failing stops being first."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, _cm, ups = _staged(c, tok, files=2)
+        _make_uploads_due()
+        _repo().record_failed_upload_send(ups[0]["id"], base_seconds=60, max_seconds=3600)
+
+        assert [u["id"] for u in _repo().list_pending_uploads(limit=10)] == [ups[1]["id"]]
+
+    def test_files_on_a_comment_already_sent_are_not_queued(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A file that lands after its comment went can never be drawn —
+        sending it would only put an orphan in the ticket's panel."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, comment, _ups = _staged(c, tok, files=1)
+        _make_uploads_due()
+        _repo().mark_comment_external(comment["id"], external_comment_id="9")
+
+        assert _repo().list_pending_uploads(limit=10) == []
+
+    def test_the_drain_sends_and_records(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        _row, comment, _ups = _staged(c, tok, files=2)
+        _make_uploads_due()
+        wire2 = _Wire(monkeypatch)
+
+        assert wire2.sender.send_pending_uploads(limit=10) == 2
+        assert all(u["external_attachment_id"] for u in _uploads(comment["id"]))
+
+    def test_a_second_drain_does_not_wait_on_the_first(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        import app.services.support_sender as sender
+
+        assert sender._UPLOAD_DRAIN_LOCK.acquire(blocking=False)
+        try:
+            assert sender.send_pending_uploads(limit=10) == 0
+        finally:
+            sender._UPLOAD_DRAIN_LOCK.release()
+
+
+# ---------------------------------------------------------------------------
+# The worker
+# ---------------------------------------------------------------------------
+
+
+def test_the_worker_sends_files_before_comments(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+    _row, comment, ups = _staged(c, tok, files=2)
+    _make_uploads_due()
+    wire2 = _Wire(monkeypatch)
+
+    from app.worker.kinds_support_sync import run_support_sync
+
+    summary = run_support_sync({})
+
+    assert summary["uploads_sent"] == 2
+    assert summary["comments_sent"] == 1
+    assert wire2.order == [("file", ups[0]["id"]), ("file", ups[1]["id"]), ("comment", comment["id"])]
+
+
+# ---------------------------------------------------------------------------
+# Unlinking a report releases its files' stamps too
+# ---------------------------------------------------------------------------
+
+
+def test_unlinking_releases_the_stamps_on_an_unsent_comments_files(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """``clear_external_link`` releases a thread's comment stamps because
+    they were recorded through the wrong link; its files' stamps were
+    recorded through the same one."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row, comment, ups = _staged(c, tok, files=1)
+    _repo().mark_upload_external_error(ups[0]["id"], error="404 unknown_issue from support intake")
+
+    _repo().clear_external_link(row["id"])
+
+    (up,) = _uploads(comment["id"])
+    assert up["external_error"] is None and up["attempts"] == 0
