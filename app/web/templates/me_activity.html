@@ -13,9 +13,13 @@
         views. Before this, the strip had its own picker, token usage was
         hard-coded to 30 days and the logs were unbounded, so "30d" meant
         three different things on one page.
-     2. "Your activity" and the community panels sit together: they answer
-        the same question ("how am I doing") and are what a non-technical
-        reader came for. The leaderboard used to be orphaned under the logs.
+     2. "Your activity" is a set of panels a non-technical reader came for:
+        four numbers with a line each on what they mean, the habit strip,
+        a rhythm chart whose bars answer on hover, the tools and data the
+        sessions reached for, prompts, and what the sessions cost. The
+        community panels sit right after because they answer the same
+        question ("how am I doing"); the leaderboard used to be orphaned
+        under the logs.
      3. "The record behind the numbers" is ONE card whose segmented control
         sits INSIDE its head, so it is obvious the control switches this card
         and nothing else. The old tab strip sat between two cards and looked
@@ -61,62 +65,181 @@
 .activity-page { display: flex; flex-direction: column; gap: 16px; }
 .activity-page .dsec { margin: 0; }
 .act-tablewrap { overflow-x: auto; }
+.act-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Your activity */
-.act-strip-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 14px; }
-@media (max-width: 720px) { .act-strip-stats { grid-template-columns: repeat(2, 1fr); } }
-.act-milestones { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
-.act-milestone {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
-    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
-    background: var(--ds-surface-sunken);
-}
-.act-milestone svg { width: 13px; height: 13px; }
-.act-milestone--reached {
-    background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink);
-    border-color: var(--ds-accent-success-line);
-}
-.act-milestone--too_far { color: var(--ds-text-muted); }
-.act-rhythm { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.act-prompts { font-size: 13px; color: var(--ds-text-secondary); margin: 0; }
-.act-prompts strong { color: var(--ds-text-primary); }
-.act-spark { display: block; width: 260px; max-width: 100%; height: 36px; }
-.act-spark rect { fill: var(--ds-primary); opacity: 0.85; }
-.act-spark rect.is-zero { fill: var(--ds-border); opacity: 1; }
-.act-spark-cap { font-size: 11.5px; color: var(--ds-text-muted); margin: 4px 0 0; text-align: right; }
+/* Section headings between panel groups — a rank below the page title,
+   above a card's own heading. */
+.act-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 6px 0 -6px; }
+.act-sec-head h2 { font-size: 16px; font-weight: 650; margin: 0 0 3px; color: var(--ds-text-primary); display: flex; align-items: center; gap: 8px; }
+.act-sec-head p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
+.act-sec-head .act-range { font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; }
 
-/* Community: leaderboard beside the team panel, stacking below 960px. */
+/* Two-column panel rows. */
+.act-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+.act-grid--even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 960px) { .act-grid, .act-grid--even { grid-template-columns: 1fr; } }
+
+/* ── Your activity: four numbers, each with a line on what it means ── */
+.act-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 720px) { .act-metrics { grid-template-columns: repeat(2, 1fr); } }
+.act-metric { gap: 6px; padding: 16px 18px; }
+.act-metric__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.act-metric__ico {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0;
+    background: var(--ds-primary-light); color: var(--ds-primary);
+}
+.act-metric__ico svg { width: 15px; height: 15px; }
+.act-metric__ico--warm { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.act-metric__ico--info { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
+.act-metric__ico--good { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.act-metric .stat-card__value { font-size: 30px; margin-top: 2px; }
+.act-metric__note { font-size: 12.5px; color: var(--ds-text-secondary); margin: 0; }
+
+/* ── Make it a habit ── */
+.act-habit {
+    display: flex; align-items: center; gap: 16px 28px; flex-wrap: wrap;
+    padding: 14px 18px; border-radius: 12px;
+    background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-border);
+}
+.act-habit__intro { display: flex; align-items: center; gap: 12px; min-width: 200px; }
+.act-habit__flame {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+    background: var(--ds-surface); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-border);
+}
+.act-habit__intro strong { display: block; font-size: 13.5px; color: var(--ds-text-primary); }
+.act-habit__intro p { margin: 1px 0 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+.act-milestones { display: flex; flex-wrap: wrap; gap: 8px 22px; flex: 1; justify-content: flex-end; }
+.act-milestone { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ds-text-secondary); }
+.act-milestone__check {
+    width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+    background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted);
+}
+.act-milestone__check svg { width: 12px; height: 12px; }
+.act-milestone--reached .act-milestone__check { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
+.act-milestone strong { display: block; color: var(--ds-text-primary); font-weight: 600; }
+.act-milestone span span { display: block; font-size: 11.5px; color: var(--ds-text-muted); }
+
+/* ── Rhythm / prompts charts: one bar a day, bars answer on hover ── */
+/* In a two-column row the chart card is as tall as its neighbour; the bars
+   grow into that height instead of leaving a blank shelf under the chart. */
+.act-grid > .dsec { display: flex; flex-direction: column; }
+.act-grid > .dsec > .dsec-body { flex: 1; display: flex; flex-direction: column; }
+.act-chart { position: relative; flex: 1; display: grid; grid-template-columns: 26px minmax(0, 1fr); grid-template-rows: minmax(150px, 1fr) auto; gap: 0 8px; margin-top: 6px; }
+.act-chart__y { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--ds-text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.act-chart__y span { line-height: 1; transform: translateY(-1px); }
+.act-chart__bars { display: flex; align-items: flex-end; gap: 3px; height: 100%; min-height: 150px; border-bottom: 1px solid var(--ds-border); }
+.act-chart--short { flex: 0 0 auto; grid-template-rows: 84px auto; }
+.act-chart--short .act-chart__bars { min-height: 84px; }
+.act-chart--dense .act-chart__bars { gap: 1px; }
+.act-chart__track { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; transition: background 0.12s; }
+.act-chart__track:hover, .act-chart__track.is-hot { background: var(--ds-surface-sunken); }
+.act-chart__bar { width: 100%; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--ds-primary); opacity: 0.82; }
+.act-chart__track:hover .act-chart__bar, .act-chart__track.is-hot .act-chart__bar { opacity: 1; }
+.act-chart__bar.is-zero { background: var(--ds-border); opacity: 1; }
+.act-chart__dates { grid-column: 2; display: flex; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: var(--ds-text-muted); }
+.act-chart__legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ds-text-secondary); white-space: nowrap; }
+.act-chart__legend i { width: 9px; height: 9px; border-radius: 2px; background: var(--ds-primary); display: inline-block; }
+.act-tip {
+    position: absolute; z-index: 3; pointer-events: none; white-space: nowrap;
+    background: var(--ds-text-primary); color: var(--ds-text-inverse);
+    font-size: 12px; line-height: 1.3; padding: 5px 9px; border-radius: 6px;
+    transform: translate(-50%, calc(-100% - 8px)); opacity: 0; transition: opacity 0.1s;
+}
+.act-tip.is-on { opacity: 1; }
+.act-tip strong { font-weight: 650; }
+
+/* ── Your go-to toolkit ── */
+.act-uses + .act-uses { margin-top: 18px; }
+.act-uses h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 12.5px; font-weight: 650; color: var(--ds-text-secondary); }
+.act-uses h4 svg { width: 14px; height: 14px; }
+.act-uses h4 span { margin-left: auto; font-weight: 500; color: var(--ds-text-muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.act-uses ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.act-uses__row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--ds-text-primary); }
+.act-uses__row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-uses__row strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+.act-uses__track { height: 5px; border-radius: 999px; background: var(--ds-border-light); margin-top: 5px; overflow: hidden; }
+.act-uses__track span { display: block; height: 100%; border-radius: 999px; background: var(--ds-primary); opacity: 0.75; }
+.act-uses .dsec-empty, .act-empty-line { padding: 6px 0 2px; font-size: 12.5px; color: var(--ds-text-muted); }
+
+/* ── Your prompts / Tokens ── */
+.act-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 4px 0 14px; }
+.act-nums strong { display: block; font-size: 26px; font-weight: 650; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.act-nums span { font-size: 12px; color: var(--ds-text-secondary); }
+.act-def { font-size: 12px; color: var(--ds-text-muted); margin: 12px 0 0; line-height: 1.5; }
+.act-tok-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
+.act-tok-total strong { display: block; font-size: 26px; font-weight: 650; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.act-tok-total .act-tok-label { font-size: 12px; color: var(--ds-text-secondary); }
+.act-tok-total .act-tok-cost { font-size: 13px; color: var(--ds-text-secondary); }
+.act-tok-total .act-tok-cost strong { display: inline; font-size: 15px; }
+.act-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.act-kind { padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
+.act-kind span { display: block; font-size: 11px; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.act-kind strong { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
+.act-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary); text-decoration: none; }
+.act-more:hover { text-decoration: underline; }
+.act-more svg { width: 13px; height: 13px; }
+
+/* ── Community: leaderboard beside the team panel ── */
 .act-community { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
 @media (max-width: 960px) { .act-community { grid-template-columns: 1fr; } }
+/* A table that IS the card's body runs edge to edge: the card's side padding
+   comes back as cell padding on the first and last column, so the header band
+   meets the card's border instead of floating inside it. */
+.act-flush .dsec-body { padding: 0; }
+.act-flush .data-table { border: 0; border-radius: 0; }
+.act-flush .data-table th:first-child, .act-flush .data-table td:first-child { padding-left: 18px; }
+.act-flush .data-table th:last-child, .act-flush .data-table td:last-child { padding-right: 18px; }
+.act-flush .data-table tbody tr:last-child td { border-bottom: 0; }
 .act-lb-you { background: var(--ds-primary-light); }
-.act-lb-rank { font-variant-numeric: tabular-nums; color: var(--ds-text-muted); }
+.act-rank {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px;
+    padding: 0 7px; border-radius: 999px; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums;
+    color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+}
+.act-rank--podium { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.act-person { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.act-avatar {
+    width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
+    background: var(--ds-primary-light); color: var(--ds-primary); font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+}
+.act-person__name { display: flex; flex-direction: column; min-width: 0; }
+.act-person__name strong { font-weight: 600; color: var(--ds-text-primary); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.act-person__team { font-size: 11.5px; color: var(--ds-text-muted); }
 .act-lb-you-badge {
-    display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase;
+    display: inline-block; padding: 1px 7px; border-radius: 999px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
     background: var(--ds-primary); color: var(--ds-text-inverse);
 }
+.act-lb-note { margin: 0; padding: 12px 18px; font-size: 12px; color: var(--ds-text-muted); border-top: 1px solid var(--ds-border); }
+.act-team-label { margin: 6px 0 12px; font-size: 11px; font-weight: 650; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .act-team-list { display: flex; flex-direction: column; gap: 10px; }
-.act-team { border: 1px solid var(--ds-border); border-radius: 10px; padding: 10px 14px; background: var(--ds-surface-sunken); }
-.act-team__top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.act-team__name { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); margin: 0; }
-.act-team__avg { font-size: 13px; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-.act-team__avg small { color: var(--ds-text-muted); font-size: 11.5px; margin-left: 3px; }
-.act-team__bar { height: 6px; border-radius: 999px; background: var(--ds-border); margin: 8px 0 6px; overflow: hidden; }
+.act-team { border: 1px solid var(--ds-border); border-radius: 10px; padding: 12px 14px; background: var(--ds-surface-sunken); }
+.act-team__top { display: flex; align-items: center; gap: 10px; }
+.act-team__av { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex-shrink: 0; background: var(--ds-primary-light); color: var(--ds-primary); }
+.act-team__av--1 { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
+.act-team__av--2 { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.act-team__av--3 { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.act-team__name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.act-team__name strong { font-size: 13px; font-weight: 650; color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-team__name span { font-size: 11.5px; color: var(--ds-text-muted); }
+.act-team__avg { font-size: 16px; font-weight: 650; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-team__avg small { color: var(--ds-text-muted); font-size: 11.5px; font-weight: 500; margin-left: 3px; }
+.act-team__bar { height: 6px; border-radius: 999px; background: var(--ds-border); margin: 10px 0 8px; overflow: hidden; }
 .act-team__bar span { display: block; height: 100%; background: var(--ds-primary); border-radius: 999px; }
-.act-team__meta { font-size: 12px; color: var(--ds-text-secondary); margin: 0; }
+.act-team__meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--ds-text-secondary); margin: 0; }
+.act-team__meta strong { font-weight: 600; color: var(--ds-text-primary); }
+.act-team-note { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+.act-team-note svg { width: 13px; height: 13px; flex-shrink: 0; }
 
-/* The record: a section heading, then one card whose view control sits in
-   its own head. */
-.act-record-intro { margin: 10px 0 -4px; }
-.act-record-intro h2 { font-size: 16px; font-weight: 650; margin: 0 0 4px; color: var(--ds-text-primary); }
-.act-record-intro p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
+/* ── The record: a section heading, then one card whose view control sits in
+   its own head. ── */
 .act-record .dsec-head { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.act-record .dsec-body { padding-top: 14px; }
 .act-record .act-seg { flex: 1 1 auto; }
 .act-record .act-record-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-muted); margin: 0; flex: 0 0 auto; }
 .act-view { display: none; }
 .act-view.is-active { display: block; }
-.act-view-sub { font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.act-view-sub { font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 14px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .act-view-sub strong { color: var(--ds-text-primary); font-weight: 600; }
 .act-legend { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 0; }
 .act-legend strong { color: var(--ds-text-secondary); font-weight: 600; }
@@ -145,15 +268,63 @@
     transition: background 0.15s, border-color 0.15s;
 }
 .dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-method { margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted); }
 </style>
 {% endblock %}
+
+{# One bar per day of the period. `key` picks the series ("sessions" or
+   "prompts"); each track carries its own label + value so the hover tip and
+   the screen-reader table read the same numbers. Server-drawn, so it never
+   waits on a fetch. #}
+{% macro day_bars(series, key, unit, uid, short=False) %}
+{% set _max = (series | map(attribute=key) | max) or 1 %}
+{% set _n = series | length %}
+<div class="act-chart{% if short %} act-chart--short{% endif %}{% if _n > 31 %} act-chart--dense{% endif %}" id="act-chart-{{ uid }}" data-unit="{{ unit }}">
+  <div class="act-chart__y" aria-hidden="true"><span>{{ _max }}</span><span>{{ (_max / 2) | round(0, 'ceil') | int }}</span><span>0</span></div>
+  <div class="act-chart__bars" role="img" aria-label="{{ unit | capitalize }} per day over the last {{ _n }} days; daily numbers are in the table that follows.">
+    {% for d in series %}
+    {% set _v = d[key] %}
+    <div class="act-chart__track" data-label="{{ d.label }}" data-value="{{ _v }}">
+      <div class="act-chart__bar{% if not _v %} is-zero{% endif %}" style="height: {{ ((_v / _max * 100) | round(1)) if _v else 0 }}%"></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="act-chart__dates"><span>{{ series[0].label }}</span><span>{{ series[-1].label }}</span></div>
+  <div class="act-tip" aria-hidden="true"></div>
+</div>
+<table class="act-sr">
+  <caption>Daily {{ unit }} for the selected period</caption>
+  <thead><tr><th scope="col">Day</th><th scope="col">{{ unit | capitalize }}</th></tr></thead>
+  <tbody>{% for d in series %}<tr><td>{{ d.day }}</td><td>{{ d[key] }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endmacro %}
+
+{# Ranked list with a proportional bar per row — the toolkit's two columns. #}
+{% macro uses_list(title, icon, items, empty) %}
+<div class="act-uses">
+  <h4>{{ ico.icon(icon, 14) }}{{ title }}<span>Uses</span></h4>
+  {% if items %}
+  {% set _top = (items | map(attribute='count') | max) or 1 %}
+  <ul>
+    {% for it in items %}
+    <li>
+      <div class="act-uses__row"><span title="{{ it.name }}">{{ it.name }}</span><strong>{{ it.count }}</strong></div>
+      <div class="act-uses__track" aria-hidden="true"><span style="width: {{ ((it.count / _top) * 100) | round(0) | int }}%"></span></div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="act-empty-line">{{ empty }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
 
 {% block page_head %}
 {% set _view_labels = {'sessions': 'Sessions', 'tokens': 'Tokens & cost', 'queries': 'Data you read', 'sync': 'Workspace syncs'} %}
 <div class="act-head">
   <div>
     <h1 class="page-title">Activity center</h1>
-    <p class="page-lede">What you have been doing with {{ instance_brand_short }} in the last {{ period_days }} days: how often you show up, what your sessions cost, the data they read, and when your workspace last synced.</p>
+    <p class="page-lede">{% if activity_leaderboard is not none %}Small habits, shared momentum: your progress, your team, and a little friendly competition.{% else %}Small habits add up: how often you show up with {{ instance_brand_short }}, what your sessions reach for, and what they cost.{% endif %}</p>
   </div>
   {# THE period. One control, page-level, applies to everything below. Each
      link keeps the current view so changing the range never loses the
@@ -176,126 +347,227 @@
 <div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}">
 
   {# ── 1. Your activity ─────────────────────────────────────────────── #}
-  <section class="dsec" aria-labelledby="act-you-h">
-    <div class="dsec-head">
-      <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
-      <div class="dsec-grow">
-        <h3 id="act-you-h">Your activity</h3>
-        <div class="dsec-sub">Your own {{ period_days }}-day picture. An active day is a day with at least one session.</div>
-      </div>
+  <div class="act-sec-head">
+    <div>
+      <h2>{{ ico.icon('sparkle', 16) }}Your activity</h2>
+      <p>Your own picture for the selected period. An active day is a day with at least one session.</p>
     </div>
-    <div class="dsec-body">
-      <div class="act-strip-stats">
-        <div class="stat-card"><div class="stat-card__label">Active days</div><div class="stat-card__value">{{ activity_strip.active_days }}</div></div>
-        <div class="stat-card"><div class="stat-card__label">Sessions</div><div class="stat-card__value">{{ activity_strip.sessions }}</div></div>
-        <div class="stat-card"><div class="stat-card__label">Tools per session</div><div class="stat-card__value">{{ activity_strip.tools_per_session if activity_strip.tools_per_session is not none else "–" }}</div></div>
-        <div class="stat-card"><div class="stat-card__label">Data sources read</div><div class="stat-card__value">{{ activity_strip.distinct_resources }}</div></div>
-      </div>
-      <div class="act-milestones" aria-label="Active-day milestones">
-        {% for m in activity_strip.milestones %}
-        <span class="act-milestone act-milestone--{{ m.state }}">
-          {% if m.state == 'reached' %}{{ ico.icon('check-circle', 13) }}<span>{{ m.threshold }} active days — reached</span>
-          {% elif m.state == 'remaining' %}<span>{{ m.threshold }} active days — {{ m.remaining }} to go</span>
-          {% else %}<span>{{ m.threshold }} active days — choose a longer range</span>
-          {% endif %}
+    <span class="act-range">{{ activity_strip.range_label }} · UTC</span>
+  </div>
+
+  <div class="act-metrics">
+    <div class="stat-card act-metric">
+      <div class="act-metric__top"><span class="stat-card__label">Active days</span><span class="act-metric__ico act-metric__ico--warm">{{ ico.icon('sparkle', 15) }}</span></div>
+      <div class="stat-card__value">{{ activity_strip.active_days }}</div>
+      <p class="act-metric__note">Out of the last {{ period_days }} days</p>
+    </div>
+    <div class="stat-card act-metric">
+      <div class="act-metric__top"><span class="stat-card__label">Sessions</span><span class="act-metric__ico act-metric__ico--info">{{ ico.icon('chat', 15) }}</span></div>
+      <div class="stat-card__value">{{ activity_strip.sessions }}</div>
+      <p class="act-metric__note">Each one a chance to make progress</p>
+    </div>
+    <div class="stat-card act-metric">
+      <div class="act-metric__top"><span class="stat-card__label">Tools explored</span><span class="act-metric__ico">{{ ico.icon('puzzle', 15) }}</span></div>
+      <div class="stat-card__value">{{ activity_strip.tools_explored }}</div>
+      <p class="act-metric__note">Distinct tools your sessions used</p>
+    </div>
+    <div class="stat-card act-metric">
+      <div class="act-metric__top"><span class="stat-card__label">Data you read</span><span class="act-metric__ico act-metric__ico--good">{{ ico.icon('database', 15) }}</span></div>
+      <div class="stat-card__value">{{ activity_strip.distinct_resources }}</div>
+      <p class="act-metric__note">Distinct tables your queries touched</p>
+    </div>
+  </div>
+
+  <section class="act-habit" aria-label="Active-day milestones">
+    <div class="act-habit__intro">
+      <span class="act-habit__flame">{{ ico.icon('bulb', 17) }}</span>
+      <div><strong>Make it a habit</strong><p>Every active day counts.</p></div>
+    </div>
+    <div class="act-milestones">
+      {% for m in activity_strip.milestones %}
+      <span class="act-milestone act-milestone--{{ m.state }}">
+        <span class="act-milestone__check">{% if m.state == 'reached' %}{{ ico.icon('check-circle', 12) }}{% else %}{{ ico.icon('lock', 12) }}{% endif %}</span>
+        <span><strong>{{ m.threshold }} active days</strong>
+          <span>{% if m.state == 'reached' %}Milestone reached{% elif m.state == 'remaining' %}{{ m.remaining }} {{ 'day' if m.remaining == 1 else 'days' }} to go{% else %}Choose a longer range{% endif %}</span>
         </span>
-        {% endfor %}
-      </div>
-      <div class="act-rhythm">
-        <p class="act-prompts">
-          <strong>{{ activity_strip.prompts.total }}</strong> prompts across
-          <strong>{{ activity_strip.prompts.prompted_sessions }}</strong> sessions{% if activity_strip.prompts.per_session is not none %},
-          {{ activity_strip.prompts.per_session }} per session{% endif %}.
-        </p>
-        {% if activity_strip.daily %}
-        {# Sessions per day, one bar per day of the period — the shape of
-           "active days", drawn server-side so it never waits on a fetch. #}
-        {% set _max = (activity_strip.daily | map(attribute='sessions') | max) or 1 %}
-        {% set _n = activity_strip.daily | length %}
-        <div>
-          <svg class="act-spark" viewBox="0 0 {{ _n * 6 }} 36" preserveAspectRatio="none" role="img"
-               aria-label="Sessions per day over the last {{ period_days }} days">
-            {% for d in activity_strip.daily %}
-            {% set _h = (d.sessions / _max * 32) | round(1) if d.sessions else 2 %}
-            <rect class="{{ 'is-zero' if not d.sessions }}" x="{{ loop.index0 * 6 + 1 }}" y="{{ 36 - _h }}" width="4" height="{{ _h }}"><title>{{ d.day }}: {{ d.sessions }} session{{ '' if d.sessions == 1 else 's' }}</title></rect>
-            {% endfor %}
-          </svg>
-          <p class="act-spark-cap">Sessions per day</p>
-        </div>
-        {% endif %}
-      </div>
+      </span>
+      {% endfor %}
     </div>
   </section>
+
+  {% if activity_strip.sessions %}
+  <div class="act-grid">
+    <section class="dsec" aria-labelledby="act-rhythm-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('data', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-rhythm-h">Your rhythm</h3>
+          <div class="dsec-sub">Sessions over time. Point at a day for its number.</div>
+        </div>
+        <span class="act-chart__legend"><i></i>Sessions</span>
+      </div>
+      <div class="dsec-body">
+        {% if activity_strip.daily %}{{ day_bars(activity_strip.daily, 'sessions', 'sessions', 'sessions') }}{% endif %}
+      </div>
+    </section>
+
+    <section class="dsec" aria-labelledby="act-kit-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('tools', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-kit-h">Your go-to toolkit</h3>
+          <div class="dsec-sub">What is helping you get there.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        {{ uses_list('Tools', 'puzzle', activity_strip.top_tools, 'No tool calls recorded in this period yet — they appear once a session has been processed.') }}
+        {{ uses_list('Data', 'database', activity_strip.top_resources, 'No data reads logged in this period.') }}
+      </div>
+    </section>
+  </div>
+
+  <div class="act-grid act-grid--even">
+    <section class="dsec" aria-labelledby="act-prompts-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('chat', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-prompts-h">Your prompts</h3>
+          <div class="dsec-sub">Questions and instructions you sent to an agent.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        <div class="act-nums">
+          <div><strong data-prompts-total>{{ activity_strip.prompts.total }}</strong><span>Prompts</span></div>
+          <div><strong>{{ activity_strip.prompts.prompted_sessions }}</strong><span>Prompted sessions</span></div>
+          <div><strong>{{ activity_strip.prompts.per_session if activity_strip.prompts.per_session is not none else '–' }}</strong><span>Prompts per session</span></div>
+        </div>
+        {% if activity_strip.daily and activity_strip.prompts.total %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'prompts', short=True) }}{% endif %}
+        <p class="act-def">A prompt is a message you typed, counted apart from tool activity and model calls. The average uses sessions that contain a prompt.</p>
+      </div>
+    </section>
+
+    <section class="dsec" aria-labelledby="act-tok-h" id="act-tokens-summary">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('layers', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-tok-h">Tokens &amp; cost</h3>
+          <div class="dsec-sub">What your sessions spent in the selected period, and what that is worth.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        <div class="stats-loading" data-state="loading">Loading token usage…</div>
+        <div data-state="ready" hidden>
+          <div class="act-tok-total">
+            <div><strong data-tok-sum="total">—</strong><span class="act-tok-label">Tokens in total</span></div>
+            <span class="act-tok-cost">Estimated cost <strong data-tok-sum="cost">—</strong></span>
+          </div>
+          <div class="act-kinds">
+            <div class="act-kind"><span>Input</span><strong data-tok-sum="input">—</strong></div>
+            <div class="act-kind"><span>Output</span><strong data-tok-sum="output">—</strong></div>
+            <div class="act-kind"><span>Cache read</span><strong data-tok-sum="cache_read">—</strong></div>
+            <div class="act-kind"><span>Cache write</span><strong data-tok-sum="cache_creation">—</strong></div>
+          </div>
+          <a class="act-more" href="/me/activity?days={{ period_days }}&view=tokens" data-open-view="tokens">See the breakdown by model {{ ico.icon('chevron-right', 13) }}</a>
+        </div>
+      </div>
+    </section>
+  </div>
+  {% else %}
+  <section class="dsec">
+    <div class="dsec-body" style="padding-top: 18px;">
+      <div class="dsec-empty"><strong>A fresh start</strong>
+        There is no activity in the last {{ period_days }} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.{% if period_days < 90 %} Or choose a longer range above.{% endif %}</div>
+    </div>
+  </section>
+  {% endif %}
 
   {# ── 2. The workspace (opt-in) ─────────────────────────────────────
      Behind `activity_leaderboard` (app/switches.py, default off): the
      context is `None` when the switch is off, so nothing here renders — not
-     even a placeholder. Beside the personal strip because it answers the
-     same question; the reader's own row is marked. #}
+     even a placeholder. Right after the personal panels because it answers
+     the same question; the reader's own row is marked. #}
   {% if activity_leaderboard %}
+  <div class="act-sec-head">
+    <div>
+      <h2>{{ ico.icon('users', 16) }}A little friendly competition</h2>
+      <p>Show up, try something, bring your team along.</p>
+    </div>
+    <span class="act-range">Everyone in the workspace · last {{ period_days }} days</span>
+  </div>
   <div class="act-community">
-    <section class="dsec" aria-labelledby="act-lb-h">
+    <section class="dsec act-flush" aria-labelledby="act-lb-h">
       <div class="dsec-head">
-        <span class="dsec-ico">{{ ico.icon('users', 14) }}</span>
+        <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
         <div class="dsec-grow">
-          <h3 id="act-lb-h">A little friendly competition</h3>
-          <div class="dsec-sub">Everyone in the workspace, ranked by active days in the last {{ period_days }} days. Ties share a rank.</div>
+          <h3 id="act-lb-h">The top 10</h3>
+          <div class="dsec-sub">A little consistency goes a long way. Ranked by active days; ties share a rank.</div>
         </div>
       </div>
       <div class="dsec-body">
         {% if activity_leaderboard.state == 'unavailable' %}
-        <div class="dsec-empty"><strong>The leaderboard is unavailable right now</strong>
+        <div class="dsec-empty" style="padding: 18px;"><strong>The leaderboard is unavailable right now</strong>
           Something went wrong reading this period's activity — that is different from nobody being active. Try again in a moment.</div>
         {% elif activity_leaderboard.state == 'empty' %}
-        <div class="dsec-empty"><strong>The leaderboard is waiting for its first names</strong>
+        <div class="dsec-empty" style="padding: 18px;"><strong>The leaderboard is waiting for its first names</strong>
           No one has recorded activity in the last {{ period_days }} days. Start a session and you will be first.</div>
         {% else %}
         <div class="act-tablewrap">
-          <table class="data-table">
+          <table class="data-table act-lb">
             <thead><tr>
-              <th>Rank</th><th>Name</th><th>Team</th>
+              <th>Rank</th><th>Person</th>
               <th class="num">Active days</th><th class="num">Sessions</th>
             </tr></thead>
             <tbody>
             {% for row in activity_leaderboard.rows %}
             <tr{% if row.is_me %} class="act-lb-you"{% endif %}>
-              <td class="act-lb-rank">{{ row.rank }}</td>
-              <td>{{ row.display_name }}{% if row.is_me %}<span class="act-lb-you-badge">You</span>{% endif %}</td>
-              <td>{{ row.team_label }}</td>
-              <td class="num">{{ row.active_days }}</td>
+              <td><span class="act-rank{% if row.rank <= 3 %} act-rank--podium{% endif %}">{{ row.rank }}</span></td>
+              <td>
+                <div class="act-person">
+                  <span class="act-avatar" aria-hidden="true">{{ (row.display_name.split(' ')[:2] | map('first') | join('')) | upper }}</span>
+                  <span class="act-person__name">
+                    <strong>{{ row.display_name }}{% if row.is_me %}<span class="act-lb-you-badge">You</span>{% endif %}</strong>
+                    <span class="act-person__team">{{ row.team_label }}</span>
+                  </span>
+                </div>
+              </td>
+              <td class="num"><strong>{{ row.active_days }}</strong></td>
               <td class="num">{{ row.sessions }}</td>
             </tr>
             {% endfor %}
             </tbody>
           </table>
         </div>
+        <p class="act-lb-note">Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.</p>
         {% endif %}
       </div>
     </section>
 
     <section class="dsec" aria-labelledby="act-team-h">
       <div class="dsec-head">
-        <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
+        <span class="dsec-ico">{{ ico.icon('building', 14) }}</span>
         <div class="dsec-grow">
           <h3 id="act-team-h">Better together</h3>
-          <div class="dsec-sub">Average active days per member, and how many of each team showed up.</div>
+          <div class="dsec-sub">See how teams are building the habit.</div>
         </div>
       </div>
       <div class="dsec-body">
         {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
         {% set _top = (activity_leaderboard.teams | map(attribute='avg_active_days') | max) or 1 %}
+        <p class="act-team-label">Average active days per member</p>
         <div class="act-team-list">
           {% for team in activity_leaderboard.teams | sort(attribute="avg_active_days", reverse=True) %}
           <div class="act-team">
             <div class="act-team__top">
-              <p class="act-team__name">{{ team.name }}</p>
-              <span class="act-team__avg">{{ team.avg_active_days }}<small>avg days</small></span>
+              <span class="act-team__av act-team__av--{{ loop.index0 % 4 }}" aria-hidden="true">{{ (team.name.split(' ')[:2] | map('first') | join('')) | upper }}</span>
+              <span class="act-team__name"><strong>{{ team.name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
+              <span class="act-team__avg">{{ team.avg_active_days }}<small>days</small></span>
             </div>
             <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.avg_active_days / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
-            <p class="act-team__meta">{{ team.active_members }} of {{ team.members }} active · {{ team.participation_pct }}% participation</p>
+            <p class="act-team__meta"><span>{{ team.active_members }} of {{ team.members }} active</span><strong>{{ team.participation_pct }}% participation</strong></p>
           </div>
           {% endfor %}
         </div>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}Averages include every team member, including people with no activity.</p>
         {% else %}
         <div class="dsec-empty"><strong>No teams to compare yet</strong>
           Teams come from the groups an admin sets up; participation shows here once people in them are active.</div>
@@ -306,9 +578,11 @@
   {% endif %}
 
   {# ── 3. The record behind the numbers ────────────────────────────── #}
-  <div class="act-record-intro">
-    <h2>The record behind the numbers</h2>
-    <p>Every session, what it cost, the data it read and your workspace syncs — the last {{ period_days }} days, newest first.</p>
+  <div class="act-sec-head">
+    <div>
+      <h2>{{ ico.icon('rows', 16) }}The record behind the numbers</h2>
+      <p>Every session, what it cost, the data it read and your workspace syncs — the last {{ period_days }} days, newest first.</p>
+    </div>
   </div>
   <section class="dsec act-record" aria-labelledby="act-record-h">
     <div class="dsec-head">
@@ -449,6 +723,8 @@
 
     </div>
   </section>
+
+  <p class="act-method">An active day is a calendar day with at least one session. Dates are in UTC and apply to every panel on this page.</p>
 </div>
 {% endblock %}
 
@@ -513,6 +789,46 @@
         loading.textContent = msg;
     }
 
+    // ── Day charts: a bar answers on hover (and on focus, via the track's
+    //    tabindex-free pointer target; the screen-reader table beside each
+    //    chart carries the same numbers). One tip per chart, positioned over
+    //    the hovered track. ────────────────────────────────────────────────
+    document.querySelectorAll('.act-chart').forEach((chart) => {
+        const tip = chart.querySelector('.act-tip');
+        const unit = chart.dataset.unit || '';
+        let hot = null;
+        function show(track) {
+            if (hot && hot !== track) hot.classList.remove('is-hot');
+            hot = track;
+            track.classList.add('is-hot');
+            const n = Number(track.dataset.value || 0);
+            const word = n === 1 ? unit.replace(/s$/, '') : unit;
+            tip.innerHTML = '<strong>' + escapeHtml(track.dataset.label) + '</strong> · ' + n + ' ' + escapeHtml(word);
+            const cr = chart.getBoundingClientRect();
+            const tr = track.getBoundingClientRect();
+            const bar = track.firstElementChild;
+            const top = bar ? bar.getBoundingClientRect().top : tr.top;
+            tip.style.top = (Math.max(top, tr.top) - cr.top) + 'px';
+            // Centre on the bar, but keep the whole tip inside the chart so
+            // the first and last days are as readable as the middle ones.
+            const half = tip.offsetWidth / 2 || 60;
+            const centre = tr.left - cr.left + tr.width / 2;
+            tip.style.left = Math.min(Math.max(centre, half), cr.width - half) + 'px';
+            tip.classList.add('is-on');
+        }
+        function hide() {
+            if (hot) hot.classList.remove('is-hot');
+            hot = null;
+            tip.classList.remove('is-on');
+        }
+        chart.addEventListener('pointermove', (ev) => {
+            const track = ev.target.closest('.act-chart__track');
+            if (!track) { hide(); return; }
+            if (track !== hot) show(track);
+        });
+        chart.addEventListener('pointerleave', hide);
+    });
+
     // ── Sessions ────────────────────────────────────────────────────────
     const sessionsState = { offset: 0, limit: 25, total: 0 };
 
@@ -573,10 +889,26 @@
     });
 
     // ── Tokens & cost ───────────────────────────────────────────────────
+    //    One fetch feeds two places: the summary panel up in "Your activity"
+    //    (total + cost + the four kinds) and the full breakdown view in the
+    //    record card.
+    function fillTokenSummary(data) {
+        const sum = document.getElementById('act-tokens-summary');
+        if (!sum) return;
+        const t = data.totals || {};
+        const total = (t.input || 0) + (t.output || 0) + (t.cache_read || 0) + (t.cache_creation || 0);
+        const put = (key, text) => { const el = sum.querySelector(`[data-tok-sum="${key}"]`); if (el) el.textContent = text; };
+        put('total', fmtNum(total));
+        put('cost', fmtUsd(t.cost_usd));
+        for (const key of ['input', 'output', 'cache_read', 'cache_creation']) put(key, fmtNum(t[key] || 0));
+        setReady(sum);
+    }
+
     async function loadTokens() {
         const panel = document.getElementById('panel-tokens');
         try {
             const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`);
+            fillTokenSummary(data);
             for (const key of ['input', 'output', 'cache_read', 'cache_creation']) {
                 panel.querySelector(`[data-tok-total="${key}"]`).textContent = fmtNum(data.totals[key]);
             }
@@ -647,6 +979,8 @@
             setReady(panel);
         } catch (e) {
             setError(panel, 'Could not load token data: ' + e.message);
+            const sum = document.getElementById('act-tokens-summary');
+            if (sum) setError(sum, 'Could not load token data.');
         }
     }
 
@@ -721,6 +1055,12 @@
     const loaded = new Set();
     const loaders = { sessions: loadSessions, tokens: loadTokens, queries: loadQueries, sync: loadSync };
 
+    function ensureLoaded(name) {
+        if (loaded.has(name)) return;
+        loaded.add(name);
+        loaders[name]();
+    }
+
     function activate(name, pushUrl) {
         document.querySelectorAll('.act-views [data-view]').forEach((a) => {
             const on = a.dataset.view === name;
@@ -742,10 +1082,7 @@
                 a.setAttribute('href', u.pathname + u.search);
             });
         }
-        if (!loaded.has(name)) {
-            loaded.add(name);
-            loaders[name]();
-        }
+        ensureLoaded(name);
     }
 
     document.querySelectorAll('.act-views [data-view]').forEach((a) => {
@@ -756,8 +1093,22 @@
         });
     });
 
+    // "See the breakdown by model" in the summary opens the tokens view in
+    // place and scrolls to it — the same thing its href does without scripts.
+    document.querySelectorAll('[data-open-view]').forEach((a) => {
+        a.addEventListener('click', (ev) => {
+            if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+            ev.preventDefault();
+            activate(a.dataset.openView, true);
+            const card = document.querySelector('.act-record');
+            if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+    });
+
     const initial = root.dataset.view;
     activate(initial && loaders[initial] ? initial : 'sessions', false);
+    // The summary panel needs the token read whichever view is open.
+    if (document.getElementById('act-tokens-summary')) ensureLoaded('tokens');
 })();
 </script>
 {% endblock %}

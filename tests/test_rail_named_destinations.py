@@ -268,7 +268,10 @@ class TestDestinationPages:
 
     def test_marketplace_has_no_knowledge_capabilities_strip_either(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
-        assert 'id="lib-tabs"' not in text
+        # The Marketplace's `#lib-tabs` is its OWN Verified/Community strip;
+        # the shared Knowledge/Capabilities pair must not render here.
+        assert 'data-own="knowledge"' not in text
+        assert 'data-own="capabilities"' not in text
 
     def test_destination_pages_default_to_grid(self, seeded_app):
         for path in ("/marketplace", "/data-packages", "/memory", "/library"):
@@ -390,17 +393,36 @@ class TestSectionsAreActuallyNarrowed:
         _skill_entity(owner="admin1", owner_name="admin", name="Verified Skill X", verified=True)
         _skill_entity(owner="admin1", owner_name="admin", name="Community Skill X", verified=False)
 
+        def _row(text: str, name: str) -> str:
+            # The `<tr class="lib-row …">` that names the item.
+            for chunk in text.split('<tr class="lib-row')[1:]:
+                row = chunk.split("</tr>", 1)[0]
+                if name in row:
+                    return row
+            raise AssertionError(f"no row for {name}")
+
         verified_text = _get(seeded_app, "/marketplace?tab=verified").text
-        assert "Verified Skill X" in verified_text
-        assert "Community Skill X" not in verified_text
+        # BOTH tabs' rows are in the document — that is what lets a search on
+        # one tab count its matches on the other — each tagged with its trust
+        # tab, and the other tab's rows arrive hidden so first paint shows the
+        # open tab alone.
+        v_row = _row(verified_text, "Verified Skill X")
+        c_row = _row(verified_text, "Community Skill X")
+        assert 'data-tab="verified"' in v_row and " hidden" not in v_row.split(">", 1)[0]
+        assert 'data-tab="community"' in c_row and " hidden" in c_row.split(">", 1)[0]
 
         community_text = _get(seeded_app, "/marketplace?tab=community").text
-        assert "Community Skill X" in community_text
-        assert "Verified Skill X" not in community_text
+        assert " hidden" in _row(community_text, "Verified Skill X").split(">", 1)[0]
+        assert " hidden" not in _row(community_text, "Community Skill X").split(">", 1)[0]
 
-        # The strip itself carries both tabs as real links with counts.
-        assert 'href="/marketplace?tab=verified"' in verified_text
-        assert 'href="/marketplace?tab=community"' in verified_text
+        # The strip IS the filter engine's segmented control (`#lib-tabs`,
+        # `data-own`) so the cross-tab notice works, and each tab is still a
+        # real URL.
+        strip = verified_text.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
+        assert 'data-url-param="tab"' in verified_text.split('id="lib-tabs"', 1)[0][-200:] or 'data-url-param="tab"' in verified_text
+        assert 'href="/marketplace?tab=verified"' in strip and 'data-own="verified"' in strip
+        assert 'href="/marketplace?tab=community"' in strip and 'data-own="community"' in strip
+        assert 'id="lib-crosstab"' in verified_text
 
 
 def _enable_chat(seeded_app, monkeypatch) -> None:

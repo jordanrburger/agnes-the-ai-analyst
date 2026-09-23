@@ -23,7 +23,8 @@ is not consulted here.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from collections import Counter
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from src.repositories import (
@@ -67,6 +68,12 @@ MILESTONES = (5, 10, 20)
 #: trade for not adding a dedicated aggregate read.
 _QUERY_EVENTS_SCAN_LIMIT = 500
 
+#: How many rows "Your go-to toolkit" lists per column (tools / data), and
+#: how many tool rows to read — the read is bounded so its LENGTH can stand
+#: as "tools explored" without a second aggregate.
+_TOOLKIT_TOP_N = 4
+_TOOLS_SCAN_LIMIT = 200
+
 #: Top-N cutoff for the community leaderboard. A tie AT the cutoff keeps
 #: every tied row (competition ranking — see ``_ranked``), so the rendered
 #: list can be slightly longer than this.
@@ -83,6 +90,40 @@ def resolve_period_days(raw: str | None) -> int:
     except (TypeError, ValueError):
         return DEFAULT_PERIOD_DAYS
     return value if value in PERIOD_DAYS_CHOICES else DEFAULT_PERIOD_DAYS
+
+
+def _tool_label(raw: str) -> str:
+    """A tool name a person would say. MCP tools arrive as
+    ``mcp__<server>__<tool>``; show ``<server> · <tool>``. Anything else
+    (``Read``, ``Bash``, a skill) is already a name."""
+    name = (raw or "").strip()
+    if name.startswith("mcp__"):
+        parts = [p for p in name.split("__")[1:] if p]
+        if len(parts) >= 2:
+            return f"{parts[0]} · {' '.join(parts[1:])}".replace("_", " ")
+        if parts:
+            return parts[0]
+    return name or "unknown tool"
+
+
+def _resource_label(raw: str) -> str:
+    """The audit trail's ``resource`` for a query — ``table:<id>[,<id>…]`` or
+    ``adhoc`` — as the thing the reader queried."""
+    res = (raw or "").strip()
+    if res == "adhoc":
+        return "Ad-hoc SQL"
+    if res.startswith("table:"):
+        return res[len("table:"):].replace(",", ", ")
+    return res
+
+
+def _range_label(start: date, end: date) -> str:
+    """``24 Aug – 23 Sep 2026``, or ``1 – 23 Sep 2026`` inside one month."""
+    if start.year != end.year:
+        return f"{start.day} {start.strftime('%b %Y')} – {end.day} {end.strftime('%b %Y')}"
+    if start.month != end.month:
+        return f"{start.day} {start.strftime('%b')} – {end.day} {end.strftime('%b %Y')}"
+    return f"{start.day} – {end.day} {end.strftime('%b %Y')}"
 
 
 def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
@@ -103,10 +144,15 @@ def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
     return rows
 
 
-def build_activity_strip(user_id: str, period_days: int) -> dict:
+def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
     """The caller's own "Your activity" strip for ``[now - period_days,
-    now)``: active days, sessions, tool variety, distinct tables/data
-    packages read, milestones, and prompt counts.
+    now)``: active days, sessions, the tools and data they reached for,
+    milestones, prompt counts and a per-day series.
+
+    ``username`` is the email local part the usage processor stamps on
+    ``usage_events`` rows (the same convention ``app/api/me_stats.py``
+    and the admin adoption reads use); the tool list matches on either it
+    or ``user_id``, so rows written before the id column existed still count.
 
     Best-effort like this page's existing ``last_session_upload_at``: a read
     failure degrades to the all-zero shape rather than taking the page down.
@@ -126,6 +172,7 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
     tools_used = int(mine.get("tools_used", 0) or 0)
 
     distinct_resources = 0
+    top_resources: list[dict[str, Any]] = []
     try:
         query_rows, _next_cursor = audit_repo().query(
             user_id=user_id,
@@ -133,9 +180,25 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
             since=since,
             limit=_QUERY_EVENTS_SCAN_LIMIT,
         )
-        distinct_resources = len({r.get("resource") for r in query_rows if r.get("resource")})
+        by_resource = Counter(r.get("resource") for r in query_rows if r.get("resource"))
+        distinct_resources = len(by_resource)
+        top_resources = [
+            {"name": _resource_label(res), "count": n} for res, n in by_resource.most_common(_TOOLKIT_TOP_N)
+        ]
     except Exception:
         logger.warning("could not read query events for %s", user_id, exc_info=True)
+
+    # The tools the caller's sessions actually called, most used first. Read
+    # from the per-call event rows the usage processor writes, so — unlike the
+    # summed `distinct_tools` column — this IS a distinct count across the
+    # window, and its length is "tools explored".
+    top_tools: list[dict[str, Any]] = []
+    try:
+        tool_rows = usage_repo().adoption_user_top_tools(since, user_id, username or "", limit=_TOOLS_SCAN_LIMIT)
+        top_tools = [{"name": _tool_label(r["tool_name"]), "count": int(r["invocations"])} for r in tool_rows]
+    except Exception:
+        logger.warning("could not read top tools for %s", user_id, exc_info=True)
+    tools_explored = len(top_tools)
 
     # Sessions per calendar day across the whole period — the strip's
     # sparkline. Bucketed here from the caller's own session rows (the same
@@ -145,9 +208,11 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
     try:
         from app.services import usage_stats
 
-        by_day: dict[str, int] = {}
+        by_day: dict[str, dict[str, int]] = {}
         for row in usage_stats.sessions_for_user(user_id):
             started = row.get("started_at")
+            if started is None:
+                continue
             if hasattr(started, "date"):
                 started_dt = started
             else:
@@ -160,20 +225,38 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
             if started_dt < since:
                 continue
             key = started_dt.astimezone(UTC).date().isoformat()
-            by_day[key] = by_day.get(key, 0) + 1
+            bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
+            bucket["sessions"] += 1
+            bucket["prompts"] += int(row.get("user_messages") or 0)
         today = datetime.now(UTC).date()
         for offset in range(period_days - 1, -1, -1):
-            day = (today - timedelta(days=offset)).isoformat()
-            daily.append({"day": day, "sessions": by_day.get(day, 0)})
+            date_ = today - timedelta(days=offset)
+            day = date_.isoformat()
+            bucket = by_day.get(day, {})
+            daily.append(
+                {
+                    "day": day,
+                    # "21 Sep" — the label the chart's hover and axis show.
+                    "label": f"{date_.day} {date_.strftime('%b')}",
+                    "sessions": bucket.get("sessions", 0),
+                    "prompts": bucket.get("prompts", 0),
+                }
+            )
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
         daily = []
 
+    start_date = since.date()
+    end_date = datetime.now(UTC).date()
     return {
         "days": period_days,
+        "range_label": _range_label(start_date, end_date),
         "active_days": active_days,
         "sessions": sessions,
         "daily": daily,
+        "tools_explored": tools_explored,
+        "top_tools": top_tools[:_TOOLKIT_TOP_N],
+        "top_resources": top_resources,
         # `tools_used` sums each session's own distinct-tool count, so across a
         # window it is NOT a distinct count — two sessions that each used the
         # same three tools sum to six. Shown as a per-session average, which the

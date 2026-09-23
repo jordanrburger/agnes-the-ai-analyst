@@ -1921,7 +1921,9 @@ async def me_activity_page(
         logger.debug("could not read last session.upload for %s", user["id"], exc_info=True)
 
     period_days = resolve_period_days(request.query_params.get("days"))
-    activity_strip = build_activity_strip(user["id"], period_days)
+    activity_strip = build_activity_strip(
+        user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
+    )
     activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
     if activity_leaderboard and activity_leaderboard.get("state") == "ready":
         # Other people's names, teams and activity counts left the server —
@@ -3015,17 +3017,25 @@ async def _render_library(
             }
             for key in destination.tabs
         ]
-        _wanted_rows = _by_trust_tab.get(_trust_tab, _all_dest_rows)
-        _wanted_ids = {id(c) for c in _wanted_rows}
+        # EVERY row renders, tagged with its trust tab; the page's filter
+        # engine hides the other tab's rows client-side (`data-tab`, the same
+        # `#lib-tabs` segment path the Knowledge/Capabilities split uses).
+        # Server-side narrowing to the open tab was what made a search blind
+        # to the other half: a query with no hit on Verified said "nothing"
+        # while three Community rows matched, and nothing on the page could
+        # count rows it had never been sent. With both halves in the
+        # document, the existing "N more in <other tab>" notice and the
+        # badge counts speak for the Marketplace too. Rows of the other tab
+        # arrive `hidden` so first paint already shows the open tab alone.
+        _verified_ids = {id(c) for c in _verified_rows}
+        for c in _all_dest_rows:
+            c["tab"] = "verified" if id(c) in _verified_ids else "community"
+            c["prehidden"] = c["tab"] != _trust_tab
         library_sections = [
-            {
-                **sec,
-                "rows": [c for c in sec["rows"] if id(c) in _wanted_ids],
-                "count": len([c for c in sec["rows"] if id(c) in _wanted_ids]),
-            }
+            {**sec, "count": len([c for c in sec["rows"] if c["tab"] == _trust_tab])}
             for sec in library_sections
+            if sec["rows"]
         ]
-        library_sections = [sec for sec in library_sections if sec["rows"]]
 
     destination_ctx: dict | None = None
     if destination is not None:

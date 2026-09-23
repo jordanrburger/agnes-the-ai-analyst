@@ -268,6 +268,18 @@ Actions: "Build your own" → `/skills` (the Builder). The route stops
 redirecting when the switch is on; `?tab=my` (the old My Stack tab) maps to
 the "In stack only" toggle on this page.
 
+**Search across the two tabs (revised 2026-09-23, round 3).** The first build
+narrowed the rows server-side to the open tab, which made a search blind to
+the other half: "no match" on Verified while three Community rows matched, and
+nothing on the page could count rows it had never been sent. Both tabs' rows
+now render (the other tab's `hidden`, tagged with the trust tab in `data-tab`)
+and the strip IS the page's `#lib-tabs` segmented control, so the existing
+badge counts, the "N more in <other tab>" line and the empty state's "Show
+Community" button work here exactly as for Knowledge/Capabilities. Each tab
+stays a real `?tab=` URL: the buttons are links, a plain click switches in
+place and the address bar follows (`replaceState`), a modified click opens the
+URL as a link would.
+
 ### 3.3 Data packages — `/data-packages`
 
 Sections: `data_package` and **`recipe`**. Recipes are "prepared analyses you
@@ -360,6 +372,27 @@ the precedent), the three sheets are scoped to either, and a scoped token block
 remaps `--ds-kind-*` onto the dark `--ds-resource-*` inks. Pre-existing, not
 caused by this switch, but the switch is what puts non-technical readers on
 those pages.
+
+**Round 3 (2026-09-23): the prototype's panels, with real data.** A second
+look at the prototype's Activity center asked which of its sections the
+product can back. Added, because the data exists: "Your go-to toolkit" (top
+tools from `usage_events.tool_name` via the existing
+`adoption_user_top_tools` read on both backends; top tables from the caller's
+own `query.*` audit rows, which the strip already scanned for "data read"),
+"Your prompts" as a panel with a daily trend (prompts per day come from the
+same session rows the sparkline already bucketed), a "Tokens & cost" summary
+(the tokens read the record view already makes, shown once more as one number
+and a cost), metric cards with a helper line each, the habit strip as a
+banner, and a rhythm chart whose bars answer on hover with a screen-reader
+table beside it (no `<details>` — the page's no-collapsible rule stands).
+"Tools per session" became "Tools explored", a true distinct count over the
+period, because the event rows support it where the summed `distinct_tools`
+column never did. Not added: the prototype's **prompt history** (the server
+keeps counts, not prompt text, for uploaded sessions; showing text would be a
+new content surface under `observability.content_export`, a separate
+decision), and a "recent sessions" table (the record card already lists
+every session). Leaderboard rows gained podium ranks, initials and the team
+under the name; the table runs edge to edge in its card.
 
 **Ledes (revised).** Each destination's one-line description uses the
 prototype's voice — "Your next insight starts here.", "Good knowledge gets

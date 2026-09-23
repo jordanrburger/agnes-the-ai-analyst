@@ -179,6 +179,11 @@
                    empty-section hiding — not a second one that would have to
                    be kept in step with all three. #}
                 data-tab="{{ c.tab }}"
+                {# A destination's trust tabs (Marketplace) send BOTH tabs'
+                   rows and pre-hide the other tab's, so the first paint and
+                   the engine's first apply() agree — the same reason the
+                   out-of-tab sections above render `hidden`. #}
+                {% if c.prehidden %}hidden{% endif %}
                 {# The type's WORDS, on the row. The table has no Type column any
                    more, but the grid card still names the kind on its metadata
                    line, and a card is projected from its row — so the label has to
@@ -2811,18 +2816,21 @@
     </div>
     {% endif %}
     {% if destination and destination.tabs %}
-    {# A destination's OWN tab strip — Marketplace's Verified/Community — is
-       real navigation, not the shared Knowledge/Capabilities segmented
-       control above: each button is an `<a>` to `?tab=<key>` (server-
-       filtered — see `_render_library`), the same "every tab stays a URL"
-       rule `app/web/admin_nav.py` documents for the admin sidebar. No JS
-       wiring needed — a click is a normal navigation. #}
-    <div class="tab-strip lib-tabs" role="tablist" aria-label="{{ destination.label }}">
+    {# A destination's OWN tab strip — Marketplace's Verified/Community.
+       It IS the `#lib-tabs` segmented control the filter engine drives (rows
+       carry the trust tab in `data-tab`, see `_render_library`), so search,
+       the badge counts and the "N more in <other tab>" notice work across
+       both halves exactly as they do for Knowledge/Capabilities. Each button
+       is still an `<a>` to `?tab=<key>` — the "every tab stays a URL" rule
+       `app/web/admin_nav.py` documents — so middle-click, a copied link and
+       a no-script load all land on the right tab; with scripts, the click is
+       intercepted and the URL kept in step (`syncTabUrl` below). #}
+    <div class="tab-strip lib-tabs" id="lib-tabs" role="radiogroup" aria-label="{{ destination.label }}" data-url-param="tab">
       {% for t in destination.tabs %}
       <a class="fbar-seg__btn{% if t.active %} is-active{% endif %}" href="{{ t.href }}"
-         role="tab" aria-selected="{{ 'true' if t.active else 'false' }}">
+         data-own="{{ t.key }}" role="radio" aria-checked="{{ 'true' if t.active else 'false' }}">
         <span>{{ t.label }}</span>
-        <span class="fbar-seg__n">{{ t.count }}</span>
+        <span class="fbar-seg__n" data-seg-count="{{ t.key }}">{{ t.count }}</span>
       </a>
       {% endfor %}
     </div>
@@ -3876,7 +3884,7 @@
         // (filter_toolbar.js).
         defaultView: '{{ destination.default_view if destination else "table" }}',
       },
-      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); },
+      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); syncTabUrl(); },
     });
 
     // The engine's segment value starts at the `all` wildcard, which is not a
@@ -3885,8 +3893,29 @@
     // Selecting the active button drives the engine through its own click
     // handler, so the tab, the pressed state and the first `apply()` cannot
     // disagree the way a second source of truth would let them.
+    // Bound BEFORE the bootstrap click below, which is itself a click on
+    // one of these links.
+    // A strip whose buttons are LINKS (the Marketplace's Verified/Community,
+    // `data-url-param`): a plain click is the engine's in-place switch and
+    // must not also navigate; a modified click (new tab, new window) is a
+    // real navigation and must not also switch this page — stopping the
+    // event in the capture phase keeps it from reaching the engine's own
+    // button handler. The address bar follows the active segment on every
+    // apply() (`syncTabUrl`), so reload, share and the back button land on
+    // the tab the reader is looking at.
+    const linkStrip = document.querySelector('#lib-tabs[data-url-param]');
+    if (linkStrip) {
+      linkStrip.addEventListener('click', (ev) => {
+        const a = ev.target.closest('a.fbar-seg__btn');
+        if (!a || !linkStrip.contains(a)) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) { ev.stopPropagation(); return; }
+        ev.preventDefault();
+      }, true);
+    }
+
     const activeTab = document.querySelector('#lib-tabs .fbar-seg__btn.is-active');
     if (activeTab) activeTab.click();
+
 
     // The engine's first apply() has now run applyView(), so `hidden` is
     // authoritative on both containers. Retire the pre-paint attribute: its
@@ -4152,6 +4181,22 @@
       badge.textContent = String(base.filter(r => r.getAttribute('data-tab') === key).length);
     });
   }
+  //: The URL names the open tab when the strip asks for it (`data-url-param`,
+  //: the Marketplace's Verified/Community). replaceState, not pushState: a
+  //: tab switch is a view of the same page, not a place to go back to.
+  function syncTabUrl() {
+    const strip = document.getElementById('lib-tabs');
+    const param = strip && strip.getAttribute('data-url-param');
+    if (!param || !window.history || !window.history.replaceState) return;
+    const seg = strip.querySelector('.fbar-seg__btn.is-active');
+    const key = seg && seg.getAttribute('data-own');
+    if (!key) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get(param) === key) return;
+    url.searchParams.set(param, key);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+
   //: How many matches the OTHER tab is holding — what the empty state offers
   //: when this one has none.
   function otherTabHit() {

@@ -290,7 +290,11 @@ class TestMeActivityPageRendering:
         text = resp.text
         assert "Your activity" in text
         assert 'class="stat-card__value">1<' in text  # active days
-        assert "4</strong> prompts across" in text
+        assert "data-prompts-total>4<" in text
+        # Every number carries a line on what it means, and the period's
+        # date range sits beside the heading.
+        assert "Out of the last 30 days" in text
+        assert 'class="act-range"' in text
 
     def test_days_query_param_validation(self, seeded_app):
         client = seeded_app["client"]
@@ -346,11 +350,70 @@ class TestMeActivityPageRendering:
         assert "Your account" not in head
         assert 'href="/me/profile"' not in head
 
-    def test_strip_draws_a_sessions_per_day_sparkline(self, seeded_app):
+    def test_strip_draws_a_sessions_per_day_chart_whose_bars_answer_on_hover(self, seeded_app):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        _seed_session(conn, session_file="r.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC), user_messages=3)
+        conn.close()
+
         resp = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"]))
         text = resp.text
-        assert 'class="act-spark"' in text
-        assert text.count('<rect class=') == 7  # one bar per day of the period
+        chart = text.split('id="act-chart-sessions"', 1)[1].split('class="act-sr"', 1)[0]
+        # One track per day of the period; each carries the label and value the
+        # hover tip shows, and the tip element lives in the chart.
+        assert chart.count('class="act-chart__track"') == 7
+        assert 'data-label="' in chart and 'data-value="1"' in chart
+        assert 'class="act-tip"' in chart
+        # The same numbers, as a table for screen readers — and no
+        # collapsible chrome to reach them.
+        assert 'class="act-sr"' in text
+        assert "<details" not in text.split('class="activity-page"', 1)[1]
+
+    def test_the_toolkit_lists_tools_and_data_when_present(self, seeded_app, monkeypatch):
+        from app.services import activity_summary
+
+        class _Repo:
+            def summary_active_days_by_user(self, since, user_id=None):
+                return [{"user_id": user_id, "active_days": 2, "sessions": 3, "prompts": 6, "prompted_sessions": 3, "tools_used": 4}]
+
+            def adoption_user_top_tools(self, since, user_id, username, limit=10):
+                return [{"tool_name": "mcp__agnes__query", "invocations": 9}, {"tool_name": "Read", "invocations": 4}]
+
+        class _Audit:
+            def query(self, **kw):
+                return ([{"resource": "table:orders"}, {"resource": "table:orders"}, {"resource": "adhoc"}], None)
+
+        monkeypatch.setattr(activity_summary, "usage_repo", lambda: _Repo())
+        monkeypatch.setattr(activity_summary, "audit_repo", lambda: _Audit())
+        strip = activity_summary.build_activity_strip("analyst1", 30, username="analyst")
+        assert strip["tools_explored"] == 2
+        assert strip["top_tools"][0] == {"name": "agnes · query", "count": 9}
+        assert strip["top_resources"] == [{"name": "orders", "count": 2}, {"name": "Ad-hoc SQL", "count": 1}]
+        assert strip["distinct_resources"] == 2
+
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        text = resp.text
+        assert "Your go-to toolkit" in text
+        assert "agnes · query" in text and 'title="orders"' in text
+
+    def test_leaderboard_table_runs_edge_to_edge_and_names_the_team_under_the_person(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        _seed_session(conn, session_file="e.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC))
+        _seed_group(conn, "g9", "Growth")
+        _seed_membership(conn, "analyst1", "g9")
+        conn.close()
+
+        text = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"])).text
+        board = text.split('id="act-lb-h"', 1)[1].split("</section>", 1)[0]
+        assert 'class="dsec act-flush"' in text
+        assert 'class="act-person"' in board and 'class="act-avatar"' in board
+        assert '<span class="act-person__team">Growth</span>' in board
+        assert 'class="act-rank act-rank--podium"' in board  # rank 1 is a podium place
+        assert "This celebrates showing up, not output." in board
 
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
         resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))

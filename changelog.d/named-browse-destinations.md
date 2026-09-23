@@ -4,7 +4,9 @@
   switch (`instance.named_browse_destinations` / `AGNES_NAMED_BROWSE_DESTINATIONS`,
   default off, admin-editable, live) reorganises the rail around pages a
   non-technical reader recognises by name: Marketplace (`/marketplace`, skills,
-  plugins and agent templates under Verified / Community tabs), Data packages
+  plugins and agent templates under Verified / Community tabs — a search or
+  filter counts its matches on both tabs, and an empty tab offers the other
+  one when that is where the answer is), Data packages
   (`/data-packages`, governed data and recipes), Memory (`/memory`), Library
   (files, outputs and hosted apps only), Agents and Activity center. Each is a
   real page with its own heading, lede and empty state, server-narrowed to its
@@ -21,16 +23,22 @@
 - **Activity center.** `/me/activity` (also reachable as `/activity`) is rebuilt
   around one control model: a single 7 / 30 / 90-day period in the page head
   applies to everything below it (before, the token view was fixed at 30 days
-  and the logs were unbounded). It opens with a "Your activity" strip — active
-  days, sessions, tools per session, data read, 5/10/20-day milestones, your
-  own prompt counts and a sessions-per-day sparkline — then, behind the new
+  and the logs were unbounded). "Your activity" opens with four numbers that
+  each say what they mean — active days, sessions, tools explored, data read —
+  and a "Make it a habit" strip with 5/10/20-day milestones; then "Your rhythm"
+  (sessions per day, every bar answers on hover), "Your go-to toolkit" (the
+  tools and tables your sessions used most, from the usage processor's event
+  rows and your own query audit trail), "Your prompts" (counts and a daily
+  trend) and "Tokens & cost" (the period's total, estimated cost and the four
+  token kinds, with a link into the full breakdown). Behind the new
   off-by-default `activity_leaderboard` switch (`instance.activity_leaderboard`
-  / `AGNES_ACTIVITY_LEADERBOARD`), an instance-wide "A little friendly
-  competition" leaderboard beside a per-team participation panel. The four
-  detail views (Sessions · Tokens & cost · Data you read · Workspace syncs)
-  live inside one card with their control in its head, each a real URL
-  (`?view=`), and the three self-stats reads take an optional `days` filter.
-  No panel shows anyone else's prompt text under any switch state.
+  / `AGNES_ACTIVITY_LEADERBOARD`), "A little friendly competition" — a top-10
+  by active days with podium ranks, initials and the person's team, your own
+  row always present — sits beside "Better together", a per-team participation
+  panel. The four detail views (Sessions · Tokens & cost · Data you read ·
+  Workspace syncs) live inside one card with their control in its head, each a
+  real URL (`?view=`), and the three self-stats reads take an optional `days`
+  filter. No panel shows anyone else's prompt text under any switch state.
 
 ### Fixed
 
