@@ -97,6 +97,13 @@ T = {
 }
 TRASHED_TITLE = T["14"]
 
+# Optional: a tester's own step-by-step plan (any Markdown file, e.g. a
+# translated copy) published as a private artifact next to the guide, so it
+# is read in Agnes and survives the sweep. Set AGNES_DEMO_PLAN=<path>.
+PLAN_FILE = os.environ.get("AGNES_DEMO_PLAN", "").strip()
+if PLAN_FILE:
+    T["plan"] = "User test plan"
+
 
 def load_state() -> dict:
     if STATE_FILE.exists():
@@ -944,6 +951,9 @@ def main() -> None:
         links[f"P{key}_READER"] = a["url"]
         links[f"P{key}_REVIEW"] = a["review_url"]
     guide = seed_guide(c, state, [r for r in rows if r["no"] != "14"], links)
+    if PLAN_FILE:
+        plan = upsert(c, state, T["plan"], {"markdown": Path(PLAN_FILE).read_text(encoding="utf-8")})
+        step(f"{T['plan']}: {dc.MAIN}/artifacts/{plan['id']}  (from {PLAN_FILE})")
     save_state(state)
 
     print("\nTest 09: the two changes the audience rule must refuse (expected):")

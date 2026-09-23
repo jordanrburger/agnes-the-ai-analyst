@@ -37,6 +37,7 @@ Leadership. **Review assistant** is the identity an AI assistant writes its comm
 3. View as **Dan** (Leadership, Reader): the same numbers and time. No comment option.
 4. View as **Alice** (Finance, Commenter): same numbers; she may comment.
 5. View as **Bob** (Sales): the link says the artifact does not exist.
+6. On the artifact page open **Data**: each query's name expands to its SQL (Editors only).
 
 ## 2. A report where each reader sees their own data
 
@@ -97,9 +98,10 @@ may comment; everyone who can open it sees the comments.
 Alice owns this travel policy; everyone may read it.
 
 1. In the artifacts list choose **Shared with me**: only the travel policy, owner Alice Finance.
-2. Press **Watch** on its row. The dialog *Watch this artifact* offers **Create a watcher
-   agent**: one click creates the agent "Artifact watcher" with its instruction filled in and
-   selects it. Then press **Watch this artifact**.
+2. Open it and expand **Watch this artifact** (the same form sits behind **Watch** on its row
+   in the list). As an Admin you get Watch here, not Webhooks: webhooks belong to the owner.
+   **Create a watcher agent** creates the agent "Artifact watcher" with its instruction filled
+   in, selects it and links to it in the agent builder. Then press **Watch this artifact**.
 3. The **Watching** filter now lists it.
 4. Ask for a new version (`simulate.py new-version`): your agent writes you a short note about
    the change (the bell icon, top right).
@@ -111,7 +113,8 @@ Alice owns this travel policy; everyone may read it.
 1. On the artifact page open **Access analytics**: recording on, 2 opens, Bob and Carol with
    the version they read.
 2. Open **Webhooks**, paste a public https address (for example from https://webhook.site),
-   press **Send test**: the delivery arrives there. Then **Add webhook**.
+   press **Send test**: the delivery arrives there. Then **Add webhook**. Back in the artifacts
+   list (**Mine**) the row now shows **1 webhook ✓**.
 3. A local `http://` address is refused: webhooks go only to public https addresses.
 
 ## 9. The over-sharing guard
@@ -131,6 +134,9 @@ The numbers come from the technical account, allowed for Finance and Leadership 
    keywords.
 2. No one can comment on a Final artifact.
 3. Switch it back to **Draft** under **Lifecycle**, then to **Final** again.
+4. Under Lifecycle a *Coming soon* note offers adding a Final artifact to the Library as
+   company knowledge; its link opens **Report a problem** with the text filled in, to collect
+   what you would need. The feature itself does not exist yet.
 
 ## 11. A long history
 
@@ -138,7 +144,7 @@ The numbers come from the technical account, allowed for Finance and Leadership 
 
 1. **Versions** lists seven; v2 to v7 each carry a note saying what changed.
 2. **Compare with head** on v1, then switch to side by side: changed passages are highlighted
-   and both sides scroll together.
+   and both sides scroll together (the **Scroll both versions together** box turns it off).
 3. Compare v5 with the head: fewer changes.
 
 ## 12. An exchange with an agent
