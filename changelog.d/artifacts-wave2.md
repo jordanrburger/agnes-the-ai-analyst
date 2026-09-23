@@ -75,3 +75,4 @@
 - **Artifacts live data:** a refresh drops the stored results of queries the current version no longer publishes, so their objects are garbage-collected instead of kept forever.
 - **Artifacts live data:** the daily reconcile pass drops stored results the head version no longer serves (including after the last query was removed), so their objects are collected.
 - **Artifacts skills reach everyone:** the built-in `artifact-publisher` plugin (publisher, live-data and collaboration skills) is now granted to Everyone on boot as **required** (in every user's stack by default; an admin may relax it to available) and ships an `artifacts-assistant` subagent; after the rename it had no grant, so nobody saw it in the Library or received it.
+- **Artifacts in access views:** the resource type reads "Artifacts"/"artifact" instead of the internal "publication"; the grant left behind by the renamed built-in plugin is removed on boot.

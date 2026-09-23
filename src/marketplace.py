@@ -1092,6 +1092,10 @@ _BUILTIN_RBAC_SEEDS = [
 #: relaxes it to ``available`` is not overridden on the next boot.
 _BUILTIN_REQUIRED = {"artifact-publisher"}
 
+#: Built-in plugins that no longer exist (renamed); their seeded grants are
+#: removed on boot so access views don't show a dangling "no longer exists" row.
+_RETIRED_BUILTIN_PLUGINS = ("publication-publisher",)
+
 
 def seed_builtin_marketplace() -> None:
     """Idempotently seed the built-in marketplace on boot or upgrade.
@@ -1160,6 +1164,8 @@ def seed_builtin_marketplace() -> None:
     # 4. Seed RBAC grants.
     groups_repo = user_groups_repo()
     grants_repo = resource_grants_repo()
+    for retired in _RETIRED_BUILTIN_PLUGINS:
+        grants_repo.delete_by_resource("marketplace_plugin", f"{slug}/{retired}")
     for group_name, plugin_name, scope in _BUILTIN_RBAC_SEEDS:
         group = groups_repo.get_by_name(group_name)
         if not group:

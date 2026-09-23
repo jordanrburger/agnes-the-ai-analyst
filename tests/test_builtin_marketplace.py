@@ -802,3 +802,28 @@ def test_artifact_publisher_is_required_for_everyone_on_first_seed(tmp_path, mon
     again = conn.execute("SELECT requirement FROM resource_grants WHERE id = ?", [row[0]]).fetchone()
     assert again[0] == "available"
     conn.close()
+
+
+def test_seed_removes_the_grant_of_a_retired_builtin_plugin(tmp_path, monkeypatch):
+    """The pre-rename `publication-publisher` grant is removed on boot so
+    access views stop listing a plugin that no longer exists."""
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    seed_builtin_marketplace()
+    everyone = user_groups_repo().get_by_name("Everyone")
+    stale = f"{BUILTIN_MARKETPLACE_SLUG}/publication-publisher"
+    resource_grants_repo().ensure_grant(
+        group_id=everyone["id"], resource_type="marketplace_plugin", resource_id=stale
+    )
+    seed_builtin_marketplace()
+    left = conn.execute(
+        "SELECT count(*) FROM resource_grants WHERE resource_type = 'marketplace_plugin' AND resource_id = ?",
+        [stale],
+    ).fetchone()[0]
+    assert left == 0
+    conn.close()

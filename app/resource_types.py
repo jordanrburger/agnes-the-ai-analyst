@@ -1347,13 +1347,14 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
     ResourceType.PUBLICATION: ResourceTypeSpec(
         key=ResourceType.PUBLICATION,
         family=ResourceFamily.KNOWLEDGE,
-        display_name="Publications",
+        # The enum/stored value stays "publication"; people see "Artifacts".
+        display_name="Artifacts",
         description=(
-            "A published HTML/Markdown document with versions and inline "
-            "comments (read access; contribute/manage levels are set by the "
-            "owner in Share)."
+            "A published HTML/Markdown document with versions and comments "
+            "(read access; Commenter/Editor roles are set by the owner in "
+            "People & access)."
         ),
-        id_format="<publication id>",
+        id_format="<artifact id>",
         list_blocks=_publication_blocks,
     ),
     ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
