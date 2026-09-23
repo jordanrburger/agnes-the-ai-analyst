@@ -133,7 +133,12 @@ def _apply_publication_levels(
     """Reconcile ``publication_grants`` to match *levels* (group_id ->
     level). Groups already granted a level that are absent from *levels* are
     cleared — same "desired end state" contract as ``set_shares`` uses for
-    ``group_ids``. Raises ``ValueError("invalid_level")`` for an
+    ``group_ids``, and with the same scope: only within the caller's
+    shareable set. A level on a group the caller may not share into (an
+    admin gave it Manage; the owner is not a member) is left exactly as it
+    is, just as ``set_shares`` leaves that group's grant — the caller could
+    not have sent it, so its absence from *levels* is not a request to
+    clear it. Raises ``ValueError("invalid_level")`` for an
     out-of-vocabulary level."""
     from src.repositories import publications_repo
 
@@ -142,7 +147,8 @@ def _apply_publication_levels(
             raise ValueError("invalid_level")
     # Same containment as ``set_shares`` enforces for ``group_ids`` (review
     # NB-1): a level can only be handed to a group the caller may share into.
-    outside = set(levels) - shareable_group_ids(actor_id, is_admin=is_admin)
+    shareable = shareable_group_ids(actor_id, is_admin=is_admin)
+    outside = set(levels) - shareable
     if outside:
         raise ValueError("group_not_shareable")
     repo = publications_repo()
@@ -150,7 +156,7 @@ def _apply_publication_levels(
     for group_id, level in levels.items():
         repo.set_grant(resource_id, group_id, level)
     for group_id in existing:
-        if group_id not in levels:
+        if group_id not in levels and group_id in shareable:
             repo.remove_grant(resource_id, group_id)
     return _publication_levels(resource_id)
 

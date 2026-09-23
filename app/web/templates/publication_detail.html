@@ -82,6 +82,40 @@
   .pd-err[hidden] { display: none; }
   .pd-actions-cell { white-space: nowrap; }
   .pd-actions-cell .btn + .btn { margin-left: 6px; }
+  .pd-nowrap { white-space: nowrap; }
+  /* A version row fits one line: the note is cut with an ellipsis (full
+     text in the tooltip) and the actions are one button plus a "⋯" menu. */
+  .pd-vnote { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pd-row-actions { display: inline-flex; align-items: center; gap: 6px; }
+  #pd-versions-table td { vertical-align: middle; }
+  #pd-versions-table td:first-child { white-space: nowrap; }
+
+  /* Row menu — the same dropdown metrics as `.detail-menu` (6px panel
+     padding, 12px radius, --ds-shadow-md, 13.5px rows on an 8px radius),
+     but theme-independent and `position: fixed` (placed by
+     the page script) so a scrolling table wrap cannot clip it. */
+  .pd-rowmenu { position: relative; display: inline-block; }
+  .pd-rowmenu > summary {
+    display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+    border-radius: var(--ds-radius-pill); border: 1px solid var(--ds-border); background: var(--ds-surface);
+    color: var(--ds-text-muted); cursor: pointer; list-style: none;
+  }
+  .pd-rowmenu > summary::-webkit-details-marker { display: none; }
+  .pd-rowmenu > summary::marker { content: ""; }
+  .pd-rowmenu > summary:hover, .pd-rowmenu[open] > summary { border-color: var(--ds-text-muted); color: var(--ds-text-primary); }
+  .pd-rowmenu > summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .pd-rowmenu > summary svg { width: 15px; height: 15px; }
+  .pd-rowmenu__panel {
+    position: fixed; z-index: 60; min-width: 180px; padding: 6px;
+    background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md);
+  }
+  .pd-rowmenu__item {
+    display: flex; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none;
+    font: inherit; font-size: 13.5px; text-align: left; color: var(--ds-text-primary); cursor: pointer; white-space: nowrap;
+  }
+  .pd-rowmenu__item:hover, .pd-rowmenu__item:focus-visible { background: var(--ds-surface-dim); outline: none; }
+  .pd-rowmenu__item.is-danger { color: var(--ds-accent-danger-ink); }
+  .pd-rowmenu__item.is-danger:hover, .pd-rowmenu__item.is-danger:focus-visible { background: var(--ds-accent-danger-bg); }
 
   /* Feedback — one card per contribution: who, which version, status, the
      first lines, and the full Markdown on expand. */
@@ -118,7 +152,12 @@
     background: var(--ds-surface);
     transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), background var(--ds-motion-fast) var(--ds-ease-standard);
   }
-  .pd-mode:hover { background: color-mix(in srgb, var(--ds-text-primary) 3%, var(--ds-surface)); }
+  /* The whole card picks its radio (the page script), so the whole card
+     says so; the account picker inside the shared card keeps its own cursor. */
+  .pd-mode { cursor: pointer; }
+  .pd-mode .pd-mode__extra { cursor: default; }
+  .pd-mode:hover { background: color-mix(in srgb, var(--ds-text-primary) 3%, var(--ds-surface)); border-color: var(--ds-text-muted); }
+  .pd-mode.is-selected:hover { border-color: var(--ds-primary); }
   .pd-mode.is-selected { border-color: var(--ds-primary); box-shadow: inset 0 0 0 1px var(--ds-primary); }
   .pd-mode:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-mode__choice { display: grid; grid-template-columns: 18px 1fr; column-gap: 10px; row-gap: 3px; cursor: pointer; }
@@ -133,6 +172,10 @@
   .pd-mode__extra .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
   .pd-mode__extra .ds-drawer__select > .fbar-select > select { width: 100%; }
   .pd-mode__extra .ds-drawer__hint { margin: 6px 0 0; }
+  .pd-account-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .pd-account-pick > .fbar-select { flex: 1 1 auto; min-width: 0; }
+  .pd-account-pick > .btn { flex: 0 0 auto; }
+  .pd-account-pick > .btn[hidden] { display: none; }
   .pd-mode__empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); background: var(--ds-surface-dim); border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-advanced { margin: 12px 0 0; }
   .pd-advanced > summary { cursor: pointer; font-size: 13px; color: var(--ds-text-secondary); }
@@ -159,6 +202,9 @@
   }
   .pd-event input { accent-color: var(--ds-primary); margin: 0; }
   .pd-event:has(input:checked) { border-color: var(--ds-primary); }
+  .pd-event:hover { border-color: var(--ds-text-muted); }
+  .pd-event:has(input:checked):hover { border-color: var(--ds-primary); }
+  .pd-event:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-hook-result { display: block; margin-top: 4px; font-size: 12.5px; }
   .pd-hook-result.is-ok { color: var(--ds-accent-success-ink); }
   .pd-hook-result.is-failed { color: var(--ds-accent-danger-ink); }
@@ -385,7 +431,8 @@
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = can_owner and _access_live %}
 {% set _edit_rules = can_manage and _access_live %}
-{{ detail.section_open('People & access', icon='user', id='pd-access') }}
+{{ detail.section_open('People & access', icon='user', id='pd-access', collapse='artifact-access',
+     status=_reach_label ~ ' · ' ~ (shared_with | length) ~ ' group' ~ ('s' if shared_with | length != 1 else '')) }}
 <div class="pd-access" id="pd-access-panel"
      data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
      data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
@@ -511,7 +558,8 @@
    link to the list filtered by that keyword. Edit is for a manager or the
    head version's own author (`can_edit_summary`, the service's rule). #}
 {% if head_summary or head_keywords or can_edit_summary %}
-{{ detail.section_open('Summary', icon='info', id='pd-summary') }}
+{{ detail.section_open('Summary', icon='info', id='pd-summary', collapse='artifact-summary',
+     status=('v' ~ pub.head_version) if head_summary else 'not written yet') }}
   {% if head_summary %}
   <p class="pd-summary" id="pd-summary-text">{{ head_summary }}</p>
   {% else %}
@@ -550,7 +598,10 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{{ detail.section_open('Versions', icon='history') }}
+{% set _proposed = versions | selectattr('state', 'equalto', 'proposed') | list | length %}
+{{ detail.section_open('Versions', icon='history', id='pd-versions', collapse='artifact-versions',
+     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')
+            ~ ((' · ' ~ _proposed ~ ' proposed') if _proposed else '')) }}
   {% if not versions %}
   {{ detail.empty('No versions yet.', icon='file') }}
   {% else %}
@@ -559,39 +610,58 @@
       <thead>
         <tr><th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th></tr>
       </thead>
-      <tbody>
+      <tbody id="pd-versions-tbody">
+        {#- The head plus the nine newest others show; the rest are one
+            "Show more" away (js/detail_sections.js). -#}
+        {% set _vp = namespace(n=0) %}
         {% for v in versions %}
-        <tr data-version="{{ v.number }}">
-          <td class="num">v{{ v.number }}{% if pub.head_version == v.number %} <span class="badge badge--success">head</span>{% endif %}</td>
-          <td>
+        {% set _is_head = pub.head_version == v.number %}
+        {% if not _is_head %}{% set _vp.n = _vp.n + 1 %}{% endif %}
+        {% set _paged_out = (not _is_head) and _vp.n > (9 if pub.head_version else 10) %}
+        {% set _vmenu = [] %}
+        {% if can_manage and v.state == 'proposed' %}
+          {% set _ = _vmenu.append({'action': 'promote', 'label': 'Promote to head'}) %}
+          {% set _ = _vmenu.append({'action': 'reject', 'label': 'Reject'}) %}
+        {% endif %}
+        {% if can_manage and v.state == 'live' and not _is_head %}
+          {% set _ = _vmenu.append({'action': 'pin', 'label': 'Pin as head'}) %}
+        {% endif %}
+        {% if can_manage %}{% set _ = _vmenu.append({'action': 'delete-version', 'label': 'Delete', 'danger': True}) %}{% endif %}
+        <tr data-version="{{ v.number }}"{% if _paged_out %} hidden data-paged-out{% endif %}>
+          <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">head</span>{% endif %}</td>
+          <td class="pd-nowrap">
             {% if v.state == 'live' %}<span class="badge badge--success">live</span>
             {% else %}<span class="badge badge--info">proposed</span>{% endif %}
             {% if v.outdated %}<span class="badge badge--warn">outdated</span>{% endif %}
           </td>
-          <td>{{ v.note or '—' }}</td>
+          <td class="pd-vnote"{% if v.note %} title="{{ v.note }}"{% endif %}>{{ v.note or '—' }}</td>
           <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
-          <td>{{ rel_time(v.reserved_at) }}</td>
+          <td class="pd-nowrap">{{ rel_time(v.reserved_at) }}</td>
           <td class="pd-actions-cell">
-            {% if pub.head_version and v.number != pub.head_version %}
+            <span class="pd-row-actions">
+            {% if pub.head_version and not _is_head %}
             <button type="button" class="btn btn-secondary btn-sm" data-pub-action="compare"
                     data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with head</button>
             {% endif %}
-            {% if can_manage and v.state == 'proposed' %}
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="promote" data-version="{{ v.number }}">Promote</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="reject" data-version="{{ v.number }}">Reject</button>
+            {% if _vmenu %}
+            <details class="pd-rowmenu">
+              <summary class="pd-rowmenu__btn" aria-label="More actions for v{{ v.number }}" title="More actions">{{ detail.ico('dots') }}</summary>
+              <div class="pd-rowmenu__panel" role="menu">
+                {% for m in _vmenu %}
+                <button type="button" role="menuitem" class="pd-rowmenu__item{% if m.danger %} is-danger{% endif %}"
+                        data-pub-action="{{ m.action }}" data-version="{{ v.number }}">{{ m.label }}</button>
+                {% endfor %}
+              </div>
+            </details>
             {% endif %}
-            {% if can_manage and v.state == 'live' and v.number != pub.head_version %}
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="pin" data-version="{{ v.number }}">Pin as head</button>
-            {% endif %}
-            {% if can_manage %}
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="delete-version" data-version="{{ v.number }}">Delete</button>
-            {% endif %}
+            </span>
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {{ detail.more_pager('pd-versions-tbody', versions | length, [versions | length, 10] | min) }}
   {% endif %}
 {{ detail.section_close() }}
 
@@ -603,7 +673,7 @@
    bodies render through AgnesIssueMarkdown (createElement only — feedback
    is another person's text). The send box stays hidden until the API says
    `may_submit`. #}
-{{ detail.section_open('Feedback', icon='chat') }}
+{{ detail.section_open('Feedback', icon='chat', id='pd-feedback-section', collapse='artifact-feedback') }}
   <div id="pd-feedback" data-can-manage="{{ 'true' if can_manage else 'false' }}"
        data-live-versions="{{ versions | selectattr('state', 'equalto', 'live') | map(attribute='number') | join(',') }}">
     <p class="pd-note">{% if can_manage %}Readers and their assistants send feedback here instead of editing the
@@ -636,7 +706,7 @@
 {{ detail.section_close() }}
 
 {% if pub.url %}
-{{ detail.section_open('Other links', icon='link') }}
+{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw and review links', collapsed=True) }}
   <div class="pd-links">
     <div class="pd-link">
       <span class="pd-link__label">Raw</span>
@@ -653,7 +723,9 @@
 {% endif %}
 
 {% if can_manage %}
-{{ detail.section_open('Guest invitations', icon='user') }}
+{% set _active_inv = invitations | rejectattr('revoked_at') | list | length %}
+{{ detail.section_open('Guest invitations', icon='user', id='pd-invitations', collapse='artifact-invitations',
+     status=((_active_inv ~ ' active') if _active_inv else 'none active'), collapsed=not invitations) }}
   <p class="pd-note">A guest link is shown once, at creation — copy it before closing that dialog.</p>
   <div class="pd-form-row">
     {{ ds.drawer_field(id='pd-invite-name', label='Guest name', placeholder='Acme reviewer') }}
@@ -665,9 +737,9 @@
   <div class="data-table-wrap">
     <table class="data-table" id="pd-invitations-table">
       <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Status</th><th>Proposing</th><th></th></tr></thead>
-      <tbody>
+      <tbody id="pd-invitations-tbody">
         {% for i in invitations %}
-        <tr data-invitation="{{ i.id }}">
+        <tr data-invitation="{{ i.id }}"{% if loop.index > 10 %} hidden data-paged-out{% endif %}>
           <td>{{ i.name }}</td>
           <td>{{ rel_time(i.created_at) }}</td>
           <td>{{ rel_time(i.expires_at) }}</td>
@@ -687,12 +759,14 @@
       </tbody>
     </table>
   </div>
+  {{ detail.more_pager('pd-invitations-tbody', invitations | length, [invitations | length, 10] | min) }}
   {% endif %}
 {{ detail.section_close() }}
 {% endif %}
 
 {% if can_manage and pub.status != 'trashed' %}
-{{ detail.section_open('Settings', icon='edit', id='pd-settings') }}
+{{ detail.section_open('Settings', icon='edit', id='pd-settings', collapse='artifact-settings',
+     status=('Final' if pub.status == 'final' else 'Draft') ~ ' · reader menu ' ~ ('on' if pub.reader_menu else 'off'), collapsed=True) }}
   {# Who can open the link, comments and proposals moved to People & access
      — one place for everything about who may do what. #}
   <div class="pd-form-row">
@@ -713,7 +787,9 @@
 {% if can_manage and pub.status != 'trashed' %}
 {% set _mode = data_settings.data_mode if data_settings else 'none' %}
 {% set _cadence = (data_settings.refresh_min_interval_s if data_settings else 3600) | int %}
-{{ detail.section_open('Data', icon='table', id='pd-data') }}
+{% set _mode_labels = {'none': 'No live data', 'shared': 'Same for everyone', 'viewer': 'Each reader sees their own'} %}
+{{ detail.section_open('Data', icon='table', id='pd-data', collapse='artifact-data',
+     status=_mode_labels.get(_mode, _mode), collapsed=(_mode == 'none')) }}
   <p class="pd-note">An artifact can show live numbers from the catalog. Choose whose access the
     numbers are fetched with.</p>
   <fieldset class="pd-modes" id="pd-data-mode" role="radiogroup" aria-label="Live data">
@@ -732,27 +808,43 @@
           open the artifact sees the same numbers.</span>
       </label>
       <div class="pd-mode__extra" id="pd-data-identity-wrap"{% if _mode != 'shared' %} hidden{% endif %}>
+        {#- Which accounts are offered, and why only those: ACTIVE service
+            accounts an admin gave a non-empty Artifact audience
+            (`users_pg.list_artifact_backing_accounts`). An admin also gets a
+            way to the account itself and a count of the accounts that are
+            NOT enabled, so "why only one?" answers itself. -#}
+        {% set _sa_admin_note %}{% if is_page_admin %}{% if other_service_accounts %}
+          {{ other_service_accounts }} other service account{{ 's are' if other_service_accounts != 1 else ' is' }} not enabled —
+          enable one in <a href="/admin/users#sa-table" target="_blank" rel="noopener">Admin → Users → Service accounts</a>.
+          {%- else %} <a href="/admin/users#sa-table" target="_blank" rel="noopener">Manage service accounts</a>{% endif %}{% endif %}{% endset %}
         {% if backing_accounts %}
+        {% set _sel_account = data_settings.data_identity_user_id if data_settings else '' %}
         <div class="ds-drawer__field ds-drawer__select">
           <label for="pd-data-identity">Technical account</label>
-          <span class="fbar-select">
-            <select id="pd-data-identity">
-              <option value="">Choose an account…</option>
-              {% for a in backing_accounts %}
-              <option value="{{ a.id }}" data-audience="{{ (a.audience_names or []) | join(', ') }}"
-                      {% if data_settings and data_settings.data_identity_user_id == a.id %}selected{% endif %}>{{ a.name or a.email }}</option>
-              {% endfor %}
-            </select>
+          <span class="pd-account-pick">
+            <span class="fbar-select">
+              <select id="pd-data-identity">
+                <option value="">Choose an account…</option>
+                {% for a in backing_accounts %}
+                <option value="{{ a.id }}" data-audience="{{ (a.audience_names or []) | join(', ') }}"
+                        {% if _sel_account == a.id %}selected{% endif %}>{{ a.name or a.email }}</option>
+                {% endfor %}
+              </select>
+            </span>
+            {% if is_page_admin %}
+            <a class="btn btn-secondary btn-sm" id="pd-data-identity-open" data-account-link="/admin/users/"
+               href="/admin/users/{{ _sel_account or '' }}" target="_blank" rel="noopener"{% if not _sel_account %} hidden{% endif %}>Open account ↗</a>
+            {% endif %}
           </span>
           <p class="ds-drawer__hint" id="pd-data-identity-audience"></p>
           <p class="ds-drawer__hint" id="pd-data-identity-explain">The numbers are fetched with this account's
-            access, not yours or the reader's. An admin manages its access and who it may serve
-            (Admin → Users → service accounts → Artifact audience).{% if is_page_admin %}
-            <a href="/admin/users#sa-table">Open service accounts</a>{% endif %}</p>
+            access, not yours or the reader's. An admin manages its access and who it may serve.</p>
+          <p class="ds-drawer__hint" id="pd-data-identity-offered">Only accounts an admin enabled for artifacts
+            (Artifact audience) are offered.{{ _sa_admin_note }}</p>
         </div>
         {% else %}
         <p class="pd-mode__empty">No technical account is available for artifacts yet.
-          Ask an admin to allow a technical account for artifacts — they choose which groups it may serve.</p>
+          Ask an admin to allow a technical account for artifacts — they choose which groups it may serve.{{ _sa_admin_note }}</p>
         {% endif %}
       </div>
     </div>
@@ -801,7 +893,8 @@
    Manage-only. The recording switch, what recording means, four read-outs
    and one row per reader — all filled by JS from `GET …/reads`. #}
 {% if can_manage %}
-{{ detail.section_open('Access analytics', icon='user') }}
+{{ detail.section_open('Access analytics', icon='user', id='pd-analytics', collapse='artifact-analytics',
+     status='recording on' if pub.readership_enabled else 'recording off', collapsed=not pub.readership_enabled) }}
   <div class="pd-form-row">
     {{ ds.drawer_checkbox(id='pd-readership-enabled', label='Record who opens this artifact', checked=pub.readership_enabled) }}
   </div>
@@ -836,7 +929,7 @@
      a way to use your agent instead (a channel, through "Notify me").
    The signing secret is shown once, in the guide dialog (_webhook_guide.html). #}
 {% if pub.status != 'trashed' or can_manage %}
-{{ detail.section_open('Notifications', icon='history', id='pd-notifications') }}
+{{ detail.section_open('Notifications', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   {% if pub.status != 'trashed' %}
   <div class="aw-part" id="aw-panel" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
     <h3 class="aw-part__title">Notify me</h3>
@@ -844,7 +937,7 @@
       means, in Agnes, Telegram or Slack) or at a URL of yours. Pick one of your channels or make one; everything
       you watch through one channel arrives bundled together. Only you see this.
       <a href="/me/artifact-watches">All my watches</a></p>
-    <ul class="aw-list" data-aw-list><li class="aw-note">Loading…</li></ul>
+    <ul class="aw-list" id="aw-watch-list" data-aw-list><li class="aw-note">Loading…</li></ul>
     {% set aw_mode = 'watch' %}
     {% include "_artifact_watch_form.html" %}
   </div>
@@ -883,7 +976,7 @@
 {% endif %}
 
 {% if is_page_admin %}
-{{ detail.section_open('Transfer ownership (Admin)', icon='user') }}
+{{ detail.section_open('Transfer ownership (Admin)', icon='user', id='pd-transfer', collapse='artifact-transfer', status='admin only', collapsed=True) }}
   <p class="pd-note">The new owner gets full control; you keep your current level.</p>
   <div class="pd-form-row">
     {{ ds.drawer_field(id='pd-new-owner', label='New owner user ID', placeholder='usr_…') }}
@@ -1011,6 +1104,7 @@
 {# issue_markdown.js first: both are `defer`, so document order is execution
    order — the Feedback panel renders bodies with window.AgnesIssueMarkdown. #}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
+<script src="{{ static_url('js/detail_sections.js') }}" defer></script>
 <script src="{{ static_url('js/publications.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 {% endblock %}

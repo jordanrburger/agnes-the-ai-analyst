@@ -14242,6 +14242,21 @@ def _artifact_backing_accounts() -> list[dict]:
     return accounts
 
 
+def _artifact_unoffered_service_accounts(offered: int) -> int:
+    """How many ACTIVE service accounts the Data panel does NOT offer (no
+    Artifact audience yet) — told to an admin so the picker can say why it
+    lists fewer accounts than /admin/users. Offered accounts are a subset of
+    the active ones, so the difference is exact. 0 on any failure (the
+    DuckDB app-state backend has no service accounts at all)."""
+    from src.repositories import users_repo
+
+    try:
+        active = sum(1 for a in users_repo().list_service_accounts() if a.get("active"))
+    except Exception:  # noqa: BLE001 — advice only; the panel still works
+        return 0
+    return max(0, active - offered)
+
+
 def _any_remote_table_registered() -> bool:
     """Whether any registered table is queried live (``query_mode='remote'``)."""
     from src.repositories import table_registry_repo
@@ -14673,6 +14688,10 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             data_settings = None
         backing_accounts = _artifact_backing_accounts()
         remote_tables_available = _any_remote_table_registered()
+    page_admin = is_user_admin(human_id(user))
+    other_service_accounts = (
+        _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
+    )
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _publication_shared_with(svc.repo, pub["id"])
@@ -14728,7 +14747,8 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "summary_ai_available": _summary_ai_available(),
             "threads_open": sum(1 for t in threads if not t.get("resolved")),
             "invitations": invitations,
-            "is_page_admin": is_user_admin(human_id(user)),
+            "is_page_admin": page_admin,
+            "other_service_accounts": other_service_accounts,
             "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.
             # Read for everybody, not just the owner: a contributor arriving

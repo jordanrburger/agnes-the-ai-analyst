@@ -216,7 +216,7 @@ def reach_summary_for(
     except Exception:  # noqa: BLE001
         snapshot = False
 
-    return compose_reach_summary(
+    summary = compose_reach_summary(
         visibility=str(pub.get("visibility") or "instance"),
         instance_audience=str(pub.get("instance_audience") or "shared"),
         shared_with=shared_with,
@@ -235,3 +235,9 @@ def reach_summary_for(
         uncovered_names=uncovered_names,
         public_snapshot=snapshot,
     )
+    # The page links the account's name to its admin page for an admin; the
+    # sentence itself stays plain text, so the name and id ride alongside.
+    if account_name and identity:
+        summary["data"]["account_name"] = account_name
+        summary["data"]["account_id"] = str(identity)
+    return summary
