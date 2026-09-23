@@ -655,12 +655,16 @@ class PublicationsService:
                 patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
-        if "instance_audience" in patch:
+        if "instance_audience" not in patch:
+            return self._decorated(self._write_settings(publication_id, patch, bump=False))
+        # A change of reach: same per-artifact lock as sharing and the data
+        # settings, re-reading the row the rule is checked against.
+        with self.repo.reach_lock(publication_id):
+            publication = self._require(publication_id)
             self._require_reach_covered(publication, instance_audience=patch["instance_audience"])
-        widened = patch.get("instance_audience", publication.get("instance_audience")) != publication.get(
-            "instance_audience"
-        )
-        return self._decorated(self._write_settings(publication_id, patch, bump=widened))
+            widened = patch["instance_audience"] != publication.get("instance_audience")
+            written = self._write_settings(publication_id, patch, bump=widened)
+        return self._decorated(written)
 
     def _require_reach_covered(
         self, publication: dict, *, visibility: str | None = None, instance_audience: str | None = None
@@ -756,16 +760,24 @@ class PublicationsService:
         if not patch:
             return self.data_settings(publication_id)
 
-        effective_mode = patch.get("data_mode", publication.get("data_mode") or "none")
-        identity = patch.get("data_identity_user_id", publication.get("data_identity_user_id"))
-        if effective_mode == "shared":
-            if not identity:
-                raise InvalidContent(
-                    "shared data needs a backing account",
-                    hint="pick a service account with an artifact audience, or use the viewer mode",
-                )
-            self._require_audience_covers(publication_id, identity)
-        self.repo.set_data_settings(publication_id, **patch)
+        # Validate and write under the artifact's reach lock, against a
+        # publication re-read under it: a concurrent share that widens the
+        # grants then either lands first (and this check sees it) or waits
+        # for this write (and its own check sees the new mode) -- never both
+        # passing against the other's old state (tenth review).
+        with self.repo.reach_lock(publication_id):
+            publication = self._require(publication_id)
+            self._refuse_if_trashed(publication)
+            effective_mode = patch.get("data_mode", publication.get("data_mode") or "none")
+            identity = patch.get("data_identity_user_id", publication.get("data_identity_user_id"))
+            if effective_mode == "shared":
+                if not identity:
+                    raise InvalidContent(
+                        "shared data needs a backing account",
+                        hint="pick a service account with an artifact audience, or use the viewer mode",
+                    )
+                self._require_audience_covers(publication_id, identity)
+            self.repo.set_data_settings(publication_id, **patch)
         return self.data_settings(publication_id)
 
     def _check_interval(self, value: Any) -> int:
@@ -844,9 +856,12 @@ class PublicationsService:
         publication = self._require(publication_id)
         self._refuse_if_trashed(publication)
         self._check_visibility(visibility)
-        self._require_reach_covered(publication, visibility=visibility)
-        changed = visibility != publication.get("visibility")
-        return self._decorated(self._write_settings(publication_id, {"visibility": visibility}, bump=changed))
+        with self.repo.reach_lock(publication_id):
+            publication = self._require(publication_id)
+            self._require_reach_covered(publication, visibility=visibility)
+            changed = visibility != publication.get("visibility")
+            written = self._write_settings(publication_id, {"visibility": visibility}, bump=changed)
+        return self._decorated(written)
 
     def set_password(self, *, actor: Any, publication_id: str, password: str | None) -> dict:
         """Set or clear the reader password. Either way the epoch moves, so

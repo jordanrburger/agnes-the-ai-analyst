@@ -1363,3 +1363,76 @@ def test_a_refused_change_does_not_notify(svc, notified):
     with pytest.raises(PublicationError):
         svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)  # the head
     assert notified == []
+
+
+@pytest.mark.parametrize("first", ["data_settings", "sharing"])
+def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_state(svc, catalog, monkeypatch, first):
+    """Tenth review: enabling ``shared`` data and widening the sharing each
+    validate the audience rule against the other's stored state. Racing,
+    both used to pass and commit a combination neither accepts -- the account
+    covers only Finance, yet the shared artifact would reach Sales. Under the
+    per-artifact reach lock the second always sees the first: exactly one
+    succeeds, and the stored state stays inside the account's audience."""
+    import threading
+
+    from app.api import sharing
+    from src.artifacts.audience import audience_covers
+
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    grants = _FakeGrants([{"resource_type": "publication", "resource_id": pub["id"], "group_id": "Finance"}])
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: grants, raising=False)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_fin": ["Finance"]}), raising=False)
+    monkeypatch.setattr("src.repositories.publications_repo", lambda: svc.repo, raising=False)
+
+    inside = threading.Event()  # the first writer is past its check, before its write
+    release = threading.Event()
+    outcomes: dict[str, str] = {}
+
+    real_set_data_settings = svc.repo.set_data_settings
+
+    def paused_set_data_settings(*args, **kwargs):
+        if first == "data_settings":
+            inside.set()
+            release.wait(5)
+        return real_set_data_settings(*args, **kwargs)
+
+    monkeypatch.setattr(svc.repo, "set_data_settings", paused_set_data_settings)
+
+    def enable_shared() -> None:
+        try:
+            svc.set_data_settings(
+                actor=U1, publication_id=pub["id"], data_mode="shared", data_identity_user_id="svc_fin"
+            )
+            outcomes["data_settings"] = "ok"
+        except PublicationError as exc:
+            outcomes["data_settings"] = exc.code
+
+    def add_sales() -> None:
+        # The publication branch of PUT /api/sharing, minus auth: the lock,
+        # the audience guard against the re-read row, then the grant write.
+        try:
+            with sharing._publication_reach_lock("publication", pub["id"]):
+                sharing._guard_publication_audience(pub["id"], ["Finance", "Sales"])
+                if first == "sharing":
+                    inside.set()
+                    release.wait(5)
+                grants.rows.append({"resource_type": "publication", "resource_id": pub["id"], "group_id": "Sales"})
+            outcomes["sharing"] = "ok"
+        except sharing.HTTPException as exc:
+            outcomes["sharing"] = exc.detail["error"]
+
+    runners = {"data_settings": enable_shared, "sharing": add_sales}
+    second = "sharing" if first == "data_settings" else "data_settings"
+    t1 = threading.Thread(target=runners[first])
+    t1.start()
+    assert inside.wait(5)
+    t2 = threading.Thread(target=runners[second])
+    t2.start()
+    t2.join(0.5)  # without the lock the second finishes here, against the old state
+    release.set()
+    t1.join(5)
+    t2.join(5)
+
+    assert outcomes == {first: "ok", second: "audience_exceeded"}
+    stored = svc.repo.get(pub["id"])
+    assert audience_covers(stored, [r["group_id"] for r in grants.rows])

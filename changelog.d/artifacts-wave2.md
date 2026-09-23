@@ -57,3 +57,5 @@
 - **Artifacts sharing:** a sharing change is validated in full before anything is saved — a request refused because one of its groups cannot be shared into no longer leaves the other groups shared.
 - **Artifacts webhooks:** head changes, live-version deletions, proposal rejections or withdrawals, and resolving, reopening or deleting a comment thread now fire their `version`, `proposal` and `comment` events like the other changes do.
 - **Artifacts:** opening the review page for a version that does not exist, or a proposal the reader may not see, now answers `404` and is no longer counted as a read.
+- **Artifacts live data:** a sharing change and a change to an artifact's live-data, visibility or audience settings made at the same moment can no longer both pass and together open a shared-data artifact to a group its backing account may not serve — every change of reach is now checked and saved one at a time per artifact.
+- **Query timeouts:** a query deadline that expires just as its query finishes can no longer interrupt a different query that starts next on the same shared connection.
