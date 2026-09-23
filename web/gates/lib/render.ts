@@ -5,9 +5,27 @@ import type { Manifest, PageEntry } from './manifest';
 
 const DEFAULT_SETTLE_MS = 300;
 
-/** Install the fixed clock and the mask stylesheet hook before navigation. */
-export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+/** Pages already carrying the fixed clock. Playwright installs a clock into a page ONCE — a second
+ *  `page.clock.install` on the same page throws — and both `selftest` and `legacy` render twice on
+ *  one page, so `installClock` must be a no-op the second time. */
+const clocked = new WeakSet<Page>();
+/** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
+ *  can take the clock without the masks. */
+const masked = new WeakSet<Page>();
+
+/** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
+export async function installClock(page: Page, _entry: PageEntry, _manifest: Manifest): Promise<void> {
+  if (clocked.has(page)) return;
+  clocked.add(page);
   await page.clock.install({ time: GATE_CLOCK });
+}
+
+/** Hide the masked regions (global + per-page selectors) on every navigation of this page.
+ *  PARITY ONLY: `visibility:hidden` removes a region from the accessibility tree, so masking before
+ *  axe would silently drop it from the audit — the a11y gate calls `installClock`, never this. */
+export async function applyMasks(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+  if (masked.has(page)) return;
+  masked.add(page);
   const masks = [...manifest.globalMasks, ...entry.masks];
   if (masks.length > 0) {
     // visibility (not display) keeps the layout the masked element occupies.
@@ -22,11 +40,26 @@ export async function preparePage(page: Page, entry: PageEntry, manifest: Manife
   }
 }
 
-/** Fail loudly when dev-mode auth did not take: every page would otherwise "match" the login form. */
-export async function assertAuthenticated(page: Page, requested: string): Promise<void> {
+/** The parity gate's preparation: clock + masks, both idempotent per page (both renders of a
+ *  comparison share one page, and they share one `entry`, so the masks are the same too). */
+export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+  await installClock(page, entry, manifest);
+  await applyMasks(page, entry, manifest);
+}
+
+/** Fail loudly when the page under test is not the page that was requested. Playwright follows
+ *  redirects silently, so without this a `/login` redirect (dev-mode auth did not take) would make
+ *  every page "match" the login form, and a `/` redirect (a feature switch off, a Postgres-only page
+ *  on the DuckDB dev server) would audit the HOME page under the gated route's name. A page that
+ *  legitimately cannot render here carries a `skip` with a reason; nothing is audited by proxy. */
+export async function assertLanded(page: Page, requested: string): Promise<void> {
   const url = new URL(page.url());
   expect(url.pathname, `${requested} redirected to the login page — is LOCAL_DEV_MODE=1 set on the server?`)
     .not.toBe('/login');
+  expect(
+    url.pathname,
+    `${requested} redirected to ${url.pathname} — enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json`,
+  ).toBe(requested);
 }
 
 /** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
@@ -41,9 +74,15 @@ export async function capture(page: Page): Promise<Buffer> {
   return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' });
 }
 
-/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture. */
-export async function runSeed(page: Page, entry: PageEntry): Promise<void> {
+/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
+ *  The fixed clock is installed FIRST (idempotent, so renderOnce's later `preparePage` only adds the
+ *  masks — the a11y gate, which never masks, installs the same clock and nothing more), which gives
+ *  `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session under the gate
+ *  clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
+ *  (UI-driven seeding) — either way the later renderOnce sees the data. */
+export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
   if (!entry.seed) return;
+  await installClock(page, entry, manifest);
   const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> };
   await mod.seed(page);
 }
@@ -52,7 +91,7 @@ export async function renderOnce(page: Page, path: string, entry: PageEntry, man
   await preparePage(page, entry, manifest);
   const response = await page.goto(path, { waitUntil: 'load' });
   expect(response, `${path}: no response`).not.toBeNull();
-  await assertAuthenticated(page, path);
+  await assertLanded(page, path);
   expect(response!.status(), `${path}: unexpected status`).toBeLessThan(400);
   await settle(page, entry);
   return capture(page);

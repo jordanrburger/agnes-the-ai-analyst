@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
-import { renderOnce, runSeed, preparePage } from './lib/render';
+import { renderOnce, runSeed } from './lib/render';
 import { comparePng } from './lib/compare';
 
 const manifest = loadManifest();
@@ -40,7 +40,7 @@ test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path} renders deterministically`, async ({ page }) => {
       test.skip(Boolean(entry.skip), entry.skip);
-      await runSeed(page, entry);
+      await runSeed(page, entry, manifest);
       const first = await renderOnce(page, entry.path, entry, manifest);
       const second = await renderOnce(page, entry.path, entry, manifest);
       const result = comparePng(first, second);
@@ -62,7 +62,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
     test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
       expect(entry, `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`).toBeDefined();
       test.skip(Boolean(entry!.skip), entry!.skip);
-      await runSeed(page, entry!);
+      await runSeed(page, entry!, manifest);
       const react = await renderOnce(page, route.path, entry!, manifest);
       const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest);
       const result = comparePng(react, legacy);
@@ -73,6 +73,3 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
     });
   }
 });
-
-// preparePage is re-exported for the seed modules' benefit (they run before renderOnce).
-export { preparePage };

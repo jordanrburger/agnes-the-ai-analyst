@@ -16,7 +16,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
-| Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. |
+| Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
 ## Running locally
 
@@ -47,6 +47,36 @@ HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
 `frontend-gates-output` artifact.
 
+## Every page must land on itself
+
+Playwright follows redirects silently, so a gate that only navigates proves
+nothing: a page whose feature switch is off answers `302 /`, and the run
+would compare and audit the **home page** under the gated route's name.
+`assertLanded` (`web/gates/lib/render.ts`) therefore asserts that
+`location.pathname` is the path that was requested, on both gates, and
+names the two ways it can fail:
+
+- a bounce to `/login` means the dev-mode session did not take — check
+  `LOCAL_DEV_MODE=1` on the server;
+- a bounce anywhere else means the route is gated off, aliased, or
+  unavailable on this backend.
+
+That second case has exactly two honest answers, and "loosen the check" is
+neither. Either turn the switch on in `serve.sh` — it already sets every
+off-by-default *page* switch it needs:
+
+```
+AGNES_KNOWLEDGE_DIGESTS_ENABLED  AGNES_NEWS_ENABLED  AGNES_STUDIO_ENABLED
+AGNES_AGENT_PROFILES_ENABLED     AGNES_MCP_CONNECTOR_UI_ENABLED
+AGNES_CHAT_ENABLED               AGNES_CONTRIBUTE_SKILL_ENABLED
+AGNES_STORE_MODERATION_ENABLED
+```
+
+— or give the page a `skip` in `pages.json` whose reason says what would
+unblock it. A new switch shows up as a red gate naming the route, which is
+the intended failure mode: a page that silently stopped being gated is the
+thing this check exists to prevent.
+
 ## The rendering contract
 
 Viewport 1280×800, device scale 1, reduced motion, light colour scheme,
@@ -63,54 +93,103 @@ regeneration, dead pages are dropped.
 | Field | Meaning |
 |---|---|
 | `maxDiffRatio` | Fraction of differing pixels tolerated (default `0.001`). Raising it needs a `reason`. Never raise it to make the *selftest* pass — two renders of one page are supposed to be identical. |
-| `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
+| `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. Parity only — see the a11y section. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
-| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. |
+| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. |
 | `globalMasks` | Applied to every page: `#toast-stack` and `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page). |
 
 A mask hides an element; it does not change layout. When the live thing
 changes the page's **height** — a table that grows while the run is in
 progress, say — no mask can stabilise it, and the honest answer is `skip`
-with the reason written out. Five pages are skipped today: two `_debug`
-routes and `/admin/linked-apps` are mounted only under a flag the gate
-server does not set, `/admin/activity` is the audit log of the instance's
-own activity and so grows as the gates browse it, and `/admin/users` names
-a real defect the gate surfaced (its inline fetch handler calls
-`AgnesIdentity` before the deferred `identity.js` has run) — that one is
-skipped rather than masked precisely so the defect stays visible.
+with the reason written out.
+
+62 of the 89 manifest entries are gated today. The 27 skips fall into six
+kinds, and each entry says which it is:
+
+- **redirects with no page of their own** (17) — `/`, `/dashboard`, and the
+  permanent aliases like `/admin/groups` → `/admin/access` or `/stack` →
+  `/library`. The target is gated under its own path; gating the alias
+  would audit that target twice under a name it does not have.
+- **inverted by dev mode** (2) — `/login` and `/first-time-setup` render
+  only for a visitor who is *not* signed in, and `LOCAL_DEV_MODE=1` seeds
+  an admin session, which is the same thing that makes every other page
+  renderable. `/login/email` and `/login/password` do render and are gated.
+- **off behind a switch the gate server does not set** (3) — the two
+  `_debug` routes (`DEBUG=1`) and `/admin/linked-apps`
+  (`data_apps.enabled`).
+- **Postgres-only under the A3 ratchet** (2) — `/me/issues` and
+  `/admin/issues` redirect home on the DuckDB-backed gate server.
+  Unblocked by pointing `serve.sh` at Postgres.
+- **self-referential** (1) — `/admin/activity` is the audit log of the
+  instance's own activity, and every page view the gates make is audited,
+  so the table gains rows between the two renders and the capture changes
+  height. No mask stabilises that; only a frozen audit store would.
+- **real defects the gate surfaced** (2) — `/admin/users` calls
+  `AgnesIdentity` from an inline handler before the deferred `identity.js`
+  has run, and `/skills` client-side-redirects to `/library` unless it is
+  entered as a deep link. Both are skipped rather than masked precisely so
+  the defect stays visible in the manifest.
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` was recorded once, when the gate was
-introduced. From then on:
+`web/gates/a11y-allowlist.json` is the recorded baseline — 541 findings
+across 62 pages. From then on:
 
 - a **new** finding fails the gate — fix the page;
 - an allowlist entry whose finding **disappeared** fails the gate — delete
   the entry;
-- an entry for a page that **no longer exists** fails the gate — delete it.
+- an entry for a page that **no longer exists, or is now skipped**, fails
+  the gate — delete it.
 
 To re-record after fixing a batch of findings: `pnpm --dir web
 gates:record-a11y` against a running server, then read the diff of the
 allowlist before committing. Recording stamps every new entry with a
 placeholder reason; replace it with what the finding actually is before the
-entry is committed, the way the initial baseline's 885 entries were.
+entry is committed. A reason is not a formality — it is the difference
+between a baseline you can shrink deliberately and one nobody dares touch.
 
-Most of that baseline is `color-contrast`: the default brand's primary sits
-at roughly 4.10:1 on white, so primary controls report a finding on nearly
-every page. That is a brand decision, not a page bug — fixing it is a token
-change, and the allowlist shrinks by 800-odd entries in one commit when it
-happens. The rest is CodeMirror's own internals, scrollable `<pre>` blocks
-that take focus, two links distinguished by colour alone, and one
-deliberately nested interactive control inside a `<summary>`.
+The gate installs the fixed clock but never the parity masks:
+`visibility:hidden` removes a region from the accessibility tree, so
+masking before axe would silently drop the masked regions from the audit.
+
+It also runs axe in **legacy mode** (`setLegacyMode(true)`), which is
+load-bearing rather than a compatibility knob. The default path walks into
+every child frame; a frame sandboxed without `allow-scripts` — the
+`srcdoc` news preview on `/admin/news` — can never run the injected axe, so
+`analyze()` waits on a reply that never arrives and the gate hangs rather
+than fails. Legacy mode audits the main frame and same-origin frames, which
+drops nothing we own: the only cross-origin frames here are an
+opaque-origin sandbox and a third-party embed, neither auditable nor ours
+to fix. The iframe *element* stays in scope either way, so `frame-title`
+still fires on it — excluding the frame instead would have swallowed that
+finding, which is how the missing `title` on the news preview was found.
+
+What the baseline is made of:
+
+| Cause | Entries |
+|---|---|
+| The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 281 |
+| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 183 |
+| Semantic status colours (success/warning/danger) just under 4.5:1 on their tinted grounds | 38 |
+| Third-party CodeMirror internals | 18 |
+| Scrollable regions with no keyboard focus target | 11 |
+| The shared nav rail's icon-only links and user-menu button, unnamed while the rail is collapsed | 7 |
+| Everything else — one link distinguished by colour alone, one `role="tablist"` whose children are plain buttons, one deliberately nested control inside a `<summary>` | 3 |
+
+Nearly all of it is three design-token decisions and one third-party
+widget, not 541 page bugs: change the contrast of the primary, muted and
+status tokens once and the allowlist loses 500-odd entries in a single
+commit. Name an `aria-label` on the shared rail item and seven more go.
 
 ## Adding a page
 
 1. Add the route under `app/web` (Jinja or SPA shell).
 2. `.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest.
 3. Run the gates. A selftest failure means the page is non-deterministic: mask
-   the live element. An accessibility failure means fix the template — the
-   allowlist does not grow.
+   the live element. A redirect failure means its switch is off — add it to
+   `serve.sh` or `skip` the page with a reason. An accessibility failure
+   means fix the template — the allowlist does not grow.
 
 ## Flipping a page to React (the SPA plan)
 

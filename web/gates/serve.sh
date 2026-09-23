@@ -11,6 +11,13 @@
 # ACTIVATED virtualenv first ($VIRTUAL_ENV), then $ROOT/.venv, then PATH: a git
 # worktree can carry a .venv of its own that is not the one you activated, and
 # CI installs into the system interpreter with no .venv at all.
+#
+# Every off-by-default PAGE switch is turned on: with a switch off the router
+# answers its pages with a 302 to `/`, Playwright follows it, and the gate
+# would audit the home page under the gated route's name. `assertLanded`
+# (lib/render.ts) fails on any such redirect, so a new switch shows up here as
+# a red gate naming the route — add the variable below, or `skip` the page
+# with a reason (a Postgres-only page on this DuckDB-backed server, say).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -36,7 +43,10 @@ case "${1:-}" in
     rm -rf "$DATA"; mkdir -p "$OUT" "$DATA"
     (
       cd "$ROOT"
-      LOCAL_DEV_MODE=1 TESTING=1 AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 \
+      LOCAL_DEV_MODE=1 TESTING=1 \
+      AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
+      AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
+      AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
       JWT_SECRET_KEY="${JWT_SECRET_KEY:-$(openssl rand -hex 32)}" DATA_DIR="$DATA" \
       nohup "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
       echo $! >"$PIDFILE"

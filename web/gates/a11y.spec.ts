@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { loadManifest } from './lib/manifest';
-import { preparePage, settle, assertAuthenticated, runSeed } from './lib/render';
+import { installClock, settle, assertLanded, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
 } from './lib/allowlist';
@@ -15,14 +15,33 @@ test.describe.configure({ mode: RECORD ? 'serial' : 'parallel' });
 test.describe('a11y: WCAG 2.1 AA per page', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path}`, async ({ page }) => {
+      // Record an EMPTY finding set for a skipped page so a page that later gains a `skip`
+      // has its stale entries dropped: the per-page stale check below never runs on a skipped
+      // test, so without this they would survive every re-record unnoticed.
+      if (RECORD && entry.skip) recorded[entry.path] = [];
       test.skip(Boolean(entry.skip), entry.skip);
-      await runSeed(page, entry);
-      await preparePage(page, entry, manifest);
+      await runSeed(page, entry, manifest);
+      // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
+      // regions from the accessibility tree and would silently exclude them from the axe audit.
+      await installClock(page, entry, manifest);
       await page.goto(entry.path, { waitUntil: 'load' });
-      await assertAuthenticated(page, entry.path);
+      await assertLanded(page, entry.path);
       await settle(page, entry);
 
-      const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
+      // `setLegacyMode` is load-bearing, not a compatibility knob. The default
+      // runPartial path walks into EVERY child frame, and a frame sandboxed without
+      // `allow-scripts` — /admin/news's `srcdoc` news preview — can never run the
+      // injected axe, so `analyze()` waits on a reply that never comes: not slow,
+      // hung (unchanged after five minutes). Legacy mode runs `axe.run()` in the
+      // main frame and tests same-origin frames only, which drops nothing we own:
+      // an opaque-origin sandbox and a third-party video embed are the only
+      // cross-origin frames here, neither auditable nor ours to fix. The iframe
+      // ELEMENT stays in scope either way, so `frame-title` still fires on it —
+      // excluding the frame instead would have silently swallowed that finding.
+      const results = await new AxeBuilder({ page })
+        .withTags(A11Y_TAGS)
+        .setLegacyMode(true)
+        .analyze();
       const found = violationKeys(results);
       const allowed = allowlist.pages[entry.path] ?? [];
 
@@ -48,10 +67,17 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
   }
 });
 
-test('a11y: allowlist only names pages in the manifest', () => {
-  const known = new Set(manifest.pages.map((p) => p.path));
-  const orphans = Object.keys(allowlist.pages).filter((p) => !known.has(p));
-  expect(orphans, 'allowlist pages with no manifest entry — remove them').toEqual([]);
+test('a11y: allowlist only names pages this gate audits', () => {
+  // Not under RECORD: this test reads the allowlist as it stands on disk, but the
+  // recording pass has not written yet (afterAll does), so it would report exactly
+  // the orphans that pass is about to drop — a red gate for work already done.
+  test.skip(RECORD, 'the recording pass drops orphaned entries; nothing to report');
+  // Skipped pages count as unknown: their per-page test never runs, so the stale check
+  // above cannot reach their entries and only this test can report them.
+  const audited = new Set(manifest.pages.filter((p) => !p.skip).map((p) => p.path));
+  const orphans = Object.keys(allowlist.pages).filter((p) => !audited.has(p));
+  expect(orphans,
+    'allowlist pages this gate no longer audits (gone from pages.json, or now skipped) — remove them').toEqual([]);
 });
 
 test.afterAll(() => {
