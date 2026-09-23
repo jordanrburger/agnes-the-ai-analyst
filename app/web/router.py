@@ -12613,6 +12613,7 @@ async def admin_mcp_tool_grants_page(
 # /api/admin/knowledge-digests (app/api/knowledge_digests.py), the same
 # posture as admin_mcp_sources_page above. Read/distribution grants are
 # managed separately on /admin/access (ResourceType.KNOWLEDGE_DIGEST).
+@router.get("/_legacy/admin/knowledge-digests", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/knowledge-digests", response_class=HTMLResponse)
 async def admin_knowledge_digests_page(
     request: Request,
