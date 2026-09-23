@@ -255,12 +255,18 @@ def test_deleting_the_draft_hands_its_conversation_back(repo):
     doomed = _builder(repo, subject="agent-gone")
     other = _builder(repo, subject="agent-stays")
 
+    repo.set_pinned(doomed.id, True)
+
     released = repo.release_profile_subject("agent-gone")
 
     assert released == 1
     row = repo.get_session(doomed.id)
     assert row.profile_subject_id is None
     assert row.archived is True
+    # Archiving unpins — the invariant `archive_session` keeps, which a bulk
+    # archive bypassing it has to keep itself, or a later restore revives a
+    # pin for a draft that no longer exists.
+    assert row.pinned_at is None
     # ...reachable in the archive, and still marked as what it was.
     assert doomed.id in [s.id for s in repo.list_sessions("owner@x", archived_only=True)]
     assert row.profile == AGENT

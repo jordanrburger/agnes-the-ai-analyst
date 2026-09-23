@@ -229,7 +229,15 @@ class ChatSessionPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE "
+                    # `pinned_at` goes with the archive, exactly as
+                    # `archive_session` does it one method up: pinned means
+                    # "keep this at the top of my list" and archived means
+                    # "this is not in my list", so a row cannot be both. A
+                    # bulk archive that bypasses that method has to keep its
+                    # invariant itself, or a later restore revives a pin for
+                    # a draft that no longer exists (Devin Review, #2736).
+                    "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE, "
+                    "pinned_at = NULL "
                     "WHERE profile_subject_id = :subject"
                 ),
                 {"subject": profile_subject_id},
