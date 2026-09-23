@@ -46,7 +46,8 @@ from typing import Any
 import httpx
 
 from scripts.eval.prompts import Prompt
-from scripts.eval.records import RunRecord, TokenCounts, Turn
+from scripts.eval.records import RunRecord, TokenCounts, ToolCall, Turn
+from scripts.eval.tool_chain import extract_tool_calls
 
 _ANTHROPIC_TIMEOUT_S = 120.0
 
@@ -217,6 +218,18 @@ class AgentSurface(abc.ABC):
         `ArmExecutionError` on any failure (never returns a partial/None
         answer silently)."""
 
+    def fetch_tool_calls(self, result: dict[str, Any], *, token: str, timeout_s: float) -> list[ToolCall] | None:
+        """Ordered tool calls for a completed `ask`, or `None` when this
+        surface cannot observe them.
+
+        Optional capability, not an abstract method: a surface that has no
+        transcript endpoint is a legitimate surface, and forcing it to
+        implement a stub would put the "unobserved" decision in the wrong
+        place. `None` (not `[]`) is the answer for every un-observable case —
+        see `RunRecord.tool_calls` for why that distinction is load-bearing.
+        """
+        return None
+
 
 class ChatSurface(AgentSurface):
     """One-shot request/response over `POST /api/v1/agents/{slug}/
@@ -254,6 +267,86 @@ class ChatSurface(AgentSurface):
                 job_id = resp.json()["job_id"]
                 return self._poll_job(client, job_id, timeout_s)
             raise ArmExecutionError(f"POST /responses -> {resp.status_code}: {resp.text[:500]}")
+
+    @staticmethod
+    def _session_id(result: dict[str, Any]) -> str | None:
+        """`session_id` out of either response shape.
+
+        The 200 path returns the answer body directly; the 202 path returns
+        the JOB envelope, where the same field sits one level down under
+        `result`. A reader that only checked the top level captured nothing on
+        every async run — which is most of them, since a real agent turn
+        rarely finishes inside the sync window.
+        """
+        raw = result.get("raw") or {}
+        if not isinstance(raw, dict):
+            return None
+        sid = raw.get("session_id")
+        if sid:
+            return str(sid)
+        inner = raw.get("result")
+        if isinstance(inner, dict) and inner.get("session_id"):
+            return str(inner["session_id"])
+        return None
+
+    def fetch_tool_calls(self, result: dict[str, Any], *, token: str, timeout_s: float) -> list[ToolCall] | None:
+        """Read the run's transcript and return its ordered tool calls.
+
+        Best-effort by construction: this runs AFTER the answer is already in
+        hand, so any failure here must cost the observation and never the run.
+        Every failure path returns `None` — the honest "unobserved" — rather
+        than `[]`, which would report that the agent called nothing and show
+        up as a chain regression that never happened.
+        """
+        session_id = self._session_id(result)
+        if not session_id:
+            return None
+        try:
+            with httpx.Client(
+                base_url=self.base_url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=timeout_s,
+                transport=self._transport,
+            ) as client:
+                messages = self._fetch_messages(client, session_id)
+        except (httpx.HTTPError, ValueError):
+            return None
+        if not isinstance(messages, list):
+            return None
+        try:
+            return extract_tool_calls(messages)
+        except Exception:  # noqa: BLE001 - see the docstring: never cost the run
+            # `extract_tool_calls` type-checks every container it walks, so
+            # this should be unreachable. It is here because the cost of being
+            # wrong is asymmetric: an unforeseen payload shape must lose the
+            # OBSERVATION, never the answer that has already been paid for and
+            # cannot be re-run for free.
+            return None
+
+    def _fetch_messages(self, client: httpx.Client, session_id: str) -> Any:
+        """The run's messages, from whichever transcript endpoint the token can read.
+
+        The legacy chat endpoint is tried FIRST because it alone returns
+        `parts` — the ordered array this module grades. `/api/v1/sessions/{id}`
+        returns only the positionless `tool_calls` projection, which
+        `extract_tool_calls` records in list order: less faithful, and the
+        module already treats that as the honest second-best for a row with no
+        `parts`.
+
+        The fallback exists because an AGENT PAT cannot reach the chat
+        endpoint at all: `app/auth/pat_resolver.py` allows an agent PAT only
+        under `/api/v1/agents/`, `/api/v1/sessions/` and `/api/v1/jobs/`, so
+        the very credential the A4 arm is meant to run on got a 401 here and
+        recorded every completed run as unobserved (#2531 review).
+        """
+        resp = client.get(f"/api/chat/sessions/{session_id}/messages")
+        if resp.status_code == 200:
+            return resp.json()
+        resp = client.get(f"/api/v1/sessions/{session_id}")
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+        return body.get("messages") if isinstance(body, dict) else None
 
     def _poll_job(self, client: httpx.Client, job_id: str, timeout_s: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_s
@@ -345,6 +438,9 @@ class AgnesArm(ArmExecutor):
                 errors=[str(exc)],
             )
         answer = result.get("answer")
+        # After the answer, never instead of it: a transcript read that fails
+        # costs the observation (`None`), not the run.
+        tool_calls = self.surface.fetch_tool_calls(result, token=token, timeout_s=self.timeout_s)
         return RunRecord(
             round=round_id,
             arm=self.arm,
@@ -362,6 +458,7 @@ class AgnesArm(ArmExecutor):
             turns=1,
             answer=answer,
             raw=result.get("raw"),
+            tool_calls=tool_calls,
         )
 
 

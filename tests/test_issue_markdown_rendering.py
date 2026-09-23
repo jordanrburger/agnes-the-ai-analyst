@@ -17,6 +17,7 @@ which is a property of the FILE rather than of any single render.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -881,12 +882,29 @@ def test_a_deeply_nested_list_does_not_blow_the_stack():
 # ── Both halves of the thread use one renderer ────────────────────────────
 
 
-def _function_source(name: str) -> str:
-    """One top-level function of issue_pages.js, verbatim — never a copy."""
+def _declaration_source(opener: str, closer: str) -> str:
+    """One top-level declaration of issue_pages.js, verbatim — never a copy.
+
+    Both callers below slice on the file's own indentation, which is what
+    keeps the tests running the SHIPPED source instead of a transcription
+    that would agree with itself for ever. Written once because two copies of
+    that assumption is how one of them stops matching the file.
+    """
     src = PAGES_JS.read_text(encoding="utf-8")
-    at = src.index("\n  function " + name + "(")
+    at = src.index(opener)
     rest = src[at + 1 :]
-    return rest[: rest.index("\n  }\n") + 5]
+    return rest[: rest.index(closer) + len(closer)]
+
+
+def _function_source(name: str) -> str:
+    """One top-level function."""
+    return _declaration_source("\n  function " + name + "(", "\n  }\n")
+
+
+def _object_source(name: str) -> str:
+    """One top-level object literal. A table the renderer reads is as much
+    shipped source as the code reading it."""
+    return _declaration_source("\n  var " + name + " = {", "\n  };\n")
 
 
 def _render_comment(comment: dict) -> dict:
@@ -895,7 +913,29 @@ def _render_comment(comment: dict) -> dict:
         DOM_SHIM
         + MARKDOWN_JS.read_text(encoding="utf-8")
         + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
-        + "".join(_function_source(name) for name in ("relTime", "el", "renderMarkdownInto", "badge", "renderComment"))
+        + _object_source("COMMENT_FACETS")
+        + _object_source("UNKNOWN_FACET")
+        # `INLINE_MEDIA_TYPES` and the two upload functions are pulled in
+        # because `renderComment` calls `renderUploads` — a card is its words
+        # AND the files attached to them. The strip's own behaviour is
+        # covered in tests/test_issue_comment_uploads_js.py; here it is a
+        # dependency, and leaving it out would fail every test in this file
+        # with a ReferenceError rather than an assertion.
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+        + "".join(
+            _function_source(name)
+            for name in (
+                "relTime",
+                "el",
+                "renderMarkdownInto",
+                "badge",
+                "commentFacet",
+                "uploadUrl",
+                "uploadNode",
+                "renderUploads",
+                "renderComment",
+            )
+        )
         + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
         + json.dumps(comment)
         + "))));\n"
@@ -903,7 +943,7 @@ def _render_comment(comment: dict) -> dict:
     return json.loads(_node_run(script))
 
 
-@pytest.mark.parametrize("author_kind", ["admin", "reporter"])
+@pytest.mark.parametrize("author_kind", ["admin", "reporter", "support"])
 def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
     """Not a wiring assertion: this runs the shipped `renderComment` and
     looks at the card it builds. Rendering only support's replies would leave
@@ -927,11 +967,51 @@ def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
 def test_the_comment_body_is_not_chosen_by_who_wrote_it():
     """The behavioural test above would still pass if the branch existed and
     both arms happened to render — this is the branch itself. `author_kind`
-    may be read exactly once, for the Admin/Reporter badge."""
+    may be read exactly once, and that one reading is the facet lookup that
+    decides the badge and which side of the thread the card sits on.
+
+    The pinned expression changed on 2026-09-22, when a third author kind
+    arrived and the badge stopped being a two-way conditional. What it is
+    protecting did not change, and is the count above: one reading means the
+    renderer cannot be chosen by who wrote the comment."""
     src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
     body = src[src.index("function renderComment(") : src.index("function submitComment(")]
     assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
-    assert 'c.author_kind === "admin" ? "Admin" : "Reporter"' in body, "sanity: that one reading is the badge"
+    assert "commentFacet(c.author_kind)" in body, "sanity: that one reading is the facet lookup"
+
+
+@pytest.mark.parametrize(
+    ("author_kind", "label", "side"),
+    [
+        ("reporter", "Reporter", "iss-comment--left"),
+        ("admin", "Admin", "iss-comment--right"),
+        ("support", "Support", "iss-comment--right"),
+        # An unrecognised kind is neutral, on the answering side. Reading it
+        # as the reporter is the one mistake that must never happen by
+        # accident: it renders somebody else's words as though the reporter
+        # wrote them, in the reporter's own thread.
+        ("something_new", "Other", "iss-comment--right"),
+    ],
+)
+def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str):
+    """Three parties share a thread, not two. `admin` is an administrator of
+    THIS instance, who on a customer-run instance is the customer's own staff;
+    `support` answers on the support tracker. Badging both **Admin** named a
+    role on an instance the reporter has no account on.
+
+    Badge and alignment are asserted together because they are one lookup: a
+    fourth kind must not need an edit in two places."""
+    card = _render_comment(
+        {
+            "author_kind": author_kind,
+            "author_display_name": "Someone",
+            "created_at": "2026-09-18T10:00:00Z",
+            "body": "any news?",
+        }
+    )
+    assert side in (card.get("attrs") or {}).get("class", "")
+    badges = [e for e in walk(card) if "badge" in (e.get("attrs") or {}).get("class", "")]
+    assert [text_of(b) for b in badges] == [label]
 
 
 def test_the_report_body_renders_through_the_same_renderer():
@@ -1041,9 +1121,11 @@ def _auth_client(seeded_app, token: str):
     "path,token_key",
     [("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")],
 )
-def test_the_reply_box_says_markdown_works(seeded_app, monkeypatch, path: str, token_key: str):
-    """One line, on both sides of the thread — the dialect does not depend on
-    who is typing, so neither does the hint."""
+def test_the_reply_box_carries_no_hint_line(seeded_app, monkeypatch, path: str, token_key: str):
+    """The box used to carry a line naming the constructs the dialect renders.
+    js/issue_editor.js's toolbar names every one of them on its buttons, so the
+    line restated the control above it and is gone — from BOTH sides of the
+    thread, since the dialect does not depend on who is typing."""
     monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
     client = _auth_client(seeded_app, seeded_app[token_key])
     try:
@@ -1051,10 +1133,9 @@ def test_the_reply_box_says_markdown_works(seeded_app, monkeypatch, path: str, t
     finally:
         client.cookies.clear()
     assert resp.status_code == 200, resp.text
-    assert "Markdown works here" in resp.text
-    # Backticks are the documented escape hatch, and the only one there is:
-    # the renderer has no backslash escapes.
-    assert "backticks" in resp.text
+    assert "Markdown works here" not in resp.text
+    # The field itself is untouched, hint or no hint.
+    assert 'id="iss-comment-body"' in resp.text
 
 
 # ── The drawer's "Page" link goes through the same allowlist ──────────────
@@ -1119,3 +1200,204 @@ def test_the_page_link_is_not_built_when_the_allowlist_did_not_load():
     dl = _render_context({"page_url": "https://agnes.example.com/chat", "context_json": {}}, renderer=False)
     assert elements(dl, "a") == []
     assert "https://agnes.example.com/chat" in text_of(dl)
+
+
+# ── Emphasis is CommonMark's, checked against CommonMark ──────────────────
+#
+# The renderer used to scan forward from each opener for a closer. That got
+# 45 of the 114 cases below wrong, and every one of them was also the reply
+# box disagreeing with the thread: js/issue_editor.js parses with
+# CodeMirror's GFM grammar, which is conformant. `use **/*.csv as the glob`
+# is the case a person actually types — it rendered as `use *<em>/</em>.csv`.
+#
+# Asserting against a REFERENCE implementation rather than against 114
+# hand-written expectations is the point: an expectation copied out of the
+# old renderer's output would have pinned the bug instead of the spec.
+
+_EMPHASIS_CASES = [
+    # The two a support reporter actually writes, and the near miss between.
+    "use **/*.csv as the glob",
+    "the *.csv files in **/data* broke",
+    "Files like *.csv and **/logs are affected.",
+    "match *.csv, *.json and *.parquet",
+    "rename *.csv to *.parquet",
+    "the pattern **/*.sql failed",
+    "check data/**/*.csv and logs/*.txt",
+    "path/to/*.csv",
+    "a * b * c",
+    "2 * 3 * 4 = 24",
+    "snake_case_name and other_name_here",
+    "__init__.py and __main__.py",
+    # CommonMark's own emphasis section, the cases that do not need escapes
+    # or raw HTML (this renderer refuses both by design — see the file head).
+    "*foo bar*", "a * foo bar*", 'a*"foo"*', "foo*bar*", "5*6*78",
+    "_foo bar_", "_ foo bar_", 'a_"foo"_', "foo_bar_", "5_6_78",
+    'aa_"bb"_cc', "foo-_(bar)_", "*foo bar *", "*(*foo)", "*(*foo*)*",
+    "*foo*bar", "_foo bar _", "_(_foo)", "_(_foo_)_", "_foo_bar",
+    "_foo_bar_baz_", "_(bar)_.", "**foo bar**", "** foo bar**",
+    'a**"foo"**', "foo**bar**", "__foo bar__", "__ foo bar__",
+    'a__"foo"__', "foo__bar__", "5__6__78", "__foo, __bar__, baz__",
+    "foo-__(bar)__", "**foo bar **", "**(**foo)", "*(**foo**)*",
+    "**Gomphocarpus (*Asclepias physocarpa*, syn. *Asclepias physocarpa*)**",
+    '**foo "*bar*" foo**', "**foo**bar", "__foo bar __", "__(__foo)",
+    "_(__foo__)_", "__foo__bar", "__foo__bar__baz__", "__(bar)__.",
+    "*foo\nbar*", "_foo __bar__ baz_", "_foo _bar_ baz_", "__foo_ bar_",
+    "*foo *bar**", "*foo **bar** baz*", "*foo**bar**baz*", "*foo**bar*",
+    "***foo** bar*", "*foo **bar***", "*foo**bar***", "foo***bar***baz",
+    "foo******bar*********baz", "*foo **bar *baz* bim** bop*",
+    "** is not an empty emphasis", "**** is not an empty strong emphasis",
+    "**foo\nbar**", "__foo _bar_ baz__", "__foo __bar__ baz__",
+    "____foo__ bar__", "**foo **bar****", "**foo *bar* baz**",
+    "**foo*bar*baz**", "***foo* bar**", "**foo *bar***",
+    "**foo *bar **baz**\nbim* bop**", "__ is not an empty emphasis",
+    "____ is not an empty strong emphasis", "foo ***", "foo *_*",
+    "foo *****", "foo **_**", "**foo*", "*foo**", "***foo**", "****foo*",
+    "**foo***", "*foo****", "foo ___", "foo _____", "*a `*`*", "_a `_`_",
+    "**", "***", "a**b**c", "a *b* c", "*.csv",
+    # Every ASCII punctuation character in a flanking position. The first
+    # version of `PUNCT` was a hand-listed set missing nine of them, and the
+    # cases above all happen to avoid those nine — which is how a sweep can
+    # pass while the renderer is still wrong. One case per character, so a
+    # future edit to the class cannot quietly drop one again.
+    *[f"zz a{c}_x_{c}b" for c in "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"],
+    *[f"zz a{c}*x*{c}b" for c in "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"],
+    "set x=_value_ in the config",
+    "2+_n_+3 rows",
+    "price is $_total_$",
+    "col a|_b_|c",
+    "a `x`_foo_ b",
+    # Flanking is Unicode `P` OR `S`, and the `S` half is the one a support
+    # comment actually carries: a price, a temperature, a copyright line.
+    # A hand-listed class covering ASCII and typographic punctuation still
+    # missed every one of these.
+    *[f"zz a{c}_x_{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    *[f"zz a{c}*x*{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    "the invoice shows €_500_€ net",
+    "it runs at 40°_C_° under load",
+    # Astral (non-BMP) characters are TWO UTF-16 code units, so a `charAt`
+    # beside one hands the flanking test half a character and no Unicode
+    # property matches half a character. The categories were already right
+    # when these failed: the read was not.
+    *[f"zz a{c}_x_{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    *[f"zz a{c}*x*{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    "deploy went fine 🚀_finally_🚀",
+]
+
+
+def _reference_html(source: str) -> str:
+    """CommonMark's answer for `source`, as inline HTML.
+
+    A hard import, not `importorskip`: `markdown-it-py` is a CORE dependency
+    (pyproject.toml), so a skip here could only ever mean the environment is
+    broken, and it would take the guard with it silently."""
+    import markdown_it
+
+    return _normalise_html(markdown_it.MarkdownIt("commonmark").render(source))
+
+
+def _normalise_html(html: str) -> str:
+    """Strip what this comparison is deliberately blind to: the paragraph
+    wrapper, entity spelling, and whitespace between tags.
+
+    Entity spelling is a property of the SERIALISER, not of the parse. The
+    reference emits a string; `_rendered_html` walks a node tree whose text
+    nodes hold the characters themselves, and a DOM text node needs no
+    escaping. Both sides are unescaped the same way, so what is left to
+    compare is the element structure, which is the thing under test.
+    `&amp;` goes last, or `&amp;lt;` would come back as `<`."""
+    html = re.sub(r"</?p>", "", html.strip())
+    for entity, char in (("&quot;", '"'), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")):
+        html = html.replace(entity, char)
+    html = re.sub(r">\s+<", "><", html)
+    return re.sub(r"\s+", " ", html).strip()
+
+
+def _rendered_html(node) -> str:
+    """The renderer's own tree as inline HTML, for comparison only."""
+    if isinstance(node, str):
+        return node
+    inner = "".join(_rendered_html(c) for c in node["children"])
+    tag = node["tag"]
+    if tag == "#fragment":
+        return inner
+    if tag in {"hr", "br", "img"}:
+        return f"<{tag} />"
+    return f"<{tag}>{inner}</{tag}>"
+
+
+@functools.cache
+def _rendered_corpus() -> tuple:
+    """Every case above, rendered in ONE node process.
+
+    `render()` spawns a node process per call, which is right for a one-off
+    assertion and wrong 171 times: measured, the whole corpus renders in
+    2.2 ms and the subprocess and tempdir overhead around it was 7.05 s of
+    this file's 15.43 s. That cost lands on every `--lane impacted` run, so
+    the cases are rendered together and the parametrised test below only
+    reads the result."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\nvar sources = "
+        + json.dumps(_EMPHASIS_CASES)
+        + ";\nprocess.stdout.write(JSON.stringify(sources.map(function (s) {\n"
+        + "  return tree(globalThis.AgnesIssueMarkdown.render(s));\n"
+        + "})));\n"
+    )
+    return tuple(json.loads(_node_run(script)))
+
+
+# Indexed rather than keyed on the source, so a case repeated in the list
+# above cannot silently collapse onto one entry.
+@pytest.mark.parametrize(
+    "index,source",
+    list(enumerate(_EMPHASIS_CASES)),
+    ids=[case[:40] for case in _EMPHASIS_CASES],
+)
+def test_emphasis_matches_commonmark(index: int, source: str):
+    """Every case renders exactly as the reference implementation does."""
+    assert _normalise_html(_rendered_html(_rendered_corpus()[index])) == _reference_html(source)
+
+
+def test_the_two_glob_lines_that_started_this():
+    """Named separately from the sweep because they are the report, not the
+    spec: both are lines a reporter types into the box, and both used to come
+    out as text nobody wrote."""
+    assert _normalise_html(_rendered_html(render("use **/*.csv as the glob"))) == "use **/*.csv as the glob"
+    assert (
+        _normalise_html(_rendered_html(render("the *.csv files in **/data* broke")))
+        == "the *.csv files in *<em>/data</em> broke"
+    )
+
+
+def test_a_resolved_pair_leaves_no_empty_text_node_behind():
+    """Emphasis resolves inner pair first, so by the time an outer pair wraps
+    the range its delimiters are already spent and their text nodes empty.
+    Those must not reach the DOM: an empty text node renders as nothing, but
+    it is a child the tree carries and every consumer has to step over."""
+
+    def empties(node) -> int:
+        if isinstance(node, str):
+            return 1 if node == "" else 0
+        return sum(empties(child) for child in node["children"])
+
+    for source in ["***foo* bar**", "*foo **bar***", "**foo *bar***", "*foo**bar***"]:
+        assert empties(render(source)) == 0, source
+
+
+def test_emphasis_nesting_is_bounded_rather_than_overflowing_the_stack():
+    """`renderInlineInto` walks the tree recursively, so nesting depth is
+    stack depth on input an external tracker chose. The forward scan this
+    parser used before capped nesting as a side effect of capping how far it
+    looked; delimiter runs do not scan, so the bound is explicit now.
+
+    Without it this threw `RangeError`, which `renderMarkdownInto` catches by
+    dropping the WHOLE comment to plain text."""
+    tree = render("*a " * 3000 + " b*" * 3000)  # must not raise
+    # Declined, not truncated: every character is still on the page, and the
+    # delimiters past the cap stand as the text they are.
+    assert text_of(tree).count("a") == 3000
+    assert "*" in text_of(tree)
+    # The nesting a person actually writes is untouched.
+    assert "strong" in tags(render("**a *b* c**"))
+    assert "em" in tags(render("**a *b* c**"))

@@ -2157,7 +2157,7 @@
                         {% if 'keboola' not in (connected_sources or []) %}
                         <div class="alert-v2 alert-warning-v2" style="font-size:13px;">
                             <svg style="flex-shrink:0; margin-top:1px; color:var(--warning);" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
+                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources?add=1" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
                         </div>
                         {% endif %}
                         <div class="form-group">
@@ -8665,7 +8665,7 @@
           + '<span><strong>Keboola is not connected</strong> — ' + n + ' registered table'
           + (n === 1 ? '' : 's') + ' point at it and cannot sync until a project is '
           + 'connected.</span>'
-          + '<span class="apg-strip__end"><a href="/admin/data-sources">Connect a project →</a></span>';
+          + '<span class="apg-strip__end"><a href="/admin/data-sources?add=1">Connect a project →</a></span>';
     }
 
     // The row menu — ONE node for the table (see .tbl-more__menu). Built per

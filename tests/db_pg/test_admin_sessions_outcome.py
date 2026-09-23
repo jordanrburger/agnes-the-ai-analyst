@@ -129,6 +129,9 @@ class TestTheOutcomeRidesOnTheRow:
             "confidence": 0.72,
             "decided_by": "explicit_user_feedback",
             "label": "Quarterly revenue pull",
+            # Carried for the sessions search, which matches the pipeline's
+            # own PII-free description before it opens any file.
+            "summary": None,
             "source": "analyst",
         }
 

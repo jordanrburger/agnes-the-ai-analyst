@@ -52,6 +52,34 @@
   var SHOW_CATEGORY = root.getAttribute("data-category") === "1";
   var LIST_URL = IS_ADMIN ? "/api/admin/issues" : "/api/issues/mine";
 
+  // ── Comment attachments ───────────────────────────────────────────────
+  //
+  // Three numbers and one table, all of them the SERVER's, restated here
+  // because the browser has to refuse a file before spending a request on
+  // it. Each has a guard holding it to its Python original
+  // (tests/test_issue_comment_uploads_js.py) — a cap that drifted low would
+  // refuse files the server accepts, and one that drifted high would spend a
+  // 3 MB upload to be told no.
+  var MAX_UPLOADS = 5;
+  var MAX_UPLOAD_BYTES = 3500000;
+  // The transport type, not the file's. See app/api/issues.py's
+  // `post_comment_upload` docstring: it is what puts the request outside
+  // what a cross-origin form can forge, which is why there is no CSRF token.
+  var UPLOAD_CONTENT_TYPE = "application/octet-stream";
+  // `app/api/issues.py::_INLINE_MEDIA_TYPES`. An allowlist, and `image/svg+xml`
+  // is deliberately absent on both sides: an SVG is a document that can carry
+  // script. Everything outside it renders as a link that NAMES the file —
+  // measured on the tracker side, a non-image drawn as a picture is a tile
+  // with no filename and no way to fetch what it stands for.
+  var INLINE_MEDIA_TYPES = {
+    "image/png": 1,
+    "image/jpeg": 1,
+    "image/gif": 1,
+    "image/webp": 1,
+    "image/avif": 1,
+    "image/bmp": 1,
+  };
+
   // "active", not "open": the filter is exact equality server-side, so a
   // report the tracker moved to `awaiting_customer` would drop out of the
   // default view: the one state that asks the reporter to reply would be the
@@ -600,6 +628,12 @@
 
     var commentBox = document.getElementById("iss-comment-body");
     setCommentValue("");
+    // Only when the drawer has actually moved to another report — see
+    // `uploadsReportId`.
+    if (uploadsReportId !== row.id) {
+      uploadsReportId = row.id;
+      clearPendingUploads();
+    }
     // The drawer being open is the first moment 490 KB of editor is worth
     // fetching. `mount` is idempotent, never throws at us, and does nothing
     // at all if its bundle cannot be had.
@@ -773,8 +807,49 @@
     });
   }
 
+  // **One table, read once, for both the badge and the side of the thread.**
+  //
+  // Three parties share a thread, not two. `reporter` filed the report.
+  // `admin` administers THIS instance and, on a customer-run one, is the
+  // customer's own staff. `support` answers on the support tracker and is
+  // written only by the inbound push. Badging the last two the same put
+  // **Admin** over words the reporter's own colleagues did not write, naming
+  // a role on an instance that person has no account on.
+  //
+  // A table rather than two conditionals, because the badge and the alignment
+  // are the same question asked twice and a fourth kind must not need an edit
+  // in two places.
+  //
+  // **An unknown kind is "Other", on the right.** The page used to read
+  // anything that was not `admin` as the reporter, which is the one mistake
+  // that must never be made by accident: it renders somebody else's words as
+  // though the reporter wrote them, in the reporter's own thread. A neutral
+  // label on the answering side claims nothing about who wrote it, and the
+  // reporter can always tell their own words from a stranger's.
+  var COMMENT_FACETS = {
+    reporter: { label: "Reporter", side: "left" },
+    admin: { label: "Admin", side: "right" },
+    support: { label: "Support", side: "right" },
+  };
+
+  var UNKNOWN_FACET = {
+    label: "Other",
+    side: "right",
+  };
+
+  // `hasOwnProperty`, not a bare lookup: `COMMENT_FACETS["constructor"]`
+  // answers with an inherited function, which is truthy and has neither a
+  // label nor a side. The column cannot hold that today; the guard costs one
+  // call and does not depend on it staying true.
+  function commentFacet(kind) {
+    return Object.prototype.hasOwnProperty.call(COMMENT_FACETS, kind)
+      ? COMMENT_FACETS[kind]
+      : UNKNOWN_FACET;
+  }
+
   function renderComment(c) {
-    var card = el("div", { className: "iss-comment" });
+    var facet = commentFacet(c.author_kind);
+    var card = el("div", { className: "iss-comment iss-comment--" + facet.side });
     var meta = el("div", { className: "iss-comment-meta" });
     // `author_display_name` FIRST: a comment synced from an external
     // tracker has no local identity at all, so both fallbacks below are
@@ -787,16 +862,79 @@
         text: c.author_display_name || c.author_email || c.author_id || "—",
       })
     );
-    meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
+    meta.appendChild(badge(facet.label));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);
-    // Deliberately NOT branched on `c.author_kind`: support's reply and the
+    // Deliberately NOT branched on the facet: support's reply and the
     // reporter's own comment are written in the same box, in the same
-    // dialect, and must render the same way.
+    // dialect, and must render the same way. The facet decides the badge and
+    // which side the card sits on, and nothing about the body.
     var body = el("div", { className: "iss-comment-body iss-md" });
     renderMarkdownInto(body, c.body);
     card.appendChild(body);
+    var strip = renderUploads(c);
+    if (strip) card.appendChild(strip);
     return card;
+  }
+
+  // The files this comment carries, as a strip under its words.
+  //
+  // **Built from DATA, never from the body.** The reporter's text is never
+  // rewritten, so there is no URL in it to render and `issue_markdown.js`
+  // needs no change — which is the whole reason this can be a separate
+  // element rather than a dialect. `createElement` throughout, like every
+  // other node on this page: the filename is a string a person typed on
+  // their own machine, and an `innerHTML` here would be the one place on the
+  // thread where that string is markup.
+  //
+  // An allowlisted image renders as a picture; everything else renders as a
+  // download link naming the file. `alt` carries the filename for the same
+  // reason the link does — a picture that fails to load must still say what
+  // it was.
+  function renderUploads(c) {
+    var uploads = c && c.uploads;
+    if (!uploads || !uploads.length) return null;
+    var strip = el("div", { className: "iss-uploads" });
+    uploads.forEach(function (u) {
+      strip.appendChild(uploadNode(c.issue_id, u));
+    });
+    return strip;
+  }
+
+  // ONE file's node, which is what makes a landed upload an append rather
+  // than a repaint. Re-rendering the whole card per file re-ran the markdown
+  // tokenizer over the body every time and destroyed every `<img>` already in
+  // the strip — at the five-file cap, five parses and ten image
+  // re-resolutions (each a conditional GET the serve route authorizes again)
+  // to show what one appended node shows.
+  function uploadNode(issueId, u) {
+    var href = uploadUrl(issueId, u.id);
+    var name = u.filename || "attachment";
+    if (INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1) {
+      return el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } });
+    }
+    return el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
+  }
+
+  // Put one freshly-uploaded file into a card already on screen, creating the
+  // strip if this is the card's first file.
+  //
+  // Guarded on the card still being in the document: the uploads land after
+  // the 201, and by then the reporter may have closed the drawer or opened
+  // another report — in which case there is nothing on screen to update, and
+  // the next open reads the thread from the server anyway.
+  function appendUpload(card, issueId, upload) {
+    if (!card || !card.parentNode) return;
+    var strip = card.querySelector(".iss-uploads");
+    if (!strip) {
+      strip = el("div", { className: "iss-uploads" });
+      card.appendChild(strip);
+    }
+    strip.appendChild(uploadNode(issueId, upload));
+  }
+
+  function uploadUrl(issueId, uploadId) {
+    return "/api/issues/" + encodeURIComponent(issueId) + "/uploads/" + encodeURIComponent(uploadId);
   }
 
   // ── Actions ───────────────────────────────────────────────────────────
@@ -830,6 +968,252 @@
     return true;
   }
 
+  // ── Picking files for the next comment ────────────────────────────────
+  //
+  // **Nothing uploads until the comment exists.** The files are held here,
+  // shown as chips, and posted one at a time once the 201 comes back. The
+  // alternative — a draft-scoped upload — needs a nullable `comment_id`, a
+  // binding step at post time and a collector for files nobody ever posted;
+  // this needs none of the three, and it is the flow the report path already
+  // runs (`POST /api/issues` then `PUT .../screenshot`).
+  //
+  // **An entry belongs to a comment the moment that comment exists, and that
+  // ownership is the whole state machine.** `commentId` is null while the
+  // file is still a draft and set once the 201 that will carry it has come
+  // back — after which nothing else may count it, re-send it, or take it.
+  // Without that, posting a second comment while the first one's files were
+  // still going up uploaded them TWICE, once to each comment, and a file
+  // picked during that window was announced to neither (Devin review, #2730).
+  // `attachment_count` counts drafts alone, so a late pick is simply the
+  // next comment's file rather than a miscount of this one's.
+  //
+  // The honest cost is stated where the reporter meets it: a failed upload
+  // keeps its chip, in an error state, with a Retry that goes back to ITS OWN
+  // comment — and the comment is already posted, so nothing they typed is at
+  // risk. That is smaller than the alternative, a Post button that takes
+  // several seconds and loses the text if the tab closes.
+  //
+  // Each entry is `{file, state, error, commentId, issueId, comment, card,
+  // controller, cancelled}`. `state` is "queued", "uploading" or "error";
+  // `card` is the comment card the file paints itself into, and `controller`
+  // is what lets the × stop a request already in the air.
+  var pendingUploads = [];
+
+  //: Which report the picked files belong to.
+  //:
+  //: `renderDetail` repaints for a DIFFERENT report — where the picks must
+  //: go, or a file chosen for A is uploaded onto B by someone who never chose
+  //: it there — but it is ALSO reached from `applyMutationRow` on the SAME
+  //: report, when an admin resolves or unlinks one. Clearing there threw away
+  //: files that had just been picked, and took the chips of uploads still in
+  //: flight off the screen while the requests carried on.
+  var uploadsReportId = null;
+
+  function draftUploads() {
+    return pendingUploads.filter(function (entry) {
+      return !entry.commentId;
+    });
+  }
+
+  function clearPendingUploads() {
+    pendingUploads = [];
+    var input = document.getElementById("iss-attach-input");
+    // The input keeps its own FileList, and a picker that still holds
+    // yesterday's file re-adds it the moment the same file is chosen again
+    // (a `change` event does not fire for an identical selection).
+    if (input) input.value = "";
+    renderChips();
+  }
+
+  function addPendingFiles(files) {
+    if (!files || !files.length) return;
+    var refused = [];
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      // Against the DRAFTS, not the whole list: a chip still going up (or
+      // stuck in an error state) belongs to a comment that is already posted
+      // and has nothing to do with how many files the next one may carry.
+      if (draftUploads().length >= MAX_UPLOADS) {
+        refused.push("only " + MAX_UPLOADS + " files fit on one comment");
+        break;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        // The number is not in the message on purpose: it is a transport
+        // detail nobody can act on, and the thing they CAN do is email it.
+        refused.push('"' + file.name + '" is too large — email it to support instead');
+        continue;
+      }
+      pendingUploads.push({ file: file, state: "queued", error: "", commentId: null });
+    }
+    renderChips();
+    if (refused.length) toast("warn", refused[0]);
+  }
+
+  /** Take an entry out of the list. The quiet half of removing one. */
+  function dropPendingUpload(entry) {
+    var at = pendingUploads.indexOf(entry);
+    if (at >= 0) pendingUploads.splice(at, 1);
+  }
+
+  // What the × does: drop the entry AND stop it if it is already in the air.
+  //
+  // The abort is the load-bearing half. Splicing alone removed the chip and
+  // left the request running, so a file the reporter had just declined landed
+  // on the comment and appeared in the strip a moment later.
+  function cancelPendingUpload(entry) {
+    entry.cancelled = true;
+    if (entry.controller) {
+      try {
+        entry.controller.abort();
+      } catch (e) {
+        // An abort that throws is not a reason to leave the chip on screen.
+      }
+    }
+    dropPendingUpload(entry);
+  }
+
+  // One chip per picked file: its name, its state, and the controls that
+  // state earns. Built with `createElement` like everything else here — the
+  // name came off a person's own filesystem.
+  function renderChips() {
+    var box = document.getElementById("iss-attach-chips");
+    if (!box) return;
+    box.textContent = "";
+    pendingUploads.forEach(function (entry) {
+      var chip = el("div", { className: "iss-chip" + (entry.state === "error" ? " iss-chip--error" : "") });
+      chip.appendChild(el("span", { className: "iss-chip-name", text: entry.file.name }));
+      if (entry.state === "uploading") {
+        chip.appendChild(el("span", { text: "uploading…" }));
+      } else if (entry.state === "error") {
+        chip.appendChild(el("span", { text: entry.error || "upload failed" }));
+        // Only an entry that already OWNS a comment can be retried, and the
+        // retry goes back to that comment. Posting again would file the file
+        // under a different comment than the words it was picked for.
+        if (entry.commentId) {
+          var retry = el("button", {
+            className: "iss-chip-retry",
+            text: "Retry",
+            attrs: { type: "button", "aria-label": "Retry " + entry.file.name },
+          });
+          retry.addEventListener("click", function () {
+            uploadBatch([entry]);
+          });
+          chip.appendChild(retry);
+        }
+      }
+      var drop = el("button", {
+        className: "iss-chip-drop",
+        text: "×",
+        attrs: { type: "button", "aria-label": "Remove " + entry.file.name },
+      });
+      drop.addEventListener("click", function () {
+        cancelPendingUpload(entry);
+        renderChips();
+      });
+      chip.appendChild(drop);
+      box.appendChild(chip);
+    });
+  }
+
+  // POST one file. The body is the file itself and the metadata rides the
+  // query string, which is the shape the route requires — see its docstring
+  // for why that, and not a multipart form, is what makes a CSRF token
+  // unnecessary.
+  function uploadOne(entry) {
+    var url =
+      "/api/issues/" +
+      encodeURIComponent(entry.issueId) +
+      "/comments/" +
+      encodeURIComponent(entry.commentId) +
+      "/uploads?filename=" +
+      encodeURIComponent(entry.file.name) +
+      "&media_type=" +
+      encodeURIComponent(entry.file.type || "");
+    return fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": UPLOAD_CONTENT_TYPE },
+      body: entry.file,
+      signal: entry.controller ? entry.controller.signal : undefined,
+    }).then(function (r) {
+      return r.json().then(
+        function (body) {
+          return { status: r.status, body: body };
+        },
+        function () {
+          return { status: r.status, body: null };
+        }
+      );
+    });
+  }
+
+  // Bind a batch of drafts to the comment that will carry them, which is what
+  // stops a second Post from counting or re-sending them: from here on
+  // `draftUploads()` does not see these entries.
+  function claimUploads(entries, issueId, comment, card) {
+    entries.forEach(function (entry) {
+      entry.issueId = issueId;
+      entry.commentId = comment.id;
+      entry.comment = comment;
+      entry.card = card;
+    });
+    comment.uploads = comment.uploads || [];
+    return entries;
+  }
+
+  // Upload a batch, one at a time, putting each file into its comment as it
+  // lands.
+  //
+  // **Sequential, not parallel**, and that is the request cap rather than
+  // politeness: five files at three megabytes each opened at once is fifteen
+  // megabytes in flight from a laptop that may be on hotel wifi, and the
+  // first failure would be indistinguishable from the fourth.
+  //
+  // The card is APPENDED to, never re-rendered: the strip is the only part of
+  // it that grew, and re-rendering re-ran the markdown tokenizer over the body
+  // and recreated every image already on screen, once per landed file.
+  function uploadBatch(entries) {
+    function step(i) {
+      if (i >= entries.length) {
+        renderChips();
+        return;
+      }
+      var entry = entries[i];
+      // Dropped while it was waiting its turn — the reporter changed their
+      // mind, and a queued entry is the easy case: nothing has been sent.
+      if (entry.cancelled) return step(i + 1);
+      entry.state = "uploading";
+      entry.error = "";
+      // A real abort, not a flag the response handler checks afterwards: the
+      // × on an uploading chip has to stop the file reaching the comment, and
+      // without this it only stopped the chip being drawn while the request
+      // finished and the file landed anyway.
+      entry.controller = typeof AbortController === "function" ? new AbortController() : null;
+      renderChips();
+      return uploadOne(entry)
+        .then(function (res) {
+          if (entry.cancelled) return step(i + 1);
+          if (res.status === 201 && res.body) {
+            entry.comment.uploads.push(res.body);
+            appendUpload(entry.card, entry.issueId, res.body);
+            dropPendingUpload(entry);
+          } else {
+            entry.state = "error";
+            entry.error = detailMessage(res.body, "upload failed");
+          }
+          return step(i + 1);
+        })
+        .catch(function () {
+          if (entry.cancelled) return step(i + 1);
+          entry.state = "error";
+          entry.error = "upload failed";
+          return step(i + 1);
+        });
+    }
+
+    return step(0);
+  }
+
   function submitComment() {
     if (!currentDetailId) return;
     // Pin the report AND the opening: the callback below touches the live
@@ -846,7 +1230,23 @@
     }
     var btn = document.getElementById("iss-comment-submit");
     btn.disabled = true;
-    postJson("/api/issues/" + encodeURIComponent(issueId) + "/comments", { body: body })
+    // The files THIS comment will carry, pinned before the request goes out.
+    //
+    // Drafts only, never `pendingUploads.length`: a chip left over from an
+    // earlier comment's failed upload is not this comment's file, and
+    // counting it both over-promises the send (which then waits for a file
+    // that will never arrive under this id) and can push the number past the
+    // server's `le=5`, which refuses the whole comment with a 422 —
+    // a reporter unable to post at all until they clear stale chips by hand.
+    var drafts = draftUploads();
+    // `attachment_count` is what stops the sender mirroring this comment
+    // before its files exist. The server holds the send for it (bounded), so
+    // a number that over-promises costs support a short delay and a number
+    // that under-promises costs the ticket a picture.
+    postJson("/api/issues/" + encodeURIComponent(issueId) + "/comments", {
+      body: body,
+      attachment_count: drafts.length,
+    })
       .then(function (res) {
         // Re-enable FIRST, then decide whether this response still owns the
         // drawer. The button is shared by every report, so returning at the
@@ -861,10 +1261,20 @@
         setCommentValue("");
         var empty = document.querySelector("#iss-comments .iss-comments-empty");
         if (empty) empty.remove();
-        document.getElementById("iss-comments").appendChild(renderComment(res.body));
+        var card = renderComment(res.body);
+        document.getElementById("iss-comments").appendChild(card);
         rescanTableCues();
         if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([res.body]);
         bumpReplyCount(issueId);
+        // The files go up AFTER the comment exists, one at a time, each
+        // putting itself into the card as it lands. Not awaited: the comment
+        // is stored and on screen, and holding the box disabled through five
+        // uploads would make posting feel like it failed.
+        //
+        // `claimUploads` first, which is what binds these entries to THIS
+        // comment — from that moment a second Post neither counts them nor
+        // sends them again.
+        if (drafts.length) uploadBatch(claimUploads(drafts, issueId, res.body, card));
       })
       .catch(function () {
         btn.disabled = false;
@@ -1025,6 +1435,67 @@
 
   var commentSubmitBtn = document.getElementById("iss-comment-submit");
   if (commentSubmitBtn) commentSubmitBtn.addEventListener("click", submitComment);
+
+  // ── Three ways to attach a file, one handler, on the CONTAINER ────────
+  //
+  // Not on the editor and not on the textarea. `issue_editor.js` mounts
+  // CodeMirror NEXT TO the textarea and hides it, so a listener on either
+  // one is correct in only one of the two states. A capture-phase listener
+  // on `.iss-reply`, which wraps both, fires in both — so the degraded path
+  // is not a second code path anyone can forget, and this file touches
+  // neither `issue_editor.js` nor `issue_markdown.js`.
+  //
+  // MEASURED, not assumed (Chromium, the real page, a real Cmd+V): with the
+  // editor mounted the paste arrives on `.cm-line` with the file on
+  // `clipboardData.files`, and the same listener sees the same shape on the
+  // plain textarea when the bundle is blocked. See
+  // tests/test_issue_comment_uploads_js.py.
+  var replyBox = document.querySelector(".iss-reply");
+  var attachInput = document.getElementById("iss-attach-input");
+  if (attachInput) {
+    attachInput.addEventListener("change", function () {
+      addPendingFiles(attachInput.files);
+      // Cleared so choosing the SAME file again still fires `change`.
+      attachInput.value = "";
+    });
+  }
+  if (replyBox) {
+    // **`preventDefault` only when a file is actually there**, and getting
+    // this backwards breaks ordinary text pasting, which is the commonest
+    // thing anybody does in that box. A paste carrying no file is untouched
+    // and reaches CodeMirror's own `text/plain` read exactly as before.
+    //
+    // `clipboardData.files` and nothing else: never `getData("text/html")`,
+    // never `getData` at all. A screenshot on the clipboard is a File blob,
+    // not markup, so reading it costs none of what the editor's header
+    // argues against.
+    replyBox.addEventListener(
+      "paste",
+      function (e) {
+        var data = e.clipboardData;
+        if (!data || !data.files || !data.files.length) return;
+        e.preventDefault();
+        addPendingFiles(data.files);
+      },
+      true
+    );
+    replyBox.addEventListener("dragover", function (e) {
+      if (!e.dataTransfer) return;
+      // Without this the browser NAVIGATES to the dropped file, which loses
+      // whatever the reporter had typed.
+      e.preventDefault();
+      replyBox.classList.add("is-dropping");
+    });
+    replyBox.addEventListener("dragleave", function () {
+      replyBox.classList.remove("is-dropping");
+    });
+    replyBox.addEventListener("drop", function (e) {
+      replyBox.classList.remove("is-dropping");
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      addPendingFiles(e.dataTransfer.files);
+    });
+  }
   var resolveBtn = document.getElementById("iss-resolve-btn");
   if (resolveBtn) resolveBtn.addEventListener("click", submitResolve);
 

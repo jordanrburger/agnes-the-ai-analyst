@@ -33,7 +33,63 @@ ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
 #: default that used to be ``open`` sends this instead.
 ISSUE_STATUS_ACTIVE: str = "active"
 ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
-COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+#: Three parties, not two. ``reporter`` filed the report. ``admin`` is an
+#: administrator of THIS instance who is not the reporter, which on a
+#: customer-run instance is the customer's own staff rather than whoever runs
+#: the support tracker. ``support`` is the tracker side, and only the inbound
+#: push writes it.
+#:
+#: Splitting the last two on 2026-09-22 is the point of the set: one word for
+#: both badged a tracker agent's reply **Admin** to a reporter who has no
+#: account on anything that person administers. Each side names the party by
+#: the role it can verify and no other: this instance knows "administers this
+#: instance", the tracker knows "is not a portal customer on this ticket", and
+#: neither can tell who employs the other's people.
+#:
+#: **This is the authority.** Nothing constrains the column itself -- there is
+#: no CHECK -- so the two sets below are derived from this one and
+#: ``tests/test_issue_comment_author_kinds.py`` holds them to it. A value that
+#: is not here is a value nothing can store.
+COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support")
+
+#: What the inbound push may say, and what each one is stored as.
+#:
+#: **The sender's ``admin`` is stored as ``support``.** Its ``admin`` is a
+#: tracker-side agent; ours is an administrator of this instance, and one word
+#: could not hold both. The kind still comes from the sender: only its name is
+#: mapped into the vocabulary above, which is a translation and not the local
+#: re-derivation ``app/api/support.py`` refuses to do.
+#:
+#: ``support`` maps to itself so the wire word means ONE thing in both
+#: directions. No sender emits it today -- the tracker-side app sends ``admin``
+#: for an agent, which is what keeps this change to two deploys and no
+#: per-instance gate -- and accepting it is what gives that translation an
+#: exit: the day a sender says ``support``, this side already understands it
+#: and the alias can go.
+WIRE_AUTHOR_KINDS: dict[str, str] = {
+    "reporter": "reporter",
+    "admin": "support",
+    "support": "support",
+}
+
+#: The kinds the outbound queue may send: everything written HERE. ``support``
+#: is excluded because it ARRIVED from the tracker, and sending it back would
+#: put the tracker's own words on its own ticket twice.
+OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+
+#: The same set as one SQL fragment, so the queue query, the overtake guard
+#: and the partial index predicate cannot drift apart. Composed from the tuple
+#: above and nothing else: every value is a literal defined in this file, and
+#: no caller input reaches it.
+#:
+#: Written out rather than bound as a parameter because a partial index serves
+#: a query only when the planner can prove the query's predicate implies the
+#: index's, and it cannot prove that about a value it will not see until
+#: execution. An f-string of literals is indistinguishable from a hand-typed
+#: one by the time Postgres reads it, which is the point: one source, four
+#: identical texts (this file's index, two queries, and migration 0135's own
+#: frozen copy).
+OUTBOUND_AUTHOR_KINDS_SQL: str = "author_kind IN ({})".format(", ".join(f"'{kind}'" for kind in OUTBOUND_AUTHOR_KINDS))
 
 #: What an external tracker's attachment id may look like.
 #:
@@ -229,6 +285,16 @@ class IssueComment(Base):
     #: attribution. A synced comment has no ``author_email`` and no
     #: ``author_id``, so without this the page shows no author at all.
     author_display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: How many files the client said it is about to upload (migration 0137).
+    #:
+    #: The exact counterpart of ``IssueReport.screenshot_expected``, for the
+    #: same gap: the uploads ride requests the client cannot start until it
+    #: holds this comment's 201, so a send in between reaches the tracker
+    #: naming pictures that are not there — and ``external_comment_id`` takes
+    #: the row out of the send queue for good. Only the client knows, so only
+    #: the client can say; ``0`` is what every non-web caller sends and means
+    #: "send it now".
+    attachments_expected: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
@@ -255,10 +321,16 @@ class IssueComment(Base):
             unique=True,
             postgresql_where=text("external_comment_id IS NOT NULL"),
         ),
-        # The outbound send queue's comment half (migration 0125). Note this
-        # is NOT served by the dedup index below: that one is partial on
-        # `external_comment_id IS NOT NULL`, i.e. exactly the rows this
-        # query excludes.
+        # The outbound send queue's comment half (migration 0125, widened
+        # by 0135). Note this is NOT served by the dedup index below: that
+        # one is partial on `external_comment_id IS NOT NULL`, i.e. exactly
+        # the rows this query excludes.
+        #
+        # The kind half is `OUTBOUND_AUTHOR_KINDS_SQL`, the same fragment
+        # both queries use, so the predicate and the queries cannot drift
+        # apart. It is what keeps a `support` comment out of the queue for
+        # free, which is the property the single-kind predicate used to
+        # provide for `admin`.
         Index(
             "idx_issue_comments_send_pending",
             "issue_id",
@@ -266,7 +338,7 @@ class IssueComment(Base):
             "id",
             "next_attempt_at",
             postgresql_where=text(
-                "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
+                f"{OUTBOUND_AUTHOR_KINDS_SQL} AND external_comment_id IS NULL AND external_error IS NULL"
             ),
         ),
     )
@@ -336,4 +408,67 @@ class IssueCommentAttachment(Base):
             postgresql_where=text("stored_path IS NULL AND fetch_error IS NULL"),
         ),
         Index("idx_issue_comment_attachments_lookup", "issue_id", "external_attachment_id"),
+    )
+
+
+class IssueCommentUpload(Base):
+    """A file the REPORTER (or an admin) attached to a comment they wrote.
+
+    The mirror image of :class:`IssueCommentAttachment`, and deliberately a
+    separate table: the two lifecycles are inverted. Inbound, the tracker
+    names a file first and the bytes are fetched afterwards, so
+    ``external_attachment_id`` is known from the start and ``stored_path IS
+    NULL`` is the fetch queue. Here the bytes originate on this instance and
+    land BEFORE the row exists, so ``stored_path`` is NOT NULL and the
+    absence of ``external_attachment_id`` is the **send** queue. Folding both
+    into one table would give its indexes two meanings each.
+
+    The bytes are kept for the life of the report, which is the one place
+    this does not mirror inbound: Agnes is the only place they ever were, so
+    deleting after delivery would leave a broken image on the reporter's own
+    thread.
+    """
+
+    __tablename__ = "issue_comment_uploads"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    comment_id: Mapped[str] = mapped_column(String, ForeignKey("issue_comments.id", ondelete="CASCADE"), nullable=False)
+    #: Denormalized from the comment so the serve route authorizes against the
+    #: report it has already read, exactly as ``IssueCommentAttachment`` does.
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    #: All three are the browser's word about a file a person picked, so all
+    #: three are untrusted. ``filename`` is a column and never part of a path;
+    #: it leaves only through ``_content_disposition``.
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Decides two allowlist questions and nothing else: served inline or as a
+    #: download, and (in step 3) a media node or a link on the ticket.
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: NOT NULL, unlike inbound's: the row is written after the bytes land.
+    stored_path: Mapped[str] = mapped_column(Text, nullable=False)
+    #: NULL until the tracker holds it. **The absence IS the send queue.**
+    #: Nothing writes it yet — the sender is step 3 — and it exists now so
+    #: that step is a code change rather than a migration against a table
+    #: already carrying customer files.
+    external_attachment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Non-retryable only, the rule the outbound columns on ``IssueReport``
+    #: already state: set on a blip and this file is stranded for ever.
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        # No send-queue index until step 3 has a query for it — see migration
+        # 0137 for why an index whose partial predicate currently matches
+        # every row is a cost with no reader.
+        Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
+        Index("idx_issue_comment_uploads_comment", "comment_id"),
+        # No uniqueness beyond the primary key: two files with one name on one
+        # comment is a thing a person legitimately does, and the id is minted
+        # here rather than supplied by anyone.
     )

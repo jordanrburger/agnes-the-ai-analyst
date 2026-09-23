@@ -173,14 +173,17 @@ class TestValidation:
         r = _push(c, [{**_change(row["id"]), **over}])
         assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
 
-    @pytest.mark.parametrize("kind", ["agent", "support", "", None, "REPORTER"])
+    @pytest.mark.parametrize("kind", ["agent", "", None, "REPORTER", "Support"])
     def test_an_unknown_author_kind_is_refused_rather_than_guessed(self, state_backend, seeded_app_both, kind):
         """Refusing beats defaulting.
 
-        Agnes has exactly two author kinds and they decide which side of the
-        conversation a comment renders on. Defaulting an unrecognised value
-        either signs a reporter's own words as support, or presents support's
-        words as the reporter's. A 400 is visible; a wrong label is not.
+        The author kind decides which side of the conversation a comment
+        renders on. Defaulting an unrecognised value either signs a reporter's
+        own words as support, or presents support's words as the reporter's. A
+        400 is visible; a wrong label is not.
+
+        Case matters: ``Support`` is not ``support``. The map is exact, so a
+        sender that shouts is told rather than guessed at.
         """
         _pg_only(state_backend)
         c = seeded_app_both["client"]
@@ -243,8 +246,79 @@ class TestApplying:
         thread = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
         assert len(thread) == 1
         assert thread[0]["body"] == "we shipped a fix"
-        assert thread[0]["author_kind"] == "admin"
+        # `admin` on the wire, `support` in the column. See the next test.
+        assert thread[0]["author_kind"] == "support"
         assert thread[0]["author_display_name"] == "Support Person (Agnes Support)"
+
+    def test_the_senders_admin_is_stored_as_support(self, state_backend, seeded_app_both):
+        """Three parties share a thread, not two.
+
+        `admin` means an administrator of THIS instance, who on a
+        customer-run one is the customer's own staff. The sender's `admin` is
+        a tracker-side agent, a different party, and storing both under one
+        word badged a Keboola agent's reply **Admin** to a reporter who
+        administers nothing.
+
+        The translation is allowed because it is total: this route is the only
+        path that writes an externally supplied kind, and its only client
+        emits two values. It is a translation, not a re-derivation: the kind
+        still comes from the sender, and nothing local is consulted.
+        """
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        r = _push(
+            c,
+            [
+                _change(
+                    row["id"],
+                    comments=[
+                        {"id": "1", "body": "theirs", "author_kind": "admin", "created_at": T0},
+                        {"id": "2", "body": "mine", "author_kind": "reporter", "created_at": T0},
+                    ],
+                )
+            ],
+        )
+        assert r.status_code == 200 and r.json()["comments_added"] == 2
+
+        thread = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
+        assert {c2["body"]: c2["author_kind"] for c2 in thread} == {"theirs": "support", "mine": "reporter"}
+
+    def test_support_is_accepted_on_the_wire_as_itself(self, state_backend, seeded_app_both):
+        """No sender says it today, and accepting it is what gives the
+        ``admin`` translation an exit.
+
+        The tracker-side app sends ``admin`` for an agent, which is what keeps
+        this to two deploys and no per-instance gate. The day it sends the
+        word this side stores, this side already understands it and the alias
+        can go. Refusing would have made ``admin`` mean opposite parties
+        depending on which way it was travelling, permanently.
+        """
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        comment = {"id": "1", "body": "we shipped a fix", "author_kind": "support", "created_at": T0}
+        r = _push(c, [_change(row["id"], comments=[comment])])
+        assert r.status_code == 200 and r.json()["comments_added"] == 1
+
+        thread = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
+        assert thread[0]["author_kind"] == "support"
+
+    @pytest.mark.parametrize("kind", [["admin"], {"kind": "admin"}, 12, True])
+    def test_an_author_kind_that_is_not_a_string_is_400_not_500(
+        self, state_backend, seeded_app_both, kind
+    ):
+        """The lookup that replaced a tuple membership test would raise
+        `TypeError` on an unhashable value, and a bare 500 is not what an
+        ordinary bad payload deserves."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        comment = {"id": "1", "body": "hi", "author_kind": kind, "created_at": T0}
+        r = _push(c, [_change(row["id"], comments=[comment])])
+        assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
 
     def test_re_pushing_the_same_snapshot_changes_nothing(self, state_backend, seeded_app_both):
         """The sweep re-pushes recent tickets every run. That must be inert."""

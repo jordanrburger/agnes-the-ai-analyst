@@ -775,7 +775,7 @@ resource "google_compute_instance" "vm" {
 
   boot_disk {
     initialize_params {
-      image = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+      image = var.boot_image
       size  = each.value.disk_size_gb
       type  = "pd-ssd"
     }
