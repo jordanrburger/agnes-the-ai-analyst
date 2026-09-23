@@ -21,11 +21,15 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
+- [`api-reference.md`](api-reference.md) — REST API reference by area, with the gates and error codes each endpoint uses
+- [`cli-library.md`](cli-library.md) — `agnes library …`: one derivation behind the `/library` page, `GET /api/library*` and the CLI
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
   web dialog attaches automatically, privacy, `agnes issue …` /
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
 - [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
   macOS desktop MVP with local CLI-path/version health
+- [`cli-chat-jsonl.md`](cli-chat-jsonl.md) — `agnes chat --jsonl`: the
+  machine-readable session protocol for desktop/editor clients
 
 ## For operators
 
@@ -35,8 +39,14 @@ Deploying, configuring, and running an Agnes instance.
 - [`ecosystem-map.md`](ecosystem-map.md) — bird's-eye view of all 5 tiers (OSS + infra + marketplace + initial-workspace + legacy)
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform deployment into a new GCP project
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — picks between the Terraform and Docker Compose paths
+- [`on-prem-deployment.md`](on-prem-deployment.md) — the ordered runbook for the Docker Compose path on infrastructure you own: phases, the silent-failure traps, and an egress inventory for a security review
 - [`CONFIGURATION.md`](CONFIGURATION.md) — `instance.yaml`, env vars, per-instance options
 - [`state-dir.md`](state-dir.md) — persistent data layout (`data` + `state` tiers, mount layouts, migration)
+- [`postgres-cutover-runbook.md`](postgres-cutover-runbook.md) — moving app-state from DuckDB to Postgres on a live instance: preflight, cutover, rollback
+- [`migrations.md`](migrations.md) — Alembic revisions, the frozen DuckDB ladder, and the recipe for a Postgres-only feature
+- [`jobs-classification.md`](jobs-classification.md) — every scheduler row and whether it runs through the job queue or as a synchronous HTTP call
+- [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
+- [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
@@ -57,6 +67,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
 - [`curated-marketplace-format.md`](curated-marketplace-format.md) — authoring `marketplace-metadata.json` for curated marketplaces
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
+- [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see
@@ -82,7 +93,6 @@ Working on the Agnes codebase.
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
-- [`testing/`](testing/) — test plans (clean-analyst bootstrap, VM test)
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox
@@ -92,6 +102,8 @@ Working on the Agnes codebase.
 - [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md) — design: agent profiles + agent-as-API (sessions, memory, webhooks, budgets)
 - [`superpowers/specs/2026-08-17-agent-schedules-design.md`](superpowers/specs/2026-08-17-agent-schedules-design.md) — design: scheduled runs for agent profiles (cron-like cadences, run-due sweep, owner CRUD)
 - [`superpowers/specs/2026-07-21-data-apps-design.md`](superpowers/specs/2026-07-21-data-apps-design.md) — design: hosted data apps (push-to-deploy, apps-runner sidecar)
+- [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) — map of every configuration and secret surface: layers, precedence, where env vars come from, the fleet, and findings ([drawing](planning/configuration-surface-map.html))
+- [`superpowers/specs/2026-09-21-single-source-config-design.md`](superpowers/specs/2026-09-21-single-source-config-design.md) — proposal: one store, one write path, a bootstrap-only environment tier, the fleet writing through the API ([drawing](superpowers/specs/2026-09-21-single-source-config.html))
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market upload guardrails (static checks + LLM review)
 - [`corporate-memory-governance.md`](corporate-memory-governance.md) — knowledge-distribution governance design
 - [`ADR-corporate-memory-v1.md`](ADR-corporate-memory-v1.md) — ADR: corporate-memory v1 decisions

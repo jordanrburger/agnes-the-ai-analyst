@@ -13,7 +13,12 @@ import typer
 
 from cli.v2_client import V2ClientError, api_get_json
 
-my_stack_app = typer.Typer(help="Show your current marketplace stack (use 'agnes marketplace' to add/remove)")
+my_stack_app = typer.Typer(
+    help=(
+        "Show your current marketplace stack (use 'agnes marketplace' to add/remove) "
+        "— see also `agnes library` for the unified view"
+    )
+)
 
 
 @my_stack_app.command("show")

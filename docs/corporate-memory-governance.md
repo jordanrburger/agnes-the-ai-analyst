@@ -2,6 +2,13 @@
 
 > Reviewed by: Google Gemini, Claude Sonnet 4.5, OpenAI GPT-5.4
 > Version: 2 (feedback incorporated from all three reviewers)
+>
+> **Status:** design record, not a configuration reference. The `users:` /
+> `km_admin` flag and the `groups:` section shown below are not read from
+> `instance.yaml` today: review rights come from the **Admin** group (see
+> [`RBAC.md`](RBAC.md)) and groups are managed at `/admin/access`. The live
+> `corporate_memory` settings are documented in
+> [`CONFIGURATION.md`](CONFIGURATION.md) and `config/instance.yaml.example`.
 
 ## Problem
 
@@ -39,9 +46,10 @@ Two extraction paths feed the review queue:
   of each Claude Code session, every 15 minutes, for corrections,
   confirmations, and unprompted definitions
   (`services/verification_detector/prompts.py`).
-- **CLAUDE.local.md** — a nightly collector
-  (`services/corporate_memory/collector.py`) reads each analyst's local
-  memory file.
+- **CLAUDE.local.md** — a periodic collector
+  (`services/corporate_memory/collector.py`, the `corporate-memory` job —
+  every 17 minutes by default, `SCHEDULER_CORPORATE_MEMORY_INTERVAL`) reads
+  each analyst's local memory file.
 
 Confidence is **not** an AI-reported quality score — `confidence` is
 deliberately absent from the extraction schema. It's a fixed lookup by
@@ -126,7 +134,7 @@ than force-fit into the same sandwich.
 
 ### Detection run logs
 
-Every detection pass — a session-transcript scan, or the nightly
+Every detection pass — a session-transcript scan, or the periodic
 collector run — writes one row to `memory_detection_runs` (Postgres-only):
 started/finished timestamps, source, sessions scanned, items
 proposed/filtered/inserted/routed, a sha256 fingerprint of the policy text
@@ -308,6 +316,9 @@ AI extraction → confidence > threshold? → auto-publish (approved)
 ---
 
 ## Admin Role: Per-User Flag
+
+> Not how it works today — there is no `users:` section or `km_admin` flag in
+> `instance.yaml`; see the status note at the top.
 
 No new role system. Existing `users:` section in instance.yaml gets a flag:
 
@@ -528,6 +539,66 @@ All users (not just admins) can flag any visible item:
 - Revoked items → automatically removed on next sync
 - User doesn't need to do anything for mandatory knowledge — it just appears
 
+---
+
+## Where the rules actually land (all surfaces)
+
+The delivery channel is `<workspace>/.claude/rules/km_*.md` — one
+`km_<id>.md` per required item plus a `km_approved.md` rollup — which Claude
+Code loads at session start. Three surfaces write it, all rendering through
+`src/memory_rules.py` so a note reads identically wherever an agent meets it:
+
+| Surface | Writer | When |
+|---|---|---|
+| Analyst laptop | `agnes pull` (`cli/lib/pull.py`) | every sync |
+| Chat sandbox (native / docker) | `WorkdirManager` (`app/chat/memory_rules.py`) | every session, at workspace convergence |
+| Chat sandbox (embedded `kai-agent` engine) | the workspace tarball (`app/api/kai.py`) | every payload fetch |
+
+All three select through one function — `app.api.memory.build_agent_bundle`,
+the body of `GET /api/memory/bundle` — so audience groups, domain grants, the
+personal opt-out, `distribution_mode` and the token budget are applied once.
+The `km_*.md` namespace is server-managed on every surface: each run prunes
+what it did not write, which is how a revoked item leaves.
+
+An item leaves that selection when an admin retires it — status `revoked` or
+`rejected` (`app.api.memory.item_is_withdrawn`). The required *tier* is the
+separate `is_required` flag and revocation moves only the status, so without
+that check a revoked rule was redistributed forever.
+
+`pending` and `expired` deliberately keep shipping, because neither is a
+retirement: a required item ships whatever its live status is (which is why the
+delivered file states the record, "marked *required*", rather than claiming an
+administrator approved it), and passing a `review_by` date queues an item for
+re-review rather than removing it — see *Knowledge Freshness & Expiry* below,
+where a mandatory item stays distributed until an admin acts.
+
+Two boundaries worth stating plainly:
+
+- **Co-drive sessions get no `km_*.md`.** They link no personal workspace by
+  design, and "the caller's granted memory" has no single answer for a session
+  several people drive. They reach the library through `knowledge_search`,
+  which is intersection-gated.
+- **A scoped agent's session is narrowed too.** The rules file is delivered
+  *content*, so it resolves for the session's effective identity
+  (`app.chat.session_identity.content_principal` — the same resolver the
+  marketplace overlay uses), not for the caller's own grants. An agent whose
+  `memory_mode` reaches one domain starts its turn holding that domain's rules
+  and no others; the tool seams would refuse the wider authority at call time,
+  but by then the text has already been handed over. On the native side the
+  workspace keeps the *user's* set (their own sessions read it) and a narrowed
+  session gets its own `.claude` copy; on the engine side the tarball is built
+  per session, so it simply resolves against the principal. Either path fails
+  closed: an identity that cannot be resolved delivers nothing.
+
+  What `memory_mode` cannot narrow is an item in no domain at all — there is
+  nothing for a domain grant to gate, and it reaches a scoped agent exactly as
+  it reaches that agent's own PAT through `GET /api/memory/bundle`. That is the
+  authorization model, not a decision of this delivery path.
+
+Before #2293 only the laptop writer existed: an item an admin approved, marked
+required and granted reached every analyst workspace and no chat session at
+all, while `GET /api/stack` reported the domain `materialized: true`.
+
 ### For the AI (Haiku)
 
 Extraction logic stays the same. The AI does **not** self-report a
@@ -557,6 +628,9 @@ mode indefinitely.
 ---
 
 ## Configuration in instance.yaml
+
+> The `groups:` block below is not read today (groups live at `/admin/access`);
+> for the `corporate_memory` keys that are, see `config/instance.yaml.example`.
 
 ```yaml
 corporate_memory:

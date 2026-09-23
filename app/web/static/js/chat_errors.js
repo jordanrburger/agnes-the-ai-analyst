@@ -59,8 +59,50 @@ export const SAY = {
   // vocabulary already avoids (see monthlyBudget above).
   instanceUnavailable: "This workspace is restarting or temporarily unavailable — try again in a minute.",
   noAccess: "You don't have access to do that.",
+  // The OTHER 403. An admin viewing Agnes as a colleague (app/auth/view_as.py)
+  // is refused every write by the read-only middleware — the colleague's
+  // grant is fine, the MODE is what stops the send. Said as "no access", an
+  // admin read it as a missing group grant and went looking for one.
+  viewAsReadOnly:
+    "You're viewing Agnes as another user, and view-as is read-only. Exit view-as to do this as yourself.",
   serverFault: "Agnes couldn't process that. Try again in a moment.",
+  // TEAG-126: the server told us this exact submit never made it into the
+  // conversation — an exception between receiving it and persisting it,
+  // answered as a frame instead of just dropping the socket (chat.js's
+  // `_restoreUndeliveredSubmits` is what marks the bubble as not sent, with
+  // its Resend and Discard; this is only the sentence). Said the same way
+  // whether a reconnect or this frame is what caught it, so the reader sees
+  // one sentence for "I don't know if that went through" everywhere it can
+  // happen.
+  undeliveredSubmit: "Your last message did not reach Agnes. It is marked as not sent — use Resend to try again, or Discard it.",
+  // The row was saved but the hand-off to the agent failed: no refill, a
+  // resend would be a second copy of a message that is already on screen.
+  undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",
 };
+
+/** The cap sentence WITH the numbers, when the refusal carried them.
+ *
+ *  `SAY.conversationCap` has to be true on every surface that shows it, so it
+ *  can only say "the maximum" — and "the maximum" is the one thing a reader
+ *  at the cap already knows. The server counts both numbers at the moment it
+ *  refuses (`ConcurrencyCapHit.active` / `.cap`) and now sends them, so the
+ *  surfaces that get them say which maximum: three open, three allowed, and
+ *  the way out is the same either way.
+ *
+ *  Falls back to the plain sentence whenever the numbers are absent or not
+ *  finite — an older server, a body that did not parse, an upload dialog
+ *  that never had them. A count of zero is not a cap anyone can be at, so it
+ *  falls back too rather than printing "0 of 0".
+ */
+export function conversationCapCopy(open, cap) {
+  const n = Number(open);
+  const c = Number(cap);
+  if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
+  return (
+    `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
+    "Delete one you're finished with from the sidebar, then try again."
+  );
+}
 
 // Plain-language copy for a failed turn. Chat pasted `frame.kind` +
 // `frame.message` straight into the stream, so the product's core action
@@ -86,28 +128,52 @@ export const SAY = {
  *  surfaced only when it looks like prose (it contains a space) — a bare
  *  `access_denied` is not an explanation. */
 export async function requestErrorCopy(res, fallback) {
-  let code = "";
-  let detailText = "";
+  let refusal = { status: res.status };
   try {
     const body = await res.json();
     const d = body && body.detail;
-    if (d && typeof d === "object") {
-      code = String(d.kind || d.code || "");
-      detailText = String(d.hint || d.message || "");
-    } else if (typeof d === "string") {
-      detailText = d;
-    }
+    if (d && typeof d === "object") refusal = { ...d, status: res.status };
+    else if (typeof d === "string") refusal = { status: res.status, hint: d };
+    // The `view_as_read_only` / `requires_postgres_backend` shape: the
+    // machine code rides at the top level and `detail` is the human
+    // sentence. Read it when the detail names no code of its own.
+    if (body && typeof body.error === "string" && !refusal.kind && !refusal.code) refusal.code = body.error;
   } catch (_) { /* empty or non-JSON error body */ }
-  if (res.status === 429) {
-    if (code === "concurrency_cap") return SAY.conversationCap;
+  return refusalCopy(refusal, fallback);
+}
+
+/** The same mapping, for a caller that already HAS the parsed refusal rather
+ *  than a `Response` to read it off.
+ *
+ *  `chat.js`'s `api()` parses every error body once and throws an `Error`
+ *  carrying `status`, `code` and `detail` — the body is gone by the time a
+ *  catch runs, so `requestErrorCopy` is unreachable there and the landing's
+ *  send path grew its own single sentence instead ("Agnes couldn't be reached
+ *  just now", for every failure including ones the server had explained in
+ *  full — #2593). Splitting the parse from the mapping is what lets both
+ *  callers share one set of sentences, which is this module's entire reason
+ *  for existing.
+ *
+ *  `refusal` is `{status, kind|code, hint|message, open, cap}` — whatever the
+ *  body carried, all optional. */
+export function refusalCopy(refusal, fallback) {
+  const r = refusal || {};
+  const status = typeof r.status === "number" ? r.status : 0;
+  const code = String(r.kind || r.code || "");
+  const detailText = String(r.hint || r.message || "");
+  if (status === 429) {
+    if (code === "concurrency_cap") return conversationCapCopy(r.open, r.cap);
     if (/budget/i.test(code)) return SAY.monthlyBudget;
     // Agnes's own sender throttle answers 429 too, and it is the one 429 that
     // really is about how fast the reader is going.
     if (code === "rate_limit") return SAY.senderThrottle;
     return SAY.upstreamRateLimit;
   }
-  if (res.status === 403) return SAY.noAccess;
-  if (res.status >= 500) return SAY.serverFault;
+  // Two 403s: a grant the reader does not hold, and a write refused because
+  // this browser is in read-only view-as (app/middleware/view_as_readonly.py).
+  // Only the first is "no access"; the second names the mode and the way out.
+  if (status === 403) return code === "view_as_read_only" ? SAY.viewAsReadOnly : SAY.noAccess;
+  if (status >= 500) return SAY.serverFault;
   if (detailText && detailText.includes(" ")) return detailText;
   return fallback;
 }
@@ -137,7 +203,7 @@ export async function requestErrorCopy(res, fallback) {
 // widening this one to any 5xx would repaint those red-for-a-reason
 // messages too, not just a failed connection ATTEMPT.
 const _TRANSIENT_RE =
-  /(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota|concurrency_cap|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up/i;
+  /(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota|concurrency_cap|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
 // The reader's own next step, or somebody's: a smaller file, a different
 // type, fewer attachments, a grant to ask for, a setting an admin has not
 // filled in yet. A caution, not a fault — `not_configured` in particular is
@@ -180,7 +246,21 @@ export function requestErrorTone(status, code) {
   return _tone(String(code == null ? "" : code), typeof status === "number" ? status : undefined);
 }
 
-export function chatErrorCopy(raw, kind) {
+/** The no-answer stop, said for a surface that has a Continue control.
+ *
+ *  The server's own sentence (runner.TURN_STOPPED_NO_ANSWER) tells the reader
+ *  to type the word "continue", which is the right instruction everywhere it
+ *  is the ONLY way back — Slack, Telegram, a client too old to draw a button.
+ *  Next to a button that does the same thing it is busywork, which is exactly
+ *  what was reported on it. So the words that describe a control live with
+ *  the control, and the server keeps authoring the text-only version. */
+export const NO_ANSWER_STOP_WITH_ACTION =
+  "No answer provided, so Agnes stopped here. Reply with your answer, or pick up from this point.";
+
+/** `opts.canResume` says a Continue control is being rendered beside this
+ *  sentence — see NO_ANSWER_STOP_WITH_ACTION. Every other caller passes
+ *  nothing and gets the copy it always got. */
+export function chatErrorCopy(raw, kind, opts) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
@@ -203,11 +283,21 @@ export function chatErrorCopy(raw, kind) {
      because the generic one below blames the reader's question for being
      too broad — here the question was fine and the person was simply away,
      which is the whole point of not guessing. The server's own sentence is
-     authored copy, not engine output or user text, so it is shown verbatim
-     and lives in exactly one place. */
+     authored copy, not engine output or user text, so it is shown verbatim —
+     unless a Continue control is on screen, which is the one case whose
+     wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
   if (/human_input_timeout/i.test(k)) {
+    if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
     return msg || "No answer provided, so Agnes stopped here. " +
       "Reply and it will pick up from this point.";
+  }
+  // ws_stream's reader_loop (app/api/chat.py): an exception between
+  // receiving this submit and persisting it — the socket used to just
+  // close on it (TEAG-126), which looked identical to the message never
+  // having reached the tab at all. Keyed on the kind alone: there is no
+  // sender-facing detail to add to it.
+  if (/delivery_failed/i.test(k)) {
+    return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +

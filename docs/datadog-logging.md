@@ -190,9 +190,11 @@ example index `status:(error OR warn)` in full and sample `INFO`. That is free,
 adjustable after the fact, and keeps the excluded lines visible in Live Tail.
 
 Two things keep the baseline low on this stack: `uvicorn.access` is pinned to
-`WARNING` in production (`app/logging_config.py`), so there are no per-request
-access lines, and the `Caddyfile` has no `log` directive, so Caddy writes none
-either. The per-request volume driver that *does* scale with traffic is
+`WARNING` in production (`app/logging_config.py`), so the app emits no
+per-request access lines, and `container_exclude_logs` can drop whole
+containers. Two per-request volume drivers *do* scale with traffic: the
+`Caddyfile`'s site blocks each carry `log { output stdout; format json }`
+(one JSON access line per proxied request), and
 `services/egress_proxy/proxy.py`, one line per outbound connection. Measure a
 day of real volume on one VM before setting any filter.
 

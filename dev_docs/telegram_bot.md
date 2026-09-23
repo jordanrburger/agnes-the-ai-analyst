@@ -2,6 +2,8 @@
 
 Technical documentation for the notification engine (Phase 3, Issue #41).
 
+> **Status note (2026-09):** written for the original Flask-era deployment. The bot service (`services/telegram_bot/`) and the `/api/telegram/verify|unlink|status` endpoints (now `app/api/telegram.py`) are current; the `webapp/`, `server/`, `services/telegram_bot/systemd/`, `docs/notifications.md` and `.github/workflows/deploy.yml` paths below no longer exist in this repo. The bot runs as the `telegram-bot` compose service (`docker compose --profile full up -d`, `python -m services.telegram_bot`).
+
 ## Architecture
 
 ```
@@ -19,7 +21,7 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 │  Reads/writes: /data/notifications/*.json    │
 └──────────────────────────────────────────────┘
         ▲ unix socket
-        │ /data/notifications/bot.sock
+        │ /run/notify-bot/bot.sock
 ┌───────┴──────────────────────────────────────┐
 │  notify-runner (user crontab)                │
 │  Runs ~/user/notifications/*.py               │
@@ -111,7 +113,7 @@ All notification data lives on the `/data` disk (backupable):
 ```
 
 Bot service logs go to stdout (captured by Docker / journald). Tail with
-`docker compose logs -f notify-bot` (or `journalctl -u notify-bot -f` on
+`docker compose logs -f telegram-bot` (or `journalctl -u notify-bot -f` on
 systemd hosts). The bot no longer writes to `/data/notifications/bot.log`.
 
 Per-user state:
@@ -166,7 +168,7 @@ Scripts output JSON to stdout:
 | `server/bin/notify-scripts` | `/usr/local/bin/notify-scripts` |
 | `server/bin/notify-runner` | `/usr/local/bin/notify-runner` |
 | `services/telegram_bot/systemd/notify-bot.service` | `/etc/systemd/system/notify-bot.service` |
-| `docs/notifications.md` | `/data/docs/notifications.md` |
+| `docs/notifications.md` (now `docs/archive/NOTIFICATIONS.md`) | `/data/docs/notifications.md` |
 
 ### Changes to existing deploy scripts
 
@@ -200,7 +202,7 @@ New secret required:
 |--------|---------------|
 | Bot token | Central, stored as GitHub Secret, deployed to server `.env` |
 | User access to token | None - users communicate via unix socket only |
-| Socket permissions | `deploy:data-ops`, mode `0660` |
+| Socket permissions | group `dataread`, mode `0660` (`bot.py` chowns the socket to `dataread`) |
 | Script execution (crontab) | Runs under user's own account (no sudo) |
 | Script execution (on-demand) | Via `notify-scripts` helper: `sudo -u <user> /usr/local/bin/notify-scripts run` -- services never access user home directories directly |
 | Script timeout | 60 seconds (enforced by `notify-scripts` helper) |
@@ -215,7 +217,7 @@ New secret required:
 sudo systemctl status notify-bot
 
 # Bot logs (stdout — Docker / journald)
-docker compose logs -f notify-bot
+docker compose logs -f telegram-bot
 # or on systemd hosts:
 # journalctl -u notify-bot -f
 
@@ -232,7 +234,7 @@ cat /data/notifications/telegram_users.json | python3 -m json.tool
 **Bot not responding to /start:**
 - Check service: `sudo systemctl status notify-bot`
 - Check token: `grep TELEGRAM_BOT_TOKEN /opt/data-analyst/.env`
-- Check logs: `docker compose logs --tail=50 notify-bot` (or `journalctl -u notify-bot -n 50` on systemd hosts)
+- Check logs: `docker compose logs --tail=50 telegram-bot` (or `journalctl -u notify-bot -n 50` on systemd hosts)
 
 **Verification code not working:**
 - Codes expire after 10 minutes
@@ -240,12 +242,12 @@ cat /data/notifications/telegram_users.json | python3 -m json.tool
 - Check `cat /data/notifications/pending_codes.json`
 
 **Runner not sending notifications:**
-- Check socket exists: `ls -la /data/notifications/bot.sock`
+- Check socket exists: `ls -la /run/notify-bot/bot.sock`
 - Check user is linked: `cat /data/notifications/telegram_users.json`
 - Check cooldown: `cat ~/.notifications/state/{script_name}.json`
 - Run manually: `/usr/local/bin/notify-runner`
 
 **Permission denied on socket:**
 - User must be in `dataread` group (all analysts are)
-- Socket ownership: `deploy:data-ops`, mode `0660`
+- Socket ownership: group `dataread`, mode `0660`
 - Verify groups: `groups $(whoami)`

@@ -478,6 +478,33 @@ else
   rm -f /usr/local/bin/agnes-auto-upgrade.sh.new
 fi
 
+# The sibling timer's script, same problem and same remedy. The rotator runs
+# from /usr/local/bin/agnes-tls-rotate.sh, which only the BOOT script ever
+# installs — so a fix to it waited for a reboot while every compose overlay
+# and the shared resolver landed within five minutes. That asymmetry is what
+# scripts/ops/agnes-compose-file.sh's own header calls out as the thing to
+# avoid, and it is load-bearing here: the rotator recreates the stack, so a
+# stale copy keeps recreating it from a stale overlay chain.
+# Deliberately NOT in CONFIG_FILES — those are hashed as container config and
+# a host-script change must not trigger a container recreate. Atomic .new +
+# mv exactly as above; the daily timer picks up the new inode on its next
+# fire, and any failure leaves the installed script untouched.
+if [ -n "$EXTRACT_CID" ] && \
+   docker cp "$EXTRACT_CID:/opt/agnes-host/agnes-tls-rotate.sh" \
+     /usr/local/bin/agnes-tls-rotate.sh.new >/dev/null 2>&1; then
+  if ! cmp -s /usr/local/bin/agnes-tls-rotate.sh.new \
+                /usr/local/bin/agnes-tls-rotate.sh; then
+    chmod +x /usr/local/bin/agnes-tls-rotate.sh.new
+    mv -f /usr/local/bin/agnes-tls-rotate.sh.new \
+          /usr/local/bin/agnes-tls-rotate.sh
+    logger -t agnes-auto-upgrade "replaced /usr/local/bin/agnes-tls-rotate.sh"
+  else
+    rm -f /usr/local/bin/agnes-tls-rotate.sh.new
+  fi
+else
+  rm -f /usr/local/bin/agnes-tls-rotate.sh.new
+fi
+
 # Source the single shared resolver (scripts/ops/agnes-compose-file.sh —
 # just refreshed above as part of CONFIG_FILES) here, AFTER the artifact
 # refresh so a Caddyfile or gcp-logging overlay that just landed THIS tick
@@ -1056,5 +1083,15 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # (The image this recreate just superseded is collected by the GC at the
     # top of the next tick — 5 minutes, versus never on a box that stops
     # drifting. See the prune block above the pull.)
+else
+    # No pending drift on this tick, so any deferral clock belongs to a drift
+    # that is gone — a stable tag rolled back onto the running image, or a
+    # config file reverted to the applied hash. DEFER_MARKER timestamps the
+    # first deferred tick FOR ONE pending drift; left behind, the NEXT,
+    # unrelated drift would inherit this one's start time and could blow
+    # through the cap on its very first tick, interrupting a sync it should
+    # have deferred. Clearing it here is the only other way out besides a
+    # successful recreate.
+    rm -f "$DEFER_MARKER"
 fi
 

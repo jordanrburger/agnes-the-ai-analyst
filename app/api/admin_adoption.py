@@ -224,18 +224,37 @@ def adoption_top_users(
     """Most active users in the window, ranked by active time.
 
     ``cost_usd`` prices each row's tokens through the SAME read model the KPI
-    cards use (`usage_stats.cost_usd_for_user`), rather than a second pricing
+    cards use, rather than a second pricing
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
     as zero.
 
-    One call per row: `usage_stats` has no bulk variant, and this endpoint
-    returns 10 rows by default (100 at most). Worth revisiting if the limit
-    ever grows or the table gains an auto-refresh."""
+    The whole page is priced in ONE read per grain
+    (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
+    row, and each of those did three reads — one a Python fold over that
+    user's entire session list — so a `limit=100` page issued hundreds of
+    sequential queries.
+
+    The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
+    user whose `usage_turns` rows account for exactly the tokens the
+    summaries report is priced from the finer turn split, and only a user
+    whose ledger does not reconcile falls back to the summaries' single
+    `primary_model` per session. Without that the two surfaces would disagree
+    for any session spanning two models, which is what the cross-check test
+    beside this endpoint exists to catch. The reconciliation is the
+    drill-down's, warts and all — it compares aggregates windowed on
+    different columns — because making this side stricter on its own is what
+    would put the two figures back out of step."""
     window = _norm_window(window)
-    rows = usage_repo().adoption_top_users(_cutoff(window), limit=limit, q=q)
+    cutoff = _cutoff(window)
+    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
     rows = _enrich_with_users(rows)
-    days = _since_days(window)
+    # ONE priced read for the whole page. Per-row pricing meant three reads per
+    # row — one of them a fold over that user's entire session list — so a
+    # `limit=100` page issued hundreds of sequential queries (Devin Review on
+    # #2375). The same cutoff the rows came from, so the two cannot disagree
+    # about the window.
+    costs = usage_stats.costs_for_users([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         # Keyed on `users.id`, like the drill-down. A row matched only by an
@@ -243,7 +262,7 @@ def adoption_top_users(
         # `None` renders as an em dash, which is deliberately NOT `$0` — the
         # spend is unknown, not zero. The drill-down reports the same gap as a
         # session count (`cost_unpriced_sessions`).
-        r["cost_usd"] = usage_stats.cost_usd_for_user(r["user_id"], days) if r.get("user_id") else None
+        r["cost_usd"] = costs.get(r["user_id"]) if r.get("user_id") else None
     return {"window": window, "rows": rows}
 
 

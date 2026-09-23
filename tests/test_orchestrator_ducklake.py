@@ -351,12 +351,21 @@ class TestDucklakeRebuild:
             r.close()
 
     def test_remote_table_skipped_but_claims_ownership(self, ducklake_env):
-        """query_mode='remote' rows are not copy-ingested into the lake
-        catalog (no local parquet backs them), but still occupy the
+        """A REGISTERED query_mode='remote' row is not copy-ingested into the
+        lake catalog (no local parquet backs it), but still occupies the
         view_ownership namespace so a local table elsewhere can't silently
-        steal the name."""
+        steal the name.
+
+        #2587 — "registered" is load-bearing now: an unregistered remote
+        `_meta` row claims nothing, so the registry row below is what this
+        test is actually about. `test_an_unregistered_remote_row_claims_no_
+        ownership_on_ducklake` in tests/test_remote_attach_registry_gate.py
+        pins the other half.
+        """
+        from src.db import get_system_db
         from src.orchestrator import SyncOrchestrator
         from src.repositories import view_ownership_repo
+        from src.repositories.table_registry import TableRegistryRepository
 
         extracts_dir = ducklake_env["extracts_dir"]
         _create_ducklake_extract(
@@ -369,6 +378,14 @@ class TestDucklakeRebuild:
             "keboola",
             [{"name": "orders", "data": [{"id": "1"}]}],
         )
+        TableRegistryRepository(get_system_db()).register(
+            id="bigquery.web_sessions",
+            name="web_sessions",
+            source_type="bigquery",
+            bucket="dataset",
+            source_table="web_sessions",
+            query_mode="remote",
+        )
 
         result = SyncOrchestrator().rebuild()
 
@@ -379,6 +396,39 @@ class TestDucklakeRebuild:
         # ...but it still claimed its name in view_ownership.
         repo = view_ownership_repo()
         assert repo.get_owner("web_sessions") == "bigquery"
+
+    def test_an_unregistered_remote_row_claims_no_ownership_on_ducklake(self, ducklake_env):
+        """#2587, Devin review on PR #2600 — the DuckLake rebuild used to undo
+        its own pre-scan.
+
+        `_scan_meta_pairs` releases an orphan's view names, then
+        `_ingest_source_ducklake` claimed them straight back and published
+        their sync_state, even though `_sync_ducklake_remote_views` (which is
+        registry-driven) creates no wrapper view for them. The name stayed
+        parked and the orphan kept reaching the manifest.
+        """
+        from src.orchestrator import SyncOrchestrator
+        from src.repositories import sync_state_repo, view_ownership_repo
+
+        extracts_dir = ducklake_env["extracts_dir"]
+        _create_ducklake_extract(
+            extracts_dir,
+            "snowflake",
+            [
+                {"name": "sales", "data": [{"x": "1"}], "query_mode": "remote"},
+                {"name": "cached", "data": [{"y": "2"}]},
+            ],
+        )
+
+        SyncOrchestrator().rebuild()
+
+        repo = view_ownership_repo()
+        assert repo.get_owner("sales") is None, "an unregistered remote row must claim no name"
+        assert repo.get_owner("cached") == "snowflake", "the local row in the same extract is unaffected"
+        # Not republished either. A row an EARLIER rebuild wrote is left alone
+        # on purpose — this change withholds, it does not delete.
+        assert sync_state_repo().get_table_state("sales") is None
+        assert sync_state_repo().get_table_state("cached") is not None
 
     def test_writer_creates_remote_wrapper_view_for_registered_remote_table(self, ducklake_env):
         """A registered query_mode='remote' table gets its

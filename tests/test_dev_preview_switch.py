@@ -45,11 +45,28 @@ class TestItIsOnEveryPage:
 
     def test_the_links_carry_the_current_page(self, partial):
         """Hard-coded /chat links are what made this a chat-only tool: every
-        option navigated away from whatever you were previewing."""
+        option navigated away from whatever you were previewing.
+
+        The hrefs are built from the CURRENT set now (the rows toggle rather
+        than replace), so the assertion is on the one expression that carries
+        the page and the one that carries the set — not on a literal per-mode
+        URL, which no longer exists.
+        """
         assert "{% set _path = request.url.path %}" in partial
-        assert 'href="{{ _path }}?preview=member"' in partial
-        assert 'href="{{ _path }}?preview=empty"' in partial
+        assert 'href="{{ _path }}{% if _next %}?preview={{ _next | join(\',\') }}{% endif %}"' in partial
         assert "/chat?preview=" not in partial
+
+    def test_the_rows_TOGGLE_rather_than_replace(self, partial):
+        """Each row owns one dimension and flips it, so any combination is
+        reachable and the real view is one click from any state.
+
+        They were exclusive links, which is what put a member's first visit and
+        a member on an empty instance out of reach entirely.
+        """
+        assert "reject('equalto', _tok)" in partial, "a row must be able to turn itself OFF"
+        assert '_on + [_tok]' in partial, "…and on"
+        assert 'role="menuitemcheckbox"' in partial, "toggles are not a single-choice menu"
+        assert 'aria-checked=' in partial
 
     def test_the_real_view_has_a_clean_url(self, partial):
         """`?preview=` is dropped rather than set to some "off" value, so the
@@ -72,12 +89,60 @@ class TestItStaysADevTool:
         assert "def _dev_preview_enabled(" in router
         assert "is_local_dev_mode()" in router
 
-    def test_only_the_three_known_modes_are_honoured(self):
+    def test_only_the_known_modes_are_honoured(self):
         """A value we do not recognise must be ignored outright, not
-        half-honoured."""
+        half-honoured.
+
+        `newcomer` and `tools` joined the set with the chat landing's
+        lifecycle, both otherwise unreachable on an instance you have used:
+        `first_asked` and `use_anywhere` are per-user milestones and nothing
+        un-ticks them (see app/services/journey.py). Render-only, like `empty`
+        — no journey row is written, so leaving the preview restores the real
+        state.
+        """
         from app.web.router import DEV_PREVIEW_MODES
 
-        assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty"}
+        assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty", "newcomer", "tools"}
+
+    def test_the_modes_COMPOSE(self):
+        """`?preview=` takes a set, not one value.
+
+        The landing varies on three independent things — audience, whether the
+        instance has data, whether this reader has asked anything — so four
+        exclusive names covered eight states and left the interesting half
+        unreachable: a member's FIRST visit, a member on an EMPTY instance.
+
+        One state, one URL: unknown tokens are dropped rather than
+        half-honoured, `admin` names the real view and so normalizes away, and
+        the survivors come back in a canonical order however they were typed.
+        """
+        from app.web.router import _dev_preview_tokens
+
+        assert _dev_preview_tokens("member,newcomer") == ("member", "newcomer")
+        # Canonical order, whatever order they arrive in — so the switch can
+        # highlight itself and two spellings cannot be two "states".
+        assert _dev_preview_tokens("newcomer,member") == ("member", "newcomer")
+        assert _dev_preview_tokens("tools,empty") == ("empty", "tools")
+        # Whitespace is tolerated; unknown and inert tokens are dropped.
+        assert _dev_preview_tokens("empty, member") == ("empty", "member")
+        assert _dev_preview_tokens("admin") == ()
+        assert _dev_preview_tokens("bogus") == ()
+        assert _dev_preview_tokens(None) == ()
+        assert _dev_preview_tokens("") == ()
+
+    def test_the_rail_tests_membership_not_equality(self):
+        """The rail suppresses its admin surfaces on `member`, and it must keep
+        doing that when `member` arrives with company.
+
+        It compared `dev_preview != 'member'`, which is TRUE for
+        "member,newcomer" — so the moment the switch learned to compose, the
+        preview would have shown a member's landing page beside an admin rail.
+        """
+        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+        assert "dev_preview != 'member'" not in rail, (
+            "equality against the whole set breaks as soon as two dimensions are on"
+        )
+        assert "'member' not in dev_preview_on" in rail
 
     def test_it_says_what_it_does_not_change(self, partial):
         """The one sentence that stops it being read as a role-switcher. An
@@ -95,15 +160,15 @@ class TestTheRailFollowsThePreview:
         """Otherwise the preview shows an admin rail beside a member page and
         answers the wrong question."""
         rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "{% if session.user.is_admin and dev_preview != 'member' %}" in rail
+        assert "{% if session.user.is_admin and 'member' not in dev_preview_on %}" in rail
 
     def test_it_is_a_render_change_not_a_permission_change(self):
         """The rail hides the link; nothing revokes anything. /admin still
         answers if the caller types it, because they are still an admin."""
         rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "dev_preview" in rail
+        assert "dev_preview_on" in rail
         # The gate is still primarily the real permission.
-        assert "session.user.is_admin and dev_preview" in rail
+        assert "session.user.is_admin and 'member' not in dev_preview_on" in rail
 
 
 class TestTheOldInlineSwitchIsGone:

@@ -655,6 +655,75 @@ def _move_item_between_domains(k_repo):
     domains.replace_domains_for_item("ki_moved", ["ops"], added_by="admin@example.com")
 
 
+def _seed_for_status_exclusion(k_repo):
+    """One live required row, then NEWER withdrawn ones, then a NULL-status
+    row — the three cases `exclude_statuses` has to get right."""
+    k_repo.create(id="ki_live", title="Live", content="b", category="general", status="approved", is_required=True)
+    for n, status in enumerate(("revoked", "rejected")):
+        k_repo.create(
+            id=f"ki_gone_{n}",
+            title=f"Gone {n}",
+            content="b",
+            category="general",
+            status="approved",
+            is_required=True,
+        )
+        k_repo.update_status(f"ki_gone_{n}", status)
+    k_repo.create(
+        id="ki_nostatus",
+        title="No status",
+        content="b",
+        category="general",
+        status="approved",
+        is_required=True,
+    )
+
+
+def test_list_items_exclude_statuses_drops_them_on_both_engines(k_repo):
+    """`exclude_statuses` is what keeps a revoked corporate-memory rule from
+    being redistributed — see `app.api.memory.item_is_withdrawn`, the predicate
+    it is paired with."""
+    _seed_for_status_exclusion(k_repo)
+    ids = {r["id"] for r in k_repo.list_items(is_required=True, exclude_statuses=["revoked", "rejected"], limit=50)}
+    assert "ki_live" in ids
+    assert not {"ki_gone_0", "ki_gone_1"} & ids
+
+
+def test_list_items_exclude_statuses_runs_before_the_limit_on_both_engines(k_repo):
+    """The whole reason it is a repository parameter rather than a filter over
+    the result: withdrawn rows that are merely NEWER must not consume the
+    window and push a live row out of it."""
+    _seed_for_status_exclusion(k_repo)
+    ids = {r["id"] for r in k_repo.list_items(is_required=True, exclude_statuses=["revoked", "rejected"], limit=2)}
+    assert "ki_live" in ids
+
+
+def test_list_items_exclude_statuses_and_a_null_status(k_repo):
+    """The `status IS NULL OR ...` half of the clause, and why it is not
+    symmetric: Postgres declares `status` NOT NULL and DuckDB does not, so a
+    NULL-status row is representable on exactly one of the two backends.
+
+    On DuckDB the row must SURVIVE the exclusion — it reads as a row predating
+    the lifecycle column, not as a deletion, which is the same reading
+    `app.api.memory.item_is_withdrawn` takes — and a bare `status NOT IN (...)`
+    would have dropped it, since NULL comparisons are never true. On Postgres
+    the case cannot arise at all, and the test says so rather than skipping,
+    so a future migration that relaxes the constraint fails here loudly."""
+    _seed_for_status_exclusion(k_repo)
+    conn = getattr(k_repo, "conn", None)
+
+    if conn is None:  # Postgres — the column refuses the value outright.
+        import sqlalchemy as sa
+
+        with pytest.raises(sa.exc.IntegrityError), k_repo._engine.begin() as c:  # type: ignore[attr-defined]
+            c.execute(sa.text("UPDATE knowledge_items SET status = NULL WHERE id = 'ki_nostatus'"))
+        return
+
+    conn.execute("UPDATE knowledge_items SET status = NULL WHERE id = 'ki_nostatus'")
+    ids = {r["id"] for r in k_repo.list_items(is_required=True, exclude_statuses=["revoked", "rejected"], limit=50)}
+    assert "ki_nostatus" in ids
+
+
 def test_list_items_domain_filter_follows_the_junction(k_repo):
     _move_item_between_domains(k_repo)
     assert {r["id"] for r in k_repo.list_items(domain="ops")} == {"ki_moved"}

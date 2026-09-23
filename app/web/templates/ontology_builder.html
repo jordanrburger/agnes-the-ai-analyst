@@ -31,7 +31,7 @@
   .ont-grid { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 22px; align-items: start; }
   @media (max-width: 980px) { .ont-grid { grid-template-columns: 1fr; } }
 
-  .ont-left { position: sticky; top: 18px; }
+  .ont-left { position: sticky; top: calc(var(--app-header-height, 0px) + 18px); }
   .ont-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--ds-border); margin-bottom: 12px; }
   .ont-tab { font: inherit; font-size: 13.5px; font-weight: 600; padding: 8px 14px; border: none; background: none; color: var(--ds-text-secondary); cursor: pointer; border-bottom: 2px solid transparent; }
   .ont-tab.on { color: var(--ds-primary); border-bottom-color: var(--ds-primary); }

@@ -13,7 +13,8 @@
 #
 # What this adds:
 #
-#   1. A ``postgres:16-alpine`` service with a named volume for durable storage.
+#   1. A ``postgres:16-alpine`` service with a named volume for durable storage
+#      (``AGNES_POSTGRES_IMAGE`` in ``.env`` pins an exact reference instead).
 #      On customer-instance VMs the named volume is bound to /data/postgres so
 #      app state lives on the same data disk already covered by the daily
 #      snapshot policy (the startup-script pre-chowns /data/postgres to uid 70
@@ -41,7 +42,7 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     # LOW-2: POSTGRES_PASSWORD is REQUIRED — no literal default. Set it in
     # your ``.env`` file (Secret Manager-sourced on customer VMs). ``docker
     # compose up`` will fail with "POSTGRES_PASSWORD is not set" rather

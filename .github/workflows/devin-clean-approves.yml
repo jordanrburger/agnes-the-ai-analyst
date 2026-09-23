@@ -56,8 +56,13 @@ name: Devin clean verdict approves org members' PRs
 # collaborators (`GET /repos/{repo}/collaborators?affiliation=outside`) is
 # exactly the organization members — both facts come from repo-scoped API
 # calls the Actions token can make. Bots (Devin, Copilot, the release-cut
-# author github-actions[bot]) are excluded by type; the cut PR needs a human
-# approval, one click by whoever merges it.
+# author github-actions[bot]) are excluded by type. The release cut is handled
+# by its own workflow instead, `release-cut-approve.yml`: a generated diff can
+# be checked structurally (it may touch nothing outside CHANGELOG.md,
+# pyproject.toml, server.json, uv.lock and changelog.d/), which is a stronger
+# gate than any judgement about whether a bot is trustworthy, and it approves
+# with a separate identity because GitHub will not let an account approve its
+# own pull request.
 #
 # The approval persists across later pushes, like a human's under this
 # ruleset, and falls to a later Devin review that lists issues (including the
@@ -119,6 +124,11 @@ jobs:
       - name: Approve org members' PRs on Devin's clean verdict, dismiss on issues
         env:
           GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN || github.token }}
+          # Read-only lookups (compare, commit statuses) run on the job token, whose
+          # `contents: read` / `statuses: read` are declared above; the dedicated bot
+          # token is fine-grained and lacked both, so every lookup 403ed and no PR
+          # whose head had moved since Devin's verdict could ever be approved.
+          ACTIONS_TOKEN: ${{ github.token }}
           TOKEN_KIND: ${{ secrets.DEVIN_BRIDGE_TOKEN && 'dedicated bot token' || 'Actions token (fallback; configure DEVIN_BRIDGE_TOKEN)' }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
@@ -221,7 +231,7 @@ jobs:
               # "Moved past" means the head DESCENDS from the reviewed commit (compare
               # status "ahead"). A rewound or rewritten branch ("behind", "diverged", or
               # a commit GitHub no longer knows) proves nothing and keeps the findings open.
-              relation=$(gh api "repos/$REPO/compare/$verdict_sha...$head" --jq '.status' 2>/dev/null || true)
+              relation=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/compare/$verdict_sha...$head" --jq '.status' 2>/dev/null || true)
               case "$relation" in ahead|behind|identical|diverged) ;; *) relation="unknown" ;; esac
               witness="head moved on"
               open_threads=""   # per-PR; never inherit the previous PR's verdict
@@ -247,7 +257,7 @@ jobs:
                 # older `success` could then outvote a newer `pending` the failed page
                 # held. Any non-zero exit therefore discards everything it returned.
                 status_err=$(mktemp)
-                if ! statuses_json=$(gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" --jq '.[] | @json' 2>"$status_err"); then
+                if ! statuses_json=$(GH_TOKEN="$ACTIONS_TOKEN" gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" --jq '.[] | @json' 2>"$status_err"); then
                   echo "#$n: commit status lookup for ${head:0:9} failed, ignoring any partial pages: $(tr '\n' ' ' < "$status_err")"
                   statuses_json=""
                 fi

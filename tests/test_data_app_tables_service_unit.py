@@ -20,6 +20,25 @@ import pytest
 from src.data_apps import tables_service
 
 
+def _settled(predicate, timeout: float = 3.0) -> bool:
+    """Wait until ``predicate()`` holds, polling, for at most ``timeout`` seconds.
+
+    The spy's event fires INSIDE ``_best_effort_rebuild``, before the caller
+    (``_rebuild_for_append``) takes the debounce lock and updates
+    ``_rebuild_failures`` / ``_pending_rebuild``. A fixed ``sleep(0.05)`` after
+    the event was enough on an idle machine and not on a loaded CI runner —
+    the merge queue saw ``_rebuild_failures == {'data_app_a': 1}`` 50 ms after
+    the retry had already run. Wait for the state itself instead of guessing
+    how long the caller needs.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
 @pytest.fixture(autouse=True)
 def _isolated_debounce_state(monkeypatch):
     """Fresh module state per test, and every timer a test armed is cancelled
@@ -78,10 +97,9 @@ def test_appends_inside_the_window_still_get_one_trailing_rebuild(ducklake, monk
     assert "data_app_a" in tables_service._pending_rebuild
 
     assert spy.event.wait(timeout=3.0), "the trailing-edge rebuild never fired"
-    time.sleep(0.05)
+    assert _settled(lambda: "data_app_a" not in tables_service._pending_rebuild)
     assert len(spy.calls) == 2, "the two suppressed appends coalesced into exactly one deferred rebuild"
     assert spy.calls[1][1] - t0 >= 0.3 - 0.05, "the deferred rebuild waited for the window to close"
-    assert "data_app_a" not in tables_service._pending_rebuild
 
 
 def test_sources_are_debounced_independently(ducklake, monkeypatch):
@@ -111,10 +129,8 @@ def test_a_failed_leading_rebuild_is_retried_after_the_window(ducklake, monkeypa
     assert [c[0] for c in spy.calls] == ["data_app_a"], "the leading edge ran"
     assert "data_app_a" in tables_service._pending_rebuild, "the failure re-armed the trailing timer"
     assert spy.event.wait(timeout=3.0), "no automatic retry after the failed rebuild"
-    time.sleep(0.05)
+    assert _settled(lambda: tables_service._rebuild_failures == {} and tables_service._pending_rebuild == {})
     assert [c[0] for c in spy.calls] == ["data_app_a", "data_app_a"]
-    assert tables_service._rebuild_failures == {}
-    assert tables_service._pending_rebuild == {}
 
 
 def test_a_failed_deferred_rebuild_is_retried_too(ducklake, monkeypatch):
@@ -123,9 +139,8 @@ def test_a_failed_deferred_rebuild_is_retried_too(ducklake, monkeypatch):
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")  # arms the deferred rebuild
     assert spy.event.wait(timeout=5.0), "the failed deferred rebuild was never retried"
-    time.sleep(0.05)
+    assert _settled(lambda: tables_service._rebuild_failures == {})
     assert [c[0] for c in spy.calls] == ["data_app_a"] * 3
-    assert tables_service._rebuild_failures == {}
 
 
 def test_retries_give_up_after_the_cap(monkeypatch):
@@ -259,9 +274,8 @@ def test_the_append_scheduler_picks_up_a_marker_left_by_a_previous_process(data_
     assert [c[0] for c in spy.calls] == ["data_app_a"], "the appended source rebuilds on the leading edge"
     assert "data_app_restarted" in tables_service._pending_rebuild, "the orphaned marker got a timer"
     assert spy.event.wait(timeout=3.0), "the recovered source was never rebuilt"
-    time.sleep(0.05)
+    assert _settled(lambda: tables_service.pending_rebuild_sources() == [])
     assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_restarted"]
-    assert tables_service.pending_rebuild_sources() == []
 
 
 def test_giving_up_on_retries_keeps_the_marker_for_the_nightly_sweep(data_dir, monkeypatch):

@@ -3,6 +3,16 @@ name: Update test durations
 # Regenerates .test_durations on CI hardware so pytest-split can balance
 # shards accurately. Run weekly (Sunday 02:00 UTC) or on demand.
 # Opens a PR against main — never pushes directly.
+#
+# The measurement must MATCH what ci.yml's shards execute — same extras, same
+# worker count — or the numbers describe a run nobody performs; the measure
+# steps below record what each past mismatch cost.
+#
+# `connectors/` is measured because ci.yml's shards run it: the connector
+# packages keep their tests beside the code, so regenerating from `tests/`
+# alone left their ~170 entries frozen at whatever run first recorded them.
+# The same numbers also decide the local `--lane fast` cut (root conftest.py),
+# which is a second reason they should describe the suite CI actually runs.
 on:
   schedule:
     - cron: "0 2 * * 0"  # Weekly, Sunday 02:00 UTC
@@ -15,37 +25,89 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
-        run: scripts/ci/install-from-lock.sh dev server
+        # The SAME extras ci.yml's shards install. With `extraction` missing
+        # the 2026-09-13 refresh measured 56 failing tests and crashed the
+        # SharePoint conversion child seven times — durations recorded from a
+        # code path CI never takes.
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Regenerate .test_durations
-        # || true so a flaky/broken test on main doesn't block the duration
-        # update — pytest-split writes .test_durations even on partial failure.
+      - name: Measure the shards' suite (tests/ + connectors/, no db_pg)
+        # `-n logical` is not a detail — it is the whole point of the file.
+        # pytest-split balances the eight `test-shard` jobs on these numbers,
+        # and those jobs run `-n logical` (2 workers on a 2-vCPU runner). Until
+        # 2026-09-17 this step said `-n auto`, which xdist resolves to PHYSICAL
+        # cores when psutil is installed — ONE worker here. ci.yml moved to
+        # `-n logical` on 2026-09-07 (49bacc807) and this file was not moved
+        # with it, so the balancer was fed single-worker timings for a
+        # two-worker execution. Measured on the 2026-09-17 refresh: recorded
+        # cost predicted real shard cost to within 7%, while the shards
+        # themselves spanned 2.65x (7.4 min to 16.5 min). Nothing was stale —
+        # the ruler was wrong. Simulated against per-test timings recovered
+        # from that run's logs, honest durations put every shard at 12.6 min
+        # (spread 1.01x), and measuring on two workers halves this job too.
         #
-        # `connectors/` is included because ci.yml's shards run it: the
-        # connector packages keep their tests beside the code, so regenerating
-        # from `tests/` alone left their ~170 entries frozen at whatever run
-        # first recorded them. pytest-split MERGES rather than replaces, so the
-        # stale entries survived and kept mis-balancing the shards instead of
-        # disappearing loudly. The same numbers now also decide the local
-        # `--lane fast` cut (see the root conftest.py), which is a second reason
-        # they should describe the suite CI actually runs.
-        run: pytest tests/ connectors/ --store-durations -n auto -q --tb=no || true
+        # The `--ignore` and the separate db_pg pass below mirror ci.yml's two
+        # matrices: measuring both in one session would leave a pgserver
+        # competing for the two vCPUs during ~35% of the non-db_pg tests, whose
+        # shards never see one.
+        #
+        # `|| true` so a flaky test on `main` doesn't block the refresh; the
+        # merge step is what keeps that tolerance from writing a failed test's
+        # 60 s timeout ceiling into the balancer's input.
+        run: |
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          pytest tests/ connectors/ --ignore=tests/db_pg --store-durations \
+            --durations-path "$RUNNER_TEMP/measured-main.json" \
+            -o cache_dir="$RUNNER_TEMP/cache-main" \
+            -n logical -q --tb=no || true
         env:
           TESTING: "1"
+
+      - name: Measure the Postgres contract suite (tests/db_pg)
+        run: |
+          pytest tests/db_pg/ --store-durations \
+            --durations-path "$RUNNER_TEMP/measured-pg.json" \
+            -o cache_dir="$RUNNER_TEMP/cache-pg" \
+            -n logical -q --tb=no || true
+        env:
+          TESTING: "1"
+
+      - name: Fold both measurements into .test_durations
+        # Holds each pass's failures at their last honest number and prunes
+        # entries for tests that no longer exist (`--store-durations` only ever
+        # merges, so the file had grown to 36 896 entries / 3.1 MB with nothing
+        # ever removed). See the script's docstring.
+        #
+        # One `--min-measured` per `--measured`, in the same order: both pytest
+        # commands run under `|| true`, so a floor on their COMBINED count could
+        # not tell "both passes ran" from "the 32k pass ran and the 4k one died
+        # after one test" — and pruning would then read every unmeasured db_pg
+        # test as deleted. Floors sit well under the real counts (~32k / ~4k);
+        # they catch a collapse, not ordinary drift.
+        run: |
+          python3 scripts/ci/merge_test_durations.py \
+            --measured "$RUNNER_TEMP/measured-main.json" \
+            --measured "$RUNNER_TEMP/measured-pg.json" \
+            --cache-dir "$RUNNER_TEMP/cache-main" \
+            --cache-dir "$RUNNER_TEMP/cache-pg" \
+            --into .test_durations \
+            --min-measured 25000 \
+            --min-measured 3000
 
       - name: Open PR if durations changed
         run: |
@@ -60,9 +122,21 @@ jobs:
           git add .test_durations
           git commit -m "chore(ci): regenerate .test_durations"
           git push origin "$BRANCH"
+          {
+            echo "Weekly automated refresh of \`.test_durations\` so pytest-split keeps the eight"
+            echo "\`test-shard\` jobs the same length. Measured on CI hardware the way \`ci.yml\`"
+            echo "runs the suite — same worker count, same extras, \`tests/db_pg\` in its own pass."
+            echo
+            echo "**Worth merging promptly.** Two refreshes closed unmerged in September 2026 and"
+            echo "left \`main\` balancing on six-week-old numbers."
+            echo
+            echo "If \`tests/test_test_lanes.py::test_the_lane_fits_its_recorded_budget\` fails here,"
+            echo "the recorded scale moved: retune \`DEFAULT_LANE_BUDGET_MS\` in \`conftest.py\` in"
+            echo "this PR rather than closing it. That ratchet exists to make a scale shift visible."
+          } > "$RUNNER_TEMP/pr-body.md"
           gh pr create \
             --title "chore(ci): regenerate .test_durations" \
-            --body "Weekly automated refresh of \`.test_durations\` so pytest-split keeps shards balanced. Generated on CI hardware — merge when checks are green." \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
             --base main \
             --head "$BRANCH"
         env:

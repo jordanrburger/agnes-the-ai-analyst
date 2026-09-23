@@ -44,7 +44,7 @@
     {% set hero_pillars = [
         {"title": "Data packages", "desc": "Tables, schema, metric definitions your team has registered &mdash; documented business rules."},
         {"title": "Plugins",       "desc": "Asana, Jira, Google Workspace, Atlassian, GitHub. Curated &amp; community-built."},
-        {"title": "Skills",        "desc": "Reusable workflow templates Claude follows &mdash; brainstorming, planning, review, debugging. Curated company-wide plus a flea market to share yours."},
+        {"title": "Skills",        "desc": "Reusable workflow templates Claude follows &mdash; brainstorming, planning, review, debugging. Curated company-wide, plus community ones your colleagues publish and share."},
         {"title": "Memory",        "desc": "Shared analyst knowledge and prior solutions, fed back into Claude&apos;s context on demand."}
     ] %}
     {% set hero_show_setup_cta   = not onboarded %}
@@ -589,7 +589,7 @@ Want me to draft a 1-page brief, or dig into one of these?
                     </div>
                     <p class="annotation">Nothing to clean up, no "save your work" prompt, no version to remember. Next time you type <code>{{ workspace_launcher_word }}</code>, this project is right at the top of the recent list &mdash; and Claude remembers every decision, file, and follow-up from today.</p>
                     <p class="annotation session-privacy">
-                        <strong>What leaves your machine.</strong> Session telemetry &mdash; prompts, tool calls, and tool responses &mdash; flows back to the central catalog so the team can analyse failure patterns. Raw data rows you query locally stay on your machine; only the prompt/response transcript travels. Need a session off the record? Toggle Private in Claude Code (type <code>/agnes-private</code>) to disable telemetry for that chat &mdash; nothing from that session reaches the catalog.
+                        <strong>What leaves your machine.</strong> Session telemetry &mdash; prompts, tool calls, and tool responses &mdash; flows back to the central catalog so the team can analyze failure patterns. Raw data rows you query locally stay on your machine; only the prompt/response transcript travels. Need a session off the record? Toggle Private in Claude Code (type <code>/agnes-private</code>) to disable telemetry for that chat &mdash; nothing from that session reaches the catalog.
                     </p>
                 </div>
             </div>

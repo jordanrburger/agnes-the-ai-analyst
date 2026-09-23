@@ -112,6 +112,15 @@ class EntryInfo:
     name: str
     path: str
     type: str
+    #: Size in bytes when the backend reports one (the sidecar does), else
+    #: ``None``. The artifact harvest pairs it with ``mtime`` to skip
+    #: re-reading a large file that has not changed; a backend that reports
+    #: neither just means the harvest hashes the bytes instead.
+    size: int | None = None
+    #: Unix mtime when the backend reports one (the sidecar does), else
+    #: ``None``. Size alone cannot tell a same-length rewrite from the
+    #: original, so the harvest requires BOTH to look unchanged.
+    mtime: int | None = None
 
 
 class _SandboxFiles:
@@ -131,6 +140,8 @@ class _SandboxFiles:
                 name=str(r.get("name") or ""),
                 path=str(r.get("path") or ""),
                 type=str(r.get("type") or "FILE"),
+                size=int(r["size"]) if isinstance(r.get("size"), (int, float)) else None,
+                mtime=int(r["mtime"]) if isinstance(r.get("mtime"), (int, float)) else None,
             )
             for r in rows
         ]
@@ -385,9 +396,11 @@ class DockerSandboxProvider:
             # takes PRECEDENCE over the proxy env, so listing a public host
             # here forces a direct connection that a no-route-out network can
             # never make, and the operator cannot recover by allowlisting it.
-            # `agnes_server_url()` prefers SERVER_URL (public, set on most
-            # deployments for OAuth) over AGNES_INTERNAL_URL, so that is the
-            # common case, not an exotic one (Devin Review on #1148).
+            # Still the common case even though the docker rails now prefer
+            # AGNES_INTERNAL_URL (#2418): SERVER_URL is set on most
+            # deployments for OAuth and wins whenever the operator has not
+            # set the internal address, which is exactly the deployment this
+            # branch has to keep safe (Devin Review on #1148).
             #
             # "Directly reachable" is defined once in app/chat/config.py and
             # shared with the boot check, so the two cannot drift: a dotless

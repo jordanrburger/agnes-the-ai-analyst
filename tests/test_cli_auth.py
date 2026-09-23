@@ -504,11 +504,13 @@ class TestAuthImportToken:
 
 class TestAuthWhoami:
     def test_whoami_no_token(self):
-        """Whoami exits when no token is stored."""
+        """Whoami exits when no token is stored, via the shared
+        `not_signed_in` typed error (task-9 review I-3)."""
         with patch("cli.commands.auth.get_token", return_value=None):
             result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 1
-        assert "Not logged in" in result.output
+        assert "Not signed in" in result.output
+        assert "agnes auth login" in result.output
 
     def test_whoami_sandbox_reports_brokered_identity(self, monkeypatch):
         """In a chat sandbox (AGNES_SESSION_ID set, no token by design) whoami
@@ -557,6 +559,17 @@ class TestAuthWhoami:
         assert "Not logged in" not in result.output
         assert "brokered session identity" in result.output
 
+    @staticmethod
+    def _mock_unreachable_server():
+        """task-7-review I-6: these legacy-decode tests exercise the
+        OFFLINE fallback (`GET /api/me` never answers), so `_fetch_me` must
+        be mocked to fail deterministically — never left to make a real,
+        unmocked HTTP call to `http://localhost:8000` that only "worked" by
+        luck (nothing listening there on the reviewer's/CI's machine)."""
+        import httpx
+
+        return patch("cli.commands.auth._fetch_me", side_effect=httpx.ConnectError("connection refused"))
+
     def test_whoami_valid_token(self):
         """Whoami decodes JWT and shows user info. v19: no role claim."""
         import jwt as pyjwt
@@ -568,14 +581,17 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "alice@example.com" in result.output
 
     def test_whoami_invalid_token(self):
         """Whoami with garbled token exits with error."""
-        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"):
-            result = runner.invoke(app, ["auth", "whoami"])
+        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"), self._mock_unreachable_server():
+            with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                result = runner.invoke(app, ["auth", "whoami"])
         # May succeed or fail depending on jwt decode — either way no traceback
         assert result.exit_code in (0, 1)
 
@@ -593,7 +609,9 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "Token:" in result.output
         assert "valid until" in result.output
@@ -605,7 +623,9 @@ class TestAuthWhoami:
         token = pyjwt.encode({"email": "alice@example.com"}, "secret", algorithm="HS256")
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "expiry unknown" in result.output
 

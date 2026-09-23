@@ -46,24 +46,24 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
-import hmac
 import os
 import re as _re
 import shutil
 import subprocess
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import exc as sa_exc
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
@@ -78,9 +78,13 @@ from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
+from src.data_apps.description import effective_description
+from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
+from src.data_apps.packages import broad_share_risk, declared_package_ids_of
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
 from src.data_apps.spec import AGNES_INTERNAL_URL, RESERVED_SLUGS, SLUG_RE, build_config_json, build_container_spec
 from src.repositories import access_token_repo, audit_repo, data_apps_repo, users_repo
@@ -278,9 +282,11 @@ def _release_create_lease(lease_name: str, holder: str) -> None:
 # would lapse mid-deploy and let a concurrent deploy/stop/delete/wake in on
 # exactly the app whose container is still being created: the unlocked
 # check-then-act race in `services/apps_runner/api.py::up()` that this lease
-# exists to prevent. The wake path (`_trigger_wake`) never releases the lease
-# explicitly at all — it relies on the TTL alone — so an under-sized TTL is
-# not merely a narrow window there but the whole guarantee.
+# exists to prevent. The wake path (`_trigger_wake`) releases the lease
+# explicitly once its own work completes (see that function's docstring),
+# but only THEN — for as long as the wake is actually in flight, the TTL
+# is still the only thing holding the lease, so an under-sized TTL is not
+# merely a narrow window there but the whole guarantee.
 #
 # The margin covers everything `deploy_data_app` does around the runner call
 # (token mint, spec build, state writes) inside the same lease.
@@ -420,7 +426,7 @@ def hosted_serving_possible() -> bool:
     return bool((_effective_config().get("subdomain_base") or "").strip())
 
 
-def same_origin_serving_warning() -> Optional[str]:
+def same_origin_serving_warning() -> str | None:
     """A startup warning when hosted apps are enabled but will be refused at
     serve time for lack of an isolated origin, else ``None``.
 
@@ -447,7 +453,7 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     try:
         audit_repo().log(user_id=actor_id, action=action, resource=resource, params=params)
@@ -554,7 +560,7 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
-def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
+def _serialize(row: dict, cfg: dict | None = None) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
@@ -563,7 +569,10 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
     out["url"] = (row.get("external_url") or "") if kind == "linked" else _app_url(row["slug"], cfg)
-    out["effective_description"] = row.get("description_override") or row.get("description") or ""
+    # One definition of "the description a reader sees" — an empty override is
+    # a deliberate clear, and the inline `or` chain that used to sit here
+    # silently disagreed with it (Devin Review on #2549).
+    out["effective_description"] = effective_description(row)
     # Whether offering this app's URL as a link is honest. A linked app opens at
     # its external URL and is never proxied by us, so its reachability is not
     # ours to judge. A hosted app has to clear BOTH of the proxy's gates: the
@@ -578,10 +587,66 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
     # DuckDB-backed row lacks the PG-only column; the helper reads that as
     # 'owner' so the API never shows an absent field.
     out["data_identity"] = data_identity_of(row)
+    # Declarative claim of which data package(s) this app is built on — IDs
+    # only, NEVER expanded into package names/descriptions/table lists here:
+    # `GET /api/data-packages/*` is admin-gated, this endpoint isn't, and
+    # expanding would leak package existence/contents to a viewer with no
+    # grant on it (issue #2554, M3). Resolve an ID's contents analyst-side
+    # (`agnes stack add data_package <id>` already answers `403 no_grant`).
+    out["data_package_ids"] = declared_package_ids_of(row)
     return out
 
 
-def _clamp_idle_timeout(value: Optional[int]) -> Optional[int]:
+#: Fields on ``CreateDataAppRequest`` that only mean something for an app
+#: Agnes HOSTS. A ``repo_mode='linked'`` create that SUPPLIES any of them is
+#: refused rather than silently dropped: a caller who passed ``repo_url``
+#: believes Agnes will clone and serve that repo, and the row it would get
+#: back does none of that.
+_HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
+    "repo_url",
+    "repo_branch",
+    "idle_timeout_s",
+    "sleep_mode",
+)
+
+
+def _validate_linked_create(payload: CreateDataAppRequest) -> str:
+    """Check a ``repo_mode='linked'`` create body; return the URL to store.
+
+    A linked row is a catalogue entry: an external URL, grants, and nothing
+    else. So the URL is mandatory (there is no other way to reach the app),
+    it must be an ``http(s)`` URL with a host — it is rendered as a raw href,
+    see ``src/data_apps/external_url.py`` — and every hosted-runtime field is
+    refused by name.
+
+    Refusal keys on ``model_fields_set`` — what the request actually carried —
+    not on comparing the parsed value against the field's default. Comparing
+    values cannot tell an omitted field from one supplied with its default, so
+    ``{"repo_mode": "linked", "repo_branch": "main"}`` slipped through: the
+    caller stated a branch, which is precisely the wrong belief this refusal
+    exists to correct, and the value check silently agreed with them (Devin
+    Review on #2549). It is also the fragile spelling — changing a default
+    would quietly stop rejecting the old one.
+    """
+    supplied = payload.model_fields_set
+    for field in _HOSTED_ONLY_CREATE_FIELDS:
+        if field in supplied:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"linked_app_has_no_runtime: '{field}' does not apply to a linked app"
+                    " — it runs outside Agnes, which hosts nothing for it"
+                ),
+            )
+    url = (payload.external_url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="external_url_required")
+    if not is_safe_external_url(url):
+        raise HTTPException(status_code=400, detail="invalid_external_url")
+    return url
+
+
+def _clamp_idle_timeout(value: int | None) -> int | None:
     if value is None:
         return None
     if value < _IDLE_TIMEOUT_MIN or value > _IDLE_TIMEOUT_MAX:
@@ -822,7 +887,7 @@ def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *
     name = _container_git_token_name(repo_slug, app_slug)
     try:
         tokens = access_token_repo().list_for_user(owner_id, include_revoked=False)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("could not list tokens to revoke container git credentials for %s", app_slug, exc_info=True)
         return
     for token in tokens:
@@ -862,7 +927,7 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
         raise OwnerNotFoundError(row["owner_user_id"])
     slug = row["slug"]
     token_id = str(uuid.uuid4())
-    expires_at = datetime.now(timezone.utc) + _GIT_CREDENTIAL_TTL
+    expires_at = datetime.now(UTC) + _GIT_CREDENTIAL_TTL
     jwt_token = create_access_token(
         user_id=owner["id"],
         email=owner["email"],
@@ -1029,7 +1094,7 @@ def _mint_preview_token(row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOK
         raise SlugNotCookieSafeError(f"data app slug is not safe in a cookie name: {slug!r}")
     token_id = str(uuid.uuid4())
     ttl = timedelta(seconds=ttl_s)
-    expires_at = datetime.now(timezone.utc) + ttl
+    expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=requester["id"],
         email=requester["email"],
@@ -1147,7 +1212,7 @@ def _revoke_quietly(token_id: str) -> None:
     """
     try:
         access_token_repo().revoke(token_id)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("could not revoke unused container git token %s", token_id, exc_info=True)
 
 
@@ -1295,19 +1360,31 @@ def redeploy_current(row: dict) -> None:
 
 
 class CreateDataAppRequest(BaseModel):
+    """Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:
+
+    - hosted (``internal``/``external``) — Agnes hosts the app: a git repo it
+      serves, or one it clones. ``external_url`` does not apply.
+    - ``linked`` — the app runs somewhere else and Agnes only catalogues and
+      governs it (#2345). ``external_url`` is REQUIRED and every hosted-runtime
+      field is refused: there is no repo, no container, no idle timeout.
+    """
+
     slug: str
     name: str
     description: str = ""
     repo_mode: str = "internal"
     repo_url: str = ""
     repo_branch: str = "main"
-    idle_timeout_s: Optional[int] = None
-    sleep_mode: Optional[str] = None
+    # repo_mode='linked' only: where the app actually runs. http(s) only —
+    # it is rendered as a raw href (src/data_apps/external_url.py).
+    external_url: str = ""
+    idle_timeout_s: int | None = None
+    sleep_mode: str | None = None
 
 
 class DeployRequest(BaseModel):
-    sha: Optional[str] = None
-    mode: Optional[str] = None
+    sha: str | None = None
+    mode: str | None = None
 
 
 class SecretsRequest(BaseModel):
@@ -1319,15 +1396,48 @@ class CreateDraftRequest(BaseModel):
 
 
 class PatchDataAppRequest(BaseModel):
-    """Body of ``PATCH /{slug}``. Both fields optional; an empty body is a
+    """Body of ``PATCH /{slug}``. All fields optional; an empty body is a
     400 ``nothing_to_update`` rather than a silent no-op (or, as before this
     model grew a second field, a silent description WIPE — ``description``
     used to default to ``""``)."""
 
-    description: Optional[str] = None
+    description: str | None = None
     # Whose grants the app reads Agnes data with — see
     # ``src/data_apps/identity.py`` / ``app/auth/data_app_viewer.py``.
-    data_identity: Optional[Literal["owner", "viewer"]] = None
+    data_identity: Literal["owner", "viewer"] | None = None
+    # Declarative claim of which data package(s) a **linked** app is built
+    # on — see ``src/data_apps/packages.py``. A hosted app sources this from
+    # its own repo's ``agnes-config/tables.json`` at deploy time instead
+    # (``src.data_apps.tables_service.apply_tables_file``); this write path
+    # exists only because a linked app has no repo in Agnes to read it from.
+    data_package_ids: list[str] | None = None
+    # Required when this PATCH would leave the app BROADLY shared, in
+    # 'owner' data_identity, with non-empty data_package_ids — the same
+    # risky state `_guard_data_app_broad_share` (`app/api/sharing.py`)
+    # blocks at share-time, reachable here too by setting either field on an
+    # already-shared app (issue #2554).
+    confirm_broad_share: bool = False
+
+    @field_validator("data_package_ids")
+    @classmethod
+    def _bound_data_package_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Reasonable size bounds (Devin Review on #2599): every id is
+        interpolated verbatim into API responses, MCP tool results, and
+        `_guard_data_app_broad_share`'s hint string, so an unbounded list or
+        id is a real resource/readability risk. Mirrors
+        `src/data_apps/tables.py::parse_data_package_ids`'s bounds so the two
+        write paths (this PATCH, and a hosted app's deploy-time
+        ``agnes-config/tables.json``) agree on what's allowed."""
+        if value is None:
+            return value
+        from src.data_apps.tables import MAX_DATA_PACKAGE_ID_LENGTH, MAX_DATA_PACKAGE_IDS
+
+        if len(value) > MAX_DATA_PACKAGE_IDS:
+            raise ValueError(f"data_package_ids: at most {MAX_DATA_PACKAGE_IDS} ids allowed, got {len(value)}")
+        for v in value:
+            if len(v) > MAX_DATA_PACKAGE_ID_LENGTH:
+                raise ValueError(f"data_package_ids: each id must be at most {MAX_DATA_PACKAGE_ID_LENGTH} chars")
+        return value
 
 
 def _draft_slug(parent_slug: str, branch: str) -> str:
@@ -1352,8 +1462,8 @@ def _draft_slug(parent_slug: str, branch: str) -> str:
 @router.get("")
 async def list_data_apps(
     user: dict = Depends(get_current_user),
-    kind: Optional[str] = None,
-    source: Optional[str] = None,
+    kind: str | None = None,
+    source: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
@@ -1442,7 +1552,8 @@ async def patch_data_app(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Update an app's description and/or its data identity — owner or Admin.
+    """Update an app's description, data identity, and/or declared data
+    packages — owner or Admin.
 
     **description** (hosted or linked): for a **linked** app the stored
     ``description`` is refreshed by the ingest sync, and this writes an
@@ -1465,38 +1576,166 @@ async def patch_data_app(
     under ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_
     identity``); linked apps have no container (400, after authz so the
     distinct code never leaks an app's kind to a caller who'd get 403).
+
+    **data_package_ids** (**linked and external-hosted apps only**, issue
+    #2554): an **internal-hosted** app sources this declarative claim from
+    its own repo's ``agnes-config/tables.json`` at deploy time
+    (``src.data_apps.tables_service.apply_tables_file``) — this write path
+    exists for the two shapes that have no repo in Agnes for that hook to
+    read: a ``linked`` app has no repo at all, and a ``repo_mode='external'``
+    app's repo is cloned by the RUNNER, never fetched into Agnes, so
+    ``deploy_data_app`` skips the tables hook for it too. An internal-hosted
+    app rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``
+    rather than silently accepting a value the next deploy would overwrite.
+    Postgres-backed instances only: the column is PG-only (A3), so on
+    DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
     _require_owner_or_admin(user, row)
-    if payload.description is None and payload.data_identity is None:
+    if payload.description is None and payload.data_identity is None and payload.data_package_ids is None:
         raise HTTPException(status_code=400, detail="nothing_to_update")
 
-    repo = data_apps_repo()
-    redeploy: Optional[dict] = None
-    # Identity FIRST: its DuckDB refusal (501) must land before the
-    # description write, or a mixed body would half-apply.
-    if payload.data_identity is not None:
-        _reject_linked(row)
-        if row.get("is_draft"):
-            raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
-        # The column is Postgres-only. Refuse HERE, before the no-op check
-        # below: on DuckDB a request for `'owner'` matches the implicit
-        # default and would otherwise skip `set_data_identity` (the only
-        # other place the backend is checked) and report success for a
-        # setting this instance cannot hold at all (Devin Review on #2383).
-        from src.repositories import RequiresPostgresBackend, use_pg
+    from src.repositories import RequiresPostgresBackend, use_pg
 
-        if not use_pg():
-            raise RequiresPostgresBackend("data_app.data_identity")
-        previous = data_identity_of(row)
-        if payload.data_identity != previous:
-            # The op lease is taken BEFORE the column write, so a concurrent
-            # deploy/stop/wake answers 409 `operation_in_progress` with
-            # nothing changed — never a flipped row whose container was not
-            # re-baked and whose audit row was lost to the exception path.
-            holder = require_op_lease(slug)
-            try:
+    repo = data_apps_repo()
+    redeploy: dict | None = None
+    # Setting EITHER data_identity or data_package_ids re-checks the exact
+    # broad-share/missing-grant risk below against a snapshot of the row and
+    # its current shares. Without serialization, two concurrent PATCH
+    # requests on the SAME app can each read the OTHER's pre-mutation value:
+    # e.g. request A sets data_identity="owner" while data_package_ids is
+    # still empty (passes — no packages declared yet), request B
+    # concurrently declares a package while identity is still "viewer"
+    # (passes — not owner mode yet); both writes land and the app ends up
+    # broadly shared, owner-mode, with packages declared — exactly the state
+    # `confirm_broad_share` exists to gate, reached without either request
+    # ever seeing it (Devin Review on #2599). The per-slug op lease already
+    # used to serialize a PATCH against a concurrent deploy/stop/wake
+    # (`require_op_lease`) closes this gap too: acquire it up front whenever
+    # this request can change either guarded field, re-read the row once the
+    # lease is held (Phase 1 must validate the LATEST state, not the one
+    # fetched before the lock), and hold it through the write.
+    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None
+    op_lease_holder: str | None = None
+    if mutates_guarded_fields:
+        op_lease_holder = require_op_lease(slug)
+        row = repo.get_by_slug(slug) or row
+
+    try:
+        # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
+        # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
+        # either apply in full or not at all — interleaving a check with an
+        # earlier field's write let the earlier write persist while the request
+        # as a whole still failed (Devin Review on #2599).
+        previous_identity = data_identity_of(row)
+        if payload.data_identity is not None:
+            _reject_linked(row)
+            if row.get("is_draft"):
+                raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
+            # The column is Postgres-only. Refuse HERE, before the no-op check
+            # below: on DuckDB a request for `'owner'` matches the implicit
+            # default and would otherwise skip `set_data_identity` (the only
+            # other place the backend is checked) and report success for a
+            # setting this instance cannot hold at all (Devin Review on #2383).
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.data_identity")
+
+        if payload.data_package_ids is not None:
+            # An internal-hosted app declares this in its own repo's
+            # agnes-config/tables.json, applied at deploy time — a PATCH here
+            # would silently be overwritten by the next deploy, so refuse rather
+            # than accept a value that won't stick. `linked` and `external`
+            # apps have no repo Agnes ever reads, so this is their only write
+            # path (issue #2554; external added on Devin Review on #2599).
+            if row.get("repo_mode") not in ("linked", "external"):
+                raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.data_package_ids")
+
+        if payload.data_identity is not None or payload.data_package_ids is not None:
+            # Re-check the exact risks `_guard_data_app_broad_share`
+            # (`app/api/sharing.py`) guards at share-time: setting EITHER field
+            # here can reach the same "broadly shared + owner mode + packages
+            # declared" state, or newly declare a package the existing audience
+            # has no grant on, on an app that was already shared BEFORE either
+            # field was set — states the sharing endpoint never sees again
+            # (issue #2554 — the sharing-time-only check has this exact gap).
+            from app.services.library_sharing import current_share_group_ids
+            from src.data_apps.packages import missing_package_grants
+
+            previous_package_ids = declared_package_ids_of(row)
+            effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
+            effective_package_ids = (
+                payload.data_package_ids if payload.data_package_ids is not None else previous_package_ids
+            )
+            share_group_ids = list(current_share_group_ids("data_app", slug))
+            # Both checks below only fire when THIS mutation actually WIDENS the
+            # risk — an unchanged identity (resending the already-stored value)
+            # or a narrowed/unchanged package list introduces nothing new, and
+            # demanding confirmation for a no-op made the endpoint impossible to
+            # PATCH idempotently (Devin Review on #2599, round 5).
+            identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
+            newly_added_package_ids = (
+                [p for p in payload.data_package_ids if p not in previous_package_ids]
+                if payload.data_package_ids is not None
+                else []
+            )
+            mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
+            if (
+                mutation_widens_owner_risk
+                and not payload.confirm_broad_share
+                and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "broad_share_needs_confirmation",
+                        "data_package_ids": effective_package_ids,
+                        "hint": (
+                            "This app is already shared broadly, and this update would leave it in "
+                            "'owner' data identity with data packages declared: every viewer will see "
+                            f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
+                            "their own. Resend with confirm_broad_share=true to proceed anyway."
+                        ),
+                    },
+                )
+            # The missing-grant check is identity-independent (an app queries
+            # real package tables in either mode) and only cares about PACKAGES
+            # newly declared by this mutation, not the full resulting list — a
+            # narrowed or unchanged list can never introduce a new ungranted
+            # package, and checking the full list re-flagged an already-declared
+            # package the caller had already confirmed past (Devin Review on
+            # #2599, round 5).
+            if newly_added_package_ids:
+                missing = missing_package_grants(newly_added_package_ids, share_group_ids)
+                if not payload.confirm_broad_share and missing:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "error": "recipient_missing_package_grant",
+                            "missing_package_grants": missing,
+                            "hint": (
+                                "This app is already shared broadly, and this update would newly declare "
+                                "data package(s) that one or more of the existing audience's groups do not "
+                                "hold a grant on: "
+                                + "; ".join(
+                                    f"{package_id} (missing for {', '.join(sorted(groups))})"
+                                    for package_id, groups in sorted(missing.items())
+                                )
+                                + ". Resend with confirm_broad_share=true to proceed anyway, or grant those "
+                                "groups access to the missing package(s) first."
+                            ),
+                        },
+                    )
+
+        # --- Phase 2: every check passed — now write. ---
+        # Identity FIRST: a redeploy failure leaves the row in `error`, which a
+        # subsequent description/package write should still be allowed to land
+        # on top of (they're independent columns) — order here is not a
+        # validation concern anymore, just a legacy write ordering kept as-is.
+        if payload.data_identity is not None:
+            if payload.data_identity != previous_identity:
                 repo.set_data_identity(slug, payload.data_identity)  # RequiresPostgresBackend -> 501 on DuckDB
                 redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
                 _audit(
@@ -1504,16 +1743,27 @@ async def patch_data_app(
                     user["id"],
                     "data_app.data_identity_changed",
                     f"data_app:{slug}",
-                    {"from": previous, "to": payload.data_identity, "redeploy": redeploy},
+                    {"from": previous_identity, "to": payload.data_identity, "redeploy": redeploy},
                 )
-            finally:
-                release_op_lease(slug, holder)
-        else:
-            redeploy = {"triggered": False}
+            else:
+                redeploy = {"triggered": False}
 
-    if payload.description is not None:
-        repo.set_description_override(slug, payload.description)
-        _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
+        if payload.description is not None:
+            repo.set_description_override(slug, payload.description)
+            _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
+
+        if payload.data_package_ids is not None:
+            repo.set_data_package_ids(slug, payload.data_package_ids)
+            _audit(
+                conn,
+                user["id"],
+                "data_app.set_data_package_ids",
+                f"data_app:{slug}",
+                {"count": len(payload.data_package_ids)},
+            )
+    finally:
+        if op_lease_holder is not None:
+            release_op_lease(slug, op_lease_holder)
 
     out = _serialize(_get_row_or_404(slug))
     if redeploy is not None:
@@ -1527,13 +1777,42 @@ async def create_data_app(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    """Create a data app — one Agnes HOSTS, or one it only links to.
+
+    ``repo_mode='internal'`` (default) serves the app's git repo itself;
+    ``'external'`` clones the repo at ``repo_url``. Both end in a container
+    Agnes runs.
+
+    ``repo_mode='linked'`` (#2345) is the third shape: the app already runs
+    somewhere else and Agnes catalogues and governs it — an ``external_url``,
+    RBAC grants, a description, and nothing else. The row is ``managed=false``
+    with no ``source_ref``, which is what separates it from a linked row the
+    MCP-source ingest reconciler created: an operator's link has no upstream to
+    disappear, so ``soft_delete_missing_linked`` must never retire it. There is
+    no repo, container, service token, git credential or idle reaping — the
+    hosted-only routes answer 400 ``linked_app_not_hosted`` (``_reject_linked``)
+    and the hosted-only create fields are refused here by name.
+    """
     _feature_gate()
     if not SLUG_RE.match(payload.slug):
         raise HTTPException(status_code=400, detail="invalid_slug")
     if payload.slug in RESERVED_SLUGS:
         raise HTTPException(status_code=400, detail="reserved_slug")
-    if payload.repo_mode not in ("internal", "external"):
+    if payload.repo_mode not in ("internal", "external", "linked"):
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
+    linked = payload.repo_mode == "linked"
+    if linked:
+        external_url = _validate_linked_create(payload)
+    elif (payload.external_url or "").strip():
+        # Not a silent drop: a hosted app's URL is the one Agnes serves it at,
+        # so a caller who passed external_url meant a linked app and would
+        # otherwise get a hosted row whose URL is not the one they gave.
+        #
+        # Value-based on purpose, unlike the linked side's `model_fields_set`
+        # check above: `""` is this field's spelling of "absent", so a client
+        # that posts a full body with empty strings states no intent to link —
+        # whereas `repo_branch: "main"` on a linked create states a branch.
+        raise HTTPException(status_code=400, detail="external_url_requires_linked")
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
     cfg = _effective_config()
@@ -1554,6 +1833,33 @@ async def create_data_app(
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
 
         repo = data_apps_repo()
+        if linked:
+            try:
+                app_id = repo.create_linked(
+                    slug=payload.slug,
+                    name=payload.name,
+                    description=payload.description,
+                    external_url=external_url,
+                    # No ingest provenance: nothing syncs this row. NULL rather
+                    # than '' so two hand-linked rows never collide in
+                    # get_by_source_ref.
+                    source_ref=None,
+                    owner_user_id=user["id"],
+                    managed=False,
+                )
+            except (duckdb.ConstraintException, sa_exc.IntegrityError):
+                raise HTTPException(status_code=409, detail="slug_exists")
+            _audit(
+                conn,
+                user["id"],
+                "data_app.link_create",
+                f"data_app:{payload.slug}",
+                {"name": payload.name, "external_url": external_url},
+            )
+            # No git_url: there is no repo to push to. `url` is where the app
+            # actually lives, matching `_serialize`'s `url` for a linked row.
+            return {"id": app_id, "slug": payload.slug, "kind": "linked", "url": external_url}
+
         kwargs: dict[str, Any] = dict(
             slug=payload.slug,
             name=payload.name,
@@ -1578,10 +1884,54 @@ async def create_data_app(
 
         public = get_public_url()
         git_url = f"{public}/data-apps.git/{payload.slug}" if public else f"/data-apps.git/{payload.slug}"
-        return {"id": app_id, "slug": payload.slug, "git_url": git_url}
+        return {"id": app_id, "slug": payload.slug, "kind": "hosted", "git_url": git_url}
     finally:
         if lease_held:
             _release_create_lease(lease_name, holder)
+
+
+def app_detail_payload(slug: str, user: dict, conn) -> dict | None:
+    """The hosted-app Library detail: state and URL (spec §3.3), same shape
+    `GET /api/data-apps/{slug}` returns. Returns ``None`` for a missing,
+    hidden, or unviewable app rather than raising — the two 404/403 cases
+    the route distinguishes collapse to one "not found" for the Library
+    (RBAC-hidden rows must not leak existence), matching every other
+    `_DETAIL_BUILDERS` entry. `conn` is accepted for signature symmetry and
+    unused — `data_apps_repo()`/`can_view_data_app` manage their own
+    connections.
+    """
+    if not _feature_enabled_for_library():
+        return None
+    row = data_apps_repo().get_by_slug(slug)
+    if not row or row.get("state") == "linked_hidden":
+        return None
+    if not _can_view(user, row):
+        return None
+    out = _serialize(row)
+    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+        out["drafts"] = [
+            {
+                "id": d["id"],
+                "slug": d["slug"],
+                "branch": d["draft_branch"],
+                "state": d["state"],
+                "url": _app_url(d["slug"], _effective_config()),
+            }
+            for d in data_apps_repo().list_drafts(row["id"])
+        ]
+    return out
+
+
+def _feature_enabled_for_library() -> bool:
+    """Same gate `_feature_gate()` enforces (`data_apps.enabled`), without
+    the `HTTPException` — `app_detail_payload` reports "not found" for a
+    disabled feature exactly like a missing row, never a raised error the
+    Library's shared `_not_found()` wrapper would have to catch."""
+    try:
+        _feature_gate()
+    except HTTPException:
+        return False
+    return True
 
 
 @router.get("/{slug}")
@@ -1629,7 +1979,7 @@ async def deploy_data_app(
     holder = require_op_lease(slug)
     try:
         repo = data_apps_repo()
-        deploy_check_result: Optional[CheckReport] = None
+        deploy_check_result: CheckReport | None = None
         if payload.mode == "dev":
             # Dev-mode deploys serve the draft's pinned `draft_branch` straight
             # from the parent's repo — `build_config_json` already selects it
@@ -1845,7 +2195,7 @@ async def create_preview_grant(
         # (create_access_token claims, repo validation) as a bad app name;
         # those must keep surfacing as 500s (Devin Review on this PR).
         raise HTTPException(status_code=400, detail="slug_not_cookie_safe")
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=_PREVIEW_TOKEN_TTL_S)
+    expires_at = datetime.now(UTC) + timedelta(seconds=_PREVIEW_TOKEN_TTL_S)
     _audit(conn, user["id"], "data_app.preview_grant", f"data_app:{slug}", {})
     # Install the cookie via a real Set-Cookie response header, not just the JSON
     # body: the cookie is `HttpOnly`, and a browser silently discards an HttpOnly
@@ -2344,7 +2694,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     _feature_gate()
     user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)
     # `via_preview` is already pinned to THIS slug by the resolver's scope
     # check, which is what makes skipping the grant check safe here.
@@ -2396,7 +2746,7 @@ RUNNER_TOKEN_MIN_LENGTH = 32
 _MAX_RUNNER_EVENT_PARAMS_BYTES = 2048
 
 
-def _check_runner_token(x_runner_token: Optional[str]) -> None:
+def _check_runner_token(x_runner_token: str | None) -> None:
     """Constant-time shared-secret check.
 
     This route sits on the public ``/api/data-apps`` router, not a
@@ -2414,7 +2764,7 @@ def _check_runner_token(x_runner_token: Optional[str]) -> None:
 @router.post("/runner-events", status_code=204)
 async def record_runner_event(
     payload: RunnerEventPayload,
-    x_runner_token: Optional[str] = Header(default=None),
+    x_runner_token: str | None = Header(default=None),
 ) -> Response:
     """Receive a best-effort container-lifecycle event report from
     apps-runner (Wave 2 — audit-coverage plan, Task 3).
@@ -2474,13 +2824,13 @@ async def reap_idle_data_apps(
     _feature_gate()
     repo = data_apps_repo()
     reaped: list[str] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for row in repo.list(state="running", limit=100000):
         last_request_at = row.get("last_request_at")
         if last_request_at is None:
             continue
         if last_request_at.tzinfo is None:
-            last_request_at = last_request_at.replace(tzinfo=timezone.utc)
+            last_request_at = last_request_at.replace(tzinfo=UTC)
         if (now - last_request_at).total_seconds() <= row["idle_timeout_s"]:
             continue
         # Non-blocking: a row with a deploy/stop/wake already in flight is
@@ -2523,7 +2873,7 @@ async def reap_idle_data_apps(
         if updated_at is None:
             continue
         if updated_at.tzinfo is None:
-            updated_at = updated_at.replace(tzinfo=timezone.utc)
+            updated_at = updated_at.replace(tzinfo=UTC)
         if (now - updated_at).total_seconds() <= _DEPLOY_STALE_TIMEOUT_S:
             continue
         ready = False
@@ -2569,7 +2919,7 @@ async def reap_idle_data_apps(
         if updated_at is None:
             continue
         if updated_at.tzinfo is None:
-            updated_at = updated_at.replace(tzinfo=timezone.utc)
+            updated_at = updated_at.replace(tzinfo=UTC)
         if (now - updated_at).total_seconds() <= _DEPLOY_STALE_TIMEOUT_S:
             continue
         # Probe WITHOUT the op lease. `updated_at` is only bumped by

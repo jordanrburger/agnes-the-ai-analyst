@@ -35,6 +35,18 @@ def tmp_config(tmp_path, monkeypatch):
 #: the bug this file exists for.
 RUNNER_FRAMES = [
     {"type": "ready"},
+    # An approval round-trip the way the runner's ApprovalGate emits it — the
+    # request, then its resolution — so the seam is crossed by a human-input
+    # card too, not only by text and tool frames.
+    {
+        "type": "approval_request",
+        "request_id": "appr-1",
+        "tool": "Bash",
+        "command": "echo hi",
+        "reason": "shell command",
+        "timeout_seconds": 300,
+    },
+    {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
     {"type": "token", "text": "Monthly "},
     {"type": "token", "text": "Recurring "},
     {"type": "token", "text": "Revenue."},
@@ -150,6 +162,75 @@ def test_the_chain_carries_the_tool_name_the_runner_named(monkeypatch):
     result = _send_turn("sess-e2e", "run it", live_render=False)
     starts = [e for e in result.events if e.get("type") == "TOOL_CALL_START"]
     assert [e["name"] for e in starts] == ["bash"]
+
+
+def test_the_chain_carries_an_approval_round_trip(monkeypatch):
+    """The `approval_request`/`approval_resolved` pair added to `RUNNER_FRAMES`
+    must actually cross the seam, not just ride along unobserved — confirmed
+    by mutation: patching `frame_to_agui` to drop both frame types (return
+    `None`) leaves every other test in this file green, so only an assertion
+    that reads `result.events` for these two event types catches a mapper
+    regression that silently swallows human-input cards.
+    """
+    from cli.commands.chat import _send_turn
+
+    _install_wire(monkeypatch, _wire_bytes(RUNNER_FRAMES))
+    result = _send_turn("sess-e2e", "What is MRR?", live_render=False)
+    cards = [e for e in result.events if e.get("type", "").startswith("APPROVAL_")]
+    assert [e["type"] for e in cards] == ["APPROVAL_REQUEST", "APPROVAL_RESOLVED"]
+    assert {e["request_id"] for e in cards} == {"appr-1"}
+    assert cards[0]["tool"] == "Bash"
+    assert cards[1]["decision"] == "allow"
+    # The card must not eat the answer that follows it on the same wire.
+    assert result.answer == "Monthly Recurring Revenue."
+
+
+def test_a_watchdog_partial_answer_reaches_the_client_before_the_error(monkeypatch):
+    """Devin review round 8: the idle watchdog saves the partial answer, but it
+    used to emit it AFTER its `error` — and `RUN_ERROR` is terminal for this
+    stream's consumers, so the saved text never reached the turn that produced
+    it. The runner emits the partial first now; this pins the wire order the
+    client actually depends on."""
+    from cli.commands.chat import _send_turn
+
+    frames = [
+        {"type": "ready"},
+        {"type": "token", "text": "first half"},
+        {"type": "assistant_message", "content": "first half of the analysis"},
+        {"type": "error", "kind": "turn_idle_timeout", "message": "no agent activity for 300s"},
+        {"type": "done"},
+    ]
+    _install_wire(monkeypatch, _wire_bytes(frames))
+    result = _send_turn("sess-e2e", "hang", live_render=False)
+
+    types = [e["type"] for e in result.events]
+    assert "TEXT_MESSAGE_END" in types, "the saved partial answer never reached the client"
+    assert types.index("TEXT_MESSAGE_END") < types.index("RUN_ERROR"), types
+    ends = [e for e in result.events if e["type"] == "TEXT_MESSAGE_END"]
+    assert ends[0]["content"] == "first half of the analysis"
+    assert result.error == "no agent activity for 300s"
+    # What the CLI SHOWS stays what actually streamed (its own documented
+    # rule); the trailing full content wins only when nothing visible did.
+    assert result.answer == "first half"
+
+
+def test_a_watchdog_partial_is_the_answer_when_nothing_streamed(monkeypatch):
+    """The case that motivates the ordering: a turn that produced text only in
+    its trailing frame. After the error that frame is unreachable; before it,
+    it IS the answer the caller gets."""
+    from cli.commands.chat import _send_turn
+
+    frames = [
+        {"type": "ready"},
+        {"type": "assistant_message", "content": "the half I had time to write"},
+        {"type": "error", "kind": "turn_idle_timeout", "message": "no agent activity for 300s"},
+        {"type": "done"},
+    ]
+    _install_wire(monkeypatch, _wire_bytes(frames))
+    result = _send_turn("sess-e2e", "hang", live_render=False)
+
+    assert result.answer == "the half I had time to write"
+    assert result.error == "no agent activity for 300s"
 
 
 def test_an_error_frame_surfaces_as_a_turn_error(monkeypatch):

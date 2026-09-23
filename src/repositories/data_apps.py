@@ -16,7 +16,8 @@ for the same pattern).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import builtins
+from typing import Any
 from uuid import uuid4
 
 import duckdb
@@ -76,9 +77,15 @@ class DataAppsRepository:
     _SELECT = ", ".join(_COLS)
 
     @staticmethod
-    def effective_description(row: Dict[str, Any]) -> str:
-        """Admin override wins over the synced description (linked apps)."""
-        return row.get("description_override") or row.get("description") or ""
+    def effective_description(row: dict[str, Any]) -> str:
+        """The description a reader sees — see
+        ``src/data_apps/description.py`` for the rule (an empty override is a
+        deliberate clear, ``None`` means no override). Kept as a staticmethod
+        on both repositories so existing callers are unaffected; the rule has
+        one definition."""
+        from src.data_apps.description import effective_description
+
+        return effective_description(row)
 
     def create(
         self,
@@ -121,24 +128,24 @@ class DataAppsRepository:
         )
         return app_id
 
-    def get(self, app_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, app_id: str) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE id = ?", [app_id]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
-    def get_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE slug = ?", [slug]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
     def list(
         self,
         *,
-        owner_user_id: Optional[str] = None,
-        state: Optional[str] = None,
+        owner_user_id: str | None = None,
+        state: str | None = None,
         include_drafts: bool = True,
         limit: int = 1000,
-    ) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
+    ) -> builtins.list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)
@@ -190,7 +197,7 @@ class DataAppsRepository:
         )
         return app_id
 
-    def list_drafts(self, parent_app_id: str) -> List[Dict[str, Any]]:
+    def list_drafts(self, parent_app_id: str) -> builtins.list[dict[str, Any]]:
         rows = self.conn.execute(
             f"SELECT {self._SELECT} FROM data_apps WHERE parent_app_id = ? "
             "AND is_draft = TRUE ORDER BY created_at DESC",
@@ -224,7 +231,7 @@ class DataAppsRepository:
     def touch_last_request(self, app_id: str) -> None:
         self.conn.execute("UPDATE data_apps SET last_request_at = now() WHERE id = ?", [app_id])
 
-    def list_idle(self, older_than_s: int) -> List[Dict[str, Any]]:
+    def list_idle(self, older_than_s: int) -> builtins.list[dict[str, Any]]:
         rows = self.conn.execute(
             f"SELECT {self._SELECT} FROM data_apps WHERE state = 'running' "
             "AND last_request_at IS NOT NULL "
@@ -240,7 +247,7 @@ class DataAppsRepository:
 
     # ── linked (externally-hosted) apps — v108 ─────────────────────────────
 
-    def get_by_source_ref(self, source_ref: str) -> Optional[Dict[str, Any]]:
+    def get_by_source_ref(self, source_ref: str) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE source_ref = ?", [source_ref]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
@@ -250,22 +257,33 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: str,
+        source_ref: Optional[str],
         description: str = "",
         owner_user_id: str = "system",
+        managed: bool = True,
     ) -> str:
         """Insert a ``repo_mode='linked'`` row (no git repo / runtime).
 
-        ``managed=TRUE`` marks it sync-owned; ``state='linked'`` is fixed (linked
-        apps have no deploy lifecycle). Returns the generated ``app_<uuid12>`` id.
+        ``state='linked'`` is fixed (linked apps have no deploy lifecycle).
+        Returns the generated ``app_<uuid12>`` id.
+
+        ``managed`` says who owns the row's CONTENT. ``True`` (the ingest
+        reconciler's rows) means a sync refreshes name/description/url and may
+        retire the row when its upstream app disappears. ``False`` (an
+        operator's own ``POST /api/data-apps`` link, #2345) means nobody but
+        the owner/Admin ever writes it — ``soft_delete_missing_linked`` skips
+        it, so a sweep for some connection can never hide an app no sync
+        created. Such a row carries ``source_ref=None``: it has no ingest
+        provenance, and NULL (rather than ``''``) keeps ``get_by_source_ref``
+        from matching an arbitrary operator row once two of them exist.
         """
         app_id = "app_" + uuid4().hex[:12]
         self.conn.execute(
             "INSERT INTO data_apps"
             "(id, slug, name, description, owner_user_id, repo_mode, state, managed,"
             " external_url, source_ref) "
-            "VALUES (?, ?, ?, ?, ?, 'linked', 'linked', TRUE, ?, ?)",
-            [app_id, slug, name, description, owner_user_id, external_url, source_ref],
+            "VALUES (?, ?, ?, ?, ?, 'linked', 'linked', ?, ?, ?)",
+            [app_id, slug, name, description, owner_user_id, managed, external_url, source_ref],
         )
         return app_id
 
@@ -278,7 +296,7 @@ class DataAppsRepository:
         external_url: str,
         description: str = "",
         owner_user_id: str = "system",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Insert-or-update a linked app keyed by ``source_ref``.
 
         On update: refresh ``name``/``description``/``external_url`` and
@@ -307,12 +325,12 @@ class DataAppsRepository:
     def list_linked(
         self,
         *,
-        source_ref_prefix: Optional[str] = None,
+        source_ref_prefix: str | None = None,
         include_hidden: bool = False,
         limit: int = 1000,
-    ) -> List[Dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
-        params: List[Any] = []
+        params: list[Any] = []
         if not include_hidden:
             clauses.append("state = 'linked'")
         if source_ref_prefix is not None:
@@ -325,13 +343,17 @@ class DataAppsRepository:
         ).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 
-    def soft_delete_missing_linked(self, *, source_ref_prefix: str, keep_source_refs: List[str]) -> int:
+    def soft_delete_missing_linked(self, *, source_ref_prefix: str, keep_source_refs: builtins.list[str]) -> int:
         """Hide active linked rows for one connection whose ``source_ref`` is not
         in ``keep_source_refs`` (i.e. the app disappeared upstream). Scoped by
         ``source_ref_prefix`` so one connection's reconcile never touches
-        another's rows. Returns the number hidden."""
+        another's rows, and by ``managed`` so it never touches a row an
+        operator linked by hand (#2345) — that row has no upstream to
+        disappear, and nothing but its owner/Admin may retire it. Returns the
+        number hidden."""
         active = self.conn.execute(
-            "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' AND state = 'linked' AND source_ref LIKE ?",
+            "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' AND state = 'linked' "
+            "AND managed = TRUE AND source_ref LIKE ?",
             [source_ref_prefix + "%"],
         ).fetchall()
         keep = set(keep_source_refs)
@@ -344,12 +366,12 @@ class DataAppsRepository:
             placeholders = ",".join("?" for _ in to_hide)
             self.conn.execute(
                 f"UPDATE data_apps SET state = 'linked_hidden', updated_at = now() "
-                f"WHERE source_ref IN ({placeholders})",
+                f"WHERE managed = TRUE AND source_ref IN ({placeholders})",
                 to_hide,
             )
         return len(to_hide)
 
-    def set_description_override(self, slug: str, text: Optional[str]) -> bool:
+    def set_description_override(self, slug: str, text: str | None) -> bool:
         """Set (or clear, with ``None``) the admin description override on a
         managed row. Returns False if the slug does not exist."""
         if self.get_by_slug(slug) is None:
@@ -370,3 +392,14 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.data_identity")
+
+    def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
+        """``data_package_ids`` is a Postgres-only column (A3 ratchet —
+        Alembic revision 0123, no DuckDB ladder step). Present on this side
+        only so the method-parity contract holds; it always refuses, typed,
+        and the app-wide handler turns that into a clean 501 rather than a
+        500. Rows read from this backend lack the key and every reader
+        defaults it to ``[]`` (``src.data_apps.packages.declared_package_ids_of``)."""
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_package_ids")

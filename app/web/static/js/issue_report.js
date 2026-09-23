@@ -350,8 +350,6 @@
     }
     var bodyEl = document.getElementById("issue-body");
     var body = (bodyEl.value || "").trim();
-    var kindEl = dlg.querySelector('input[name="issue-kind"]:checked');
-    var kind = kindEl ? kindEl.value : "bug";
     var wantShot = document.getElementById("issue-screenshot").checked;
     var btn = document.getElementById("issue-submit");
     btn.disabled = true;
@@ -361,7 +359,6 @@
         var payload = {
         title: title,
         body: body || null,
-        kind: kind,
         page_url: pageUrl(),
         context: envelope(v),
         // Tells the mirror a screenshot is on its way, so the operator
@@ -424,7 +421,7 @@
         var fbText = document.getElementById("issue-fallback-text");
         if (fb && fbText) {
           fb.hidden = false;
-          fbText.value = "[" + kind + "] " + title + "\n\n" + body + "\n\nPage: " + pageUrl();
+          fbText.value = title + "\n\n" + body + "\n\nPage: " + pageUrl();
         }
         btn.disabled = false;
       });

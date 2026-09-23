@@ -121,7 +121,8 @@ normalised before comparison, as are credential-only differences and
 driver-prefix variants (`postgresql://` vs `postgresql+psycopg://`). Operators
 do not need to format URLs identically — they just need to ensure the target
 URL actually points to a different database instance. The error is a
-**400 Bad Request** with code `url_alias_same_db`.
+**400 Bad Request** whose `detail` says the source and target URL alias the
+same Postgres database (there is no separate machine-readable code).
 
 ## URL redaction
 
@@ -342,7 +343,7 @@ docker compose exec postgres psql -U agnes -d agnes \
   -c "SELECT version_num FROM alembic_version;"
 ```
 
-Compare against the latest revision in `alembic/versions/` shipped with the
+Compare against the latest revision in `migrations/versions/` shipped with the
 release (the highest `NNNN_` prefix).
 
 **Row-count sanity for one migrated table** — compare PG to the DuckDB
@@ -361,7 +362,7 @@ print(c.execute('SELECT count(*) FROM users').fetchone())
 
 The two counts should match. Repeat for `audit_log`, `table_registry`,
 `sync_state`, and any other table the data-migrate script copies (see
-`scripts/migrate_duckdb_to_pg.py` for the full list).
+`TASKS` in `scripts/migrate_duckdb_to_pg/__init__.py` for the full list).
 
 ---
 
@@ -574,7 +575,7 @@ password is confirmed in use.
 | `migrate` exits non-zero, `app` refuses to start | Failed `alembic upgrade head` — constraint violation, missing extension, or a data-shape conflict against an existing PG | `cd /opt/agnes && docker compose logs migrate`; address the offending revision (often a hand-applied schema change on a managed PG); re-run `docker compose up -d`. |
 | `data-migrate` hangs > 5 min | Very large `audit_log`, a stuck PG lock, or DuckDB file held open by another process | `docker compose logs -f data-migrate`; if a single table is the culprit, run the script manually with `--only <table>` to triage: `docker compose run --rm data-migrate python -m scripts.migrate_duckdb_to_pg --only audit_log`. |
 | `/data/postgres` permission denied at container boot | Startup-script didn't run, or ran without the `chown -R 70:70 /data/postgres` step (older infra pin) | SSH in: `sudo chown -R 70:70 /data/postgres && cd /opt/agnes && docker compose restart postgres`. |
-| Disk full on `/data` | PG data + DuckDB snapshot + parquet uploads exceed the data-disk size | Resize the `data` disk in your customer infra TF (the `data_disk_size_gb` variable on the `customer-instance` module); `terraform apply`; reboot the VM so the kernel picks up the larger device, then `sudo resize2fs /dev/disk/by-id/google-data-1` (or your distro's equivalent) to grow the filesystem. |
+| Disk full on `/data` | PG data + DuckDB snapshot + parquet uploads exceed the data-disk size | Raise `data_disk_gb` on the `customer-instance` module; `terraform apply` grows the disk in place and leaves the VM running. Then `sudo resize2fs /dev/disk/by-id/google-data` on the VM — ext4 grows online, with the containers still serving. (The startup script does this at boot, but the VM resource ignores startup-script changes, so a VM provisioned on an older module version only picks it up on a replacement.) |
 | `psql: FATAL: password authentication failed for user "agnes"` after a rotation | `/opt/agnes/.env` updated but the PG role's password wasn't changed inside the database | `docker compose exec postgres psql -U agnes -d agnes -c "ALTER ROLE agnes WITH PASSWORD '<new>';"` — see the rotation section above. |
 | App logs show `sqlalchemy.exc.OperationalError: connection refused` | `postgres` service is unhealthy or still starting | `docker compose ps` — if postgres is restarting, `docker compose logs postgres`; if it's healthy but the app can't reach it, confirm `DATABASE_URL` host is `postgres` (the compose service name), not `localhost`. |
 | `COMPOSE_FILE` env not honored — overlay services missing | Older `agnes-auto-upgrade.sh` (pre-Task 2B.1) that didn't `export COMPOSE_FILE` from `/opt/agnes/.env` | Pull the latest `agnes-auto-upgrade.sh` from the upstream `scripts/ops/` directory and replace `/usr/local/bin/agnes-auto-upgrade.sh`; or invoke `docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.host-mount.yml up -d` explicitly once to recover. |

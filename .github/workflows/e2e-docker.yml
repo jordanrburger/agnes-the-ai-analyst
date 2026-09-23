@@ -53,14 +53,14 @@ jobs:
       # unset, so every @real_llm test skips).
       ANTHROPIC_API_KEY: sk-ant-placeholder-fake-agent-mode
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
       - name: Install Python deps (from uv.lock)
         run: |
@@ -104,16 +104,16 @@ jobs:
         if: env.ANTHROPIC_API_KEY == ''
         run: echo "::notice::ANTHROPIC_API_KEY secret not set — skipping the real-LLM leg"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.ANTHROPIC_API_KEY != ''
 
       - name: Set up Python 3.11
         if: env.ANTHROPIC_API_KEY != ''
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         if: env.ANTHROPIC_API_KEY != ''
 
       - name: Install Python deps (from uv.lock)

@@ -1,6 +1,4 @@
 """``/me/issues`` and ``/admin/issues`` — the reporter and admin-queue web
-
-import re
 pages for issue reports (issue reporting, step 3 of the design, pulled
 forward on its own — see docs/superpowers/specs/2026-09-09-issue-reporting-
 step1-design.md). Both are static shells: list/detail/comment/resolve are
@@ -29,6 +27,15 @@ def _auth_client(seeded_app, token: str):
     return client
 
 
+def _headers(html: str) -> list[str]:
+    """The list table's header cells, in order. Category is absent from both:
+    the seeded instance has no tracker that categorizes. The row's own order
+    is pinned in `tests/test_issue_row_identity.py`."""
+    thead = html[html.index('id="iss-table"') :]
+    thead = thead[: thead.index("</thead>")]
+    return re.findall(r"<th>([^<]*)</th>", thead)
+
+
 class TestMeIssuesPage:
     def test_renders_for_entitled_user(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
@@ -48,6 +55,7 @@ class TestMeIssuesPage:
         assert "My reports" in html
         # The reporter's own filings, not the admin queue's Reporter column.
         assert "<th>Reporter</th>" not in html
+        assert _headers(html) == ["ID", "Title", "Status", "Updated", "Created"]
 
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
@@ -79,7 +87,7 @@ class TestAdminIssuesPage:
 
         assert 'id="iss-page"' in html
         assert 'data-mode="admin"' in html
-        assert "<th>Reporter</th>" in html
+        assert _headers(html) == ["ID", "Title", "Reporter", "Status", "Updated", "Created"]
         assert 'id="iss-resolve-btn"' in html
         assert "issue_pages.js" in html
         assert "Issue reports" in html
@@ -226,16 +234,26 @@ class TestEveryAsyncPathIsGuarded:
         assert "var generation = ++listGeneration;" in src
         assert "generation !== listGeneration" in src
 
-    def test_comment_and_resolve_pin_the_issue_and_the_opening(self):
-        """Both used to read `currentDetailId` in their callbacks, so a
-        response landing after the user switched reports wrote into the wrong
-        drawer — while the server had correctly stored it on the original."""
+    def test_every_drawer_action_pins_the_issue_and_the_opening(self):
+        """Comment and resolve both used to read `currentDetailId` in their
+        callbacks, so a response landing after the user switched reports
+        wrote into the wrong drawer — while the server had correctly stored
+        it on the original.
+
+        Counted against the number of `postJson(` CALL SITES rather than
+        against a hard-coded number. A hard-coded count only fires when
+        somebody pins correctly and forgets to bump it, and stays silent on
+        the actual bug — a new action that pins nothing leaves the count
+        where it was. Tied to the call sites, an unpinned fourth action
+        fails here on the day it is written.
+        """
         src = self._source()
-        assert src.count("var issueId = currentDetailId;") == 2
-        assert src.count("var generation = detailGeneration;") == 2
+        actions = src.count('postJson("')  # call sites; the definition is `function postJson(url,`
+        assert actions >= 3, "comment, resolve and clear-external at least"
+        assert src.count("var issueId = currentDetailId;") == actions
+        assert src.count("var generation = detailGeneration;") == actions
         # the request itself must address the pinned id, not the live one
-        assert 'encodeURIComponent(currentDetailId) + "/comments"' not in src
-        assert 'encodeURIComponent(currentDetailId) + "/resolve"' not in src
+        assert "encodeURIComponent(currentDetailId)" not in src
 
     def test_a_dropped_connection_never_strands_a_spinner(self):
         """`getJson` rejects on transport failure rather than returning a
@@ -314,3 +332,105 @@ class TestAnOversizedScreenshotFilesNothing:
 
     def test_the_message_says_nothing_was_filed(self):
         assert "Nothing was filed." in self._source()
+
+
+class TestTheAdminQueueSaysWhenNothingIsMirrored:
+    """#2655: reports pile up locally, every row's tracker link is empty, and
+    the page that shows them says nothing about why.
+
+    The second surface beside the once-per-process log line in
+    ``app/support_config.py``, chosen because an operator reads this page and
+    does not tail the log. Same two-part condition as the log: reports exist
+    AND the mirror cannot run. An instance that deliberately mirrors nowhere
+    and has no reports sees nothing, which is what keeps it from nagging.
+    """
+
+    def _render(self, seeded_app, monkeypatch, gap):
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr("app.web.router._support_mirror_gap", lambda: gap)
+        client = _auth_client(seeded_app, seeded_app["admin_token"])
+        try:
+            return client.get("/admin/issues").text
+        finally:
+            client.cookies.clear()
+
+    def test_it_names_the_variables_and_says_what_each_is_for(self, seeded_app, monkeypatch):
+        html = self._render(
+            seeded_app,
+            monkeypatch,
+            [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint"), ("AGNES_SUPPORT_CUTOVER_AT", "the instant")],
+        )
+        assert "Some reports here are waiting for a tracker" in html
+        assert "AGNES_SUPPORT_INTAKE_URL" in html
+        assert "the https endpoint" in html
+        assert "AGNES_SUPPORT_CUTOVER_AT" in html
+        assert "the instant" in html
+
+    def test_nothing_renders_when_there_is_no_gap(self, seeded_app, monkeypatch):
+        html = self._render(seeded_app, monkeypatch, [])
+        assert "Some reports here are waiting for a tracker" not in html
+        assert "AGNES_SUPPORT_" not in html
+
+    def test_it_does_not_claim_the_whole_queue(self, seeded_app, monkeypatch):
+        """One waiting report does not make every row unmirrored. The notice
+        is rendered beside a table that may be showing tracker keys, so it
+        speaks for the reports that are waiting and says so."""
+        html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
+        assert "Nothing here is mirrored" not in html
+        assert "already carrying a tracker key are unaffected" in html
+
+    def test_it_does_not_read_as_a_fault_to_fix(self, seeded_app, monkeypatch):
+        """Mirroring nowhere is a valid configuration and most instances are
+        in it. The notice answers a question; it must not demand an action."""
+        html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
+        assert "is a valid choice" in html
+
+    def test_the_reporter_page_never_shows_it(self, seeded_app, monkeypatch):
+        """`/me/issues` is a reporter's own filings. Instance configuration is
+        not theirs to see and not theirs to act on.
+
+        Two assertions, because the rendered page alone would stay green if
+        somebody added the context key to the `/me/issues` route: the template
+        must not reference it either, which is what actually makes the notice
+        admin-only rather than a check someone can forget.
+        """
+        from pathlib import Path
+
+        reporter_template = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "me_issues.html"
+        ).read_text(encoding="utf-8")
+        assert "support_mirror_gap" not in reporter_template
+
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr(
+            "app.web.router._support_mirror_gap", lambda: [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")]
+        )
+        client = _auth_client(seeded_app, seeded_app["analyst_token"])
+        try:
+            html = client.get("/me/issues").text
+        finally:
+            client.cookies.clear()
+        assert "AGNES_SUPPORT_" not in html
+
+
+class TestBothPagesOpenOnEveryUnresolvedReport:
+    """The filter tab is `active`, not the literal status `open`.
+
+    The list narrows on exact equality server-side, so a tab sending `open`
+    would hide a report the support tracker moved to `awaiting_customer` on
+    the one screen its reporter opens to find out whether anyone has answered.
+
+    The template is what a CLICK sends, which is why it is asserted here;
+    `tests/test_issue_deeplink.py` drives the shipped JS and pins what the
+    FIRST load asks for, and the badge each status renders.
+    """
+
+    def test_the_open_tab_does_not_filter_on_the_literal_status(self):
+        from pathlib import Path
+
+        for page in ("me_issues.html", "admin_issues.html"):
+            tabs = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / page).read_text(
+                encoding="utf-8"
+            )
+            assert 'data-status="active"' in tabs, page
+            assert 'data-status="open"' not in tabs, page

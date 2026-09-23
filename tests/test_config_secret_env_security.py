@@ -38,6 +38,15 @@ import pytest
 
 from src.orchestrator import SyncOrchestrator
 from src.orchestrator_security import _CONFIG_SECRET_ONLY_ENVS, _DEFAULT_TOKEN_ENVS
+from tests._remote_attach_gate_util import allow_every_remote_source
+
+
+@pytest.fixture(autouse=True)
+def _registry_gate_open(monkeypatch):
+    """#2587 — see tests/_remote_attach_gate_util.py. This file's subject is
+    what the attach path does once a source is known to still be registered."""
+    allow_every_remote_source(monkeypatch)
+
 
 CONFIG_ONLY_SECRETS = sorted(_CONFIG_SECRET_ONLY_ENVS)
 

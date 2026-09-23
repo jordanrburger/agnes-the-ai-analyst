@@ -191,3 +191,48 @@ def mask_engine_sql(
         else:
             i += 1
     return "".join(out)
+
+
+def strip_trailing_statement_separator(body: str, masked: str, *, separator: str = ";") -> str:
+    """Blank the LAST *separator* character in *masked*, if it is the final
+    non-whitespace character, from *body* — tolerating exactly one trailing
+    statement terminator as a formatting habit rather than a second
+    statement.
+
+    *masked* must be a length-preserving masked copy of *body* (comments
+    and/or literals blanked, per whichever lexer the caller's dialect needs —
+    see ``mask_engine_sql`` or the DuckDB guard scanner in
+    ``app/api/query.py``), so an index into *masked* indexes *body* directly.
+    Blanking with a space rather than deleting keeps that true for a caller
+    that re-masks or re-indexes the result afterwards.
+
+    Naively removing the LAST ``;`` in the raw text picks the one inside a
+    trailing comment (``SELECT 1; -- note;``), leaving the real terminator in
+    place and the statement wrongly refused as multi-statement — this is why
+    the caller must pass a comment-masked copy rather than call
+    ``str.rstrip``/``rfind`` on *body* itself.
+    """
+    i = len(masked) - 1
+    while i >= 0 and masked[i].isspace():
+        i -= 1
+    if i >= 0 and masked[i] == separator:
+        return body[:i] + " " + body[i + 1 :]
+    return body
+
+
+def terminate_subquery_body(body: str) -> str:
+    """Guarantee *body* ends with a newline before it is embedded as
+    ``SELECT ... FROM (<body>) AS alias`` (or ``COUNT(*) FROM (<body>) ...``).
+
+    A guard that tolerates one trailing statement terminator inside a
+    trailing line comment (``SELECT 1 -- generated;``) blanks only the
+    terminator, not the comment itself — the comment still runs to the next
+    newline. Embedding that body on the SAME line as the wrapper's closing
+    paren and any suffix (``) AS _cnt``, ``) AS _q LIMIT n``) puts the
+    closing paren and suffix INSIDE the still-open comment, where they are
+    inert and the wrapped statement fails as a backend syntax error instead
+    of running the accepted query. A trailing newline is always safe to add:
+    it is whitespace, so it cannot change the meaning of a body that had no
+    trailing comment.
+    """
+    return body if body.endswith("\n") else body + "\n"

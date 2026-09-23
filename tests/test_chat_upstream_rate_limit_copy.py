@@ -141,6 +141,23 @@ def test_an_ordinary_engine_failure_still_falls_through():
     assert copy == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
 
 
+def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
+    """TEAG-126: ``ws_stream``'s reader_loop answers this frame — instead of
+    letting an exception between receipt and persist unwind the handler and
+    close the socket silently — specifically to say a submit never landed.
+    The copy has to say the same thing chat.js's own client-detected
+    recoveries (a reconnect, a spent reconnect budget) say, so one shared
+    ``SAY.undeliveredSubmit`` sentence is used everywhere this can happen,
+    and the tone is a warn — retryable, not a crash — never the unrecognised-
+    kind fallback's "could not finish that answer"."""
+    (copy,) = _run_copy([["delivery_failed", "boom"]])
+    assert copy == _say()["undeliveredSubmit"]
+    assert "resend" in copy.lower(), copy
+    assert "could not finish" not in copy.lower(), copy
+    (tone,) = _run_tone([["delivery_failed", "boom"]])
+    assert tone == "warn"
+
+
 def test_a_number_that_merely_contains_429_is_not_a_rate_limit():
     """Digit-boundary anchoring, not a bare substring: a token count or an id
     that happens to contain 429 must not be read as a rate limit."""
@@ -397,3 +414,81 @@ def test_no_shared_sentence_uses_deployment_vocabulary():
         low = sentence.lower()
         assert "instance" not in low, f"{key}: {sentence}"
         assert "upstream" not in low, f"{key}: {sentence}"
+
+
+# ---------------------------------------------------------------------------
+# conversationCapCopy / refusalCopy — the cap said with its own numbers
+# ---------------------------------------------------------------------------
+
+
+def _run_cap(cases: list[list]) -> list[str]:
+    return _run_js(
+        f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([o, c]) => M.conversationCapCopy(o, c))));"
+    )
+
+
+def _run_refusal(cases: list[list]) -> list[str]:
+    return _run_js(f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([r, fb]) => M.refusalCopy(r, fb))));")
+
+
+def test_the_cap_says_which_maximum_when_the_server_sent_it():
+    """`SAY.conversationCap` has to be true on every surface, so it can only
+    say "the maximum" — which is the one thing a reader at the cap already
+    knows. The refusal now carries both numbers (`app/api/chat.py`), and the
+    surfaces that get them say them."""
+    (copy,) = _run_cap([[3, 3]])
+    assert "3 conversations" in copy, copy
+    assert "allows 3" in copy, copy
+    assert "delete" in copy.lower(), copy
+    assert "sidebar" in copy.lower(), copy
+
+
+def test_a_cap_of_one_is_not_written_as_one_conversations():
+    (copy,) = _run_cap([[1, 1]])
+    assert "1 conversation " in copy, copy
+    assert "conversations" not in copy, copy
+
+
+@pytest.mark.parametrize("open_,cap", [(None, None), (3, None), (None, 3), (0, 0), ("x", "y"), (-1, 3)])
+def test_numbers_that_are_not_numbers_fall_back_to_the_shared_sentence(open_, cap):
+    """A rolling deploy puts new JS in front of an old API for a few minutes,
+    and an upload dialog never had the numbers at all. Degrading to the shared
+    sentence keeps the cap explained; "0 of 0" would not be."""
+    (copy,) = _run_cap([[open_, cap]])
+    assert copy == _say()["conversationCap"], copy
+
+
+def test_refusal_copy_and_request_error_copy_are_one_mapping():
+    """`requestErrorCopy` reads a `Response`; `refusalCopy` takes the parsed
+    body a `catch` still has. They must be the same decision — the split
+    exists so chat.js's `api()` error path can share these sentences, not so a
+    second set can grow behind it."""
+    cases = [
+        (429, {"kind": "concurrency_cap", "open": 3, "cap": 3}),
+        (429, {"kind": "rate_limit"}),
+        (429, {"code": "budget_exhausted"}),
+        (429, {}),
+        (403, {"code": "access_denied"}),
+        (500, {}),
+        (400, {"hint": "The file has no header row."}),
+        (404, {"kind": "agent_not_found", "hint": "sales-bot"}),
+    ]
+    via_response = _run_request([[s, d, "Fallback."] for s, d in cases])
+    via_parsed = _run_refusal([[{**d, "status": s}, "Fallback."] for s, d in cases])
+    assert via_response == via_parsed
+
+
+def test_a_persisted_delivery_failure_has_its_own_sentence():
+    """Devin Review on #2701: the row was saved, the hand-off failed — the
+    copy must not say "it is back in the box" (nothing was put back) and
+    must still be a warn, not a crash."""
+    persisted, plain = _run_js(
+        "process.stdout.write(JSON.stringify(["
+        "M.chatErrorCopy('boom', 'delivery_failed', { persisted: true }),"
+        "M.chatErrorCopy('boom', 'delivery_failed'),"
+        "]));"
+    )
+    assert persisted == _say()["undeliveredSubmitPersisted"]
+    assert persisted != plain
+    assert "saved" in persisted.lower(), persisted
+    assert "back in the box" not in persisted.lower(), persisted

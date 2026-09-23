@@ -29,16 +29,18 @@ import re
 import tempfile
 from enum import Enum
 from pathlib import Path
-from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from app.auth.access import require_resource_access
-from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir
+from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir, user_uploads_dir
 from app.corpus_ingest import create_single_file_artefact
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
+from src.chat_upload_types import GENERIC_CONTENT_TYPES as _GENERIC_CONTENT_TYPES
+from src.chat_upload_types import accepted_extensions, is_accepted
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -60,37 +62,15 @@ MAX_CHAT_UPLOAD_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 _CHUNK_SIZE = 64 * 1024  # 64 KB read chunks
 
-# Allowed content types per kind.
-_ALLOWED_CONTENT_TYPES: dict[str, frozenset[str]] = {
-    "data": frozenset(
-        {
-            "text/csv",
-            "text/plain",
-            "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/octet-stream",  # parquet is binary
-            "application/parquet",
-        }
-    ),
-    "image": frozenset(
-        {
-            "image/png",
-            "image/jpeg",
-            "image/gif",
-            "image/webp",
-            "image/svg+xml",
-        }
-    ),
-    "document": frozenset(
-        {
-            "application/pdf",
-            "text/plain",
-            "text/markdown",
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        }
-    ),
-}
+# KB used in the delivery_warning wording — derived, never a literal, so a
+# future change to MAX_TURN_UPLOAD_BYTES cannot leave the message stale.
+_MID_CONVERSATION_CEILING_KB = MAX_TURN_UPLOAD_BYTES // 1024
+
+# What an upload may be — see src/chat_upload_types.py for why the allowlist
+# and the "does this qualify" decision live there rather than here: it is the
+# single source this endpoint's validation, this endpoint's rejection message,
+# the browse dialog's `accept` and the agent-facing prompt
+# (app/chat/agent_profile.py) all read.
 
 # Extensions that qualify as data files for table registration.
 _DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx", ".xls"})
@@ -116,12 +96,18 @@ class ChatUploadResponse(BaseModel):
     workspace_path: str
     size_bytes: int
     kind: str
-    table_name: Optional[str] = None
+    table_name: str | None = None
     # Slug of the single-file artifact this upload was also saved as, when the
     # file is a document/image (data files stay workspace-only). None when no
     # artifact was created. Reachable at /library/{artefact_slug}.
-    artefact_slug: Optional[str] = None
+    artefact_slug: str | None = None
     hint: str
+    # Set only when the file landed fine but is too large to ever reach an
+    # ALREADY-RUNNING engine-backed sandbox mid-conversation (TEAG-95) — see
+    # `_mid_conversation_delivery_warning`. `hint` above is unchanged and
+    # still fires for every upload; this is additive, so the common case
+    # (small file, or the docker provider) leaves it `None`.
+    delivery_warning: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -132,13 +118,14 @@ class ChatUploadResponse(BaseModel):
 def _user_uploads_dir(email: str) -> Path:
     """Return (and ensure) the uploads sub-directory in the user workspace.
 
-    ``UPLOADS_DIRNAME`` comes from ``app.chat.workdir`` because that module is
-    what symlinks this directory into every chat session dir — the writer and
-    the linker must name the same directory or an upload lands somewhere the
-    agent cannot reach.
+    The path itself comes from ``app.chat.workdir`` because that module is
+    what makes this directory REACHABLE — it symlinks it into every chat
+    session dir and the kai-agent provider delivers it into an engine
+    sandbox — so the writer and every reader must resolve one directory or an
+    upload lands somewhere no agent can see. This function adds only the
+    "ensure it exists" half, which is the writer's business alone.
     """
-    slug = _safe_email_dir(email)
-    uploads = get_data_dir() / "users" / slug / "workspace" / UPLOADS_DIRNAME
+    uploads = user_uploads_dir(email)
     uploads.mkdir(parents=True, exist_ok=True)
     return uploads
 
@@ -318,6 +305,56 @@ def _register_workspace_table(
         conn.close()
 
 
+def _engine_provider_active(request: Request) -> bool:
+    """Whether the active ``chat.provider`` is the kai-agent engine.
+
+    Reads ``request.app.state.chat_config`` — the one instance ``app/main.py``
+    loads at startup and every provider-branching decision in the chat manager
+    reads (``getattr(config, "provider", "") != "kai-agent"``, e.g.
+    ``app/chat/manager.py``) — so this never re-derives the provider from a
+    second config path that could disagree with the one actually running
+    sessions. A harness that mounts this router without app state (as this
+    module's own tests do) falls back to re-reading the same overlay file the
+    real app loads from, mirroring ``app/api/chat.py::_chat_config_for_delivery``.
+    """
+    cfg = getattr(request.app.state, "chat_config", None)
+    if cfg is None:
+        from app.chat.config import load_chat_config
+        from app.secrets import _state_dir
+
+        cfg = load_chat_config(_state_dir() / "instance.yaml")
+    return getattr(cfg, "provider", "") == "kai-agent"
+
+
+def _mid_conversation_delivery_warning(request: Request, size_bytes: int) -> str | None:
+    """Warn the user, at upload time, when a file cannot ride an engine turn.
+
+    TEAG-95: on the kai-agent engine provider, a file already in the
+    workspace reaches a sandbox that is already running ONLY as a turn `file`
+    part, capped at `MAX_TURN_UPLOAD_BYTES` (`app/chat/sandbox_uploads.py`) —
+    a fresh sandbox instead pulls the whole workspace tarball (a much larger
+    budget), so the same file uploaded to start a NEW conversation ships
+    fine. This endpoint has no `chat_id` (uploads land in the user's
+    workspace, not a specific session — see the module docstring), so it
+    cannot tell whether the conversation the user is about to attach this to
+    already has a live sandbox. Rather than add a route or a parameter for
+    that (out of scope for this fix — see the module docstring and the
+    linked issue), this warns whenever the engine provider is active AND the
+    file is over the ceiling, worded conditionally ("if you're continuing a
+    conversation") so it is not a false claim on a fresh one. The docker
+    provider bind-mounts uploads live and is never warned about.
+    """
+    if size_bytes <= MAX_TURN_UPLOAD_BYTES:
+        return None
+    if not _engine_provider_active(request):
+        return None
+    return (
+        f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB. If you're "
+        "adding it to a conversation that's already running, it can't reach the "
+        "sandbox there — start a new conversation to use it."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Endpoint
 # ---------------------------------------------------------------------------
@@ -325,11 +362,12 @@ def _register_workspace_table(
 
 @router.post("/uploads", response_model=ChatUploadResponse)
 async def chat_upload(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     kind: UploadKind = Form(...),
     register_as_table: bool = Form(False),
-    table_name: Optional[str] = Form(None),
+    table_name: str | None = Form(None),
     user: dict = Depends(require_chat_access),
 ) -> ChatUploadResponse:
     """Upload a file into your chat workspace.
@@ -353,6 +391,9 @@ async def chat_upload(
         kind: Echoed kind.
         table_name: Name of the registered table (null when not registered).
         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+        delivery_warning: Set when the file is too large to reach an
+            already-running engine-backed sandbox mid-conversation; null
+            otherwise (TEAG-95).
     """
     # --- reject co-session principals --------------------------------------
     # require_chat_access can return a SessionPrincipal (co-drive runner token)
@@ -372,14 +413,31 @@ async def chat_upload(
     safe_name = _validate_filename(file.filename)
 
     # --- validate content type ---------------------------------------------
+    # Content type OR extension — see ``is_accepted``. A browser reads the
+    # type it declares out of the machine's OS registry, so checking only the
+    # type made this an OS-registry check wearing an allowlist's clothes: the
+    # same `.rtf` uploaded for one user and 415'd for the next (#2592).
     ct = (file.content_type or "").split(";")[0].strip().lower()
-    allowed_ct = _ALLOWED_CONTENT_TYPES[kind.value]
-    if ct and ct not in allowed_ct:
+    if not is_accepted(kind.value, ct, safe_name):
+        # Names the actual reason and what IS accepted, in extensions rather
+        # than raw MIME strings — a wrong type, an oversized file, and a bad
+        # filename used to read alike once this reached the client (#2492).
+        # Which reason is honest depends on what the browser said: a type it
+        # never identified is not the ground for the refusal, the extension
+        # is, so naming `application/octet-stream` would send the reader
+        # looking for a fix that does not exist.
+        if ct in _GENERIC_CONTENT_TYPES:
+            reason = (
+                f"'{safe_name}' is not a file kind='{kind.value}' accepts. "
+                "Your browser did not identify its type, so its extension decides."
+            )
+        else:
+            reason = f"Content type '{ct}' is not allowed for kind='{kind.value}'."
         raise HTTPException(
             status_code=415,
             detail=(
-                f"Content type '{ct}' is not allowed for kind='{kind.value}'. "
-                f"Allowed: {sorted(allowed_ct)}. "
+                f"{reason} "
+                f"Accepted for kind='{kind.value}': {', '.join(accepted_extensions(kind.value))}. "
                 "Rename the file or choose the correct kind."
             ),
         )
@@ -396,7 +454,7 @@ async def chat_upload(
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)
 
-    dest: Optional[Path] = None  # set once the temp file is moved into place
+    dest: Path | None = None  # set once the temp file is moved into place
     try:
         # --- write to workspace uploads dir --------------------------------
         email: str = user["email"]
@@ -409,8 +467,8 @@ async def chat_upload(
         tmp_path = dest  # update reference so finally-block knows the move succeeded
 
         # --- optional table registration ------------------------------------
-        resolved_table_name: Optional[str] = None
-        registration_error: Optional[str] = None
+        resolved_table_name: str | None = None
+        registration_error: str | None = None
         if register_as_table:
             if table_name:
                 candidate_table_name = _derive_table_name(table_name)
@@ -442,7 +500,7 @@ async def chat_upload(
         # their job is to become a queryable table, not searchable prose.
         # Best-effort: a failure here never fails the workspace upload the user
         # actually asked for.
-        artefact_slug: Optional[str] = None
+        artefact_slug: str | None = None
         if kind in (UploadKind.image, UploadKind.document) and user.get("id"):
             try:
                 created = create_single_file_artefact(
@@ -502,6 +560,8 @@ async def chat_upload(
             resolved_table_name,
         )
 
+        delivery_warning = _mid_conversation_delivery_warning(request, size_bytes)
+
         return ChatUploadResponse(
             filename=safe_name,
             workspace_path=rel_path,
@@ -510,6 +570,7 @@ async def chat_upload(
             table_name=resolved_table_name,
             artefact_slug=artefact_slug,
             hint=hint,
+            delivery_warning=delivery_warning,
         )
 
     except HTTPException:

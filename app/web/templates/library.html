@@ -448,37 +448,39 @@
                         aria-label="Sharing: {{ c.visibility_label }}. Change who can see {{ c.title }}">
                   {{ _vis_icon }}{{ c.visibility_label }}{{ _chevron }}
                 </button>
+                {% elif c.publisher_kind == 'organization' %}
+                {# An organization-published entity cannot take the
+                   everyone -> private action below: `PUT
+                   /api/store/entities/{id}` rejects `access=private` on it
+                   with 409 `private_entity_cannot_be_org_published` (the
+                   publisher attribution has to change first, and that's a
+                   separate, admin-only workflow this control does not
+                   offer). Wiring the click anyway would just trade a clear
+                   reason for a guaranteed error after the fact, so this
+                   wears the SAME muted `--fixed` tint with none of the
+                   editable affordances (no button, no `data-share-info`,
+                   no chevron/hover) and a tooltip that names the reason
+                   instead. #}
+                <span class="lib-vis lib-vis--{{ c.visibility }} lib-vis--fixed" data-vis-chip="{{ c.id }}"
+                      data-tip="{{ c.visibility_label }} — published as {{ c.owner_label }}. Change publisher attribution first to make {{ c.title }} private"
+                      aria-label="Sharing: {{ c.visibility_label }}. Published as {{ c.owner_label }}. Change publisher attribution first to make {{ c.title }} private">
+                  {{ _vis_icon }}{{ c.visibility_label }}
+                </span>
                 {% else %}
-                {# An APPROVED store entity is already readable by everyone here,
-                   so the badge explains that model rather than offering a grant
-                   with nothing left to widen. A private one is now genuinely
-                   shareable and takes the `c.shareable` branch above instead.
-                   `--fixed` alongside `--editable` is the point: it opens a
-                   dialog (so it keeps the chevron, the pointer and the button
-                   metrics) but that dialog changes nothing, so it must not wear
-                   the blue that now means "changeable".
-
-                   TODO — what is still missing is the ACCESS TIER, not the
-                   grant: an owner cannot take their own private skill to
-                   Everyone after the fact. `access=private|everyone` is
-                   accept-only at CREATE (`POST /api/store/entities` and the
-                   `from-markdown` sibling) — `PUT /api/store/entities/{id}`
-                   edits name, description, category, title, tagline, bundle and
-                   photo, but not access.
-
-                   The design question that endpoint has to answer: private→everyone
-                   makes the bundle readable by every authenticated user, so it must
-                   re-enter the guardrail/LLM review pipeline exactly as a fresh
-                   `access=everyone` upload does (and land on `pending`, not
-                   `approved`) rather than flipping `visibility_status` directly.
-                   everyone→private is the cheap direction. Owner-or-admin gated,
-                   DuckDB + Postgres repo siblings in the same change, and REST × CLI
-                   × MCP coverage per the command-UX playbook — which is why this is
-                   a follow-up and not a line in this diff. #}
+                {# An APPROVED store entity is already readable by everyone here.
+                   `PUT /api/store/entities/{id}` now accepts `access` (issue
+                   #1133), so the badge is a real control for the one direction
+                   reachable from THIS state: everyone -> private, a cheap
+                   visibility flip with no review. (private -> everyone re-enters
+                   guardrail review and is not offered from a badge click — it
+                   happens through the entity's own edit surface.) `--fixed`
+                   alongside `--editable` is still the point: it opens no dialog
+                   (the click IS the action, handled by `makeSkillPrivate` below),
+                   so it must not wear the blue that means "opens a dialog". #}
                 <button type="button" class="lib-vis lib-vis--{{ c.visibility }} lib-vis--editable lib-vis--fixed"
                         data-vis-chip="{{ c.id }}" data-share-info="{{ c.id }}"
-                        data-tip="{{ c.visibility_label }} — how sharing works for {{ c.title }}"
-                        aria-label="Sharing: {{ c.visibility_label }}. How sharing works for {{ c.title }}">
+                        data-tip="{{ c.visibility_label }} — make {{ c.title }} private"
+                        aria-label="Sharing: {{ c.visibility_label }}. Make {{ c.title }} private">
                   {{ _vis_icon }}{{ c.visibility_label }}{{ _chevron }}
                 </button>
                 {% endif %}
@@ -1232,7 +1234,7 @@
   /* Viewport top, in both views, so a reader switching view finds the header in
      the same place. The page header above it does NOT pin — see the note there
      for why the band, not the header, is the thing worth holding. */
-  .lib-band { position: sticky; top: 0; z-index: 4; }
+  .lib-band { position: sticky; top: var(--app-header-height, 0px); z-index: 4; }
   .lib-group .fbar-grouptoggle { height: var(--lib-bandh); padding-top: 0; padding-bottom: 0; }
   /* The column header carries the SAME surface as the rows under it — white in
      light mode — so the group reads as one continuous list rather than a tinted
@@ -1246,7 +1248,7 @@
      The seam under it has to survive the row borders scrolling past — hence the
      inset shadow rather than a collapsed border. */
   .lib-table thead th {
-    position: sticky; top: var(--lib-bandh); z-index: 3;
+    position: sticky; top: calc(var(--app-header-height, 0px) + var(--lib-bandh)); z-index: 3;
     background: var(--ds-surface);
     border-bottom: 0;
     box-shadow: inset 0 -1px 0 var(--ds-border);
@@ -1727,9 +1729,6 @@
   }
   .lib-crosstab__btn:hover { text-decoration: underline; }
 
-  }
-
-
   /* ── Modals (upload + share) ── */
   .lib-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
   .lib-modal[hidden] { display: none; }
@@ -2176,7 +2175,43 @@
      is a property of a header that scrolls, not of a header. #}
   <div class="lib-head__bar">
     <div class="lib-head__titles">
-      <h1 class="page-title">Library</h1>
+      {# Entry-filter heading: `?scope=mine|available` (the retired
+         Marketplace/Catalog redirects) and the older `?stack=in_stack` (the
+         retired My Stack redirect) are REAL filters — the toolbar's "In
+         stack only" toggle or "Not added yet" facet actually hides rows, see
+         the SCOPE/STACK_ONLY JS below — so a caller who followed one of
+         those links must not read a header that just says "Library" and
+         conclude they landed on the wrong page. `?stack=in_stack` collapses
+         onto the same heading as `scope=mine`: both press the identical "In
+         stack only" toggle, so they show the identical view.
+
+         `?section=<key>` (e.g. the retired Corporate Memory redirect) is
+         deliberately NOT handled here: it only opens and scrolls to one
+         band, every other row stays on screen, so naming it here would
+         claim a filtered view this page does not actually have. #}
+      {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
+      {# The three rail rows (Marketplace, Data Packages, Memory) and the two
+         scope entries are FIVE doors into one page. Every one of them has to
+         say where the reader landed, or clicking one name and arriving at
+         another reads as the wrong page — the reader has no way to tell a
+         section from a bug.
+
+         An EYEBROW, not the h1: `?section=` selects the tab but does not
+         filter within it — Data packages arrives on Knowledge, which also
+         holds Files, Memory and Recipes — so heading the page "Data packages"
+         would claim a narrowing that never happened (the rule
+         tests/test_web_library_entry_heading.py enforces, and it still
+         holds). What the reader was missing is not a different h1: it is any
+         confirmation that the name they clicked and the page they got are
+         the same place.
+
+         The NAME comes from the server, resolved out of `_SECTION_LABELS` —
+         the same map the bands are labelled from — so the eyebrow and the
+         band it points at cannot disagree, and an unrecognised value yields
+         an empty string rather than echoing caller text. #}
+      {% set _lib_section_name = library_section_label %}
+      {% if _lib_section_name %}<p class="page-eyebrow">{{ _lib_section_name }}</p>{% endif %}
+      <h1 class="page-title">{% if _lib_entry_scope == 'available' %}Not added yet{% elif _lib_entry_scope == 'mine' %}{{ words.has }}{% else %}Library{% endif %}</h1>
       {# ONE sentence, permanent, not a dismissible banner. The page has two
          rules that look arbitrary until they are stated together — granted
          data needs no button while a skill does — and this is the whole of
@@ -2184,9 +2219,26 @@
          explaining what a library is taught nobody anything, where the
          asymmetry above is the one thing a first-time reader gets wrong. The
          page's other banner sits BELOW the list, so this is the only prose
-         above row one. #}
+         above row one.
+
+         Swapped out, not appended to, when an entry filter is active: the
+         default sentence describes the whole Library, which is exactly the
+         claim a filtered arrival must not make. #}
+      {# Say what the reader can DO here, not how the page is built. These two
+         sentences used to end "— a filtered view of Library, not a separate
+         page", which answers an internal design argument rather than a
+         reader's question: to someone who came looking for the Marketplace it
+         reads as an apology, and as confirmation that the thing they wanted
+         was taken away. The relationship between the views is the navigation's
+         job to show, not this paragraph's to concede. #}
+      {% if _lib_entry_scope == 'available' %}
+      <p class="page-lede">Everything you can reach but your agents can't use yet. Add what you need — it syncs to your workspace the next time you start a session.</p>
+      {% elif _lib_entry_scope == 'mine' %}
+      <p class="page-lede">What your agents can already use. This is what syncs to your workspace — add or remove anything here and the next session picks it up.</p>
+      {% else %}
       <p class="page-lede">Everything here is what your agents can draw on. Your admin decides
         what data you can reach; you choose what your agents can do with it.</p>
+      {% endif %}
       {# The count line. `#lib-item-count` is the element the filter engine
          rewrites, so it moved here whole rather than being duplicated. #}
     </div>
@@ -2564,17 +2616,33 @@
         <div class="lib-new__group">
             <div class="lib-new__cap">Create for the workspace</div>
             {% if user.is_admin %}
+            {# The two "connect" doors come first: New data package and Publish
+               external apps both depend on one of these existing already (on a
+               fresh instance New data package's table picker is empty until a
+               source is connected), so the input a builder needs precedes the
+               delivery built from it. #}
+            <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
+              <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
+            </a>
+            {# Filed under Capabilities on the menu's own reading of it — "tools an
+               agent can call". The other reading is real and points the other way:
+               /admin/mcp-sources materializes discovered tools into the table
+               registry or exposes them as passthrough lookups, which is data. If
+               that reading wins later, this row moves and nothing else does. #}
+            <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
+              <span>Connect a tool server<small>Tools an agent can call{% if data_apps_enabled() %}, and any apps it lists{% endif %}</small></span>
+            </a>
             {# A data package is the unit governed data reaches analysts through,
                so authoring one is an instance decision. Opens the same shared
-               drawer /admin/data-packages does. #}
+               drawer /admin/data-packages does. Ordered after "Connect a
+               source" / "Connect a tool server" — a package depends on having
+               something connected first. #}
             <button type="button" class="lib-new__item" role="menuitem" data-new-package>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/></svg>
               <span>New data package<small>Governed tables analysts can query</small></span>
             </button>
-            <a class="lib-new__item" href="/admin/data-sources" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
-              <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
-            </a>
             {# Two doors to the same room ON PURPOSE, because they are two
                errands: publishing apps while you connect the server that lists
                them is the MCP builder's last section, and publishing from a
@@ -2582,7 +2650,7 @@
             {% if data_apps_enabled() %}
             <a class="lib-new__item" href="/admin/linked-apps" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18" /></svg>
-              <span>Publish external apps<small>Apps a connected server lists, catalogued here</small></span>
+              <span>Publish external apps<small>Apps a connected server lists, cataloged here</small></span>
             </a>
             {% endif %}{# data apps off → the flow cannot complete, so it is not offered #}
             {% endif %}
@@ -2595,21 +2663,15 @@
               <span>Build a plugin<small>One install that hands over several things</small></span>
             </a>
             {# An agent TEMPLATE — a Library resource others build their own agent
-               from. The agents a user configures for themselves live on /agents
-               and are reached from the rail, never from this menu. #}
+               from. The agent a user configures for themselves lives on /agents;
+               "Build an agent" below deep-links there. Gated the same way
+               /agents itself is (get_agent_profiles_enabled → can_agent_profiles,
+               app/web/router.py) — with the feature off there is nowhere for a
+               template to be consumed (TCRD-347). #}
+            {% if can_agent_profiles %}
             <a class="lib-new__item" href="/skills?type=agent" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
               <span>Build an agent template<small>A role others build their own agent from</small></span>
-            </a>
-            {% if user.is_admin %}
-            {# Filed under Capabilities on the menu's own reading of it — "tools an
-               agent can call". The other reading is real and points the other way:
-               /admin/mcp-sources materializes discovered tools into the table
-               registry or exposes them as passthrough lookups, which is data. If
-               that reading wins later, this row moves and nothing else does. #}
-            <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
-              <span>Connect an MCP source<small>Tools an agent can call{% if data_apps_enabled() %}, and any apps it lists{% endif %}</small></span>
             </a>
             {% endif %}
             <div class="lib-new__sep"></div>
@@ -2618,6 +2680,18 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
               <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
             </button>
+            {# The agent a user configures for themselves — same blast-radius tier
+               as an uploaded file: personal until shared. `?new=1` lands the
+               /agents page straight in the builder on a fresh agent (TCRD-281).
+               Same `can_agent_profiles` gate as the topnav dropdown, rail row
+               and how_it_works.html: with it off, /agents redirects home, so
+               the door must not be advertised. #}
+            {% if can_agent_profiles %}
+            <a class="lib-new__item" href="/agents?new=1" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
+              <span>Build an agent<small>An assistant configured for your own use</small></span>
+            </a>
+            {% endif %}
         </div>
   
         </div>
@@ -3525,9 +3599,9 @@
       access.setAttribute('aria-label', 'Sharing: ' + t);
       access.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openShare(row); });
     } else if (explains) {
-      access.title = label + ' — how sharing works for ' + (row.dataset.title || 'this item');
+      access.title = label + ' — make ' + (row.dataset.title || 'this item') + ' private';
       access.setAttribute('aria-label', access.title);
-      access.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); explainSkillSharing(row); });
+      access.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); makeSkillPrivate(row); });
     } else {
       // Bare text carries no visible "you can't change this" for a sighted reader
       // beyond the absence of the box, so the sentence lives in the tooltip.
@@ -5465,19 +5539,40 @@
   }
 
 
-  // Skills are shared through the Store — once approved a store entity is
-  // readable by every authenticated user — so their badge explains that model
-  // rather than offering a group grant nothing would read. Named (not inline)
-  // because the grid cards' cloned badge calls it too.
-  function explainSkillSharing(row) {
-    const chip = row ? row.querySelector('.lib-vis') : null;
-    const label = chip ? chip.textContent.trim() : '';
-    if (window.appToast) {
-      window.appToast({
-        kind: 'info',
-        msg: 'Skills are shared through the Store — once approved they\u2019re available to everyone here. ' +
-             (label ? 'This one is ' + label + '.' : ''),
+  // An APPROVED store entity's Sharing badge (the else / `--fixed`
+  // branch — issue #1133) is already readable by everyone here, so the one
+  // action it can offer is the cheap direction: make it private again, a
+  // plain review-free `PUT /api/store/entities/{id}` visibility flip (see
+  // `app.api.store._apply_access_tier_change`). private→everyone is NOT
+  // offered from this badge — it re-enters guardrail review and belongs on
+  // the entity's own edit surface. Named (not inline) because the grid
+  // cards' cloned badge calls it too.
+  async function makeSkillPrivate(row) {
+    if (!row || !row.dataset.itemId) return;
+    const id = row.dataset.itemId;
+    const title = row.dataset.title || 'this item';
+    const ok = await confirmModal('Make "' + title + '" private? It will stop being visible to everyone here.');
+    if (!ok) return;
+    try {
+      const body = new FormData();
+      body.set('access', 'private');
+      const resp = await fetch('/api/store/entities/' + encodeURIComponent(id), {
+        method: 'PUT',
+        credentials: 'same-origin',
+        body,
       });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      if (window.appToast) window.appToast({ kind: 'success', msg: 'Made private' });
+      // Private store entities become group-shareable (a `data-share` badge,
+      // not this `data-share-info` one — see app/services/library_sharing.py)
+      // — a shape this handler doesn't model client-side, so a reload picks
+      // up the server's own rendering of the new state instead of faking it.
+      window.location.reload();
+    } catch (e) {
+      console.error('library: access change failed', e);
+      if (window.appToast) {
+        window.appToast({ kind: 'error', msg: 'Could not make it private: ' + e.message });
+      }
     }
   }
 
@@ -5495,7 +5590,7 @@
     if (info) {
       ev.preventDefault();
       ev.stopPropagation();
-      explainSkillSharing(info.closest('tr'));
+      makeSkillPrivate(info.closest('tr'));
     }
   });
 

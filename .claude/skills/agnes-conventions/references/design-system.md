@@ -13,8 +13,11 @@ The base stamps two attributes on `<html>`: `data-theme` (palette —
 the topnav chrome (`_app_header.html`) was deleted in the same wave, so
 there is only one chrome left). All colors, type, radii, shadows, and
 motion come from `--ds-*` custom properties declared in
-`app/web/static/css/design-tokens.css`; each theme is a
-`:root[data-theme="…"]` override block there. Operators still pick the
+`app/web/static/css/design-tokens.css`; `blue`, `dark` and `paper` are
+`:root[data-theme="…"]` override blocks there, `navy` is the bare `:root`
+base palette (no scoped block of its own), and `auto` is resolved to
+`dark` or the light default per `prefers-color-scheme` before the
+stylesheets load (`_theme_resolve.html`). Operators still pick the
 theme via `instance.theme` (env: `AGNES_INSTANCE_THEME`) — an explicit
 choice always wins, so `blue` (or any other non-`paper` value) still
 renders correctly for an instance that sets it. `instance.ui_layout` /

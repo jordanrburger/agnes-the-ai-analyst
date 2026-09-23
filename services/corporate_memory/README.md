@@ -128,6 +128,7 @@ knowledge_votes         — per-user upvote / downvote (upsert, last vote wins)
 knowledge_contradictions — pairs of conflicting items + Haiku resolution suggestion
 verification_evidence   — user quotes that support or correct a fact
 session_extraction_state — deduplication log: which JSONL sessions were processed
+knowledge_item_follow_ups — prompts an item offers under a chat answer that cites one of its refs (Postgres-only)
 ```
 
 ---
@@ -146,6 +147,7 @@ Every fact carries a confidence score that drives bundle ranking and communicate
 | `user_verification` | confirmation | **0.60** |
 | `claude_local_md` | — | **0.50** |
 | `session_transcript` | — | **0.50** |
+| `chat_follow_up` | — | **0.50** — mined from accepted suggestion chips; always queued for review |
 
 ### Modifiers (additive)
 - `+0.20` — admin approved
@@ -196,6 +198,43 @@ The highest-ranked facts enter the agent's context first. Mandatory items bypass
       │revoked │
       └────────┘
 ```
+
+---
+
+## Follow-ups
+
+A knowledge item is a fact; a **follow-up** is what to do next. Each item may
+carry a short list of prompts — sentences a reader could send verbatim — each
+tagged with the catalog refs it applies to, in the `sources` block vocabulary:
+`table:<registry id>`, `metric:<metric id>`, `glossary:<term>`,
+`document:<name>`. They live in their own Postgres-only table
+(`knowledge_item_follow_ups`, migration `0123`), never as a column on
+`knowledge_items`, and they are read in bulk onto every list row.
+
+Authoring uses one line grammar everywhere: `<prompt> @ <ref>, <ref>` — e.g.
+`Compare margin by country @ table:fin_revenue, table:fin_margin`. The admin
+item editor has a **Follow-ups** field (one per line), the CLI takes the same
+line as a repeatable `agnes admin memory edit <id> --follow-up "…"`
+(`--clear-follow-ups` removes them all), and both send a replace-all
+`follow_ups` list through `PATCH /api/memory/admin/{id}` (at most 12 entries
+of 200 characters, typed refs only).
+
+After a web-chat answer whose `sources` block cites one of the refs, the chat
+offers at most one follow-up as a third "memory" chip with a provenance badge
+— only from an item the reader could see in their bundle (audience, domain
+grants, the agent's memory scope), only when every `table:` ref is a table
+they can query right now, and never one that repeats the model's own chips.
+The serving rule is `app/chat/next_actions_memory.py`; the design is
+`docs/superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`.
+
+Follow-ups can also be **mined**: the daily `next-action-mining` worker job
+reads the `chat.next_action.accept` events of the last 90 days
+(`WINDOW_DAYS`), keeps the unedited accepts, and for every cited ref where at
+least three distinct readers (`MIN_DISTINCT_USERS`) sent the same suggestion
+proposes one *pending* item (`source_type = chat_follow_up`, at most
+`MAX_FOLLOW_UPS_PER_ITEM = 5` follow-ups, each with its evidence counts).
+Never auto-published: an admin approves it like any other pending item, and
+only then does the chat start offering it.
 
 ---
 
@@ -281,7 +320,7 @@ The endpoint respects the caller's identity — agents running as a specific use
 
 ### For knowledge admins
 
-The admin UI at `/corporate-memory/admin` provides:
+The admin UI at `/admin/corporate-memory` provides:
 
 **Review queue** — pending items appear here after collection. One click to approve, reject, mandate, or revoke. Batch actions available for queue clearing.
 
@@ -360,10 +399,10 @@ agnes-the-ai-analyst/
 │   └── ...
 │
 ├── app/api/memory.py               ← FastAPI router (all /api/memory/* endpoints)
-├── app/web/router.py               ← Web UI routes (/corporate-memory, /corporate-memory/admin)
+├── app/web/router.py               ← Web UI routes (/corporate-memory, /admin/corporate-memory)
 ├── app/web/templates/
 │   ├── corporate_memory.html          User-facing knowledge browser + voting
-│   └── corporate_memory_admin.html    Admin review queue + contradiction dashboard
+│   └── admin_corporate_memory.html    Admin review queue + contradiction dashboard
 │
 ├── src/repositories/knowledge.py   ← DuckDB CRUD (no SQL in API layer)
 ├── src/db.py                       ← Schema: knowledge_items + 4 supporting tables
@@ -481,7 +520,7 @@ If you are an AI agent that has been given access to a system running Corporate 
 
 **As an analyst:** Add facts to your `CLAUDE.local.md` file. The collector picks them up on the next scheduled run and routes them to the admin review queue. Or submit directly via the web UI at `/corporate-memory`.
 
-**As an admin:** Review pending items at `/corporate-memory/admin`. Approve individual items or use batch actions. Mandate critical facts to ensure they always appear in agent contexts.
+**As an admin:** Review pending items at `/admin/corporate-memory`. Approve individual items or use batch actions. Mandate critical facts to ensure they always appear in agent contexts.
 
 **Via API:**
 ```bash

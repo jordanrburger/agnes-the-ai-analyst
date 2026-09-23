@@ -445,6 +445,235 @@ def test_docker_accepts_an_internal_url(monkeypatch):
     assert _chat_docker_rails_url_ok(_docker_cfg()) is True
 
 
+def _pin_host_scope(monkeypatch, scope: str):
+    """Pin what DNS says about the rails host.
+
+    The gate asks the resolver for POSITIVE evidence before refusing, so every
+    gate test must say which answer it is exercising — otherwise the verdict
+    depends on whether the machine running the suite happens to resolve (or
+    NXDOMAIN-hijack) an example.com name.
+    """
+    import app.chat.config as chat_config_mod
+
+    monkeypatch.setattr(chat_config_mod, "resolved_host_scope", lambda host, **kw: scope)
+
+
+def test_docker_refuses_a_public_rails_url_under_egress_mode_none(monkeypatch, caplog):
+    """#2418: the shape every domain instance lands in.
+
+    `SERVER_URL=https://<domain>` + the secure default
+    `chat.docker_egress_mode: none` used to boot a healthy-looking instance
+    whose every chat turn died with ECONNRESET — the sandbox's only network is
+    an internal bridge with no route off the host and no external DNS, so it
+    can neither resolve nor reach its own public hostname. Refuse, with the
+    fix in the log line.
+    """
+    import logging
+
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    _pin_host_scope(monkeypatch, "public")
+    with caplog.at_level(logging.ERROR, logger="app.main"):
+        assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is False
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    # The remedy must be the one that works: name the variable, the value, and
+    # that the public origin can stay exactly as it is.
+    assert "AGNES_INTERNAL_URL" in msg and "http://app:8000" in msg
+    assert "SERVER_URL" in msg
+
+
+def test_docker_internal_url_rescues_a_domain_instance(monkeypatch):
+    """The fix the refusal advertises must actually pass the gate — with the
+    public SERVER_URL left in place, which is the whole point (it still feeds
+    OAuth redirects, magic links and the MCP issuer)."""
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+    # ...and on a bare host, where the sidecar adds the host-gateway mapping.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://host.docker.internal:8000")
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+
+
+def test_docker_accepts_a_dotted_docker_network_alias(monkeypatch, caplog):
+    """Devin Review on #2418: `sandbox_can_reach_directly` is lexical and reads
+    every dotted non-IP name as public, but Docker's embedded DNS resolves
+    network ALIASES and an alias may contain dots. An operator who attaches
+    Agnes to the sandbox network as `agnes.internal` has a working topology;
+    turning the old warning into a refusal would have taken their chat down.
+    The refusal needs positive evidence, and a private resolution is not it.
+    """
+    import logging
+
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://agnes.internal:8000")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    # The lexical rule alone would reject this host — that is the premise.
+    from app.chat.config import sandbox_can_reach_directly
+
+    assert sandbox_can_reach_directly("agnes.internal") is False
+    _pin_host_scope(monkeypatch, "private")
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+    # ...and silently: a working topology must not be nagged about either.
+    assert not [r for r in caplog.records if "container-reachable address" in r.getMessage()]
+
+
+def test_docker_warns_but_boots_when_the_rails_host_cannot_be_resolved(monkeypatch, caplog):
+    """A lookup that fails, times out, or is NXDOMAIN-hijacked is "cannot
+    tell", and cannot-tell must never take an instance down — a transient
+    resolver hiccup at boot would otherwise disable chat until someone noticed.
+    """
+    import logging
+
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://agnes.internal:8000")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    _pin_host_scope(monkeypatch, "unknown")
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    assert "could not resolve" in msg and "AGNES_INTERNAL_URL" in msg
+
+
+def test_the_resolver_probe_classifies_and_never_raises(monkeypatch):
+    """`resolved_host_scope` unit contract, with the resolver stubbed so the
+    verdict does not depend on the machine running the suite."""
+    import socket
+
+    from app.chat.config import resolved_host_scope
+
+    def _infos(*addrs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in addrs]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _infos("172.18.0.4"))
+    assert resolved_host_scope("agnes.internal") == "private"
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _infos("93.184.216.34"))
+    assert resolved_host_scope("agnes.example.com") == "public"
+    # Mixed answers tie-break toward private: this feeds a refusal, so the
+    # tie belongs on the side that keeps a working instance running.
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _infos("93.184.216.34", "10.1.2.3"))
+    assert resolved_host_scope("split.example.com") == "private"
+
+    def _boom(*a, **k):
+        raise socket.gaierror("nope")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    assert resolved_host_scope("nx.example.com") == "unknown"
+    # A hijacked/garbage answer is unknown too, not a silent "public".
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("not-an-ip", 0))])
+    assert resolved_host_scope("hijacked.example.com") == "unknown"
+    assert resolved_host_scope("") == "unknown"
+
+
+def test_the_resolver_probe_survives_thread_exhaustion(monkeypatch):
+    """The "never raises" contract has to hold for the thread machinery too.
+
+    `Thread.start()` raises RuntimeError when the process cannot make another
+    thread — outside the lookup body's own try — and the boot gate calls this
+    inline, so a propagated exception would abort startup over a DNS
+    convenience (Devin Review on #2548).
+    """
+    import threading
+
+    from app.chat.config import resolved_host_scope
+    from app.main import _chat_docker_rails_url_ok
+
+    def _no_threads(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", _no_threads)
+    assert resolved_host_scope("agnes.example.com") == "unknown"
+
+    # ...and the gate above it still answers rather than blowing up the boot.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://agnes.internal:8000")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+
+
+def test_the_resolver_probe_does_not_hang_the_boot_or_the_shutdown(monkeypatch):
+    """A black-holing resolver must cost the deadline — and nothing after it.
+
+    Two halves, and the second is the one that is easy to get wrong (Devin
+    Review on #2548): nothing can interrupt a running `getaddrinfo`, so
+    "we stopped waiting" only holds if the thread still running it is
+    ABANDONED at interpreter exit. A `ThreadPoolExecutor` is not — its
+    workers are joined by `concurrent.futures.thread._python_exit` even
+    after `shutdown(wait=False)` — so a query that is accepted and never
+    answered would hold the process open past its stop grace period on the
+    next rolling deploy. Hence: a daemon thread, asserted as such.
+    """
+    import socket
+    import threading
+    import time
+
+    from app.chat.config import resolved_host_scope
+
+    started_threads: list = []
+    real_start = threading.Thread.start
+
+    def _spy(self):
+        started_threads.append(self)
+        return real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _spy)
+
+    def _slow(*a, **k):
+        time.sleep(5)
+        raise AssertionError("should have been abandoned")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _slow)
+    started = time.monotonic()
+    assert resolved_host_scope("slow.example.com", timeout=0.2) == "unknown"
+    assert time.monotonic() - started < 2.0
+    # The abandoned worker must not be something the interpreter will join.
+    workers = [t for t in started_threads if t.name == "agnes-rails-dns"]
+    assert workers, "the lookup must run on its own named thread"
+    assert all(t.daemon for t in workers), "the resolver thread must be a daemon"
+
+
+@pytest.mark.parametrize("mode", ["open", "allowlist"])
+def test_docker_does_not_refuse_a_public_rails_url_off_the_internal_bridge(monkeypatch, mode):
+    """Only `none` is a refusal.
+
+    `open` puts the sandbox on a routable bridge where a public origin simply
+    works; `allowlist` rides the internal bridge but has a dual-homed proxy
+    that can reach a public host, so that deployment is recoverable by
+    allowlisting it — `egress_compose_mismatches` warns instead. Refusing
+    either would break a deployment that works today.
+    """
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode=mode)) is True
+
+
+def test_docker_gate_judges_the_url_that_actually_ships(monkeypatch):
+    """The gate resolves through the same function the sandbox env does, so a
+    public AGNES_INTERNAL_URL is refused even when SERVER_URL is reachable —
+    a gate reading its own chain would pass this and the sandbox would still
+    be handed the unreachable host."""
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "http://app:8000")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "https://agnes.example.com")
+    monkeypatch.delenv("TESTING", raising=False)
+    _pin_host_scope(monkeypatch, "public")
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is False
+
+
 def test_docker_refuses_when_the_sidecar_probe_fails(monkeypatch):
     """Unreachable sidecar / missing image → chat disabled with an actionable
     log line, never a crash."""

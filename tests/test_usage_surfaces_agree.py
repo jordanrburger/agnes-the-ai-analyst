@@ -372,6 +372,50 @@ def test_adoption_leaderboard_prices_the_user_like_the_drill_down(agree):
     assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD)
 
 
+def test_the_two_cost_surfaces_price_the_same_sessions(agree):
+    """The leaderboard's cost and the drill-down's cost must read the same
+    POPULATION, not merely use the same arithmetic.
+
+    The leaderboard prices a whole page in one bulk read; the drill-down still
+    calls the per-user path. Those are two different SQL aggregates, and an
+    earlier revision gave the bulk one `REAL_SESSION_PREDICATE` — which drops
+    an EMPTY `<synthetic>` placeholder (synthetic, no tool calls, no active
+    time). None of the four summary reads the per-user pricing path uses
+    applies it; the predicate belongs to the ADOPTION reads, which count
+    activity rather than spend. So a token-bearing placeholder was priced on
+    one surface and not the other, and the same user showed two different
+    costs in the same window (Devin Review on #2520).
+
+    Seeds exactly that row — the analyst's two real sessions still make them
+    appear on the leaderboard at all, since `adoption_top_users` does apply
+    the predicate to pick its ROWS.
+    """
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, ?, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        0, 0, 0, 0, 0, ?, 0, 0, 0, 1)",
+            [f"{ANALYST_ID}/syn-empty.jsonl", "s-an-syn", ANALYST_EMAIL, ANALYST_ID, "<synthetic>", 4242],
+        )
+    finally:
+        conn.close()
+
+    rows = _adoption_top_users(agree)
+    mine = [r for r in rows if r.get("user_id") == ANALYST_ID]
+    assert mine, f"analyst not in the leaderboard: {[r.get('user_id') for r in rows]}"
+
+    assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD), (
+        "the leaderboard's bulk pricing read and the drill-down's per-user "
+        "one must select the same sessions — a row one prices and the other "
+        "does not is the same user reported as costing two different amounts"
+    )
+
+
 def test_adoption_leaderboard_row_carries_a_cost_at_all(agree):
     """Guards the gap this closed: the row used to carry `tokens` and no cost
     field whatsoever, so the column could not be added in the template alone."""
