@@ -245,7 +245,7 @@ def test_seed_builtin_marketplace_populates_plugin_cache(tmp_path, monkeypatch):
 
 
 def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
-    """After seeding, resource_grants exist for Everyone→analyst and Admin→operator."""
+    """After seeding, resource_grants exist for Everyone→analyst, Everyone→artifact-publisher and Admin→operator."""
     conn = _setup_duckdb_repos(tmp_path)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -259,6 +259,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
     expected = {
         f"{slug}/agnes-analyst": "Everyone",
         f"{slug}/agnes-operator": "Admin",
+        f"{slug}/artifact-publisher": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(

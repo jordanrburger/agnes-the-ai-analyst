@@ -1081,6 +1081,9 @@ _BUILTIN_SENTINEL_URL = "builtin://agnes-builtin"
 _BUILTIN_RBAC_SEEDS = [
     ("Everyone", "agnes-analyst", SCOPE_EVERYONE),
     ("Admin", "agnes-operator", None),
+    # Everyone can publish and read artifacts, so every assistant gets the
+    # skills that teach it how (publisher, live data, collaboration).
+    ("Everyone", "artifact-publisher", SCOPE_EVERYONE),
 ]
 
 
