@@ -1916,6 +1916,20 @@ async def me_activity_page(
     period_days = resolve_period_days(request.query_params.get("days"))
     activity_strip = build_activity_strip(user["id"], period_days)
     activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
+    if activity_leaderboard and activity_leaderboard.get("state") == "ready":
+        # Other people's names, teams and activity counts left the server —
+        # a cross-user read, so it is audited like `usage.chat_cost` is. The
+        # self-scoped strip and tabs alone (switch off, or nothing to rank)
+        # write nothing.
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=str(user["id"]),
+            action="usage.leaderboard_view",
+            resource="activity_leaderboard",
+            params={"days": period_days, "people": len(activity_leaderboard.get("rows") or [])},
+            result="success",
+        )
 
     ctx = _build_context(
         request,
@@ -3009,6 +3023,8 @@ async def _render_library(
                 else None
             ),
             "add_menu": destination.add_menu,
+            "add_label": destination.add_label,
+            "show_definitions": destination.show_definitions,
             "default_view": destination.default_view,
         }
 

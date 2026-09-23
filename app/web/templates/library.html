@@ -2616,13 +2616,19 @@
          Unnarrowed /library (`destination` is none) keeps the whole menu. A
          destination with nothing to add (Memory) has no button at all. #}
       {% set _add = destination.add_menu if destination is not none else none %}
-      {% set _ws_any = _add is none or (_add | select("in", ("source", "package", "apps", "build")) | list) %}
-      {% set _me_any = _add is none or (_add | select("in", ("upload", "agent")) | list) %}
-      {% if _add is none or _add %}
+      {# What THIS reader can actually see in the menu: `source`/`package`/`apps`
+         are admin doors, `agent` needs agent profiles on. A member on Data
+         packages has nothing to create, so no button — a button that opens an
+         empty menu is worse than none. #}
+      {% set _ws_keys = (("source", "package", "apps") if user.is_admin else ()) + ("build",) %}
+      {% set _me_keys = ("upload",) + (("agent",) if can_agent_profiles else ()) %}
+      {% set _ws_any = _add is none or (_add | select("in", _ws_keys) | list) %}
+      {% set _me_any = _add is none or (_add | select("in", _me_keys) | list) %}
+      {% if _add is none or _ws_any or _me_any %}
       <div class="lib-new">
         <button type="button" class="cc-btn cc-btn--primary lib-new__btn" id="lib-new-btn"
                 aria-haspopup="true" aria-expanded="false">
-          <span>+ Add</span>
+          <span>{{ destination.add_label if destination else "+ Add" }}</span>
           <svg class="lib-new__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         {# The menu follows the TAB. "+ Add" used to offer one list wherever you
@@ -3035,7 +3041,7 @@
     <p>{{ destination.empty.body }}</p>
     {% if destination.empty.actions %}
     <div class="lib-empty__actions">
-      {% for a in destination.empty.actions %}
+      {% for a in destination.empty.actions if (not a.admin_only) or user.is_admin %}
       <a class="cc-btn{% if loop.first %} cc-btn--primary{% endif %}" href="{{ a.href }}">{{ a.label }}</a>
       {% endfor %}
     </div>

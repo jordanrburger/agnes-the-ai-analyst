@@ -68,6 +68,9 @@ class Destination:
     #: page. Data semantics belong to the data destination, not to skills or
     #: memory; unnarrowed /library keeps it regardless.
     show_definitions: bool = False
+    #: Label of the page's create button — says what it does HERE ("+ Build" on
+    #: Marketplace), never a generic verb the reader has to open to decode.
+    add_label: str = "+ Add"
     default_view: str = "table"
 
 
@@ -81,13 +84,14 @@ MARKETPLACE = Destination(
     sections=("skill", "plugin", "agent"),
     library_tab="capabilities",
     h1="Marketplace",
-    lede="Skills, plugins and agent templates you can add to your workspace.",
+    lede="Skills, plugins and agent templates you can add to your agents.",
     empty_title="Nothing in the marketplace yet",
     empty_body="Skills, plugins and agent templates your organization publishes or approves land here.",
     empty_actions=({"href": "/skills", "label": "Build your own"},),
     tabs=("verified", "community"),
     tab_labels={"verified": "Verified", "community": "Community"},
     add_menu=("build",),
+    add_label="+ Build",
     default_view="grid",
 )
 
@@ -105,6 +109,7 @@ DATA_PACKAGES = Destination(
     empty_title="No data packages yet",
     empty_body="Governed tables and the recipes that run on them reach you through a grant — an admin shares one with a group you're in.",
     add_menu=("source", "package"),
+    add_label="+ New",
     show_definitions=True,
     default_view="grid",
 )
@@ -120,8 +125,14 @@ MEMORY = Destination(
     library_tab="knowledge",
     h1="Memory",
     lede="Curated organizational knowledge shared with your groups.",
-    empty_title="No memory domains yet",
-    empty_body="Curated knowledge your admin shares with a group you're in lands here.",
+    empty_title="Nothing in Memory yet",
+    empty_body=(
+        "Memory is the knowledge your organization has written down for its agents — "
+        "answers, decisions and how-tos. It shows up here once an admin shares a "
+        "memory collection with one of your groups. Not sure who that is? Ask on your team channel."
+    ),
+    # Admins see the one action that fills this page; a member sees the copy alone.
+    empty_actions=({"href": "/admin/corporate-memory", "label": "Curate memory", "admin_only": True},),
     default_view="grid",
 )
 
@@ -141,7 +152,7 @@ LIBRARY_NARROW = Destination(
     sections=("files", "data_app"),
     library_tab="knowledge",
     h1="Library",
-    lede="Files you upload, outputs your agents generate, and hosted apps running next to your data.",
+    lede="Files you upload, the outputs your agents generate, and the collections you keep them in.",
     add_menu=("upload", "apps"),
     default_view="grid",
 )

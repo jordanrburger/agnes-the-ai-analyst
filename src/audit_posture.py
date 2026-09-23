@@ -1632,7 +1632,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /marketplace/guide/curated": "exempt:ui_support",
     "GET /marketplace/guide/flea": "exempt:ui_support",
     "GET /mcp-connect": "exempt:ui_support",
-    "GET /me/activity": "exempt:ui_support",
+    # Self-scoped tabs would be `exempt:ui_support`, but with `activity_leaderboard`
+    # on the same page lists OTHER people's names, teams and activity counts —
+    # "another user's data" in the READ_POSTURE rule above — so the route carries a
+    # real action; the handler logs it only when a leaderboard actually rendered.
+    "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",

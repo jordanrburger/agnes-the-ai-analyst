@@ -278,7 +278,7 @@ class TestDestinationPages:
     def test_memory_empty_state_copy(self, seeded_app):
         text = _get(seeded_app, "/memory").text
         if 'data-lib-sec="memory_domain"' not in text:
-            assert "No memory domains yet" in text
+            assert "Nothing in Memory yet" in text
 
     def test_marketplace_empty_state_copy(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text

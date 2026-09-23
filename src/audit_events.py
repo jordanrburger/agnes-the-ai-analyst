@@ -128,6 +128,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
     "usage.export": AuditEvent("usage.export", "read", "Usage data was exported."),
+    "usage.leaderboard_view": AuditEvent(
+        "usage.leaderboard_view",
+        "read",
+        "The opt-in activity leaderboard was read — other people's names, teams and activity counts.",
+    ),
     "usage.feedback_list": AuditEvent("usage.feedback_list", "read", "An admin read chat feedback rows."),
     "usage.llm_calls": AuditEvent(
         "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
