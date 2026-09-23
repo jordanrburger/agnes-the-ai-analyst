@@ -224,7 +224,7 @@ on every row, so a surprising verdict is always traceable. Storage
 `(source, thread_id, conversation_end)` so a conversation is billed one LLM
 call only when it actually changes; off by default via
 `session_analysis.enabled`. A second increment layers leaf-topic clustering
-on top, in four more Postgres-only tables (migration `0138`): an hourly
+on top, in four more Postgres-only tables (migration `0139`): an hourly
 `session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
 transcripts) and assigns it to the active KMeans run. It job-chains a
 `session-topics-fit` refit under a fixed idempotency key, rather than cron,

@@ -204,6 +204,35 @@ class SessionTopicsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def topic_source_breakdown(self, run_id: str) -> dict[int, dict[str, int]]:
+        """Each topic's LIVE per-source assignment counts, in ONE grouped query.
+
+        Two Devin-review findings on PR #2746 share this one method:
+
+        FIX 9 — the design (decision 3, joint single fit over both corpora)
+        explicitly promises a per-topic ``source`` breakdown on the page,
+        specifically so corpus dominance is visible if one corpus ever
+        outnumbers the other by enough to skew ``k``. Neither the repository
+        nor the page provided it before this method.
+
+        FIX 5 — summing one topic's counts here also gives its LIVE size,
+        which is what the admin page must render instead of the stored
+        ``session_topics.size`` column: ``assign_many`` upserts assignment
+        rows but never touches that column, so it freezes at fit time while
+        incremental (nearest-centroid) assignment keeps moving members
+        between topics. Reusing this query for both needs means the page
+        pays ONE extra grouped query per load, not two, and not one per topic
+        (which would be N+1 at ``k`` around 125).
+        """
+        a = SessionTopicAssignment
+        stmt = select(a.topic_id, a.source, func.count()).where(a.run_id == run_id).group_by(a.topic_id, a.source)
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt).all()
+        out: dict[int, dict[str, int]] = {}
+        for topic_id, source, count in rows:
+            out.setdefault(int(topic_id), {})[source] = int(count)
+        return out
+
     def drift_for(self, run_id: str) -> dict[str, int]:
         """Total assignments and how many were placed after the fit."""
         a = SessionTopicAssignment

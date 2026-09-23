@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_config
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
-from src.ingest.embeddings import embedding_capability
+from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import cost_usd
 from src.repositories import (
     RequiresPostgresBackend,
@@ -52,6 +52,7 @@ from src.repositories import (
 from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 from src.session_analysis.facet_text import EMBEDDING_VERSION
+from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ def _since(days: int) -> datetime:
     """
     start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_of_today - timedelta(days=days - 1)
+
 
 #: Shape returned by ``/topics`` and ``/topics/{topic_id}`` whenever
 #: clustering is unavailable — one literal, reused so every unavailable
@@ -498,7 +500,7 @@ def backfill_estimate(
 
 
 def _clustering_availability() -> tuple[dict | None, str | None]:
-    """(config, unavailable_reason). Five gates, five distinct messages.
+    """(config, unavailable_reason). Six gates, six distinct messages.
 
     Nesting matters: ``get_session_analysis_config()`` is only consulted
     when ``get_session_analysis_clustering_config()`` itself came back
@@ -516,6 +518,20 @@ def _clustering_availability() -> tuple[dict | None, str | None]:
     the two apart, and telling them apart is the difference between
     "rebuild your image" and "restart your worker". Checked BEFORE
     ``embedding_capability()`` for that reason.
+
+    ``clustering_available()`` (FIX 8, Devin review PR #2746) is a SEPARATE
+    check from ``embedding_capability()``, deliberately: the two guard two
+    different packages (``sentence-transformers`` for the embedding model,
+    ``scikit-learn`` for the fit — see ``src/session_analysis/fit.py``), and
+    while ``agnes[embeddings]`` ships both together, a partial install (the
+    model present, scikit-learn missing) is a real, distinguishable state —
+    every ``session-topics-fit`` job silently skips (``_gate(needs_embedder=
+    False)`` in ``app/worker/kinds_session_topics.py`` checks
+    ``clustering_available()`` too) while this endpoint, checking only
+    ``embedding_capability()``, would have reported the feature operational.
+    Worded differently from the embedding-model message on purpose, so an
+    operator fixing one half doesn't stop at "rebuilt the image" while the
+    other package is still missing.
     """
     cfg = get_session_analysis_clustering_config()
     if cfg is None:
@@ -530,7 +546,9 @@ def _clustering_availability() -> tuple[dict | None, str | None]:
     if degraded is not None:
         return None, (f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover")
     if not embedding_capability():
-        return None, "clustering requires the agnes[embeddings] extra (the -rich image)"
+        return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
+    if not clustering_available():
+        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
     return cfg, None
 
 
@@ -569,19 +587,39 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
         }
 
     run = topics_repo.active_run()
+    # topics_for_display, NOT topics_for: the latter includes each topic's
+    # 384-float centroid, which _assign_pending needs and this browser
+    # response never does — see topics_for_display's docstring.
+    topics_list = topics_repo.topics_for_display(run["id"]) if run else []
+    if topics_list:
+        # ONE extra grouped query serves two Devin-review findings on PR
+        # #2746 (see topic_source_breakdown's docstring):
+        #   FIX 9 — the design promises a per-topic `source` breakdown so
+        #   corpus dominance under the joint single fit is visible; neither
+        #   the repo nor the page provided one before this.
+        #   FIX 5 — `assign_many` upserts assignment rows without ever
+        #   touching `session_topics.size`, so that stored column freezes at
+        #   fit time while incremental assignment keeps moving members
+        #   between topics. The response must report each topic's LIVE size
+        #   (the sum of its live per-source counts here), not the stale
+        #   fit-time column — the stored column stays in the database as the
+        #   historical, fit-time record, untouched.
+        breakdown = topics_repo.topic_source_breakdown(run["id"])
+        for topic in topics_list:
+            by_source = breakdown.get(topic["topic_id"], {})
+            topic["by_source"] = by_source
+            topic["size"] = sum(by_source.values())
+
     return {
         "available": True,
         "reason": None,
         "run": run,
-        # topics_for_display, NOT topics_for: the latter includes each topic's
-        # 384-float centroid, which _assign_pending needs and this browser
-        # response never does — see topics_for_display's docstring.
-        "topics": topics_repo.topics_for_display(run["id"]) if run else [],
+        "topics": topics_list,
         "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.
-        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION),
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, embedding_model_name()),
     }
 
 

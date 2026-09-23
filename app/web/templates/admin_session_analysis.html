@@ -1045,7 +1045,7 @@
       <div class="sa-fact">
         <span class="sa-fact-label">Pending embeddings</span>
         <span class="sa-fact-value" id="tp-pending">—</span>
-        <span class="sa-fact-note">conversations analysed but not yet embedded</span>
+        <span class="sa-fact-note">conversations analyzed but not yet embedded</span>
       </div>
     </div>
     <div class="sa-manage-actions">
@@ -1082,6 +1082,16 @@
 
   function clear(el) {
     while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  // FIX 9 (Devin review, PR #2746): the design's joint single-fit decision
+  // (both corpora compete for the same centroids) explicitly rests on being
+  // able to see corpus dominance per topic — sorted by share, descending, so
+  // the dominant source in a lopsided topic reads first.
+  function fmtSources(bySource, topicSize) {
+    const entries = Object.entries(bySource || {}).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) return '—';
+    return entries.map(([source, count]) => source + ' ' + pctOf(count, topicSize) + '%').join(' · ');
   }
 
   // Every value below can originate from an LLM-derived, untrusted field
@@ -1198,6 +1208,7 @@
     tr.appendChild(td(fmtN(topic.size), 'num'));
     tr.appendChild(td(pctOf(topic.size, totalConversations) + '%', 'num'));
     tr.appendChild(td(topic.mean_distance != null ? Number(topic.mean_distance).toFixed(3) : '—', 'num'));
+    tr.appendChild(td(fmtSources(topic.by_source, topic.size)));
 
     const medoidTd = document.createElement('td');
     if (topic.medoid_source && topic.medoid_thread_id) {
@@ -1224,7 +1235,7 @@
       const drill = document.createElement('tr');
       drill.className = 'tp-drill';
       const hostTd = document.createElement('td');
-      hostTd.colSpan = 5;
+      hostTd.colSpan = 6;
       drill.appendChild(hostTd);
       tr.after(drill);
       loadDrillThrough(topic.topic_id, hostTd);
@@ -1239,7 +1250,7 @@
       const tr = document.createElement('tr');
       const cell = document.createElement('td');
       cell.className = 'sa-empty';
-      cell.colSpan = 5;
+      cell.colSpan = 6;
       cell.textContent = run
         ? 'No topics in the active run.'
         : 'No completed run yet — use "Refit topics" to start one.';
@@ -1251,7 +1262,7 @@
 
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
-    ['Topic', 'Size', 'Share', 'Mean distance', 'Medoid conversation'].forEach((label, i) => {
+    ['Topic', 'Size', 'Share', 'Mean distance', 'Sources', 'Medoid conversation'].forEach((label, i) => {
       const th = document.createElement('th');
       th.textContent = label;
       if (i > 0) th.className = 'num';

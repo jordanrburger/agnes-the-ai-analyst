@@ -85,22 +85,31 @@ def _vec(*head: float) -> list[float]:
     return [*head, *([0.0] * (384 - len(head)))]
 
 
-def _embedding(source, thread_id, *, sha="s1", version=1, vector=None, at=NOW):
+#: Real writes now validate `embedding_model` as part of the cache identity
+#: (FIX 1, Devin review PR #2746 — `src/models/session_topics.py::
+#: SessionFacetEmbedding.embedding_model`), so every fixture embedding needs
+#: an explicit model unless a test is specifically exercising the "no model
+#: recorded" (pre-migration) case.
+_MODEL = "bge-small-test"
+
+
+def _embedding(source, thread_id, *, sha="s1", version=1, model=_MODEL, vector=None, at=NOW):
     return {
         "source": source,
         "thread_id": thread_id,
         "text_sha256": sha,
         "embedding_version": version,
+        "embedding_model": model,
         "embedding": vector or _vec(0.1, 0.2),
         "embedded_at": at,
     }
 
 
-def test_get_states_returns_sha_and_version_per_key(pg_app):
+def test_get_states_returns_sha_version_and_model_per_key(pg_app):
     _facet(pg_app, "chat", "t1")
     session_facet_embeddings_repo().upsert_many([_embedding("chat", "t1", sha="abc", version=2)])
 
-    assert session_facet_embeddings_repo().get_states() == {("chat", "t1"): ("abc", 2)}
+    assert session_facet_embeddings_repo().get_states() == {("chat", "t1"): ("abc", 2, _MODEL)}
 
 
 def test_upsert_many_replaces_rather_than_appends(pg_app):
@@ -109,7 +118,7 @@ def test_upsert_many_replaces_rather_than_appends(pg_app):
     repo.upsert_many([_embedding("chat", "t1", sha="old")])
     repo.upsert_many([_embedding("chat", "t1", sha="new")])
 
-    assert repo.get_states() == {("chat", "t1"): ("new", 1)}
+    assert repo.get_states() == {("chat", "t1"): ("new", 1, _MODEL)}
 
 
 def test_load_for_version_excludes_other_versions(pg_app):
@@ -119,20 +128,67 @@ def test_load_for_version_excludes_other_versions(pg_app):
         [_embedding("chat", "t1", version=1), _embedding("chat", "t2", version=2)]
     )
 
-    loaded = session_facet_embeddings_repo().load_for_version(1)
+    loaded = session_facet_embeddings_repo().load_for_version(1, _MODEL)
     assert [(r["source"], r["thread_id"]) for r in loaded] == [("chat", "t1")]
 
 
-def test_pending_count_sees_missing_and_stale_versions(pg_app):
+def test_load_for_version_excludes_a_different_model_at_the_same_version(pg_app):
+    """FIX 1 (Devin review, PR #2746): `AGNES_EMBED_MODEL` lets an operator
+    switch models WITHOUT bumping `EMBEDDING_VERSION`. `load_for_version` is
+    `run_fit`'s own belt-and-braces guard against blending vector spaces, so
+    it must filter on model too, not trust the assign job's cache identity
+    alone to have kept the corpus single-model.
+    """
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    session_facet_embeddings_repo().upsert_many(
+        [_embedding("chat", "t1", model="old-model"), _embedding("chat", "t2", model="new-model")]
+    )
+
+    loaded = session_facet_embeddings_repo().load_for_version(1, "new-model")
+    assert [(r["source"], r["thread_id"]) for r in loaded] == [("chat", "t2")]
+
+
+def test_delete_many_removes_only_the_given_keys(pg_app):
+    """FIX 6 (Devin review, PR #2746): the repo primitive `_embed_pending`
+    uses to retract an embedding for a facet row that no longer composes to
+    any text."""
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    repo = session_facet_embeddings_repo()
+    repo.upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
+
+    deleted = repo.delete_many([("chat", "t1")])
+
+    assert deleted == 1
+    assert repo.get_states() == {("chat", "t2"): ("s1", 1, _MODEL)}
+
+
+def test_delete_many_is_a_no_op_on_an_empty_list(pg_app):
+    _facet(pg_app, "chat", "t1")
+    repo = session_facet_embeddings_repo()
+    repo.upsert_many([_embedding("chat", "t1")])
+
+    assert repo.delete_many([]) == 0
+    assert repo.get_states() != {}
+
+
+def test_pending_count_sees_missing_stale_versions_and_a_different_model(pg_app):
     _facet(pg_app, "chat", "t1")
     _facet(pg_app, "chat", "t2")
     _facet(pg_app, "chat", "t3")
+    _facet(pg_app, "chat", "t4")
     session_facet_embeddings_repo().upsert_many(
-        [_embedding("chat", "t1", version=1), _embedding("chat", "t2", version=99)]
+        [
+            _embedding("chat", "t1", version=1),
+            _embedding("chat", "t2", version=99),
+            _embedding("chat", "t4", model="a-different-model"),
+        ]
     )
 
-    # t2 is stale (wrong version), t3 has no embedding at all.
-    assert session_facet_embeddings_repo().pending_count(1) == 2
+    # t2 is stale (wrong version), t3 has no embedding at all, t4 was
+    # embedded under a different model at the SAME version (FIX 1).
+    assert session_facet_embeddings_repo().pending_count(1, _MODEL) == 3
 
 
 def test_pending_count_excludes_rows_with_no_composable_text(pg_app):
@@ -174,7 +230,7 @@ def test_pending_count_excludes_rows_with_no_composable_text(pg_app):
     _facet(pg_app, "chat", "t3", label="a real label")
 
     # Only t3 has composable text, and it has no embedding yet.
-    assert session_facet_embeddings_repo().pending_count(1) == 1
+    assert session_facet_embeddings_repo().pending_count(1, _MODEL) == 1
 
 
 def test_wrong_dim_embedding_is_rejected(pg_app):
@@ -427,6 +483,102 @@ def test_sample_conversations_returns_nearest_first(pg_app):
     rows = repo.sample_conversations("r1", 1, limit=10)
     assert [r["thread_id"] for r in rows] == ["t1", "t2"]
     assert rows[0]["task_label"] == "closest"
+
+
+def test_topic_source_breakdown_counts_live_assignments_per_source(pg_app):
+    """FIX 9 (Devin review, PR #2746): the design's joint single-fit decision
+    (both corpora compete for the same centroids) rests on being able to see
+    corpus dominance per topic. Neither the repository nor the page provided
+    this before.
+    """
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    _facet(pg_app, "analyst", "a1")
+    repo = _complete_a_run("r1", keys=(("chat", "t1"), ("chat", "t2"), ("analyst", "a1")))
+
+    assert repo.topic_source_breakdown("r1") == {1: {"chat": 2, "analyst": 1}}
+
+
+def test_topic_source_breakdown_reflects_incremental_reassignment_not_stored_size(pg_app):
+    """FIX 5 (Devin review, PR #2746): `assign_many` moves a conversation to
+    a different topic without ever touching `session_topics.size` — that
+    stored column freezes at fit time. Summing `topic_source_breakdown`'s
+    counts is how the page computes each topic's LIVE size instead.
+    """
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    repo = session_topics_repo()
+    repo.start_run("r1", created_at=NOW, random_seed=42, n_init=3, embedding_model="bge-small", embedding_version=1)
+    repo.complete_run(
+        "r1",
+        topics=[
+            {
+                "topic_id": 1,
+                "size": 2,
+                "centroid": _vec(0.1, 0.2),
+                "mean_distance": 0.3,
+                "medoid_source": "chat",
+                "medoid_thread_id": "t1",
+                "provisional_name": "a",
+                "is_misc": False,
+            },
+            {
+                "topic_id": 2,
+                "size": 0,
+                "centroid": _vec(0.9, 0.9),
+                "mean_distance": 0.3,
+                "medoid_source": None,
+                "medoid_thread_id": None,
+                "provisional_name": "b",
+                "is_misc": False,
+            },
+        ],
+        assignments=[
+            {
+                "source": "chat",
+                "thread_id": "t1",
+                "topic_id": 1,
+                "distance": 0.1,
+                "assigned_by": "fit",
+                "assigned_at": NOW,
+            },
+            {
+                "source": "chat",
+                "thread_id": "t2",
+                "topic_id": 1,
+                "distance": 0.1,
+                "assigned_by": "fit",
+                "assigned_at": NOW,
+            },
+        ],
+        k=2,
+        n_conversations=2,
+        mean_distance=0.3,
+        completed_at=NOW,
+    )
+
+    # Incremental assignment moves t2 into topic 2 — the stored `size`
+    # column is never touched by this call, by design.
+    repo.assign_many(
+        "r1",
+        [
+            {
+                "source": "chat",
+                "thread_id": "t2",
+                "topic_id": 2,
+                "distance": 0.05,
+                "assigned_by": "nearest_centroid",
+                "assigned_at": NOW,
+            }
+        ],
+    )
+
+    stored_sizes = {t["topic_id"]: t["size"] for t in repo.topics_for_display("r1")}
+    assert stored_sizes == {1: 2, 2: 0}, "the fit-time column is untouched by assign_many, by design"
+
+    breakdown = repo.topic_source_breakdown("r1")
+    live_sizes = {topic_id: sum(counts.values()) for topic_id, counts in breakdown.items()}
+    assert live_sizes == {1: 1, 2: 1}
 
 
 def test_repos_are_registered_pg_only():

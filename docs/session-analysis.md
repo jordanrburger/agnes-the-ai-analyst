@@ -736,3 +736,28 @@ page state instead of folded into state 4 — the fixes are different
   incremental *share* stays under threshold. That signal does not exist yet
   — recorded here as a known gap deferred to a later increment, not
   something the current page silently claims to already show.
+- **A collapsed sliver's per-point distances are measured against its
+  pre-collapse centroid, not the miscellaneous bucket's.** `collapse_small_
+  topics` folds several undersized KMeans clusters into the single
+  `topic_id = 0` bucket, but each member's stored `distance` was computed in
+  `kmeans_fit` before the collapse, against that member's ORIGINAL cluster's
+  centroid — not the mean-of-members centroid `_centroids_for` gives the
+  miscellaneous bucket afterward. A distance shown on the drill-through view
+  for a miscellaneous-bucket conversation is therefore a real number, just
+  not one measured against the same center the bucket itself now reports.
+  Scoped out deliberately (Devin review, PR #2746): this only affects
+  per-point distances for already-collapsed slivers, never the bucket's own
+  `mean_distance` or membership, and recomputing every collapsed member's
+  distance against the new mean centroid is a real but separate change, not
+  bundled into this fix wave.
+- **The drift-driven refit trigger lags by up to one assign tick.**
+  `_refit_reason` is evaluated inside `run_assign`, which runs on the
+  `session-topics-assign` schedule (hourly by default). A refit that becomes
+  due partway through a tick interval is not enqueued until the NEXT tick
+  notices it, so the trigger is accurate to within one tick, not
+  instantaneous. Harmless: a refit landing at most one hour later than the
+  threshold was crossed does not change which conversations get assigned in
+  the meantime (the active run's centroids are still used, exactly as
+  designed for every other refit reason — see the note on `run` staying
+  non-`None` in `run_assign`'s docstring), so this is a bounded delay, not a
+  correctness gap.

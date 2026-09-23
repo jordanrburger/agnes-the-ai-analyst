@@ -6,9 +6,14 @@ the same three-tier reasoning — splitting them would duplicate all of it.
 Neither handler raises out to the runtime for an EXPECTED condition: the
 feature being off, the extra being absent, or the corpus being too small are
 all ``"skipped"`` results, matching ``app/worker/kinds_session_facets.py``.
-The one exception is a genuinely UNEXPECTED one — the embedder degrading at
-runtime — which ``run_assign`` raises rather than swallows; see
-``EmbedderDegraded``.
+Genuinely UNEXPECTED failures DO raise, on both handlers: ``run_assign``
+raises when the embedder degrades at runtime (see ``EmbedderDegraded``), and
+``run_fit`` re-raises whatever exception a fit attempt hit, after first
+recording it as a ``failed`` run (FIX 2, Devin review PR #2746) — the worker
+runtime (``app/worker/runtime.py``) only ever routes a RAISED handler to
+``jobs_repo().fail()``; anything a handler merely RETURNS, including a dict
+shaped like ``{"status": "failed"}``, is treated as a success and marked
+``'done'`` regardless of its contents.
 """
 
 from __future__ import annotations
@@ -106,10 +111,21 @@ def last_degradation_from_jobs() -> dict[str, Any] | None:
         return None
     if not recent:
         return None
-    error = recent[0].get("error") or ""
+    row = recent[0]
+    # FIX 4 (Devin review, PR #2746): `complete()` never clears `jobs.error`
+    # on success — a job that failed once, was requeued (`fail(...,
+    # retry_in_seconds=...)`, which also writes `error`), and then SUCCEEDED
+    # on the retry still carries the stale marker from its earlier attempt.
+    # A `done` row is not a live degradation signal; only a row CURRENTLY in
+    # a failed state is, so a recovered retry stops reporting degradation
+    # instead of waiting out the next hourly enqueue for a clean row to
+    # finally push the stale marker out of view.
+    if row.get("status") != "failed":
+        return None
+    error = row.get("error") or ""
     if not error.startswith("embedder_degraded:"):
         return None
-    return {"reason": "embedder_degraded", "detail": error, "at": recent[0].get("finished_at")}
+    return {"reason": "embedder_degraded", "detail": error, "at": row.get("finished_at")}
 
 
 def _skip(reason: str) -> dict[str, Any]:
@@ -210,16 +226,29 @@ def run_assign(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | None:
-    """Embed every facet row that is missing, text-changed, or version-stale.
+    """Embed every facet row that is missing, text-changed, version-, or model-stale.
 
-    THREE clauses, all load-bearing. Dropping the version clause is the silent
-    failure: ``text_sha256`` does not move when only ``EMBEDDING_VERSION``
-    does, so those rows would stay embedded under the old model and the next
-    fit would blend two vector spaces in one run — valid floats, incomparable
-    semantics, no error.
+    FOUR clauses in the cache-identity comparison, all load-bearing. Dropping
+    the version clause is a silent failure: ``text_sha256`` does not move
+    when only ``EMBEDDING_VERSION`` does, so those rows would stay embedded
+    under the old model and the next fit would blend two vector spaces in one
+    run. Dropping the MODEL clause (FIX 1, Devin review PR #2746) is the same
+    failure through a different door: ``AGNES_EMBED_MODEL``
+    (``src/ingest/embeddings.py``) lets an operator switch models WITHOUT
+    touching ``EMBEDDING_VERSION`` at all, so a two-clause comparison would
+    keep reading old-model rows as cache hits forever — valid floats,
+    incomparable semantics, no error.
+
+    Also deletes any embedding belonging to a row that used to have one but
+    now composes to no text at all (FIX 6, same review): a re-extraction that
+    wipes ``task_label``/``task_summary`` must retract the stale vector, not
+    just skip re-embedding it — otherwise it keeps being loaded into every
+    future fit under a corpus row that no longer has any text behind it.
     """
     states = embeddings.get_states()
     pending: list[tuple[tuple[str, str], str, str]] = []
+    orphaned: list[tuple[str, str]] = []
+    model = embedding_model_name()
 
     # Materialize BEFORE capping: `iter_text_facets()` is a generator backed
     # by an open connection (a `with self._engine.connect()` inside it), and
@@ -232,14 +261,19 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
         key = (row["source"], row["thread_id"])
         text = compose_facet_text(row.get("task_label"), row.get("task_summary"))
         if text is None:
+            if key in states:
+                orphaned.append(key)
             continue  # extraction produced nothing to cluster on
         sha = text_sha256(text)
         stored = states.get(key)
-        if stored is not None and stored == (sha, EMBEDDING_VERSION):
+        if stored is not None and stored == (sha, EMBEDDING_VERSION, model):
             continue
         pending.append((key, text, sha))
         if len(pending) >= cfg["max_embed_per_run"]:
             break
+
+    if orphaned:
+        embeddings.delete_many(orphaned)
 
     if not pending:
         return 0
@@ -258,6 +292,7 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
                 "thread_id": key[1],
                 "text_sha256": sha,
                 "embedding_version": EMBEDDING_VERSION,
+                "embedding_model": model,
                 "embedding": vector,
                 "embedded_at": now,
             }
@@ -347,12 +382,23 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
     except RequiresPostgresBackend as exc:
         return _skip(f"requires the Postgres app-state backend ({exc})")
 
-    rows = embeddings.load_for_version(EMBEDDING_VERSION)
+    # Captured BEFORE load_for_version, and reused below for every
+    # assignment row's `assigned_at` (FIX 3, Devin review PR #2746): a
+    # concurrent assign job can re-embed a row between this fit reading its
+    # (about-to-be-stale) vector and this fit finishing. If `now` were
+    # captured AFTER the read instead, the assignment computed from that
+    # STALE vector could be stamped LATER than the fresh `embedded_at` the
+    # concurrent re-embed just wrote — permanently defeating
+    # `rows_needing_assignment`'s `assigned_at < embedded_at` repair
+    # predicate, since a later `assigned_at` reads as "already caught up".
+    # Capturing `now` first can only make it look EARLIER than any
+    # concurrent re-embed, never later, so the repair predicate stays sound.
+    now = datetime.now(UTC)
+    rows = embeddings.load_for_version(EMBEDDING_VERSION, embedding_model_name())
     if len(rows) < cfg["min_conversations"]:
         return _skip(f"not enough analysed conversations to cluster ({len(rows)} < {cfg['min_conversations']})")
 
     run_id = str(uuid.uuid4())
-    now = datetime.now(UTC)
     topics.start_run(
         run_id,
         created_at=now,
@@ -418,9 +464,25 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
             completed_at=datetime.now(UTC),
         )
     except Exception as exc:
+        # FIX 2 (Devin review, PR #2746): the domain state is written FIRST
+        # (fail_run, so session_topic_runs correctly shows this run as
+        # 'failed' regardless of what happens next), then the exception is
+        # RE-RAISED rather than swallowed into a `{"status": "failed"}`
+        # return value. `app/worker/runtime.py`'s `_run_one` calls
+        # `jobs_repo().complete()` for ANY handler that returns normally —
+        # it never inspects the returned dict's contents — so a returned
+        # "failed" status previously still left the QUEUE row 'done' with
+        # `jobs.error` NULL, and `dispatch_job`'s own audit row (`job.run`)
+        # recorded `outcome: "success"`. Re-raising routes this job through
+        # `_run_one`'s exception branch instead, which calls `jobs_repo().
+        # fail()` — a real 'failed' queue row, a non-null `jobs.error`, and
+        # an `outcome: "error"` audit row. `session-topics-fit` registers
+        # with `retry_in_seconds=None` (the next assign tick re-enqueues a
+        # fit anyway, since there is still no valid active run), so this
+        # finalizes immediately rather than triggering a retry storm.
         logger.exception("session-topics: fit %s failed", run_id)
         topics.fail_run(run_id, error=str(exc), completed_at=datetime.now(UTC))
-        return {"status": "failed", "reason": str(exc), "run_id": run_id}
+        raise
 
     return {"status": "ok", "reason": None, "run_id": run_id, "k": k, "n": len(vectors)}
 

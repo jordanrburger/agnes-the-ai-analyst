@@ -282,9 +282,18 @@ def test_a_failed_fit_leaves_the_previous_active_run_intact(
         raise RuntimeError("kmeans exploded")
 
     monkeypatch.setattr(worker, "kmeans_fit", _boom)
-    result = worker.run_fit({})
 
-    assert result["status"] == "failed"
+    # run_fit RE-RAISES rather than returning a "failed" dict (Devin review
+    # PR #2746, FIX 2): the worker runtime marks any handler that RETURNS as
+    # complete(), so returning here left the queue row `done` with an empty
+    # jobs.error while the domain run was failed — queue-level alerting and
+    # job history missed the failure entirely.
+    with pytest.raises(RuntimeError, match="kmeans exploded"):
+        worker.run_fit({})
+
+    # The invariant this test exists for, unchanged by the re-raise: the run
+    # status is written BEFORE the exception escapes, so the previous active
+    # run is untouched and the failed one is recorded as failed.
     assert session_topics_repo().active_run()["id"] == first
 
 

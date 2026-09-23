@@ -1,5 +1,16 @@
 # Session Analysis — Embeddings & Clustering (increment 2) Implementation Plan
 
+> **Migration id note (added post-merge, PR #2746):** this plan was authored
+> against `0123_session_topics` at the head of the day it was written. By the
+> time the branch landed, `main` had moved twice — the revision was renumbered
+> to `0138_session_topics` on the first rebase, and then again to
+> **`0139_session_topics`** (parented on `0138_session_annotations`) once
+> `main` itself took `0138` for an unrelated table. The migration actually
+> shipped as `0139_session_topics`. The body below is left exactly as
+> authored, `0123` and all — it is the historical record of what was planned,
+> not a live reference; use `migrations/versions/0139_session_topics.py` and
+> `docs/session-analysis.md` for the current shape.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Discover leaf topics across both conversation corpora by clustering distilled facet embeddings, and surface them with medoid-derived provisional names on `/admin/session-analysis`.

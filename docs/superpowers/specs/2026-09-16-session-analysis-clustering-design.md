@@ -1,6 +1,6 @@
 # Session Analysis — Embeddings & Clustering (increment 2)
 
-**Status:** design approved, not yet implemented
+**Status:** Implemented (see docs/superpowers/plans/2026-09-16-session-analysis-clustering.md; shipped as migration `0139_session_topics`)
 **Date:** 2026-09-16
 **Umbrella:** TEAG-23
 **Predecessor:** [`2026-09-14-session-analysis-facet-extraction-design.md`](2026-09-14-session-analysis-facet-extraction-design.md)
@@ -215,11 +215,13 @@ the other explains.
 
 ## Storage
 
-Four new tables, one Alembic revision (`0138_session_topics`, parented on
-`0137_issue_comment_uploads`). It was authored as `0123` against the head of the
-day; by the time the branch landed, `main` had taken `0123` twice over, so it was
-renumbered on rebase — worth knowing if you read the plan doc, which still shows
-the original number. All
+Four new tables, one Alembic revision (`0139_session_topics`, parented on
+`0138_session_annotations`). It was authored as `0123` against the head of the
+day; by the time the branch first landed, `main` had taken `0123` twice over,
+so it was renumbered to `0138` on rebase — and then, before this branch itself
+merged, `main` took `0138` too (for the unrelated `session_annotations`
+table), forcing a second renumber to `0139`. Worth knowing if you read the
+plan doc, which still shows the original `0123` number throughout. All
 **Postgres-only** under the A3 PG-first ratchet: `*_pg.py` repositories
 registered `PG`-only in `src.repositories._REGISTRY`, no DuckDB siblings, no
 `src/db.py` `_vN_to_v(N+1)` step. SQLAlchemy models in `src/models/`, as always.
