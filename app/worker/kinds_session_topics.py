@@ -120,7 +120,11 @@ def last_degradation_from_jobs() -> dict[str, Any] | None:
     # a failed state is, so a recovered retry stops reporting degradation
     # instead of waiting out the next hourly enqueue for a clean row to
     # finally push the stale marker out of view.
-    if row.get("status") != "failed":
+    # Reject only a job that SUCCEEDED. `JobsRepository.fail` requeues a
+    # retryable job to 'queued' while KEEPING the error, so an `== "failed"`
+    # test cleared the marker for the whole 5-minute retry window and the API
+    # reported clustering healthy on a worker that was still degraded.
+    if row.get("status") == "done":
         return None
     error = row.get("error") or ""
     if not error.startswith("embedder_degraded:"):

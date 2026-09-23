@@ -21,8 +21,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text as sa_text
 
 from app.worker import kinds_session_topics as worker
+from src.db_pg import get_engine
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -130,6 +132,44 @@ def fake_embedder(monkeypatch):
     monkeypatch.setattr(worker, "clustering_available", lambda: True)
     return calls
 
+
+@pytest.fixture(autouse=True)
+def fake_kmeans(monkeypatch):
+    """Deterministic stand-in for the scikit-learn adapter.
+
+    These tests are about the WORKER's logic — the three cache tiers, the
+    refit triggers, the degradation channel — not about KMeans. Calling the
+    real `kmeans_fit` here would make the whole file require the
+    `agnes[embeddings]` extra, which CI deliberately does not install (it
+    pulls torch), so the suite silently skipped in CI while passing locally.
+
+    The real adapter keeps its own coverage in
+    `tests/test_session_analysis_fit.py`, which IS skipif-guarded on sklearn
+    being importable — that is the right place to assert that KMeans recovers
+    known blobs deterministically.
+
+    This fake assigns by the first vector component so a caller that seeds
+    distinguishable vectors gets distinguishable clusters, and returns the
+    exact `KMeansResult` shape the handler consumes.
+    """
+    from src.session_analysis.fit import KMeansResult
+
+    def _fit(vectors, k, *, seed, n_init=3):
+        if not vectors:
+            raise ValueError("kmeans_fit needs at least one vector")
+        if k > len(vectors):
+            raise ValueError(f"k={k} exceeds n={len(vectors)}")
+        labels = [i % k for i in range(len(vectors))]
+        dim = len(vectors[0])
+        centroids = []
+        for c in range(k):
+            members = [v for v, lab in zip(vectors, labels) if lab == c] or [vectors[0]]
+            centroids.append([sum(vals) / len(members) for vals in zip(*members)] if dim else [])
+        distances = [0.1 for _ in vectors]
+        return KMeansResult(labels=labels, centroids=centroids, distances=distances)
+
+    monkeypatch.setattr(worker, "kmeans_fit", _fit)
+    return _fit
 
 @pytest.fixture(autouse=True)
 def _reset_degradation(monkeypatch):
@@ -488,3 +528,30 @@ def test_last_degradation_from_jobs_reads_the_real_persisted_marker(pg_app):
     jobs.fail(claimed2["id"], "test-worker", claimed2["lease_token"], "some other unrelated failure")
 
     assert worker.last_degradation_from_jobs() is None
+
+def test_degradation_marker_survives_the_retry_window(pg_app):
+    """A requeued failure still reports as degraded.
+
+    `JobsRepository.fail` returns a RETRYABLE job to 'queued' while keeping
+    the error, so a probe that accepted only status == 'failed' cleared the
+    marker for the whole 5-minute retry window and the API reported
+    clustering healthy on a worker that was still degraded (Devin review
+    PR #2746). Only a job that actually SUCCEEDED clears it.
+    """
+    from src.repositories import jobs_repo
+
+    repo = jobs_repo()
+    marker = str(worker.EmbedderDegraded("embedder_degraded: embed_texts returned None"))
+
+    for status, expected in (("queued", True), ("running", True), ("failed", True), ("done", False)):
+        job = repo.enqueue("session-topics-assign", {}, idempotency_key=f"retrywindow-{status}")
+        job_id = job["id"] if isinstance(job, dict) else job
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa_text("UPDATE jobs SET status=:s, error=:e, created_at=now() WHERE id=:i"),
+                {"s": status, "e": marker, "i": job_id},
+            )
+        got = worker.last_degradation_from_jobs()
+        assert (got is not None) is expected, f"status={status!r} should {'report' if expected else 'clear'} degradation"
+        with get_engine().begin() as conn:
+            conn.execute(sa_text("DELETE FROM jobs WHERE id=:i"), {"i": job_id})
