@@ -42,6 +42,7 @@
           {{ ds.drawer_select(id='aw-agent', label='Agent', klass='aw-grow', options=[{'value': '', 'label': 'Loading your agents…'}]) }}
           {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
         </div>
+        <p class="aw-note aw-full" data-aw-create-result hidden></p>
         {# No agent yet: one click creates a ready "Artifact watcher" agent with
            the instruction below (POST /api/v1/agents), selects it, and links
            to the builder to review it — no retyping in the builder. #}
@@ -56,7 +57,6 @@
             {{ ds.button('Copy instruction', variant='secondary', size='sm', attrs='data-aw-copy-instruction') }}
             {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
           </div>
-          <p class="aw-note" data-aw-create-result hidden></p>
         </div>
         {{ ds.drawer_field(id='aw-instruction', label='What your agent does with each change', type='textarea',
                            value=_aw_default_instruction, klass='aw-full', attrs='rows="3" maxlength="4000"') }}
