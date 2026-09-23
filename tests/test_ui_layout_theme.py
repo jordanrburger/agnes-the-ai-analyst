@@ -543,12 +543,13 @@ class TestRailOptIn:
         # header (it moved here from the My Stack header).
         assert 'class="cbn cbn--bar"' in text
         assert "Connect your AI tools to give them access to the same knowledge." in text
-        # Agents are NOT a Library kind — they live on /agents. An agent
-        # TEMPLATE is, though (store `type='agent'`, renamed in AGT-4), and its
-        # menu item legitimately reads "Build an agent template" — so the guard
-        # matches the closing tag rather than a prefix both strings share.
+        # Agents are NOT a Library kind — they live on /agents, but the create
+        # menu deep-links there via "Build an agent" (TCRD-281). An agent
+        # TEMPLATE is a Library kind, though (store `type='agent'`, renamed in
+        # AGT-4), and its menu item reads "Build an agent template" — the two
+        # labels share a prefix, so the match is on the closing tag.
         assert 'data-kind="agent"' not in text
-        assert ">Build an agent<" not in text
+        assert ">Build an agent<" in text
         assert ">Build an agent template<" in text
 
     def test_artefacts_redirects_to_library(self, web_client, admin_cookie, monkeypatch):
@@ -2078,8 +2079,8 @@ class TestRailDashboard:
         unreachable in production (see
         tests/test_web_chat_empty_state.py::TestWhatCountsAsAnEmptyInstance).
         """
-        import app.services.admin_dashboard as admin_dashboard
         import app.web.router as web_router
+        from app.services import admin_dashboard
 
         class _HasCompanyTables:
             def count_non_internal(self):

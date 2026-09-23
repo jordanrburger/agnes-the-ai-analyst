@@ -73,6 +73,8 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
+    "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
     "POST /api/admin/register-table/precheck": "table_registry.register_precheck",
     "POST /api/admin/registry/rebuild": "rebuild_registry",

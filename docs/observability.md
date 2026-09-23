@@ -333,6 +333,67 @@ describing the whole window: their counters are SQL aggregates that cannot
 see inside a transcript, and narrowing them by a text match would put two
 different populations on one screen.
 
+### What a human decided about a session
+
+Counters say what a session did; `session_facets` says what a model
+concluded about it. `session_annotations` (Postgres-only, migration `0138`)
+is the only place a PERSON's reading lands: tags, a note, a review state and
+a plain good/bad `rating`, one row per session, each write stamped with who
+and when and audited as `admin.session_annotated`. `PUT
+/api/admin/sessions/{username}/{session_file}/annotation` (`agnes admin
+sessions annotate`, and the Review cell on the page) writes only the fields
+it is given — `null` clears one, absent leaves it alone — so rating a
+session cannot drop somebody else's tags.
+
+Tags are canonicalized before they are bounded — trimmed, whitespace
+collapsed, lowercased, then capped at 40 characters — and the `tag` **filter**
+on `/list`, `/search` and `/kpis` applies the identical rule to what the
+caller sends, through the same helper. Bounding the raw query string instead
+would make a stored 40-character tag unfilterable the moment somebody pasted
+it with a space around it: the read refusing what the write accepted. A tag
+that normalizes to nothing, or that overruns the cap once normalized,
+answers `422` rather than an empty list that looks like an answer.
+
+Two reviewers at once: the write is partial, so editing *different* fields
+never collides. For the same field, a caller that read the row first may
+assert which version it edited — `expected_updated_at`, or `expect_absent`
+when there was no annotation yet — and a write onto a newer one answers
+`409 annotation_changed` with the stored values. `DELETE` takes the same
+assertion as a query parameter. **Sending the field is the assertion** —
+for either of them. An unparseable version (including `""` and `null`), or
+an `expect_absent` that is not a JSON boolean, is a malformed assertion and
+answers `422` rather than quietly becoming "no assertion", which would turn
+a client that serialized it wrong into an unconditional overwrite reported
+as success. Sending `expect_absent` *and* a version is refused for
+the same reason: they claim different things, and honouring one discards the
+other. Both conditions ride INSIDE the statement
+(a predicated `UPDATE`/`DELETE`, or `INSERT … ON CONFLICT DO NOTHING`):
+checking the version with a read and then writing would leave a window in
+which two callers both see the same version, both decide they are safe,
+and the second overwrites the first. On a conflict the editor rebases rather
+than retrying blind: the other reviewer's values fill the fields this one
+did not touch, this one's edits stay where they were made, and the retry
+sends only those — so saving again lands on top of their work instead of
+reverting it. Asserting nothing keeps last-write-wins, the right default
+for a one-shot CLI write.
+
+`rating` is deliberately not called a verdict. A session already has one,
+from the facet pipeline, and "the model said it succeeded, the reviewer said
+it was bad" is a finding worth being able to state rather than a
+contradiction to paper over.
+
+**The review queue** (`?review=needs_review`) is not just a stored flag. It
+holds a session when either the extraction flagged the conversation — low
+confidence, self-contradiction, no category, no label, the same four checks
+`/admin/session-analysis` audits — or a human asked for a look; what takes
+it out is a human saying `reviewed`. The flag predicate is COMPILED from its
+single definition in `src/repositories/session_facets_pg.py`
+(`any_flag_sql()`), never restated in the listing's SQL, so the queue and the
+audit page cannot disagree about which conversations are flagged. The
+companion states are `reviewed` and `unreviewed`, and `unreviewed` means
+nobody has said either way — a session somebody tagged without reviewing is
+still unreviewed.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —

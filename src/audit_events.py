@@ -1192,6 +1192,17 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.session_annotated": AuditEvent(
+        "admin.session_annotated",
+        "mutation",
+        "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_annotation_cleared": AuditEvent(
+        "admin.session_annotation_cleared",
+        "mutation",
+        "An admin removed a session's annotation entirely — distinct from clearing its fields, "
+        "which leaves a row saying somebody looked and decided nothing.",
+    ),
     "admin.sessions_search": AuditEvent(
         "admin.sessions_search",
         "read",

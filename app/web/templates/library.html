@@ -2616,6 +2616,11 @@
         <div class="lib-new__group">
             <div class="lib-new__cap">Create for the workspace</div>
             {% if user.is_admin %}
+            {# The two "connect" doors come first: New data package and Publish
+               external apps both depend on one of these existing already (on a
+               fresh instance New data package's table picker is empty until a
+               source is connected), so the input a builder needs precedes the
+               delivery built from it. #}
             <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
               <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
@@ -2658,9 +2663,9 @@
               <span>Build a plugin<small>One install that hands over several things</small></span>
             </a>
             {# An agent TEMPLATE — a Library resource others build their own agent
-               from. The agents a user configures for themselves live on /agents
-               and are reached from the rail, never from this menu. Gated the same
-               way /agents itself is (get_agent_profiles_enabled → can_agent_profiles,
+               from. The agent a user configures for themselves lives on /agents;
+               "Build an agent" below deep-links there. Gated the same way
+               /agents itself is (get_agent_profiles_enabled → can_agent_profiles,
                app/web/router.py) — with the feature off there is nowhere for a
                template to be consumed (TCRD-347). #}
             {% if can_agent_profiles %}
@@ -2675,6 +2680,18 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
               <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
             </button>
+            {# The agent a user configures for themselves — same blast-radius tier
+               as an uploaded file: personal until shared. `?new=1` lands the
+               /agents page straight in the builder on a fresh agent (TCRD-281).
+               Same `can_agent_profiles` gate as the topnav dropdown, rail row
+               and how_it_works.html: with it off, /agents redirects home, so
+               the door must not be advertised. #}
+            {% if can_agent_profiles %}
+            <a class="lib-new__item" href="/agents?new=1" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
+              <span>Build an agent<small>An assistant configured for your own use</small></span>
+            </a>
+            {% endif %}
         </div>
   
         </div>
