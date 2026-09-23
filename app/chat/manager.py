@@ -648,6 +648,12 @@ class LiveSession:
     #: session THIS process spawned as a delegate target, so that a
     #: delegate-target session can never itself delegate further.
     delegation_depth: int = 0
+    #: The agent profile this session runs as (``chat_sessions.agent_id``),
+    #: or ``None`` for a session with no agent. Read by
+    #: ``_resolve_if_unattended`` to look up the owner's unattended tool
+    #: approvals (``app/chat/tool_approvals.py``); set from the session row
+    #: at every construction site, never from client input.
+    agent_id: str | None = None
     #: Track C7 — one delegation per turn. Set the moment a delegation
     #: request clears the depth guard (``handle_delegation``); reset when
     #: the NEXT user turn starts (``_deliver_local_user_message``).
@@ -2573,6 +2579,7 @@ class ChatManager:
                 participant_emails=emails,
                 session_dir=session_dir,
                 active_since=_t.monotonic(),
+                agent_id=session.agent_id,
                 # Track C7: consume this chat_id's pending delegation depth
                 # tag, if `handle_delegation` set one before calling
                 # attach() — 0 (an ordinary session) otherwise.
@@ -3224,6 +3231,7 @@ class ChatManager:
             session_dir=session_dir,
             active_since=_t.monotonic(),
             participant_emails=emails,
+            agent_id=session.agent_id,
         )
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -3432,6 +3440,7 @@ class ChatManager:
             sinks=[],
             participant_emails=emails,
             session_dir=session_dir,
+            agent_id=session.agent_id,
         )
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -5316,6 +5325,8 @@ class ChatManager:
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
+        if not is_question and await self._auto_allow_if_approved(live, frame, request_id):
+            return
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
             "question" if is_question else "approval",
@@ -5331,6 +5342,57 @@ class ChatManager:
             await self._deliver_local_question(live, request_id, unattended=True)
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
+
+    async def _auto_allow_if_approved(self, live: LiveSession, frame: dict, request_id: str) -> bool:
+        """Answer an unattended ``approval_request`` ``allow`` when the
+        session's agent owner pre-approved the tool (§B of the 2026-09-23
+        autonomous-coding-agents design). Returns whether it did.
+
+        Only ever reached for a card nobody can answer (see
+        :meth:`_resolve_if_unattended`), so an approval never overrides a
+        human who is present. A plan card (the ``plan`` field, or the
+        ``ExitPlanMode`` tool however it is named) is never auto-approvable:
+        a plan exists to be read. The approval skips the card only — the
+        forward seam still enforces ``tool_grants``, ``check_mutating`` and
+        the agent's connection scope.
+
+        Any lookup failure (the DuckDB app-state backend has no
+        ``agent_tool_approvals``) is "not approved" and falls through to the
+        unattended deny; this runs inside the pump and never raises.
+        """
+        if not live.agent_id or frame.get("plan"):
+            return False
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
+            return False
+        from app.chat import tool_approvals
+
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        grant_key = await asyncio.to_thread(
+            tool_approvals.approved_grant_key_for_frame, tool, live.agent_id, engine=engine
+        )
+        if not grant_key:
+            return False
+        logger.info(
+            "approval request %s on %s auto-allowed by unattended approval %s (agent %s)",
+            request_id,
+            live.chat_id,
+            grant_key,
+            live.agent_id,
+        )
+        write_audit(
+            user_email=live.user_email,
+            action="chat.approval_auto_allowed",
+            details={
+                "session_id": live.chat_id,
+                "request_id": request_id,
+                "agent_id": live.agent_id,
+                "tool": tool,
+                "grant_key": grant_key,
+            },
+        )
+        await self._deliver_local_approval(live, request_id, "allow")
+        return True
 
     async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
         """Write one ``approval_decision`` frame to the runner's stdin.

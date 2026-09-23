@@ -1,0 +1,205 @@
+"""Unattended tool approvals for an agent profile — §B of
+``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``.
+
+An unattended run (the agent API with no card-capable sink, a schedule, a
+trigger) answers every approval card ``unattended`` → deny. These routes let
+the agent's OWNER pre-approve specific tools for such runs; the chat
+manager then answers the card ``allow`` (``app/chat/tool_approvals.py``).
+
+- ``GET /api/v1/agents/{agent_id}/tool-approvals`` — owner or admin (a
+  grantee cannot read it: it describes what the agent does unattended, a
+  management concern, not a use one). Session token or user PAT.
+  Returns ``{approvals: [key, ...], available: [{key, label, source,
+  mutating, kind}, ...]}`` — ``available`` lists what the agent can reach
+  under its scope today.
+- ``PUT /api/v1/agents/{agent_id}/tool-approvals`` — owner only, session
+  token only (a standing grant of unattended write power is set by a person,
+  never by a PAT an agent could hold). Body ``{approvals: [key, ...]}``
+  REPLACES the set; returns the same shape as GET.
+
+Validation is on write, for keys being ADDED: ``tool:<id>`` must be an
+enabled passthrough tool the agent can reach; ``source:<id>`` a registered
+MCP source; ``agnes:<name>`` a foundation MCP tool that is not read-only. A
+key the agent already holds is kept as-is even if it no longer validates
+(the tool left the agent's scope) — it is inert because approvals never
+widen reach, and refusing it would leave the owner unable to save any other
+change. Removing it is always allowed.
+
+Postgres-only (A3): on the DuckDB app-state backend both routes answer the
+typed ``501 requires_postgres_backend``.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import duckdb
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from app.api.agents_admin import _err, _load_agent
+from app.auth.access import require_agent_profiles_enabled
+from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.chat import tool_approvals as ta
+from src.audit_helpers import log_safe
+from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/api/v1/agents",
+    tags=["agent-tool-approvals"],
+    dependencies=[Depends(require_agent_profiles_enabled)],
+)
+
+
+#: Read auth: an interactive session or the caller's own PAT (same as the
+#: other owner-facing agent reads, e.g. ``GET /{agent_id}/memories``).
+_SESSION_OR_USER_PAT = require_session_or_user_pat()
+
+
+class ToolApprovalsRequest(BaseModel):
+    approvals: list[str] = Field(default_factory=list, max_length=ta.MAX_APPROVALS_PER_AGENT)
+
+
+def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    """Passthrough tool rows the agent can reach, through the same listing
+    the passthrough surface itself uses — so what the owner may approve is
+    exactly what the agent would be offered.
+
+    An all-``'all'`` (passthrough) agent runs on its owner's plain identity;
+    any other agent runs as a restricted ``AgentPrincipal`` (owner's grants,
+    never the admin short-circuit, narrowed to its connection scope).
+    """
+    from app.api.mcp_passthrough import _visible_passthrough_tools
+    from app.auth.session_principal import AgentPrincipal
+    from src.agent_scope_intersection import agent_is_passthrough
+
+    owner_id = agent.get("owner_user_id") or ""
+    if agent_is_passthrough(agent):
+        caller: Any = {"id": owner_id}
+    else:
+        caller = AgentPrincipal(
+            session_id="",
+            agent_id=agent["id"],
+            owner_user_id=owner_id,
+            owner_email="",
+            intersection={},
+        )
+    return _visible_passthrough_tools(caller)
+
+
+def _approvable_foundation_names() -> list[str]:
+    """Foundation tools worth offering: not read-only, not admin-only (an
+    agent never holds the admin short-circuit), not hidden on this instance."""
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+
+    hidden = feature_hidden_tool_names()
+    return sorted(n for n in ta.approvable_agnes_tool_names() if n not in ADMIN_TOOL_NAMES and n not in hidden)
+
+
+def _available(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    source_names = {s["id"]: s.get("name") or s["id"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    out: list[dict[str, Any]] = []
+    for tool in _reachable_passthrough_tools(agent):
+        source_name = source_names.get(tool.get("source_id"))
+        if source_name is None:
+            continue
+        out.append(
+            {
+                "key": f"tool:{tool['tool_id']}",
+                "label": tool.get("exposed_name") or tool["tool_id"],
+                "source": source_name,
+                "mutating": bool(tool.get("mutating")),
+                "kind": "passthrough",
+            }
+        )
+    out.sort(key=lambda item: (item["source"], item["label"]))
+    for name in _approvable_foundation_names():
+        # Not read-only by the runner's own classification, so it can change
+        # state. `check_mutating` does not apply to foundation tools — the
+        # `kind` field lets a client tell the two caveats apart.
+        out.append({"key": f"agnes:{name}", "label": name, "source": "agnes", "mutating": True, "kind": "agnes"})
+    return out
+
+
+def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] | None) -> str | None:
+    """``None`` when ``key`` may be added, else the refusal reason."""
+    parsed = ta.parse_grant_key(key)
+    if parsed is None:
+        return "not a grant key (expected tool:<id>, source:<id> or agnes:<tool>)"
+    kind, ref = parsed
+    if kind == "tool":
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        tool = tool_registry_repo().get(ref)
+        if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+            return "no such passthrough tool"
+        if reachable_ids is not None and ref not in reachable_ids:
+            return "tool is not reachable by this agent"
+        return None
+    if kind == "source":
+        if mcp_sources_repo().get(ref) is None:
+            return "no such MCP source"
+        return None
+    if ref not in ta.approvable_agnes_tool_names():
+        return "not an approvable Agnes tool (unknown, or read-only and never asks)"
+    return None
+
+
+def _payload(agent: dict[str, Any], keys: list[str]) -> dict[str, Any]:
+    return {"approvals": keys, "available": _available(agent)}
+
+
+@router.get("/{agent_id}/tool-approvals")
+async def get_tool_approvals(
+    agent_id: str,
+    user: dict = Depends(_SESSION_OR_USER_PAT),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    # Resolve the PG-only repo first: on the DuckDB backend this is the typed
+    # 501 whatever the agent id, rather than a 404-or-501 depending on it.
+    repo = agent_tool_approvals_repo()
+    agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
+    keys = repo.list_keys(agent_id)
+    return _payload(agent, keys)
+
+
+@router.put("/{agent_id}/tool-approvals")
+async def put_tool_approvals(
+    agent_id: str,
+    payload: ToolApprovalsRequest,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    repo = agent_tool_approvals_repo()
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    current = set(repo.list_keys(agent_id))
+    wanted: list[str] = []
+    seen: set[str] = set()
+    for key in payload.approvals:
+        if not isinstance(key, str):
+            raise _err(400, "invalid_grant_key", "every approval must be a string grant key")
+        key = key.strip()
+        if key in seen:
+            continue
+        seen.add(key)
+        wanted.append(key)
+    added = [k for k in wanted if k not in current]
+    reachable_ids: set[str] | None = None
+    if any(k.startswith("tool:") for k in added):
+        reachable_ids = {t["tool_id"] for t in _reachable_passthrough_tools(agent)}
+    for key in added:
+        reason = _validate_new_key(key, agent, reachable_ids)
+        if reason is not None:
+            raise _err(400, "invalid_grant_key", f"{key!r}: {reason}")
+    stored = repo.replace(agent_id, wanted, actor_id=user["id"])
+    removed = sorted(current - set(stored))
+    log_safe(
+        user_id=user["id"],
+        action="agent.tool_approvals.update",
+        resource=f"agent:{agent_id}",
+        params={"agent_id": agent_id, "added": sorted(added), "removed": removed, "count": len(stored)},
+    )
+    return _payload(agent, stored)

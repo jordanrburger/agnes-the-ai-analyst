@@ -993,6 +993,17 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
+    # coding agents). The FK cascade never fires — the agent row is soft-
+    # deleted — so this is explicit. Same one-condition tolerance as
+    # `agent_runs` above: Postgres-only, nothing to delete on DuckDB.
+    from src.repositories import agent_tool_approvals_repo
+
+    try:
+        agent_tool_approvals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
 
 @router.put("/{agent_id}/scope")
 async def set_agent_scope(

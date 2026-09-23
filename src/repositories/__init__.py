@@ -234,6 +234,8 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    # Unattended tool approvals per agent (0146_agent_tool_approvals) — Postgres-only
+    "agent_tool_approvals_repo",
 ]
 
 
@@ -854,6 +856,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
     },
+    # Unattended tool approvals per agent (0146_agent_tool_approvals) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_tool_approvals": {
+        PG: ("src.repositories.agent_tool_approvals_pg", "AgentToolApprovalsPgRepository"),
+    },
 }
 
 
@@ -1445,3 +1452,9 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+# Unattended tool approvals per agent (0146_agent_tool_approvals) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_tool_approvals_repo() -> Any:
+    return _build("agent_tool_approvals")
