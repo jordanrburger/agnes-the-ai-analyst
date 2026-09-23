@@ -313,14 +313,37 @@ _LIVE_KEBOOLA_ROW = {
 }
 
 
-def test_live_lister_row_is_unlinkable_without_a_mapping():
-    """Pins the bug: the guesses find no id, so the row cannot be linked."""
+def test_live_keboola_row_links_without_a_mapping():
+    """The zero-configuration guesses fit the upstream this adapter is named
+    after. A Keboola lister keys its apps by ``configuration_id`` — the id
+    every Keboola data-app tool takes — and carries no ``id`` at all, so
+    before this every row was dropped for want of an id and the read reported
+    "listed no apps" over a project full of them (#1373 pinned the gap and
+    added the mapping as the override; the mapping still wins, below)."""
     from src.data_apps import keboola_adapter
 
     rec = keboola_adapter.map_row(dict(_LIVE_KEBOOLA_ROW))
-    assert rec.external_app_id == ""
+    assert rec.external_app_id == "01kn1zzecd34r2ga6ykywa8cka"
     # The URL was never the problem — `deployment_url` is one of the guesses.
-    assert rec.external_url.startswith("https://")
+    assert rec.external_url == "https://semantic-layer-ui-41997754.hub.example.com"
+
+
+def test_data_app_id_is_the_guess_when_configuration_id_is_absent():
+    """The data-science app id is the other identity a Keboola row carries."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"data_app_id": "41997754", "deployment_url": "https://example.com/a"}
+    assert keboola_adapter.map_row(raw).external_app_id == "41997754"
+
+
+def test_configuration_id_outranks_data_app_id_as_a_guess():
+    """One identity per row, chosen deterministically — the slug is derived
+    from it, so flipping between the two on a re-read would re-create every
+    linked row under a new slug and orphan its grants."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"data_app_id": "41997754", "configuration_id": "cfg-1", "deployment_url": "https://example.com/a"}
+    assert keboola_adapter.map_row(raw).external_app_id == "cfg-1"
 
 
 def test_mapping_names_the_id_column_and_the_row_links():
@@ -361,3 +384,115 @@ def test_partial_mapping_leaves_other_fields_on_the_guesses():
     assert rec.external_app_id == "42"
     assert rec.name == "Sales"
     assert rec.external_url == "https://example.com/a"
+
+
+# ---------------------------------------------------------------------------
+# name: a Keboola lister carries none, so the hosted URL is the only label
+# ---------------------------------------------------------------------------
+
+
+def test_name_is_derived_from_the_hosted_url_when_the_lister_carries_none():
+    """Keboola serves a data app at ``https://<slug>-<data_app_id>.hub.<stack>``
+    and its lister summary has no ``name`` column at all, so every linked row
+    landed nameless and every surface fell back to the slug
+    (``kbc-<configuration_id>-<hash>``). The host label is the app's own name
+    slugified, and the row carries the id to strip off its tail."""
+    from src.data_apps import keboola_adapter
+
+    assert keboola_adapter.map_row(dict(_LIVE_KEBOOLA_ROW)).name == "Semantic layer ui"
+
+
+def test_a_name_column_outranks_the_derived_name():
+    from src.data_apps import keboola_adapter
+
+    raw = dict(_LIVE_KEBOOLA_ROW, name="Semantic Layer UI")
+    assert keboola_adapter.map_row(raw).name == "Semantic Layer UI"
+
+
+def test_a_mapped_name_column_is_authoritative_even_when_empty():
+    """The mapping rule holds for the derived name too: an admin who named a
+    column chose it, and a derived label would make the choice look applied."""
+    from src.data_apps import keboola_adapter
+
+    raw = dict(_LIVE_KEBOOLA_ROW, label="")
+    assert keboola_adapter.map_row(raw, {"name": "label"}).name == ""
+
+
+def test_no_name_is_invented_for_a_url_that_is_not_a_hosted_app():
+    """A plain URL says nothing about the app's name; '' stays ''."""
+    from src.data_apps import keboola_adapter
+
+    assert keboola_adapter.map_row({"id": "a1", "url": "https://example.com/app"}).name == ""
+    assert keboola_adapter.map_row({"id": "a1", "url": "https://sales-dash.example.com"}).name == ""
+
+
+def test_a_hub_host_without_the_row_id_still_drops_its_numeric_tail():
+    from src.data_apps import keboola_adapter
+
+    raw = {"id": "a1", "url": "https://sales-dash-12345.hub.example.com"}
+    assert keboola_adapter.map_row(raw).name == "Sales dash"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "analytics.hub.example.com",  # a hub host, but no id on the label
+        "41997754.hub.example.com",  # the id alone is not a name
+        "41997754-sales.hub.example.com",  # an id in front is not the trailing id
+        "12-43699154.hub.example.com",  # a stem with no letters is not a name
+    ],
+)
+def test_a_hub_host_that_is_not_slug_dash_id_yields_no_name(host):
+    """The docstring promises a name only from a host shaped
+    ``<slug>-<data_app_id>.hub.<stack>``. The hub branch used to strip a
+    numeric tail if there was one and take the label as the name if there was
+    not, so ``41997754.hub…`` became the name "41997754"."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"id": "a1", "data_app_id": "43699154", "url": f"https://{host}"}
+    assert keboola_adapter.map_row(raw).name == ""
+
+
+def test_a_host_whose_id_is_not_the_rows_own_id_yields_no_name():
+    """When the row names its ``data_app_id`` the host has to end in it. A host
+    that ends in a DIFFERENT id is not this app's host, and a name taken from it
+    would be somebody else's."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-dash-99.hub.example.com"}
+    assert keboola_adapter.map_row(raw).name == ""
+    # with no data_app_id on the row the trailing digits are all there is to go on
+    raw = {"id": "a1", "url": "https://sales-dash-99.hub.example.com"}
+    assert keboola_adapter.map_row(raw).name == "Sales dash"
+
+
+def test_an_id_suffix_alone_does_not_make_a_hosted_url():
+    """The row's own id on the end of a host's first label is not proof of a
+    Keboola-hosted app: only ``<slug>-<data_app_id>.hub.<stack>`` is that shape.
+    ``sales-7.example.com`` with ``data_app_id`` 7 used to become "Sales"."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-7.example.com"}
+    assert keboola_adapter.map_row(raw).name == ""
+    raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-7.hub.example.com"}
+    assert keboola_adapter.map_row(raw).name == "Sales"
+
+
+def test_new_id_guesses_never_outrank_the_old_ones():
+    """A row that resolved an id before ``configuration_id`` / ``data_app_id`` became
+    guesses must resolve the SAME id after: the slug is derived from the id and
+    grants are keyed by slug, so a different id re-keys the app and orphans them.
+    The two new guesses only reach rows the OLD aliases could not read. In the
+    zero-configuration path those were skipped, so nothing was linked or granted for
+    them; an instance that mapped ``data_app_id`` by hand keeps that mapping, and it
+    still wins."""
+    from src.data_apps import keboola_adapter
+
+    old_in_order = ["external_app_id", "id", "app_id", "config_id"]
+    for i, alias in enumerate(old_in_order):
+        # this alias and every lower-priority old one present, plus BOTH new ones
+        raw = {a: f"old-{a}" for a in old_in_order[i:]}
+        raw.update({"configuration_id": "new-cfg", "data_app_id": "new-dai", "url": "https://example.com/a"})
+        assert keboola_adapter.map_row(raw).external_app_id == f"old-{alias}", alias
+    only_new = {"configuration_id": "new-cfg", "data_app_id": "new-dai", "url": "https://example.com/a"}
+    assert keboola_adapter.map_row(only_new).external_app_id == "new-cfg"
