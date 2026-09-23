@@ -813,6 +813,56 @@ def test_summary_command_edits_the_head_by_default(runner, api):
     assert "v3 summary (author): New." in result.output and "keywords: a, b" in result.output
 
 
+_SUGGESTION = {"summary": "Q3 revenue for the board.", "keywords": ["revenue", "q3"], "suggestion_token": "tok"}
+
+
+def test_summary_suggest_prints_without_saving(runner, api):
+    api.route("GET", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "head_version": 3}))
+    api.route("POST", "/api/artifacts/p1/versions/3/summary/suggest", httpx.Response(200, json=_SUGGESTION))
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--suggest"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][:2] == ("POST", "/api/artifacts/p1/versions/3/summary/suggest")
+    assert not any(call[0] == "PATCH" for call in api.calls)
+    assert "suggested summary for v3: Q3 revenue for the board." in result.output
+    assert "suggested keywords: revenue, q3" in result.output and "Not saved" in result.output
+
+
+def test_summary_suggest_apply_saves_it_with_the_token(runner, api):
+    api.route("POST", "/api/artifacts/p1/versions/2/summary/suggest", httpx.Response(200, json=_SUGGESTION))
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/versions/2/summary",
+        httpx.Response(
+            200, json={"number": 2, "summary": _SUGGESTION["summary"], "keywords": ["revenue"], "summary_source": "llm"}
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2", "--suggest", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {
+        "summary": "Q3 revenue for the board.",
+        "keywords": ["revenue", "q3"],
+        "suggestion_token": "tok",
+    }
+    assert "v2 summary saved (llm)" in result.output
+
+
+def test_summary_suggest_surfaces_llm_not_configured(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/versions/2/summary/suggest",
+        httpx.Response(409, json={"detail": {"error": "llm_not_configured", "message": "No server-side model."}}),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2", "--suggest"])
+    assert result.exit_code != 0
+    assert "No server-side model." in result.output
+
+
+def test_summary_apply_needs_suggest_and_suggest_excludes_set(runner, api):
+    assert runner.invoke(app, ["artifact", "summary", "p1", "--version", "2", "--apply"]).exit_code == 2
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2", "--suggest", "--set", "x"])
+    assert result.exit_code == 2
+
+
 def test_summary_command_clear_on_an_explicit_version(runner, api):
     api.route(
         "PATCH",
@@ -833,7 +883,9 @@ def test_summary_command_without_changes_shows_the_version(runner, api):
     )
     result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2"])
     assert result.exit_code == 0, result.output
-    assert [c[0] for c in api.calls] == ["GET"]
+    # The artifact argument takes a link too, so a bare id is first tried as
+    # a share id; after that, one read and no write.
+    assert [c[0] for c in api.calls if "/by-share/" not in c[1]] == ["GET"]
     assert "v2 summary (llm): Shown." in result.output
 
 

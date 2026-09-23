@@ -2447,7 +2447,11 @@ studio:
 #     # version is published without an author summary. Sends the document's
 #     # text (capped ~20 KB) to that provider; never overwrites an author
 #     # summary. Off by default.
-#     llm_enabled: false              # env AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED
+#     llm_enabled: false              # env AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED (also /admin/server-config)
+#     # "Generate with AI" in the summary editor (on demand, works whenever a
+#     # server-side model is configured, independent of llm_enabled):
+#     suggest_per_minute: 10          # per-user calls per minute
+#     suggest_timeout_seconds: 60     # whole-call model budget
 #   object_store:
 #     bucket: my-agnes-publications
 #     prefix: agnes/publications

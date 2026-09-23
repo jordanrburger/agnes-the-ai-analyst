@@ -874,6 +874,39 @@ def test_detail_page_without_a_summary_offers_add_to_a_manager_only(
     assert 'id="pd-summary"' not in reader_view
 
 
+def _gen_button(html: str, button_id: str) -> str:
+    """The ``<button ...>`` tag with ``button_id`` (attributes only)."""
+    start = html.index(f'id="{button_id}"')
+    return html[html.rindex("<button", 0, start) : html.index(">", start)]
+
+
+def test_generate_with_ai_is_enabled_when_a_server_model_is_configured(
+    web_client, owner_headers, viewer_headers, fake_service, monkeypatch
+):
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: object())
+    pub = _create_summarized(fake_service, summary=None, keywords=None)
+    owner_view = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    # Next to "Add summary" when there is none, and inside the edit form.
+    assert "disabled" not in _gen_button(owner_view, "pd-summary-generate-empty")
+    assert "disabled" not in _gen_button(owner_view, "pd-summary-generate")
+    assert ">Generate with AI</button>" in owner_view
+    # Not for a plain reader, who may not edit the summary at all.
+    reader_view = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert "Generate with AI" not in reader_view
+
+
+def test_generate_with_ai_is_disabled_without_a_server_model(web_client, owner_headers, fake_service, monkeypatch):
+    def _none():
+        raise ValueError("LLM not configured")
+
+    monkeypatch.setattr("src.artifacts.summaries._extractor", _none)
+    pub = _create_summarized(fake_service)
+    view = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "disabled" in _gen_button(view, "pd-summary-generate")
+    assert 'id="pd-summary-generate-empty"' not in view  # a summary exists: only the editor's button
+    assert "No server-side model is configured" in view
+
+
 def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fake_service, fake_repo):
     pub = _create_summarized(fake_service)
     fake_repo._versions[(pub["id"], 1)]["summary_source"] = "llm"

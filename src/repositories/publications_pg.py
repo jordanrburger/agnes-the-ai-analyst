@@ -734,20 +734,25 @@ class PublicationsPgRepository:
         """Edit a version's ``summary`` and/or ``keywords`` after publishing.
 
         Only the keys passed are touched (already normalized by the caller).
-        Setting a summary marks it the author's; clearing it clears its
-        source too, so a later LLM job may fill it again. Returns the updated
-        row, or ``None`` when the version does not exist.
+        Setting a summary marks it the author's unless the caller says it is
+        an unedited model suggestion (``summary_source='llm'``, verified by
+        the service); clearing it clears its source too, so a later LLM job
+        may fill it again. Returns the updated row, or ``None`` when the
+        version does not exist.
         """
-        unknown = set(fields) - {"summary", "keywords"}
+        unknown = set(fields) - {"summary", "keywords", "summary_source"}
         if unknown:
             raise ValueError(f"not a summary field: {sorted(unknown)}")
+        source = fields.get("summary_source") or "author"
+        if source not in ("author", "llm"):
+            raise ValueError(f"not a summary source: {source!r}")
         assignments: list[str] = []
         params: dict[str, Any] = {"pid": publication_id, "n": number}
         if "summary" in fields:
             assignments.append("summary = :summary")
             assignments.append("summary_source = :ssource")
             params["summary"] = fields["summary"]
-            params["ssource"] = "author" if fields["summary"] else None
+            params["ssource"] = source if fields["summary"] else None
         if "keywords" in fields:
             assignments.append("keywords = CAST(:keywords AS jsonb)")
             params["keywords"] = _json(fields["keywords"])

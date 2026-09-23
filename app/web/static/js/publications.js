@@ -1047,14 +1047,46 @@
     const summaryEditBtn = $("pd-summary-edit");
     const summaryForm = $("pd-summary-form");
     if (summaryEditBtn && summaryForm) {
+      const summaryEmptyGen = $("pd-summary-generate-empty");
       summaryEditBtn.addEventListener("click", function () {
         summaryForm.hidden = false;
         summaryEditBtn.hidden = true;
+        if (summaryEmptyGen) summaryEmptyGen.hidden = true;
         $("pd-summary-input").focus();
       });
       $("pd-summary-cancel").addEventListener("click", function () {
         summaryForm.hidden = true;
         summaryEditBtn.hidden = false;
+        if (summaryEmptyGen) summaryEmptyGen.hidden = false;
+      });
+      // "Generate with AI": the server returns a suggestion WITHOUT saving
+      // it; it fills the fields and the person reviews, edits and saves. The
+      // token goes back with the save — unchanged text is stored as the
+      // model's (`summary_source='llm'`), edited text as the author's.
+      let suggestionToken = null;
+      async function generateSummary(btn) {
+        summaryForm.hidden = false;
+        summaryEditBtn.hidden = true;
+        if (summaryEmptyGen) summaryEmptyGen.hidden = true;
+        const genBtn = $("pd-summary-generate");
+        setBusy(genBtn, true, "Generating…");
+        try {
+          const res = await postJSON(
+            base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary/suggest", {}
+          );
+          if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not generate a summary")); return; }
+          const s = await res.json();
+          $("pd-summary-input").value = s.summary || "";
+          $("pd-keywords-input").value = (s.keywords || []).join(", ");
+          suggestionToken = s.suggestion_token || null;
+          toast("success", "Suggestion ready — review it, then save");
+          $("pd-summary-input").focus();
+        } finally {
+          setBusy(genBtn, false, "Generate with AI");
+        }
+      }
+      document.querySelectorAll(".pd-summary-generate").forEach(function (btn) {
+        btn.addEventListener("click", function () { generateSummary(btn); });
       });
       const saveSummaryBtn = $("pd-summary-save");
       saveSummaryBtn.addEventListener("click", async function () {
@@ -1063,9 +1095,11 @@
           .filter(function (k) { return k; });
         setBusy(saveSummaryBtn, true, "Saving…");
         try {
+          const body = { summary: $("pd-summary-input").value.trim() || null, keywords: keywords };
+          if (suggestionToken) body.suggestion_token = suggestionToken;
           const res = await patchJSON(
             base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",
-            { summary: $("pd-summary-input").value.trim() || null, keywords: keywords }
+            body
           );
           if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the summary")); return; }
           toast("success", "Summary saved");

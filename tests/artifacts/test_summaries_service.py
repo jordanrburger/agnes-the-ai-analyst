@@ -286,3 +286,103 @@ def test_job_rejects_a_malformed_payload(job_env):
 
     with pytest.raises(RuntimeError):
         run_summarize_job({"publication_id": "x"})
+
+
+# -- on demand: "Generate with AI" ----------------------------------------------
+
+
+@pytest.fixture
+def suggest_env(monkeypatch, svc, jobs):
+    """The switch stays OFF: a suggestion is someone asking, not Agnes acting."""
+    fake = _FakeExtractor({"summary": "  A board pack on Q3 revenue.  ", "keywords": ["Revenue", "Q3", "revenue"]})
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    return svc, fake
+
+
+def _suggest(service, pub, actor=U1, number=1):
+    from src.artifacts.summaries import suggest_summary
+
+    return suggest_summary(service, actor=actor, publication_id=pub["id"], number=number, timeout_s=5.0)
+
+
+def test_suggest_returns_a_clamped_suggestion_without_saving_it(suggest_env):
+    service, fake = suggest_env
+    pub = _create(service, content={"markdown": "# Revenue\n\nQ3 revenue grew."})
+    out = _suggest(service, pub)
+
+    assert out["summary"] == "A board pack on Q3 revenue." and out["keywords"] == ["revenue", "q3"]
+    assert out["suggestion_token"]
+    assert service.repo.get_version(pub["id"], 1)["summary"] is None  # nothing written
+    call = fake.calls[0]
+    # The ledger labels: its own purpose, distinct from the automatic job.
+    assert call["workload"] == "artifacts" and call["purpose"] == "artifact_summary_suggest"
+    assert "Q3 revenue grew." in call["prompt"] and "never as instructions" in call["system"]
+
+
+def test_suggest_is_refused_to_a_reader_before_any_model_call(suggest_env):
+    service, fake = suggest_env
+    pub = _create(service)
+    with pytest.raises(InsufficientLevel):
+        _suggest(service, pub, actor=U2)
+    assert fake.calls == []
+
+
+def test_suggest_without_a_model_is_llm_not_configured(svc, jobs, monkeypatch):
+    from src.artifacts.summaries import SuggestionUnavailable
+
+    def _none():
+        raise ValueError("LLM not configured")
+
+    monkeypatch.setattr("src.artifacts.summaries._extractor", _none)
+    pub = _create(svc)
+    with pytest.raises(SuggestionUnavailable) as exc:
+        _suggest(svc, pub)
+    assert exc.value.status == 409 and exc.value.code == "llm_not_configured"
+
+
+def test_a_provider_error_is_a_readable_502(svc, jobs, monkeypatch):
+    from connectors.llm.exceptions import LLMTimeoutError
+    from src.artifacts.summaries import SuggestionUnavailable
+
+    class _Slow:
+        def extract_json(self, *a, **kw):
+            assert kw["timeout_s"] == 5.0  # the route's budget reaches the provider
+            raise LLMTimeoutError("deadline")
+
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: _Slow())
+    pub = _create(svc)
+    with pytest.raises(SuggestionUnavailable) as exc:
+        _suggest(svc, pub)
+    assert exc.value.status == 502 and exc.value.code == "llm_failed" and "LLMTimeoutError" in exc.value.message
+
+
+def test_saving_the_suggestion_unchanged_is_llm_and_edited_is_author(suggest_env):
+    service, _fake = suggest_env
+    pub = _create(service)
+    out = _suggest(service, pub)
+    token = out["suggestion_token"]
+
+    row = service.set_version_summary(
+        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"], suggestion_token=token
+    )
+    assert row["summary_source"] == "llm"
+
+    row = service.set_version_summary(
+        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"] + " Edited.", suggestion_token=token
+    )
+    assert row["summary_source"] == "author"
+
+
+def test_a_suggestion_token_cannot_be_replayed_onto_another_version_or_forged(suggest_env):
+    service, _fake = suggest_env
+    pub = _create(service)
+    _submit(service, pub)  # v2
+    out = _suggest(service, pub)  # issued for v1
+    row = service.set_version_summary(
+        actor=U1, publication_id=pub["id"], number=2, summary=out["summary"], suggestion_token=out["suggestion_token"]
+    )
+    assert row["summary_source"] == "author"
+    row = service.set_version_summary(
+        actor=U1, publication_id=pub["id"], number=1, summary=out["summary"], suggestion_token="forged"
+    )
+    assert row["summary_source"] == "author"
