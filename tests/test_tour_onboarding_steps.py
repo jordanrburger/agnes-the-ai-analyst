@@ -363,7 +363,11 @@ def test_auto_launch_is_gated_on_an_untouched_journey():
     restarted onboarding after finishing it, has seen these surfaces."""
     js = _onboarding()
     newcomer = js.split("function isNewcomer() {", 1)[1].split("\n}", 1)[0]
-    assert "STEP_KEYS.every((k) => !journey[k])" in newcomer
+    assert "NEWCOMER_KEYS.every((k) => !journey[k])" in newcomer
+    # `use_anywhere` is marked by merely landing on /how-it-works — which is
+    # where a first visit to `/` lands — so it must not count against a
+    # newcomer, or the unattended tour never fires for anyone.
+    assert 'const NEWCOMER_KEYS = STEP_KEYS.filter((k) => k !== "use_anywhere");' in js
     launch = js.split("function maybeAutoLaunchTour() {", 1)[1].split("\n}", 1)[0]
     assert "if (!chatMode) return" in launch
     assert "if (!isNewcomer()) return" in launch
@@ -421,7 +425,9 @@ def test_checklist_steps_point_at_the_library_not_the_retired_stack_page():
     that is still in the nav."""
     js = _onboarding()
     meta = js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
-    hrefs = re.findall(r'href: "([^"]+)"', meta)
+    # A row may carry a switch-aware pair (`NAMED ? "/marketplace" : "/library"`);
+    # read the switch-off destination, which is what the retired-page check is about.
+    hrefs = re.findall(r'href: (?:NAMED \? "[^"]+" : )?"([^"]+)"', meta)
     assert "/stack" not in hrefs
     assert "/catalog" not in hrefs
     assert hrefs.count("/library") == 3
@@ -605,7 +611,7 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     # not what a row click follows — is not counted as a step of its own.
     meta = js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
     keys = re.findall(r'"(\w+)",', js.split("const STEP_KEYS = [", 1)[1].split("]", 1)[0])
-    assert len(re.findall(r'^    href: "(/[^"]*)"', meta, re.MULTILINE)) == len(keys)
+    assert len(re.findall(r'^    href: (?:NAMED \? "/[^"]*" : )?"(/[^"]*)"', meta, re.MULTILINE)) == len(keys)
     # ...and each of the five is marked from the action that earns it. Four are
     # covered by their own suites (test_journey_activity_marks.py for the stack /
     # sharing endpoints, tests/test_chat_api.py for first_asked); the two page
@@ -721,3 +727,16 @@ def test_the_skill_builder_card_is_gone():
     assert "'skill-builder':" not in js
     assert "spotlight=new-skill" not in js
     assert "maybeSpotlightNew" not in Path("app/web/templates/skills.html").read_text(encoding="utf-8")
+
+
+def test_the_checklist_speaks_in_the_products_words_too():
+    """The checklist rows sit beside the tour and used the same retired word.
+    The row that opens the "add it to your agents" card says so, and under
+    the switch it opens where that card lives (Marketplace)."""
+    js = _onboarding()
+    assert 'label: "Add knowledge to your agents"' in js
+    assert 'href: NAMED ? "/marketplace" : "/library"' in js
+    assert "Put knowledge in your stack" not in js
+    meta = _without_comments(js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0])
+    copy = meta.replace("explored_stack", "").replace("stack_setup_done", "")
+    assert not re.search(r"\bstack\b", copy, re.IGNORECASE), "checklist copy still says 'stack'"
