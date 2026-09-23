@@ -104,6 +104,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "the attention feed reads `agent_runs`, a PG-only table "
         "(0121_agent_runs, agent-operations-surface wave 1)"
     ),
+    "GET /api/facts/corrections": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
@@ -122,6 +125,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     # Node-type counts for the Library's Knowledge tab (TCRD-250) —
     # parameter-free and reaches graph_repo() before anything else.
+    "GET /api/facts/type-map": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
     "GET /api/graph/type-map": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
@@ -129,9 +135,15 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # Entity facets for the Library's filter menu (TCRD-250) — same shape as
     # its type-map sibling above: parameter-free (every query param has a
     # default) and reaches graph_repo() before anything else.
+    "GET /api/facts/facets": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
     "GET /api/graph/facets": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
+    ),
+    "GET /api/facts/ingest-runs": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
     ),
     "GET /api/graph/ingest-runs": (
         "graph_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "

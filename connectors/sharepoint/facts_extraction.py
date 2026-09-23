@@ -75,7 +75,7 @@ Failure posture, in the two flavours this module keeps strictly apart:
   note below.
 
 Cost: this is the expensive stage, so it is off by default
-(``extraction.graph.enabled``) and reports what it spent
+(``extraction.facts.enabled``) and reports what it spent
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
@@ -710,7 +710,7 @@ def vertex_region_supports_model(region: str, model: str) -> bool:
 
 
 def facts_extraction_enabled() -> bool:
-    """``extraction.graph.enabled`` — off by default, a COST switch.
+    """``extraction.facts.enabled`` — off by default, a COST switch.
 
     Registered in ``app.switches`` like every other operator-facing toggle,
     read here through the same ``feature_enabled`` helper the rest of the
@@ -734,9 +734,9 @@ def facts_surface_enabled() -> bool:
     ``app.api.admin_sharepoint``'s standalone-trigger readiness check reads
     it too, before a job is even enqueued.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return bool(feature_enabled("facts", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
+    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
 
 
 def facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
@@ -767,9 +767,9 @@ def facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
     if not facts_extraction_enabled():
         return False, {
             "error": "facts_extraction_disabled",
-            "switch": "extraction.graph.enabled",
+            "switch": "extraction.facts.enabled",
             "message": (
-                "extraction.graph.enabled is off — turn it on in /admin/server-config "
+                "extraction.facts.enabled is off — turn it on in /admin/server-config "
                 "before running a facts-extraction pass (it is the cost gate: this stage "
                 "spends model tokens per document)."
             ),
@@ -906,7 +906,7 @@ def _token_char_budget(system_prompt_tokens: int, max_prompt_tokens: int, *, tab
 class FactsExtractionDisabled(RuntimeError):
     """Raised by :func:`run_standalone_facts_extraction` when either of the
     two gates ``maybe_run_after_crawl`` already enforces for the
-    crawl-chained pass (``extraction.graph.enabled``, ``graph.enabled``) is
+    crawl-chained pass (``extraction.facts.enabled``, ``graph.enabled``) is
     off. Loud, unlike the crawl seam's silent ``None``: a standalone
     trigger only ever runs because an admin (or a script calling
     ``agnes admin sharepoint facts-extract``) explicitly asked for it, so a
@@ -5384,7 +5384,7 @@ def maybe_run_after_crawl(
     """The crawl's chaining seam — returns ``None`` when this pass is off,
     OR when a facts-extraction pass is already running for this connection.
 
-    Two switches, both of which must be on: ``extraction.graph.enabled``
+    Two switches, both of which must be on: ``extraction.facts.enabled``
     (the cost gate for this stage) and ``graph.enabled`` (the fact graph
     itself — writing claims into an instance whose ``/api/graph*`` surface
     answers 404 would spend money producing data nobody can read).
@@ -5404,7 +5404,7 @@ def maybe_run_after_crawl(
         return None
     if not facts_surface_enabled():
         logger.info(
-            "facts extraction: extraction.graph.enabled is on but graph.enabled is off — "
+            "facts extraction: extraction.facts.enabled is on but graph.enabled is off — "
             "skipping the pass rather than writing claims no surface can serve"
         )
         return None
@@ -5481,7 +5481,7 @@ def run_standalone_facts_extraction(
     """
     if not facts_extraction_enabled():
         raise FactsExtractionDisabled(
-            "extraction.graph.enabled is off — turn it on before running a standalone facts-extraction pass "
+            "extraction.facts.enabled is off — turn it on before running a standalone facts-extraction pass "
             "(it is the cost gate: this stage spends model tokens per document)"
         )
     if not facts_surface_enabled():

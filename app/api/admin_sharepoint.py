@@ -4939,7 +4939,7 @@ async def trigger_facts_extraction(
     gate below (same ordering as :func:`trigger_extraction`). Then refuses
     cleanly — never a job that fails later in a worker — with ``409
     facts_extraction_disabled`` when either of the stage's two switches
-    (``extraction.graph.enabled``, ``graph.enabled``) is off; see
+    (``extraction.facts.enabled``, ``graph.enabled``) is off; see
     :func:`_facts_extraction_readiness`.
 
     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap

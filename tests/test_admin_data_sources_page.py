@@ -2014,7 +2014,7 @@ class TestSharePointSourceCard:
 
             g = _gate()
             assert g["facts_extraction_ready"] is False
-            assert g["facts_extraction_unready_switch"] == "extraction.graph.enabled"
+            assert g["facts_extraction_unready_switch"] == "extraction.facts.enabled"
 
             configured["extraction"] = {"facts": {"enabled": True}}
             g = _gate()
@@ -3054,10 +3054,10 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert 'data-facts-ready="0"' in html
 
     def test_extract_facts_now_is_disabled_with_the_cost_switch_named(self):
-        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="extraction.graph.enabled")
+        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="extraction.facts.enabled")
         html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
         assert 'data-facts-ready="0"' in html
-        assert "extraction.graph.enabled" in html
+        assert "extraction.facts.enabled" in html
         # The reason is a visible badge, not only a tooltip.
         assert "Node extraction is off" in html
 

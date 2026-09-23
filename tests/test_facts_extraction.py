@@ -2051,7 +2051,7 @@ def test_standalone_run_refuses_when_the_cost_switch_is_off(monkeypatch):
         lambda *a, **k: called.append(1),
     )
 
-    with pytest.raises(FactsExtractionDisabled, match="extraction.graph.enabled"):
+    with pytest.raises(FactsExtractionDisabled, match="extraction.facts.enabled"):
         run_standalone_facts_extraction("conn1")
     assert called == []
 

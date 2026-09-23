@@ -2268,7 +2268,7 @@ class TestFactsExtractionTrigger:
         r = c.post(self.FACTS_EXTRACT.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "facts_extraction_disabled"
-        assert "extraction.graph.enabled" in r.json()["detail"]["message"]
+        assert "extraction.facts.enabled" in r.json()["detail"]["message"]
 
     def test_409_when_the_facts_surface_is_off(self, seeded_app, monkeypatch):
         monkeypatch.setattr(
@@ -6113,7 +6113,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert r.status_code == 409, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "facts_extraction_disabled"
-        assert detail["switch"] == "extraction.graph.enabled"
+        assert detail["switch"] == "extraction.facts.enabled"
 
     def test_surface_off_names_facts_enabled(self, seeded_app, monkeypatch):
         monkeypatch.setattr(

@@ -1712,6 +1712,12 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
         "GET /api/attachments/{source}/{attachment_id}/download",
+        # Both spellings: the retired `/api/facts/*` alias is the SAME
+        # plain-`def` handler, so it self-audits in a worker thread the
+        # async fallback middleware cannot observe — without this entry a
+        # legacy caller records `graph.claims` twice. Drop the legacy row
+        # with the legacy router.
+        "GET /api/facts/{subject_id}/claims",
         "GET /api/graph/{subject_id}/claims",
         "GET /api/sync/manifest",
         "GET /api/v2/catalog",

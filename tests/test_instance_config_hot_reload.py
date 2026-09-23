@@ -9,7 +9,7 @@ IN THE PROCESS THAT HANDLED THE REQUEST. A sibling process (e.g. the
 extraction worker) keeps serving the pre-save value until it happens to be
 recreated, which is invisible and worst for exactly the settings a worker
 consumes (extraction toggles, concurrency, model choice, timeouts) — see the
-incident this file exists to pin: ``extraction.graph.enabled`` was flipped
+incident this file exists to pin: ``extraction.facts.enabled`` was flipped
 on through the UI, the worker never saw it, and a 17-minute crawl over 1549
 items reported ``done`` with the ``facts`` stage silently never having run.
 

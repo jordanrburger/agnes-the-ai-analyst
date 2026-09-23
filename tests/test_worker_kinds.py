@@ -913,7 +913,7 @@ class TestSharePointFactsExtractionHandler:
     — mirrors ``TestCorpusExtractionHandler`` exactly: this handler owns
     only the ``sharepoint.enabled`` gate, same posture as
     ``corpus-extraction``. The stage's own two cost/surface gates
-    (``extraction.graph.enabled`` / ``graph.enabled``) are
+    (``extraction.facts.enabled`` / ``graph.enabled``) are
     ``run_standalone_facts_extraction``'s own job and are covered by
     ``tests/test_facts_extraction.py``, not duplicated here.
     """

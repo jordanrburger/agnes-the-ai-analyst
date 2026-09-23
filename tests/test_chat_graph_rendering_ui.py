@@ -189,14 +189,26 @@ def test_revealed_claims_note_and_empty_claims_note_both_present():
     assert "result.claims.length === 0" in fn
 
 
-def test_result_preview_routes_fact_claims_to_the_bespoke_renderer():
+def test_result_preview_routes_claims_to_the_bespoke_renderer():
     js = _read(CHAT_JS)
     fn = js[js.index("function _renderToolResultPreview") : js.index("function _coerceToTablePreview")]
-    assert '_bareToolName(toolName) === "graph_claims"' in fn
+    assert "_isClaimsTool(toolName)" in fn
     assert "_renderFactClaimsPreview(_asToolResultObject(result))" in fn
     assert "graph_search" not in fn and "graph_neighbors" not in fn, (
-        "only graph_claims gets the bespoke preview — search/neighbors stay on the generic path"
+        "only the claims tool gets the bespoke preview — search/neighbors stay on the generic path"
     )
+
+
+def test_the_claims_predicate_accepts_both_spellings():
+    """`fact_claims` stays callable over MCP for one release, so a long-lived
+    sandbox — or a replayed turn — must still get the quote preview and have
+    its documents counted into the turn's provenance scope line. Both call
+    sites route through ONE predicate so a legacy call cannot be handled by
+    the evidence tally and missed by the preview, or vice versa."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _isClaimsTool") : js.index("function _bareToolName")]
+    assert '=== "graph_claims"' in fn
+    assert '=== "fact_claims"' in fn, "the retired name must still reach the bespoke rendering"
 
 
 def test_both_tool_card_paths_pass_the_tool_name_through():
@@ -207,7 +219,7 @@ def test_both_tool_card_paths_pass_the_tool_name_through():
     live = js[js.index("function renderToolCallEnd") : js.index("function _collapseFinishedToolCalls")]
     assert "_renderToolResultPreview(result, toolName, isError)" in live
     assert "wrap.dataset.tool" in live, "the reliable tool name — frame.tool is often the call id, not the name"
-    assert '_bareToolName(toolName) === "graph_claims"' in live
+    assert "_isClaimsTool(toolName)" in live
     assert "_recordFactClaimsEvidence(" in live
 
 

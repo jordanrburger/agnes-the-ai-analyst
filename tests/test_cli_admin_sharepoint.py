@@ -80,11 +80,11 @@ class TestFactsExtract:
         assert json.loads(result.output) == body
 
     def test_a_typed_error_is_reported_and_exits_nonzero(self):
-        detail = {"error": "facts_extraction_disabled", "message": "extraction.graph.enabled is off"}
+        detail = {"error": "facts_extraction_disabled", "message": "extraction.facts.enabled is off"}
         with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
             result = runner.invoke(app, ["admin", "sharepoint", "facts-extract", "conn1"])
         assert result.exit_code == 1
-        assert "extraction.graph.enabled is off" in result.output
+        assert "extraction.facts.enabled is off" in result.output
 
     def test_a_plain_string_error_is_reported(self):
         with patch(

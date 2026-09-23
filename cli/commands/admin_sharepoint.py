@@ -363,7 +363,7 @@ def facts_extract(
     an entire crawl just to reach it.
 
     Refuses with a clear reason rather than a bare HTTP error: ``409
-    facts_extraction_disabled`` (``extraction.graph.enabled`` or
+    facts_extraction_disabled`` (``extraction.facts.enabled`` or
     ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).

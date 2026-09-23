@@ -8110,7 +8110,7 @@ function renderToolCallEnd(frame) {
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
   const toolName = wrap.dataset.tool;
-  if (_bareToolName(toolName) === "graph_claims") {
+  if (_isClaimsTool(toolName)) {
     _recordFactClaimsEvidence(_asToolResultObject(result));
   }
   const body = _renderToolResultPreview(result, toolName, isError);
@@ -8415,7 +8415,7 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
 
-  if (_bareToolName(toolName) === "graph_claims") {
+  if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
     if (preview) return preview;
     // Unexpected shape (e.g. an error payload) — fall through to the
@@ -8798,6 +8798,21 @@ const _DEFINITION_LOOKUP_TOOLS = {
 
 function _definitionLookupLabel(toolName) {
   return _DEFINITION_LOOKUP_TOOLS[_bareToolName(toolName)] || null;
+}
+
+/** True for the evidence-reading tool under EITHER spelling.
+ *
+ *  `fact_claims` is the name the 2026-09-22 vocabulary alignment retired. It
+ *  stays callable over MCP for one release, so a long-lived agent sandbox — or
+ *  any turn replayed from history — can still produce a claims payload. Both
+ *  the evidence tally and the bespoke quote preview key off this one predicate
+ *  so a legacy call cannot be handled by one and missed by the other, which
+ *  would show the card as generic JSON and drop its documents from the turn's
+ *  provenance scope line.
+ */
+function _isClaimsTool(toolName) {
+  const bare = _bareToolName(toolName);
+  return bare === "graph_claims" || bare === "fact_claims";
 }
 
 function _bareToolName(toolName) {

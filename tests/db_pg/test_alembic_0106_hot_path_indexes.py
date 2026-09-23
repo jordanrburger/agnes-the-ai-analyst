@@ -20,7 +20,7 @@ _PREV = "0105_fact_collection_stats"
 _THIS = "0106_hot_path_indexes"
 
 _CORPUS_CHUNKS_INDEX = "idx_corpus_chunks_corpus_id"
-_NODE_ALIASES_INDEX = "idx_node_aliases_natural_key"
+_FACT_ALIASES_INDEX = "idx_fact_aliases_natural_key"
 
 
 def _alembic_config(db_url: str):
@@ -49,7 +49,7 @@ def test_upgrade_creates_both_indexes(pg_engine):
 
     with pg_engine.connect() as conn:
         assert _CORPUS_CHUNKS_INDEX in _index_names(conn, "corpus_chunks")
-        assert _NODE_ALIASES_INDEX in _index_names(conn, "node_aliases")
+        assert _FACT_ALIASES_INDEX in _index_names(conn, "fact_aliases")
 
 
 def test_upgrade_is_idempotent(pg_engine):
@@ -64,7 +64,7 @@ def test_upgrade_is_idempotent(pg_engine):
 
     with pg_engine.connect() as conn:
         assert _CORPUS_CHUNKS_INDEX in _index_names(conn, "corpus_chunks")
-        assert _NODE_ALIASES_INDEX in _index_names(conn, "node_aliases")
+        assert _FACT_ALIASES_INDEX in _index_names(conn, "fact_aliases")
 
 
 def test_downgrade_removes_both_indexes(pg_engine):
@@ -76,4 +76,4 @@ def test_downgrade_removes_both_indexes(pg_engine):
 
     with pg_engine.connect() as conn:
         assert _CORPUS_CHUNKS_INDEX not in _index_names(conn, "corpus_chunks")
-        assert _NODE_ALIASES_INDEX not in _index_names(conn, "node_aliases")
+        assert _FACT_ALIASES_INDEX not in _index_names(conn, "fact_aliases")

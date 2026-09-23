@@ -2096,14 +2096,14 @@ run's OWN wall-clock budget (`extraction.facts.run_timeout_s`, default 3600s,
 `{"connection_id": connection_id, ["doc_ids"], ["timeout_s"]}` and returns
 `202 {"job_id", "status"}`; `409 feature_disabled` when the `sharepoint`
 switch is off (router-level gate); `409 facts_extraction_disabled` when
-either of the stage's own two switches (`extraction.graph.enabled`,
+either of the stage's own two switches (`extraction.facts.enabled`,
 `graph.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
 never gets a job that fails 30+ minutes later in a worker; `409
 facts_extraction_already_running` when one is already queued/running for
 this connection (its own idempotency key, distinct from every other kind's
 — a facts-extraction trigger never dedups against a crawl, an ACL sync or a
 subtree sweep). The `facts_extraction_disabled` body also names the config
-key that is off in `switch` (`extraction.graph.enabled` or `graph.enabled`).
+key that is off in `switch` (`extraction.facts.enabled` or `graph.enabled`).
 CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off.

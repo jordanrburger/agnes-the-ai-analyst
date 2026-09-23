@@ -429,7 +429,7 @@ fresh on every sweep tick.
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
 | Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
-| Facts extraction | `extraction.graph.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
+| Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
 **Scan OCR triages a document before paying to transcribe all of it**
 (`extraction.scan_ocr.triage`, on by default once `scan_ocr.enabled` is —
@@ -605,7 +605,7 @@ NER detector local while facts stay hosted:
 Facts extraction normally runs as the tail of a crawl (`corpus-extraction`),
 so a document only gets a model call once it has been crawled and ingested
 in the SAME run. To (re)build the graph over a corpus that is already
-indexed — after turning `extraction.graph.enabled` on for the first time
+indexed — after turning `extraction.facts.enabled` on for the first time
 over an existing connection, or after a prompt/ontology change — trigger it
 on its own, with its own wall-clock budget
 (`extraction.facts.run_timeout_s`, independent of the crawl's own

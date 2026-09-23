@@ -9445,7 +9445,7 @@ def _sharepoint_pipeline_cell(
     used to be `graph_ingest_runs_repo().distinct_corpus_ids()` — every
     collection this INSTANCE had ever ingested FACTS into, a proxy that only
     worked once a document reached the (opt-in, off-by-default) facts stage.
-    A crawl with `extraction.graph.enabled: false` — the common case — has
+    A crawl with `extraction.facts.enabled: false` — the common case — has
     ALWAYS ingested documents, but the proxy returned `[]` for it, so
     `cell["crawl"]["documents"]` and `cell["extract"]` read as zero/empty on
     an instance that had already indexed real files (live symptom: "CRAWL —

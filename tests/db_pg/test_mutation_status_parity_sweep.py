@@ -99,9 +99,15 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "state to close there; the DuckDB sibling raises the typed "
         "RequiresPostgresBackend (see src/repositories/resource_grants.py)"
     ),
+    "POST /api/facts/search": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
     "POST /api/graph/search": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
+    ),
+    "POST /api/facts/ingest": (
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
     ),
     "POST /api/graph/ingest": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
