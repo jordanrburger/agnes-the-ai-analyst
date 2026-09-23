@@ -249,6 +249,9 @@ mirror is missing.
 | Parameter-free GET HTML route added/removed under `app/web/` | `web/gates/pages.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
 | Template or design-system CSS change under `app/web/templates/`, `app/web/static/css/` | the parity selftest stays green (mask a live element, never widen `maxDiffRatio`), the a11y allowlist `web/gates/a11y-allowlist.json` only shrinks | BLOCKING | `frontend-gates` workflow (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts`) + `tests/test_design_system_contract.py` via the post-edit hook |
 | New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
+| A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally waits on the parity gates (a separate change) — no entry goes `spa: true` before they exist | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
+| A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
+| A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
 
 ### Parity enforcement reality
 
@@ -313,3 +316,16 @@ endpoint is neither classified as triple-surface (`_COHORT`, CLI + MCP verified)
 nor consciously REST-only (`_EXEMPT`). Existing endpoints are grandfathered. The
 review check below catches wiring *quality* the gates can't see (e.g. a CLI
 command that exists but calls the wrong endpoint).
+
+### Frontend toolchain (web/)
+
+Only needed if your change touches `web/`. Node >= 22 with corepack
+(`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
+`pnpm --dir web install`. The one command that mirrors CI is
+`pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
+The post-edit hook runs eslint `--fix` + prettier on every edited
+`web/src/**/*.ts(x)` when `web/node_modules` exists and stays silent
+otherwise. Two files are generated and must be committed current, never
+hand-edited: `web/src/api/schema.d.ts` (`pnpm --dir web gen:api`) and
+`web/src/routeTree.gen.ts` (any `pnpm --dir web build`/`dev`/`test`). Full
+recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).

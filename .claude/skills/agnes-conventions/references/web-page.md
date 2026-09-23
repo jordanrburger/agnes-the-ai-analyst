@@ -85,3 +85,23 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 - real page: `app/web/templates/admin_users.html:1`
 - route: `app/web/router.py::admin_users_page`
 - contract: `tests/test_design_system_contract.py`
+
+## SPA page (React, web/)
+
+Use this branch ONLY when the page's `web/spa-routes.json` entry exists (or you
+are adding one). Otherwise the Jinja recipe above applies unchanged.
+
+- The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
+  JSON. The React route owns everything inside `#agnes-spa`.
+- Copy the legacy page's text, ids and class names verbatim; reuse its
+  extracted stylesheet (`app/web/static/css/<page>.css`, listed in the route
+  entry's `stylesheets`). Do not invent new visual treatment —
+  `tests/test_design_system_contract.py` still applies to that CSS.
+- Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
+  without a `response_model` types as `unknown`: add the model server-side
+  first, never cast around it.
+- Every flipped page keeps its Jinja twin at `/_legacy<path>`. The parity gates
+  that diff the two are a separate change; until they land, every entry stays
+  `spa: false`.
+- Anchors: `app/web/spa.py`, `web/spa-routes.json`,
+  `web/src/routes/__root.tsx`, `docs/frontend-spa.md`.
