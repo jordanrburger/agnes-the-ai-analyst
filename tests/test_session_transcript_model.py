@@ -177,3 +177,21 @@ class TestFormatters:
         assert run_model("[M.fmtMs(450), M.fmtMs(12800), M.fmtMs(66000), M.fmtTokens(84621), M.fmtUsd(0.004), M.fmtUsd(3.456)]") == [
             "450ms", "12.8s", "1.1m", "84.6k", "<$0.01", "$3.46",
         ]
+
+
+class TestInjectedLinesDoNotDistortTiming:
+    """Claude Code stamps injected ``isMeta`` lines (a slash command typed a
+    minute later) inside the turn they follow; counting their timestamp
+    stretched a 10 s turn to a minute and flattened its waterfall."""
+
+    def test_meta_card_excluded_from_wall_time_and_waterfall(self):
+        events = [
+            ev_text("user", "q", "u1", T0),
+            ev_text("assistant", "a", "a1", T4),
+            ev_text("user", "<command-name>/clear</command-name>", "m1", "2026-09-22T10:01:00.000Z", is_meta=True),
+        ]
+        turn = run_model("M.buildTurns(M.buildCards(events))[0]", events=events)
+        assert turn["wallMs"] == 4000
+        wf = run_model("M.computeWaterfall(M.buildCards(events))", events=events)
+        assert wf["totalMs"] == 4000
+        assert [r["kind"] for r in wf["rows"]] == ["user", "assistant"]

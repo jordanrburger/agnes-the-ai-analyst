@@ -78,6 +78,11 @@
     return card.group === 'text' && card.ev.role === 'user' && !card.ev.is_meta;
   }
 
+  // Claude Code's own injected user lines (slash-command caveats, `isMeta`).
+  function isInjected(card) {
+    return card.group === 'text' && !!card.ev.is_meta;
+  }
+
   function isError(card) {
     return !!(card.result && card.result.is_error);
   }
@@ -122,7 +127,7 @@
         t.reply = card.ev.text;
       }
       cardEvents(card).forEach(function (ev) {
-        var ms = tsMs(ev.ts);
+        var ms = isInjected(card) ? null : tsMs(ev.ts);
         if (ms != null) times.push(ms);
         if (ev.model && t.models.indexOf(ev.model) < 0) t.models.push(ev.model);
         if (ev.usage) {
@@ -147,6 +152,9 @@
   }
 
   function computeWaterfall(cards) {
+    // An injected line is shown as a card but has no place on the timeline:
+    // its timestamp is when the user typed a slash command, not a step.
+    cards = cards.filter(function (c) { return !isInjected(c); });
     var times = [];
     cards.forEach(function (c) {
       cardEvents(c).forEach(function (ev) { var ms = tsMs(ev.ts); if (ms != null) times.push(ms); });
@@ -311,6 +319,7 @@
   global.AgnesTranscriptModel = {
     MAX_CLASSIFY: MAX_CLASSIFY, MAX_TABLE_ROWS: MAX_TABLE_ROWS,
     buildCards: buildCards, cardKey: cardKey, isTurnStart: isTurnStart, isError: isError,
+    isInjected: isInjected,
     buildTurns: buildTurns, computeWaterfall: computeWaterfall, axisTicks: axisTicks,
     toolRuns: toolRuns, classifyContent: classifyContent, parseCsv: parseCsv,
     inputFields: inputFields, fmtMs: fmtMs, fmtTokens: fmtTokens, fmtUsd: fmtUsd

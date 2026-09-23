@@ -1778,12 +1778,22 @@ def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
     """
     totals = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
     saw_usage = False
+    # One assistant message written over several lines repeats its usage on
+    # each; count it once per message id, the same rule the per-turn figures
+    # (`_render_transcript`, `_turn_costs`) use, so header and turns agree.
+    seen_ids: set[str] = set()
     for t in turns:
         if t.get("type") != "assistant":
             continue
-        usage = (t.get("message", {}) or {}).get("usage") or {}
+        msg = t.get("message", {}) or {}
+        usage = msg.get("usage") or {}
         if not isinstance(usage, dict) or not usage:
             continue
+        mid = _str_or_none(msg.get("id"))
+        if mid:
+            if mid in seen_ids:
+                continue
+            seen_ids.add(mid)
         saw_usage = True
         for src_key, out_key in (
             ("input_tokens", "input"),

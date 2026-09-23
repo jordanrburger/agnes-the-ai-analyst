@@ -224,7 +224,9 @@
     return box;
   }
 
-  function renderPretty(text) {
+  // `plainCls` styles text that classifies as plain: conversation prose reads
+  // as prose (`td-text`), tool output keeps the monospace block (`td-pre`).
+  function renderPretty(text, plainCls) {
     var c = M.classifyContent(text);
     if (c.type === 'json') {
       var j = el('div', 'td-json');
@@ -237,7 +239,7 @@
       md.appendChild(MD.render(text));
       return md;
     }
-    return el('pre', 'td-pre', text);
+    return el('pre', plainCls || 'td-pre', text);
   }
 
   function renderInput(input) {
@@ -362,6 +364,9 @@
       // A turn always carries a role today; if one ever doesn't, say
       // "message" rather than assert a side it might not be on.
       chip(head.role || 'user', head.role || 'message');
+      // Claude Code writes some user-role lines itself (slash-command
+      // caveats); say so, so they never read as something the person typed.
+      if (head.is_meta) chip('tool_use', 'injected');
     } else {
       // One card, so the chip says what HAPPENED rather than which JSONL
       // block this came from; a second chip carries the state worth scanning.
@@ -398,7 +403,7 @@
     body.id = 'td-body-' + idx;
     if (card.group === 'text') {
       var text = head.text || '';
-      body.appendChild(block(renderPretty(text), text));
+      body.appendChild(block(renderPretty(text, 'td-text'), text));
     } else {
       if (card.call) {
         section(body, 'Input');

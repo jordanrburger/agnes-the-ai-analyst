@@ -346,3 +346,17 @@ class TestTurnCosts:
     def test_turn_without_usage_gives_null_cost(self):
         out = _turn_costs([_line("user", "u1", "q")])
         assert out == [{"turn_key": "u1", "cost_usd": None}]
+
+
+class TestSessionTokenTotalCountsEachMessageOnce:
+    def test_split_message_is_not_double_counted(self):
+        """The header total must agree with the per-turn chips: one assistant
+        message written over two lines carries its usage on both."""
+        from app.api.admin_sessions import _sum_usage_from_turns
+
+        turns = [
+            _line("assistant", "a1", [{"type": "text", "text": "x"}], id="msg_1", usage=USAGE),
+            _line("assistant", "a2", [{"type": "text", "text": "y"}], id="msg_1", usage=USAGE),
+            _line("assistant", "a3", [{"type": "text", "text": "z"}], usage=USAGE),
+        ]
+        assert _sum_usage_from_turns(turns)["input"] == 20

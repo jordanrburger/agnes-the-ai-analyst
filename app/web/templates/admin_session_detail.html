@@ -138,6 +138,22 @@
 .td-block-tools button { background: none; border: 0; padding: 0; font-size: 11px;
   color: var(--ds-primary); cursor: pointer; }
 .td-md { font-size: 13px; line-height: 1.55; max-height: 320px; overflow: auto; word-break: break-word; }
+.td-md h1, .td-md h2, .td-md h3, .td-md h4 { font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+.td-md h1 { font-size: 16px; }
+.td-md p { margin: 0 0 8px; }
+.td-md ul, .td-md ol { margin: 0 0 8px; padding-left: 22px; }
+.td-md ul { list-style: disc; }
+.td-md ol { list-style: decimal; }
+.td-md code { font-family: var(--ds-font-mono); font-size: 12px; background: var(--ds-surface-sunken);
+  padding: 0 4px; border-radius: 4px; }
+.td-md pre { background: var(--ds-code-bg); color: var(--ds-code-ink); padding: 8px 10px; border-radius: 6px;
+  overflow: auto; }
+.td-md pre code { background: none; padding: 0; color: inherit; }
+.td-md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-secondary); }
+.td-md table { border-collapse: collapse; margin: 0 0 8px; }
+.td-md th, .td-md td { border: 1px solid var(--ds-border-light); padding: 3px 8px; }
+.td-md a { color: var(--ds-text-link); }
 .td-md > :first-child { margin-top: 0; }
 .td-md > :last-child { margin-bottom: 0; }
 .td-table-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--ds-border-light); border-radius: 6px; }
@@ -153,6 +169,10 @@
 .td-json .k { color: var(--ds-code-keyword); }
 .td-json .s { color: var(--ds-code-string); white-space: pre-wrap; word-break: break-word; }
 .td-json .n { color: var(--ds-code-literal); }
+/* A CSV field inside a JSON tree renders as a table: give it the page's
+   surface, not the code block's dark ink, or its header disappears. */
+.td-json .td-table-wrap { background: var(--ds-surface); color: var(--ds-text-primary);
+  margin: 4px 0; font-family: var(--ds-font); }
 .td-event.expanded .td-md, .td-event.expanded .td-table-wrap,
 .td-event.expanded .td-json { max-height: none; }
 .td-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px;
