@@ -210,3 +210,37 @@ def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seed
     r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
     assert r2.status_code == 409, r2.text
     assert r2.json()["detail"]["error"] == "audience_exceeded"
+
+
+
+def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake_store):
+    # The detail page's Data table expands a query to its SQL; the SQL is
+    # returned only to someone who may manage the artifact.
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x", "description": "A constant"}]
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+    r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    assert r.status_code == 200, r.text
+
+    view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
+    assert [(q["name"], q.get("sql")) for q in view["queries"]] == [("one", "SELECT 1 AS x")]
+
+
+def test_get_data_hides_sql_below_manage(monkeypatch):
+    # Same route, a reader-level caller: the SQL key never appears.
+    import asyncio
+
+    from app.api import artifacts as api
+
+    class _Live:
+        def manifest_for(self, pub):
+            return {"mode": "viewer", "queries": [{"name": "one"}]}
+
+        def manifest(self, pub):  # pragma: no cover - must not be reached
+            raise AssertionError("SQL looked up for a reader")
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    out = asyncio.run(api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None))
+    assert out["queries"] == [{"name": "one"}]

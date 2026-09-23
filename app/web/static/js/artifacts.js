@@ -1253,7 +1253,31 @@
         tbody.replaceChildren();
         queries.forEach(function (q) {
           const tr = document.createElement("tr");
-          tr.appendChild(cell(el("span", "pd-mono", q.name)));
+          // A query with SQL (Editors only) expands to show it in a row below.
+          if (q.sql) {
+            const toggle = el("button", "pd-sql-toggle", "▸ " + q.name);
+            toggle.type = "button";
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.title = "Show the SQL";
+            tr.appendChild(cell(toggle));
+            const sqlRow = document.createElement("tr");
+            sqlRow.className = "pd-sql-row";
+            sqlRow.setAttribute("data-pager-skip", "");
+            sqlRow.hidden = true;
+            const td = document.createElement("td");
+            td.colSpan = 5;
+            td.appendChild(el("pre", "pd-sql", q.sql));
+            sqlRow.appendChild(td);
+            toggle.addEventListener("click", function () {
+              const open = sqlRow.hidden;
+              sqlRow.hidden = !open;
+              toggle.setAttribute("aria-expanded", open ? "true" : "false");
+              toggle.textContent = (open ? "▾ " : "▸ ") + q.name;
+            });
+            tr._sqlRow = sqlRow;
+          } else {
+            tr.appendChild(cell(el("span", "pd-mono", q.name)));
+          }
           tr.appendChild(cell(q.description || "—"));
           tr.appendChild(cell(q.row_count == null ? "—" : Number(q.row_count).toLocaleString() + (q.truncated ? " (capped)" : ""), "num"));
           tr.appendChild(cell(q.refreshed_at ? timeEl(q.refreshed_at) : "never"));
@@ -1271,6 +1295,7 @@
             tr.appendChild(cell("—"));
           }
           tbody.appendChild(tr);
+          if (tr._sqlRow) tbody.appendChild(tr._sqlRow);
         });
         paginate(tbody);
       }

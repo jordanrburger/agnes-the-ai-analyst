@@ -856,13 +856,21 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
-    _user, pub, _level = ctx
+    from app.artifacts.access import at_least
+
+    _user, pub, level = ctx
     try:
         require_audience(pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
     manifest = live.manifest_for(pub)
+    # Editors see each query's SQL (the detail page's Data table expands a
+    # row to it); a reader gets names and freshness only, as on the reader host.
+    if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
+        sql_by_name = {q.name: q.sql for q in live.manifest(pub).queries}
+        for entry in manifest["queries"]:
+            entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
         entry["name"]: live.snapshot(pub, entry["name"])
         for entry in manifest["queries"]

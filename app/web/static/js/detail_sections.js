@@ -79,7 +79,9 @@
   // ── Pager ────────────────────────────────────────────────────────────
   function rowsOf(parent) {
     return Array.prototype.filter.call(parent.children, function (r) {
-      return r.tagName === "TR" || r.tagName === "LI";
+      // A detail row (`data-pager-skip`, e.g. an expanded SQL row) belongs to
+      // the row above it and is never counted or unhidden by the pager.
+      return (r.tagName === "TR" || r.tagName === "LI") && !r.hasAttribute("data-pager-skip");
     });
   }
 
