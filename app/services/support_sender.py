@@ -594,7 +594,9 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
         # Unreachable through the upload route, which refuses at the same
         # number. The receiver would refuse it as `invalid_payload` anyway;
         # this saves sending 4.7 MB of base64 to be told so.
-        return SendResult(permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit")
+        return SendResult(
+            permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit", attempted=False
+        )
     return data
 
 
@@ -930,7 +932,14 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
             )
             return SendResult(attempted=False), attempts
     elif result.permanent_error:
-        repo.mark_upload_external_error(str(upload["id"]), error=result.permanent_error)
+        # A refusal the TRACKER returned is guarded on its ticket, like the
+        # id above; one from this instance (`attempted=False`: no request was
+        # made, e.g. the bytes are gone) stands whatever ticket is current.
+        repo.mark_upload_external_error(
+            str(upload["id"]),
+            error=result.permanent_error,
+            issue_key=upload.get("issue_key") if result.attempted else None,
+        )
     elif result.attempted:
         # Nothing-was-sent (`attempted=False`) is not counted, for the reason
         # `_deliver_report` gives: backing off on a configuration gap pushes
@@ -1163,7 +1172,8 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # its files names nothing, and a file sent after it is invisible. Past
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
-    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=str(issue["external_key"]))
+    issue_key = str(issue["external_key"])
+    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
     if named is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
@@ -1200,11 +1210,20 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         # next line, not an event. Logging one per comment would add the
         # feature's highest-volume write to the audit trail while recording
         # no decision anybody made.
-        repo.mark_comment_external(str(comment["id"]), external_comment_id=result.external_id)
+        if not repo.mark_comment_external(
+            str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
+        ):
+            # Unlinked while in flight: the comment reached a ticket the
+            # report no longer points at, and stays queued for the next one.
+            logger.warning(
+                "comment %s reached %s after the report was unlinked from it; left queued", comment["id"], issue_key
+            )
+            return False
         _record_comment_files(comment, repo, named, result)
         return True
     if result.permanent_error:
-        repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error)
+        if not repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error, issue_key=issue_key):
+            return False
         # Its files leave the queue with it (the queue excludes a refused
         # comment), so they are stamped rather than left unsent and unmarked
         # — the ones that crossed as well: they are in the ticket's panel but

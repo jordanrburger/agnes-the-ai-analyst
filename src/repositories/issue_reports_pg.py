@@ -1112,23 +1112,13 @@ class IssueReportsPgRepository:
         name an attachment the new ticket does not hold. Returns whether the
         id was recorded; a refused write leaves the file queued.
         """
-        where = "id = :id"
-        params: dict[str, Any] = {"id": upload_id, "ext": external_attachment_id}
-        if issue_key is not None:
-            where += (
-                " AND EXISTS (SELECT 1 FROM issue_reports r"
-                " WHERE r.id = issue_comment_uploads.issue_id AND r.external_key = :key)"
-            )
-            params["key"] = issue_key
-        with self._engine.begin() as conn:
-            return bool(
-                conn.execute(
-                    sa.text(
-                        f"UPDATE issue_comment_uploads SET external_attachment_id = :ext, attempts = 0 WHERE {where}"
-                    ),
-                    params,
-                ).rowcount
-            )
+        return self._ticket_guarded_update(
+            "issue_comment_uploads",
+            upload_id,
+            "external_attachment_id = :ext, attempts = 0",
+            {"ext": external_attachment_id},
+            issue_key,
+        )
 
     @contextmanager
     def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:
@@ -1192,14 +1182,17 @@ class IssueReportsPgRepository:
                 or 0
             )
 
-    def mark_upload_external_error(self, upload_id: str, *, error: str | None) -> None:
+    def mark_upload_external_error(self, upload_id: str, *, error: str | None, issue_key: str | None = None) -> bool:
         """Stamp a NON-retryable outcome on one file. Clearable, like every
-        ``external_error``: :meth:`clear_external_link` releases it."""
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_uploads SET external_error = :err WHERE id = :id"),
-                {"id": upload_id, "err": error},
-            )
+        ``external_error``: :meth:`clear_external_link` releases it.
+
+        ``issue_key`` for a refusal the tracker returned (guarded like
+        :meth:`mark_comment_external`); ``None`` for a failure of this
+        instance's own, such as bytes gone from disk, which no ticket changes.
+        """
+        return self._ticket_guarded_update(
+            "issue_comment_uploads", upload_id, "external_error = :err", {"err": error}, issue_key
+        )
 
     def mark_uploads_left_out(self, comment_id: str, *, named: list[str] | None, error: str) -> int:
         """Stamp every file on a SENT comment that the comment does not carry.
@@ -1467,13 +1460,16 @@ class IssueReportsPgRepository:
                 or 0
             )
 
-    def mark_comment_external_error(self, comment_id: str, *, error: str | None) -> None:
+    def mark_comment_external_error(self, comment_id: str, *, error: str | None, issue_key: str | None = None) -> bool:
         """The comment-level counterpart. Same clearable contract.
 
         It exists separately because a comment whose issue answers 404 would
-        otherwise retry for ever on its own schedule.
+        otherwise retry for ever on its own schedule. ``issue_key`` guards it
+        like :meth:`mark_comment_external`.
         """
-        self._update_comment(comment_id, "external_error = :err", {"err": error})
+        return self._ticket_guarded_update(
+            "issue_comments", comment_id, "external_error = :err", {"err": error}, issue_key
+        )
 
     def list_pending_reports(
         self,
@@ -1808,13 +1804,47 @@ class IssueReportsPgRepository:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
-    def mark_comment_external(self, comment_id: str, *, external_comment_id: str) -> None:
+    def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:
         """Record the id the tracker gave a comment Agnes sent.
 
         This is the echo guard: the next inbound snapshot carries that
         comment back and skips it on this id.
+
+        ``issue_key`` guards the write on the ticket the request went to (see
+        :meth:`_ticket_guarded_update`). Returns whether it was recorded.
         """
-        self._update_comment(comment_id, "external_comment_id = :ext", {"ext": external_comment_id})
+        return self._ticket_guarded_update(
+            "issue_comments", comment_id, "external_comment_id = :ext", {"ext": external_comment_id}, issue_key
+        )
+
+    def _ticket_guarded_update(
+        self, table: str, row_id: str, set_clause: str, params: dict[str, Any], issue_key: str | None
+    ) -> bool:
+        """An outcome the TRACKER returned, written only if it still applies.
+
+        The answer belongs to the ticket the request went to. An unlink that
+        commits while the request is in flight re-arms the row for whichever
+        ticket the report files as next, and writing the old ticket's answer
+        afterwards would undo that: a comment recorded as sent to a ticket the
+        report no longer points at, or a file stamped refused by it. So with
+        ``issue_key`` the write requires the report's current ``external_key``
+        to match, and a refused write leaves the row queued. ``None`` is an
+        unguarded write, for callers that are not relaying a tracker answer.
+
+        ``table`` and ``set_clause`` come from this class's own callers, never
+        from input; both tables carry ``issue_id``.
+        """
+        if table not in ("issue_comments", "issue_comment_uploads"):
+            raise ValueError(f"no ticket-guarded update for {table!r}")
+        where = "id = :id"
+        bound: dict[str, Any] = {**params, "id": row_id}
+        if issue_key is not None:
+            where += (
+                f" AND EXISTS (SELECT 1 FROM issue_reports r WHERE r.id = {table}.issue_id AND r.external_key = :key)"
+            )
+            bound["key"] = issue_key
+        with self._engine.begin() as conn:
+            return bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})

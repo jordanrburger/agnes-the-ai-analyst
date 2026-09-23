@@ -874,3 +874,101 @@ def test_a_send_that_finishes_after_an_unlink_does_not_restore_the_old_id(
     (up,) = _uploads(comment["id"])
     assert up["external_attachment_id"] is None, "the old ticket's id must not be recorded"
     assert [u["id"] for u in _repo().list_pending_uploads(limit=10)] == [up["id"]], "still queued for SUP-8"
+
+
+# ---------------------------------------------------------------------------
+# Every tracker-derived outcome is guarded on the ticket it came from
+# ---------------------------------------------------------------------------
+
+
+class TestAnUnlinkMidFlight:
+    """The delivery claim serializes deliveries, not an unlink. So any
+    answer from the tracker is written only if the report still points at the
+    ticket the request went to; otherwise the unlink's re-arm stands."""
+
+    def _unlink_during(self, row_id):
+        _repo().clear_external_link(row_id)
+        _repo().mark_external_filed(row_id, external_key="SUP-8")
+
+    def test_a_comment_sent_to_the_old_ticket_stays_queued_for_the_new(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        monkeypatch.setattr(wire.sender, "post_comment", lambda cm, **_kw: wire.sender.SendResult())
+        comment = _comment(c, tok, row["id"], expect=0)
+        _make_uploads_due()
+
+        def _unlinked_mid_flight(cm, **_kw):
+            self._unlink_during(row["id"])
+            return wire.sender.SendResult(external_id="120388")
+
+        monkeypatch.setattr(wire.sender, "post_comment", _unlinked_mid_flight)
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+
+        assert _comment_row(comment["id"])["external_comment_id"] is None, "the old ticket's id is not recorded"
+        assert comment["id"] in [cm["id"] for cm in _repo().list_pending_comments()], "still queued for SUP-8"
+
+    def test_a_refusal_from_the_old_ticket_does_not_strand_the_comment(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        monkeypatch.setattr(wire.sender, "post_comment", lambda cm, **_kw: wire.sender.SendResult())
+        comment = _comment(c, tok, row["id"], expect=0)
+        _make_uploads_due()
+
+        def _refused_after_unlink(cm, **_kw):
+            self._unlink_during(row["id"])
+            return wire.sender.SendResult(permanent_error="404 unknown_issue from support intake")
+
+        monkeypatch.setattr(wire.sender, "post_comment", _refused_after_unlink)
+        wire.sender.deliver_comment(_comment_row(comment["id"]))
+
+        assert _comment_row(comment["id"])["external_error"] is None
+
+    def test_a_file_refused_by_the_old_ticket_is_not_re_stamped(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        comment = _comment(c, tok, row["id"], expect=1)
+        _upload(c, tok, row["id"], comment["id"])
+        _make_uploads_due()
+
+        def _refused_after_unlink(upload):
+            self._unlink_during(row["id"])
+            return wire.sender.SendResult(permanent_error="404 unknown_issue from support intake")
+
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", _refused_after_unlink)
+        wire.sender.send_pending_uploads()
+
+        (up,) = _uploads(comment["id"])
+        assert up["external_error"] is None, "re-armed for SUP-8, not re-stamped by SUP-7's answer"
+
+    def test_a_local_failure_is_still_permanent(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """Missing bytes are this instance's, whichever ticket is current."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        comment = _comment(c, tok, row["id"], expect=1)
+        _upload(c, tok, row["id"], comment["id"])
+        _make_uploads_due()
+        monkeypatch.setattr(
+            wire.sender,
+            "post_comment_attachment",
+            lambda u: wire.sender.SendResult(permanent_error="the file is no longer stored", attempted=False),
+        )
+
+        wire.sender.send_pending_uploads()
+
+        assert _uploads(comment["id"])[0]["external_error"] == "the file is no longer stored"
