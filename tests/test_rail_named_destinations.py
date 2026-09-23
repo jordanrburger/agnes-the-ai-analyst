@@ -89,7 +89,7 @@ def _named_on(monkeypatch):
 class TestRailRowsOn:
     ITEMS = (
         ("Marketplace", "/marketplace", "nav-marketplace"),
-        ("Data Packages", "/data-packages", "nav-data-packages"),
+        ("Data packages", "/data-packages", "nav-data-packages"),
         ("Memory", "/memory", "nav-memory"),
         ("Activity center", "/me/activity", "nav-activity"),
     )
