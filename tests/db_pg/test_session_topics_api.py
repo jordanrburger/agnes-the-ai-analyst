@@ -108,6 +108,10 @@ def test_topics_response_never_carries_a_centroid(client, tokens, monkeypatch):
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
     monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    # The gate checks scikit-learn separately from the embedding model, and CI
+    # installs neither (the `embeddings` extra pulls torch). Patch both, or this
+    # test asserts availability on a host that genuinely cannot cluster.
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
 
     now = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
     session_facets_repo().upsert(
@@ -191,6 +195,10 @@ def test_refit_enqueues_under_the_shared_fixed_key(client, tokens, monkeypatch):
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
     monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    # The gate checks scikit-learn separately from the embedding model, and CI
+    # installs neither (the `embeddings` extra pulls torch). Patch both, or this
+    # test asserts availability on a host that genuinely cannot cluster.
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
 
     r = client.post(
         "/api/admin/session-analysis/topics/refit",
