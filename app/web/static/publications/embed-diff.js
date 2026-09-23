@@ -173,9 +173,60 @@
     }
   }
 
+  // Scroll together. The compare modal shows two of these frames side by
+  // side; each reports its scroll position to the parent as a 0..1 ratio
+  // and follows a ratio the parent relays from the other frame. Only a
+  // number crosses the boundary, so no content leaves the sandbox. A scroll
+  // this script caused itself is not reported back (no echo loop).
+  var followUntil = 0;
+
+  function scroller() {
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function scrollRatio() {
+    var el = scroller();
+    var room = el.scrollHeight - el.clientHeight;
+    return room > 0 ? el.scrollTop / room : 0;
+  }
+
+  function syncScroll() {
+    if (!window.parent || window.parent === window) return;
+    var pending = false;
+    window.addEventListener(
+      "scroll",
+      function () {
+        if (pending || Date.now() < followUntil) return;
+        pending = true;
+        requestAnimationFrame(function () {
+          pending = false;
+          try {
+            window.parent.postMessage({ type: "agnes-embed-scroll", ratio: scrollRatio() }, "*");
+          } catch (e) {
+            /* never throw into the author's page */
+          }
+        });
+      },
+      { passive: true }
+    );
+    window.addEventListener("message", function (e) {
+      if (e.source !== window.parent || !e.data || e.data.type !== "agnes-embed-scroll-to") return;
+      var ratio = Number(e.data.ratio);
+      if (!(ratio >= 0 && ratio <= 1)) return;
+      var el = scroller();
+      followUntil = Date.now() + 150;
+      el.scrollTop = ratio * Math.max(0, el.scrollHeight - el.clientHeight);
+    });
+  }
+
   function start() {
     run();
     setTimeout(run, 1200);
+    try {
+      syncScroll();
+    } catch (e) {
+      /* never throw into the author's page */
+    }
   }
 
   if (document.readyState === "loading") {

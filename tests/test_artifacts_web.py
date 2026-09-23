@@ -1382,3 +1382,11 @@ def test_list_toggle_script_reuses_the_default_channel():
     assert '"no_default_channel"' in toggle and "is_default: true" in toggle
     # Watching → Watch removes every watch of the artifact.
     assert 'api("DELETE", watchesUrl(id)' in toggle
+
+
+def test_compare_side_by_side_scrolls_together(web_client, viewer_headers, fake_service):
+    # The two version frames follow each other's scroll (relayed via postMessage);
+    # the checkbox turns it off.
+    pub = _make_pub(fake_service, "Scroll sync")
+    body = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-compare-scroll-sync" checked' in body

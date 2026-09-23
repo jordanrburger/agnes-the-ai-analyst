@@ -631,6 +631,22 @@
       // which posts its reason here. Only a message from one of OUR frames
       // counts (the frames are sandboxed, so their origin is "null" — the
       // source window is the identity that can be checked).
+      // Scroll together: a frame reports its scroll ratio, the other one
+      // follows (the "Scroll together" checkbox turns it off). The frames
+      // are sandboxed, so the source window is the identity checked.
+      const scrollTogether = $("pd-compare-scroll-sync");
+      window.addEventListener("message", function (e) {
+        if (!e.data || e.data.type !== "agnes-embed-scroll") return;
+        if (scrollTogether && !scrollTogether.checked) return;
+        const from = frames.from && e.source === frames.from.contentWindow ? "from"
+          : frames.to && e.source === frames.to.contentWindow ? "to" : null;
+        if (!from) return;
+        const other = frames[from === "from" ? "to" : "from"];
+        if (other && other.contentWindow) {
+          other.contentWindow.postMessage({ type: "agnes-embed-scroll-to", ratio: Number(e.data.ratio) || 0 }, "*");
+        }
+      });
+
       window.addEventListener("message", function (e) {
         const fromOurFrame = Object.keys(frames).some(function (k) {
           return frames[k] && e.source === frames[k].contentWindow;
