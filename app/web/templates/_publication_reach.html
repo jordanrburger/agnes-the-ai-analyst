@@ -20,14 +20,9 @@
       <dd class="pd-reach__val">
         <span class="pd-reach__text" id="pd-reach-who">{{ reach.who.text }}</span>
         <span class="pd-reach__sub">{{ reach.who.detail }}</span>
-        {% if _rs_owner %}
-        <span class="pd-reach__actions">
-          <button type="button" class="pd-reach__link" data-share-open
-                  data-share-type="publication" data-share-id="{{ pub.id }}"
-                  data-share-title="{{ pub.title }}"
-                  data-share-note="Groups here can read this Artifact. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.">Change sharing</button>
-          {% if _rs_live %}<a class="pd-reach__link" href="#pd-settings">Change link</a>{% endif %}
-        </span>
+        {% if _rs_owner and _rs_live %}
+        {# Groups, levels and the link are all edited in People & access. #}
+        <span class="pd-reach__actions"><a class="pd-reach__link" href="#pd-access" data-access-jump>Change sharing</a></span>
         {% endif %}
       </dd>
     </div>

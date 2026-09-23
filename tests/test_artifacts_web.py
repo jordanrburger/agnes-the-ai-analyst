@@ -284,17 +284,15 @@ def test_detail_page_renders_through_the_shared_detail_scaffold(web_client, owne
 def test_detail_page_gives_the_owner_a_share_control_and_a_shared_with_block(
     web_client, owner_headers, fake_service, monkeypatch
 ):
-    """#2502 decision 2 — the owner sets read/contribute/manage per group
-    through the SAME dialog the Library uses, and the page says who has it."""
+    """#2502 decision 2 — the owner sets read/contribute/manage per group,
+    and the page says who has it. Since the PO review of 2026-09-23 that is
+    edited ON the page (People & access); the header Share jumps there."""
     monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
     pub = _make_pub(fake_service, "Shareable doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    # The header button and the rail badge both open the shared dialog.
-    assert "data-share-open" in text and 'data-share-type="publication"' in text
-    assert ">Share<" in text
-    # The dialog's own assets ride along, so the control can never be drawn
-    # without the thing behind it.
-    assert "js/components/share_dialog.js" in text
+    assert '<a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>' in text
+    # One editing path: the small dialog is no longer wired on this page.
+    assert "data-share-open" not in text
     # The "who has it" read-out, even when the answer is "nobody yet".
     assert "Not shared with any group yet" in text
 
@@ -740,8 +738,8 @@ def test_detail_page_shows_the_who_sees_what_card(web_client, owner_headers, fak
     assert "You own it." in text
     assert "No live data." in text
     assert 'data-reach-check="ok"' in text
-    # The three actions: Share dialog, the Data panel, the Settings section.
-    assert ">Change sharing<" in text and 'href="#pd-data"' in text and 'href="#pd-settings"' in text
+    # The two actions: People & access (groups and the link) and the Data panel.
+    assert ">Change sharing<" in text and 'href="#pd-data"' in text and 'href="#pd-access"' in text
     assert 'id="pd-data"' in text and 'id="pd-settings"' in text
 
 
@@ -985,3 +983,124 @@ def test_landing_css_uses_design_tokens_and_narrow_layout():
     # Single column once the list is phone-narrow (390 px screens).
     assert "@container artlist (max-width: 640px)" in css
     assert ".al-grid { grid-template-columns: minmax(0, 1fr); }" in css
+
+
+# ---------------------------------------------------------------------------
+# People & access — sharing on the page, plain-language settings (PO, 2026-09-23)
+# ---------------------------------------------------------------------------
+_ACCESS_GROUPS = [
+    {"id": "grp-sales", "name": "Sales", "level": "contribute", "is_everyone": False},
+    {"id": "grp-finance", "name": "Finance", "level": "read", "is_everyone": False},
+]
+
+
+def _with_groups(monkeypatch, rows=None):
+    from app.web import router as web_router
+
+    monkeypatch.setattr(
+        web_router, "_publication_shared_with", lambda repo, pid, granted_group_ids=None: [dict(r) for r in rows or []]
+    )
+
+
+def _as_level(monkeypatch, fake_repo, level):
+    """Every signed-in caller of the detail page gets `level`."""
+
+    def _dep(request, user):
+        return user, fake_repo.get(request.path_params["publication_id"]), level
+
+    monkeypatch.setattr(artifacts, "_require_read", _dep)
+
+
+@pytest.mark.parametrize("theme", ["paper", "dark"])
+def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fake_service, monkeypatch, theme):
+    monkeypatch.setenv("AGNES_INSTANCE_THEME", theme)
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    pub = _make_pub(fake_service, "Access doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.count('id="pd-access"') == 1
+    assert "People &amp; access" in text
+    # Groups with a level select each, a remove button and an Add picker.
+    assert 'data-access-group="grp-sales"' in text and 'data-access-group="grp-finance"' in text
+    assert text.count("data-access-level") >= 2
+    assert "data-access-remove" in text
+    assert 'id="pd-access-add-input"' in text and 'id="pd-access-add"' in text
+    assert "<b>Read</b> — open and read (and comment/send feedback if comments allow)." in text
+    assert "<b>Contribute</b> — also propose new versions." in text
+    assert "<b>Manage</b> — also promote versions, change settings and moderate." in text
+    # One control for who can open the link, current value checked.
+    assert 'name="pd-access-reach" value="public"' in text
+    assert 'name="pd-access-reach" value="groups"' in text
+    assert 'name="pd-access-reach" value="everyone" checked' in text
+    # Comments & feedback / New versions from others, plain labels.
+    assert "Comments &amp; feedback" in text and "Feedback follows the same setting." in text
+    assert "Everyone who can open it" in text
+    assert "Only groups with Contribute or Manage" in text
+    assert "New versions from others" in text
+    assert "Only managers publish" in text
+    assert "Anyone who can open it may propose (you review)" in text
+    assert "Only groups with Contribute may propose (you review)" in text
+    assert 'id="pd-access-save"' in text
+    # Header Share is a shortcut to the section, not a second editing path.
+    assert 'href="#pd-access"' in text
+    assert "js/components/share_dialog.js" not in text
+
+
+def test_settings_panel_no_longer_duplicates_the_access_controls(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Settings doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    settings = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    for gone in ('id="pd-visibility"', 'id="pd-accept-versions"', 'id="pd-comments-mode"'):
+        assert gone not in text
+    assert 'id="pd-status"' in settings and 'id="pd-reader-menu"' in settings
+    assert "Contributors+" not in text and "Accept versions" not in text
+
+
+def test_manager_edits_comment_and_version_settings_but_not_groups(
+    web_client, owner_headers, fake_service, fake_repo, monkeypatch
+):
+    """Sharing and the link are the owner's (the API refuses a manager); the
+    comment and version rules are a manager's to change."""
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    pub = _make_pub(fake_service, "Managed doc")
+    _as_level(monkeypatch, fake_repo, "manage")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-access-comments"' in access and 'id="pd-access-versions"' in access
+    assert 'id="pd-access-save"' in access
+    assert "data-access-level" not in access and "data-access-remove" not in access
+    assert 'id="pd-access-add"' not in access
+    assert 'name="pd-access-reach"' not in access
+    assert "Everyone signed in" in access  # the current choice, as text
+
+
+def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, fake_service, monkeypatch):
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    pub = _make_pub(fake_service, "Read access doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
+    assert "Sales" in access and "Finance" in access and "Contribute" in access
+    assert "<select" not in access and "<input" not in access
+    assert 'id="pd-access-save"' not in access
+    assert "Everyone signed in" in access
+    assert "Everyone who can open it" in access  # comments, as text
+
+
+def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Card doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    card = text.split('id="pd-reach"', 1)[1].split("</dl>", 1)[0]
+    assert 'href="#pd-access"' in card and ">Change sharing<" in card
+    assert "data-share-open" not in card
+
+
+def test_access_panel_js_never_uses_innerhtml():
+    from pathlib import Path
+
+    js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function accessPanel()") :]
+    panel = panel[: panel.index("\n    })();") + 10]
+    assert "innerHTML" not in panel
+    # The sharing API is the one write path for groups and levels.
+    assert "/api/sharing/publication/" in panel and "/api/sharing/groups" in panel
+    # Refusals are explained in plain words, not as error codes.
+    assert "audience_exceeded" in panel and "group_not_shareable" in panel
