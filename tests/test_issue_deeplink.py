@@ -53,6 +53,12 @@ class El {
     this.disabled = false; this.parentNode = null;
   }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    c.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
   remove() {
     if (!this.parentNode) return;
     const i = this.parentNode.children.indexOf(this);
@@ -129,6 +135,8 @@ const body = new El("body");
 const docListeners = {};
 globalThis.document = {
   body,
+  // Settable per test: the live refresh must not poll a tab nobody can see.
+  hidden: false,
   getElementById: byId,
   createElement: (t) => new El(t),
   createTextNode: (s) => { const n = new El("#text"); n.textContent = String(s); return n; },
@@ -175,10 +183,21 @@ globalThis.history = {
 const TOASTS = [];
 globalThis.appToast = (t) => TOASTS.push(t);
 
+// The live refresh's timers, captured rather than run: a real interval would
+// keep this process alive for good, and firing them by hand is what lets a
+// test say exactly which tick it is describing.
+const INTERVALS = [];
+globalThis.setInterval = (fn, ms) => { INTERVALS.push({ fn, ms }); return INTERVALS.length; };
+// One timer: the drawer every tick, the list every third.
+const tick = (n) => { for (let i = 0; i < (n || 1); i++) INTERVALS.forEach((t) => t.fn()); };
+
 const ASKED = [];
 globalThis.fetch = async (url) => {
   ASKED.push(url);
-  const r = RESPONSES[url];
+  // A list is answered in order, its last entry repeating: how a test says
+  // "the second fetch of this URL sees a comment the first did not".
+  const scripted = RESPONSES[url];
+  const r = Array.isArray(scripted) ? (scripted.length > 1 ? scripted.shift() : scripted[0]) : scripted;
   if (!r) throw new Error("no scripted response for " + url);
   if (r.throws) throw new Error("network");
   return { status: r.status, json: async () => r.body };
@@ -198,7 +217,8 @@ const report = () => ({
   writes: HISTORY_WRITES,
   scroll: body.style.overflow,
   rows: byId("iss-tbody").children.map((tr) => tr.attrs["data-id"]),
-  replies: byId("iss-tbody").children.map((tr) => (tr.querySelector('[data-field="replies"]') || {}).textContent),
+  comments: byId("iss-comments").children.map((c) => c.getAttribute("data-comment-id")),
+  draft: byId("iss-comment-body").value,
   tableHidden: byId("iss-table-wrap").hidden,
 });
 const boot = () => (0, eval)(fs.readFileSync(JS_PATH, "utf8"));
@@ -580,13 +600,10 @@ def test_the_click_path_still_opens_what_was_clicked():
     assert res["url"] == "https://x.example.com/me/issues?report=iss_second"
 
 
-def test_a_comment_from_a_number_link_still_updates_the_list():
-    """The drawer re-pins to the canonical id once the server answers.
-
-    Left as the raw ref, `?report=42` posted its comment fine (the endpoint
-    resolves both spellings) but `bumpReplyCount` matches a row's `data-id`,
-    which is always the `iss_` id — so the Replies cell silently stayed stale
-    until a reload."""
+def test_a_comment_from_a_number_link_addresses_the_canonical_id():
+    """The drawer re-pins to the canonical id once the server answers, so the
+    write goes to one name for the report whichever link opened it, and the
+    list is asked again because the row's Updated cell just moved."""
     res = _run(
         'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
         'click(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
@@ -594,14 +611,207 @@ def test_a_comment_from_a_number_link_still_updates_the_list():
         responses={
             _LIST_URL: _LIST_OK,
             "/api/issues/42": _DETAIL,
-            "/api/issues/iss_abc123/comments": {
-                "status": 201,
-                "body": {"id": "c1", "body": "thanks", "author_kind": "reporter", "created_at": "2026-09-10T11:00:00Z"},
-            },
+            "/api/issues/iss_abc123/comments": {"status": 201, "body": _COMMENT},
         },
     )
     assert "/api/issues/iss_abc123/comments" in res["asked"], "the canonical id is what the write addresses"
-    assert res["replies"] == ["1"]
+    assert res["asked"].count(_LIST_URL) == 2, "the list is refreshed after the comment lands"
+    assert res["comments"] == ["c1"]
+
+
+# ---------------------------------------------------------------------------
+# Live refresh
+# ---------------------------------------------------------------------------
+
+_COMMENT = {"id": "c1", "body": "thanks", "author_kind": "reporter", "created_at": "2026-09-10T11:00:00Z"}
+_REPLY = {"id": "c2", "body": "on it", "author_kind": "support", "created_at": "2026-09-10T12:00:00Z"}
+_DETAIL_URL = "/api/issues/iss_abc123"
+_OPEN = "https://x.example.com/me/issues?report=iss_abc123"
+#: The drawer's first fetch, then every refresh after it: a reply has landed.
+_THEN_A_REPLY = [_DETAIL, {"status": 200, "body": {**_ROW, "comments": [_REPLY], "status": "awaiting_customer"}}]
+
+
+def test_a_reply_that_lands_while_the_drawer_is_open_appears_without_a_reload():
+    res = _run(
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["asked"].count(_DETAIL_URL) == 2
+    assert res["comments"] == ["c2"]
+
+
+def test_a_refresh_does_not_touch_what_the_reader_is_typing():
+    """`renderDetail` empties the reply box, which is right for another report
+    and wrong mid-sentence. The refresh must not go through it."""
+    res = _run(
+        'boot();\nawait settle();\nNODES["iss-comment-body"].value = "half a sen";\n'
+        "tick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["comments"] == ["c2"], "sanity: the refresh did land"
+    assert res["draft"] == "half a sen"
+
+
+def test_a_refresh_repaints_the_status_badge():
+    res = _run(
+        "boot();\nawait settle();\ntick();\nawait settle();\n"
+        # The last badge: the harness's `textContent = ""` does not drop
+        # children the way a real element's does.
+        'emit({badge: byId("iss-detail-badges").children.at(-1).textContent});\n',
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["badge"] == "Waiting for you"
+
+
+def test_a_comment_the_refresh_showed_first_is_not_shown_twice():
+    """The refresh can read the comment after it commits and before its own
+    201 is handled. The card is keyed by id, so the 201 finds it there."""
+    res = _run(
+        'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
+        'tick();\nawait settle();\nclick(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [_DETAIL, {"status": 200, "body": {**_ROW, "comments": [_COMMENT]}}],
+            "/api/issues/iss_abc123/comments": {"status": 201, "body": _COMMENT},
+        },
+    )
+    assert res["comments"] == ["c1"]
+
+
+def test_a_hidden_tab_is_not_polled_and_catches_up_when_it_is_seen():
+    res = _run(
+        "boot();\nawait settle();\ndocument.hidden = true;\ntick(3);\nawait settle();\n"
+        "const whileHidden = ASKED.length;\n"
+        "document.hidden = false;\n(docListeners.visibilitychange || []).forEach((fn) => fn());\nawait settle();\n"
+        "emit({whileHidden});\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["whileHidden"] == 2, "only the page's own two loads"
+    assert res["asked"].count(_DETAIL_URL) == 2 and res["asked"].count(_LIST_URL) == 2
+    assert res["comments"] == ["c2"]
+
+
+def test_a_failed_list_refresh_keeps_the_rows_and_says_nothing():
+    res = _run(
+        "boot();\nawait settle();\ntick(3);\nawait settle();\nemit();\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: [_LIST_OK, {"throws": True}]},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL]
+    assert res["rows"] == ["iss_abc123"] and res["tableHidden"] is False
+    assert res["toasts"] == []
+
+
+def test_a_late_delivered_reply_takes_its_place_by_time_not_arrival():
+    """The server orders the thread by `created_at`. A reply the sweep
+    delivers after the reporter's newer comment must sit above it, where a
+    reload would put it."""
+    early = {**_REPLY, "id": "c0", "created_at": "2026-09-10T10:30:00Z"}
+    res = _run(
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [
+                {"status": 200, "body": {**_ROW, "comments": [_COMMENT]}},
+                {"status": 200, "body": {**_ROW, "comments": [early, _COMMENT]}},
+            ],
+        },
+    )
+    assert res["comments"] == ["c0", "c1"]
+
+
+def test_a_same_second_reply_breaks_the_tie_by_id_as_the_server_does():
+    """`list_comments` orders `created_at, id`. A late comment stamped the
+    same second as one on screen must land where a reload would put it."""
+    b = {**_COMMENT, "id": "isc_b", "created_at": "2026-09-10T12:00:00Z"}
+    a = {**_REPLY, "id": "isc_a", "created_at": "2026-09-10T12:00:00Z"}
+    res = _run(
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [
+                {"status": 200, "body": {**_ROW, "comments": [b]}},
+                {"status": 200, "body": {**_ROW, "comments": [a, b]}},
+            ],
+        },
+    )
+    assert res["comments"] == ["isc_a", "isc_b"]
+
+
+def test_a_quiet_refresh_after_a_failed_filter_load_shows_the_table_again():
+    """A loud load hides the table first, so nothing on screen matches the
+    last signature any more. The quiet refresh bringing the same rows back
+    must repaint rather than take the no-change shortcut (Devin review)."""
+    res = _run(
+        'const seg = byId("iss-status-filter").appendChild(new El("button"));\n'
+        'seg.className = "fbar-seg__btn";\nseg.setAttribute("data-status", "active");\n'
+        "boot();\nawait settle();\nclick(seg);\nawait settle();\n"
+        "const hiddenAfterFailure = byId(\"iss-table-wrap\").hidden;\n"
+        "tick(3);\nawait settle();\nemit({hiddenAfterFailure});\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: [_LIST_OK, {"throws": True}, _LIST_OK]},
+    )
+    assert res["hiddenAfterFailure"] is True, "sanity: the failed load hid the table"
+    assert res["tableHidden"] is False
+    # The last row: the harness's `textContent = ""` keeps old children, so a
+    # repaint stacks rather than replaces here.
+    assert res["rows"][-1:] == ["iss_abc123"]
+
+
+def test_a_refresh_during_a_failed_open_paints_nothing_onto_the_last_report():
+    """Opening another report drops the previous row at once. Kept, the tick
+    during a slow or failed open merged the new report onto the old one."""
+    res = _run(
+        "boot();\nawait settle();\n"
+        'click(byId("iss-tbody").children[1]);\nawait settle();\n'
+        "tick();\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={
+            "/api/issues/mine?status=active&limit=200": {
+                "status": 200,
+                "body": {"data": [_ROW, _SECOND], "count": 2, "truncated": None},
+            },
+            _DETAIL_URL: _DETAIL,
+            "/api/issues/iss_second": {"status": 500, "body": None},
+        },
+    )
+    assert res["title"] == "Couldn't load"
+    assert res["asked"].count("/api/issues/iss_second") == 1, "no refresh without a loaded report"
+
+
+def test_a_quiet_refresh_stands_down_while_a_filter_load_is_out():
+    """Taking a generation would drop the filter's answer, and a quiet
+    refresh that then failed would leave its spinner over nothing."""
+    res = _run(
+        'const seg = byId("iss-status-filter").appendChild(new El("button"));\n'
+        'seg.className = "fbar-seg__btn";\nseg.setAttribute("data-status", "active");\n'
+        "boot();\nawait settle();\nclick(seg);\n"
+        "tick(3);\nawait settle();\nemit();\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL], "the page load and the click, no third"
+    assert res["tableHidden"] is False
+
+
+def test_an_unchanged_list_is_not_rebuilt():
+    """Rebuilding 200 rows every 30 seconds drops a reader's selection for
+    nothing. The same answer only re-reads the relative times."""
+    res = _run(
+        "boot();\nawait settle();\nconst before = byId(\"iss-tbody\").children[0];\n"
+        "tick(3);\nawait settle();\nemit({same: byId(\"iss-tbody\").children[0] === before});\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL]
+    assert res["same"] is True
 
 
 def test_an_unparseable_location_costs_the_page_nothing():
