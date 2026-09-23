@@ -1,0 +1,456 @@
+{
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "globalMasks": [
+    "#toast-stack"
+  ],
+  "pages": [
+    {
+      "path": "/",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/_debug/error-surfaces",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/_debug/throw/exc",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/access",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/activity",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/adoption",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/agent-prompt",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/contribute-skill",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/corporate-memory",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-packages",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-packages/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/database",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/datasource-credentials",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/extraction",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/grants",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/groups",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/initial-workspace",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/issues",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/knowledge-digests",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/linked-apps",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/marketplaces",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/mcp-sources/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/news",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/ontology",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/prompts",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/semantic-layer",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/server-config",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/session-analysis",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/sessions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store/lint",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store/submissions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/studio",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/sync",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/tables",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/telemetry",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/tokens",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/users",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/workspace-prompt",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/apps",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/auth/logout",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/catalog",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/catalog/semantics",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/chat",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/chats",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/corporate-memory",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/dashboard",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/documentation/api",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/first-time-setup",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/home",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/how-it-works",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/install",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/library",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/login",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/login/email",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/login/password",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace/format-guide",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace/guide/curated",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace/guide/flea",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/mcp-connect",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/activity",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/ai-connector",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/connections",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/cowork",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/issues",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/mcp",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/memory-mining",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/profile",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/stats",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/news",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/privacy",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/profile/sessions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/semantic-layer",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/semantic-layer/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/setup",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/setup-advanced",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/skills",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/slack/bind",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/stack",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/store/examples",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/store/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    }
+  ]
+}
