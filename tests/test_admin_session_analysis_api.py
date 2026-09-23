@@ -794,6 +794,25 @@ def test_reextract_409s_when_feature_disabled(seeded_app, monkeypatch):
     assert resp.status_code == 409
 
 
+def test_reextract_409s_when_corpus_excluded(seeded_app, monkeypatch):
+    """A source dropped from ``session_analysis.corpora`` must not spend an
+    LLM call or rewrite its row just because a stale link/row still exists —
+    the scheduled drivers already reject an excluded corpus this way; the
+    single-conversation path had skipped that check (Devin review, #2742)."""
+    import app.api.admin_session_analysis as mod
+
+    chat_only_cfg = {**_CFG, "corpora": ("chat",)}
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: chat_only_cfg)
+    called = []
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: called.append(source))
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 409
+    assert not called, "must reject before touching the record for an excluded corpus"
+
+
 def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
     from src.session_analysis.deterministic import compute_deterministic

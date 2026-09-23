@@ -817,18 +817,27 @@
   // itself because the reconstruction can be expensive (a file read, or a
   // conversation-export rebuild) and the rest of the panel should not wait
   // on it.
+  //
+  // Selecting a second conversation before the first's reconstruction lands
+  // must not let the slower response overwrite the newer selection's body --
+  // same out-of-order hazard and same fix as `convGen` above.
+  let extractionGen = 0;
+
   async function loadExtraction(source, threadId) {
+    const gen = ++extractionGen;
     const body = $('sa-extraction-body');
     try {
       const resp = await fetch(
         `/api/admin/session-analysis/facets/${encodeURIComponent(source)}/${encodeURIComponent(threadId)}/extraction`,
         { credentials: 'same-origin' },
       );
+      if (gen !== extractionGen) return;
       if (!resp.ok) {
         body.textContent = 'Could not load the extraction disclosure.';
         return;
       }
       const d = await resp.json();
+      if (gen !== extractionGen) return;
       if (d.state === 'faithful') {
         body.innerHTML =
           '<div class="sa-extraction-note">This transcript is still on record and the prompt has not changed ' +
@@ -850,6 +859,7 @@
           'reflect this conversation.</div>';
       }
     } catch (e) {
+      if (gen !== extractionGen) return;
       body.textContent = 'Could not load the extraction disclosure.';
     }
   }
@@ -875,8 +885,12 @@
         return;
       }
       note.textContent = ' Done. Refreshing…';
-      if (d.row) renderDetail(d.row);
+      // `loadConversations` unconditionally hides the drawer (its own list
+      // may no longer contain this row under the active filters), so the
+      // refreshed detail has to render AFTER it, not before -- otherwise the
+      // freshly re-extracted result flashes open and is immediately closed.
       await loadConversations();
+      if (d.row) renderDetail(d.row);
     } catch (e) {
       note.textContent = ' Could not re-extract.';
       btn.disabled = false;

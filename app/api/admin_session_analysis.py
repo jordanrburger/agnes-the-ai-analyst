@@ -686,6 +686,11 @@ def reextract(
     cfg = get_session_analysis_config()
     if cfg is None:
         raise HTTPException(status_code=409, detail="session_analysis is disabled")
+    if source not in cfg["corpora"]:
+        raise HTTPException(
+            status_code=409,
+            detail=f"the {source} corpus is not enabled for session_analysis",
+        )
 
     record = _locate_record(source, thread_id)
     if record is None:
