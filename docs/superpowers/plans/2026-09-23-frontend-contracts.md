@@ -15,7 +15,7 @@
 - **Current users must notice nothing.** With no `AGNES_BRAND_FILE` and no `instance.brand_file`, `get_theme_css_overrides()` returns exactly what it returns today and `get_nav_style()` resolves exactly as today.
 - **The bundled default brand emits no CSS.** `_theme.html`'s selector (`:root, :root[data-theme], :root[data-theme][data-theme-variant]`) matches every `data-theme` value; emitting paper values through it would repaint the `blue`/`navy`/`dark` palettes. `brand_css_overrides()` returns `{}` unless the effective brand is an operator file.
 - **Vendor-agnostic repo.** No customer names, brand hex values, hostnames, or private repo references anywhere in code, docs, tests, or commit messages. Customer brand files live outside this repo and are mounted; examples use `example.com` / `<install-dir>`.
-- **Brand schema mirrors `@keboola/brand-registry` 1.9.4 `brandSchema`**: colours are `"R G B"` strings; required colours are `foreground, background, muted, mutedForeground, border, primary, primaryForeground, destructive, destructiveForeground`; `shell` is `sidebar | topnav` (default `sidebar`); Agnes-only data lives under `extensions.agnes`.
+- **Brand schema mirrors `@keboola/brand-registry` 1.9.4 `brandSchema`**: colours are `"R G B"` strings; required colours are `foreground, background, muted, mutedForeground, border, primary, primaryForeground, destructive, destructiveForeground`; `shell` is `sidebar | topnav` (default `sidebar`) and only seeds the **live** `nav_style` switch (`rail` / `topbar`, `app/switches.py`) — it never touches the retired `ui_layout`/topnav *chrome*, which stays hard-wired to `rail`; Agnes-only data lives under `extensions.agnes`.
 - **WCAG AA floor is 4.5:1** (`AA_CONTRAST_MIN` in the registry). Findings are warnings, never hard failures, and are only evaluated for an operator brand.
 - **Snapshot tests are exact-equality with two directional messages**: "new untyped route → add `response_model`" and "stale entry → regenerate", never a bare `assert a == b`.
 - **No new DuckDB app-state, no migrations, no new routes** in this plan.
@@ -133,6 +133,17 @@ def test_colour_must_be_a_space_separated_rgb_triplet(validator, bad):
     assert _errors(validator, doc) != []
 
 
+def test_dark_colours_are_partial_but_reject_unknown_keys(validator):
+    # colorSetPartial = the same 27 keys + chart/sidebar groups as colorSet, nothing required.
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["theme"]["colorsDark"] = {"primary": "14 116 144", "chart": {"1": "2 132 199"}, "sidebar": {"background": "15 23 42"}}
+    assert _errors(validator, doc) == []
+    doc["theme"]["colorsDark"] = {"primray": "14 116 144"}  # typo — must not pass silently
+    assert any("primray" in m for m in _errors(validator, doc))
+    doc["theme"]["colorsDark"] = {"chart": "2 132 199"}  # chart is a group, not a colour
+    assert _errors(validator, doc) != []
+
+
 def test_unknown_top_level_key_is_rejected(validator):
     doc = copy.deepcopy(MINIMAL_BRAND)
     doc["colours"] = {}
@@ -201,7 +212,7 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
     "shell": {
       "enum": ["sidebar", "topnav"],
       "default": "sidebar",
-      "description": "Chrome placement. Maps to Agnes nav_style: sidebar→rail, topnav→topbar. An explicit AGNES_NAV_STYLE / instance.nav_style always wins."
+      "description": "Navigation placement. Seeds Agnes's live nav_style switch (sidebar→rail, topnav→topbar) — a different axis from the retired ui_layout/topnav chrome, which stays inert. An explicit AGNES_NAV_STYLE / instance.nav_style always wins."
     },
     "logo": {
       "type": "object",
@@ -286,7 +297,38 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
     },
     "colorSetPartial": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/rgbTriplet" }
+      "properties": {
+        "foreground": { "$ref": "#/$defs/rgbTriplet" },
+        "background": { "$ref": "#/$defs/rgbTriplet" },
+        "muted": { "$ref": "#/$defs/rgbTriplet" },
+        "mutedForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "border": { "$ref": "#/$defs/rgbTriplet" },
+        "primary": { "$ref": "#/$defs/rgbTriplet" },
+        "primaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "destructive": { "$ref": "#/$defs/rgbTriplet" },
+        "destructiveForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "card": { "$ref": "#/$defs/rgbTriplet" },
+        "cardForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "popover": { "$ref": "#/$defs/rgbTriplet" },
+        "popoverForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "secondary": { "$ref": "#/$defs/rgbTriplet" },
+        "secondaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "accent": { "$ref": "#/$defs/rgbTriplet" },
+        "accentForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "input": { "$ref": "#/$defs/rgbTriplet" },
+        "inputBackground": { "$ref": "#/$defs/rgbTriplet" },
+        "ring": { "$ref": "#/$defs/rgbTriplet" },
+        "ringOffset": { "$ref": "#/$defs/rgbTriplet" },
+        "success": { "$ref": "#/$defs/rgbTriplet" },
+        "successForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "warning": { "$ref": "#/$defs/rgbTriplet" },
+        "warningForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "info": { "$ref": "#/$defs/rgbTriplet" },
+        "infoForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "chart": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } },
+        "sidebar": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } }
+      },
+      "additionalProperties": false
     }
   }
 }
@@ -295,7 +337,7 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `.venv/bin/pytest tests/test_brand_schema.py -q`
-Expected: 8 passed.
+Expected: 9 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -1533,7 +1575,7 @@ Validate before deploying:
 | `muted`, `secondary`, `info` | `--ds-surface-dim`, `--ds-surface-sunken`, `--ds-info-ink` | `--muted`, `--secondary`, `--info` |
 | `success`, `warning`, `destructive` | `--ds-accent-success-ink`, `--ds-accent-warn-ink`, `--ds-accent-danger-ink` (+ legacy) | same names |
 | `extensions.agnes.tokens` | applied verbatim, after the derived colours | not applied |
-| `shell` | default `nav_style` (`sidebar`→rail, `topnav`→topbar) | same |
+| `shell` | default for the live `nav_style` switch (`sidebar`→rail, `topnav`→topbar); the retired `ui_layout` chrome is untouched | same |
 | `logo` | read from Phase 6 (AppShell) on | `data-brand` + logo slot |
 
 The full colour→variable table is `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
@@ -1665,9 +1707,13 @@ def test_untyped_routes_extracts_success_json_schema_only(mod):
             # 202 Accepted is a success response with a payload the client has to read (a job id) — in scope.
             "/api/f": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {}}}}}}},
             "/api/g": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/JobAccepted"}}}}}}},
+            # A bodyless 200 plus an untyped 202: the untyped one still counts — every success response is checked.
+            "/api/h": {"post": {"responses": {"200": {"description": "no body"}, "202": {"content": {"application/json": {"schema": {}}}}}}},
+            # A typed 200 plus an untyped 201: same rule.
+            "/api/i": {"post": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}}, "201": {"content": {"application/json": {"schema": {"type": "object"}}}}}}},
         }
     }
-    assert mod.untyped_routes(spec) == ["GET /api/a", "POST /api/f", "PUT /api/e"]
+    assert mod.untyped_routes(spec) == ["GET /api/a", "POST /api/f", "POST /api/h", "POST /api/i", "PUT /api/e"]
 
 
 def test_snapshot_matches_openapi_snapshot(mod):
@@ -1710,9 +1756,9 @@ Tested: tests/test_api_response_typing_ratchet.py
 Key responsibilities:
 - Read the committed OpenAPI snapshot (tests/snapshots/openapi.json — never the
   live app, so the result is reproducible without building it) and print one
-  ``METHOD /path`` line per /api/ operation whose first success response
-  (200, 201 or 202 — an accepted-but-asynchronous payload is a client
-  contract too) has an ``application/json`` schema that says nothing:
+  ``METHOD /path`` line per /api/ operation where ANY declared success
+  response (200, 201 or 202 — an accepted-but-asynchronous payload is a
+  client contract too) has an ``application/json`` schema that says nothing:
   ``{}``, a bare ``{"type": "object"}`` with no ``properties`` and no typed
   ``additionalProperties``, or an array of such.
 - ``--write`` stores the list in tests/snapshots/untyped_api_routes.txt; the
@@ -1759,14 +1805,22 @@ def is_untyped_schema(schema: dict | None) -> bool:
     return False  # a scalar type is a type
 
 
-def _success_json_schema(operation: dict) -> dict | None:
+def _success_json_schemas(operation: dict) -> list[dict]:
+    """Every declared success response's ``application/json`` schema.
+
+    All of 200/201/202 are checked, not just the first one present: an
+    operation with a typed 200 and a bare ``{}`` 202 still ships an untyped
+    contract. A success response without a JSON body (a bare 200 description,
+    a ``text/html`` payload) contributes nothing.
+    """
     responses = operation.get("responses", {})
+    out: list[dict] = []
     for status in _SUCCESS:
-        if status in responses:
-            content = responses[status].get("content", {})
-            media = content.get("application/json")
-            return None if media is None else media.get("schema", {})
-    return None
+        content = responses.get(status, {}).get("content", {})
+        media = content.get("application/json")
+        if media is not None:
+            out.append(media.get("schema", {}))
+    return out
 
 
 def untyped_routes(spec: dict) -> list[str]:
@@ -1778,7 +1832,7 @@ def untyped_routes(spec: dict) -> list[str]:
             operation = item.get(method)
             if operation is None:
                 continue
-            if is_untyped_schema(_success_json_schema(operation)):
+            if any(is_untyped_schema(schema) for schema in _success_json_schemas(operation)):
                 out.add(f"{method.upper()} {path}")
     return sorted(out)
 

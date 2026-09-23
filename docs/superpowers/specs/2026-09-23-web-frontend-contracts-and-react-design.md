@@ -160,10 +160,12 @@ Each contract has one owner file, one validator, and one CI guard:
   `<div id="agnes-spa">` containing
   `<div data-agnes-spa-portal class="tailwindcss-preflight"></div>` for Radix portals.
 - A `<script id="agnes-bootstrap" type="application/json">` block carries what
-  Jinja already knows: `user`, `instance_name`, `instance_brand`,
-  `instance_brand_short`, `instance_theme`, `nav_style`, `csrf_token`, feature
-  flags, `spa_routes` and the brand token map. The SPA never fetches its own
-  bootstrap.
+  Jinja already knows: `user`, `csrf_token`, `instance` (`name`, `brand`,
+  `brand_short`, `theme`, `nav_style`), `features` (the route guards' current
+  values), `route` and `routes` (the server-owned SPA route list). The brand
+  token map is **not** in the JSON: the shell emits it as CSS (`--ds-*` under
+  `#agnes-spa`), so the bundle reads tokens exactly the way every Jinja page
+  does. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
 - Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the

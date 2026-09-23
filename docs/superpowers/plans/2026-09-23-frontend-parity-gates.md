@@ -528,7 +528,7 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `preparePage(page, entry, manifest)` (idempotent per page: the clock is installed on the first call only), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry)`; optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>`, referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `preparePage(page, entry, manifest)` (idempotent per page: the clock is installed on the first call only), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `preparePage` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -638,9 +638,14 @@ export async function capture(page: Page): Promise<Buffer> {
   return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' });
 }
 
-/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture. */
-export async function runSeed(page: Page, entry: PageEntry): Promise<void> {
+/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
+ *  The page is prepared FIRST (clock + masks; idempotent, so renderOnce's own call is a no-op), which
+ *  gives `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session on a prepared
+ *  page. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
+ *  (UI-driven seeding) — either way the later renderOnce sees the data. */
+export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
   if (!entry.seed) return;
+  await preparePage(page, entry, manifest);
   const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> };
   await mod.seed(page);
 }
@@ -716,7 +721,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
-import { renderOnce, runSeed, preparePage } from './lib/render';
+import { renderOnce, runSeed } from './lib/render';
 import { comparePng } from './lib/compare';
 
 const manifest = loadManifest();
@@ -746,7 +751,7 @@ test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path} renders deterministically`, async ({ page }) => {
       test.skip(Boolean(entry.skip), entry.skip);
-      await runSeed(page, entry);
+      await runSeed(page, entry, manifest);
       const first = await renderOnce(page, entry.path, entry, manifest);
       const second = await renderOnce(page, entry.path, entry, manifest);
       const result = comparePng(first, second);
@@ -768,7 +773,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
     test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
       expect(entry, `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`).toBeDefined();
       test.skip(Boolean(entry!.skip), entry!.skip);
-      await runSeed(page, entry!);
+      await runSeed(page, entry!, manifest);
       const react = await renderOnce(page, route.path, entry!, manifest);
       const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest);
       const result = comparePng(react, legacy);
@@ -779,9 +784,6 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
     });
   }
 });
-
-// preparePage is re-exported for the seed modules' benefit (they run before renderOnce).
-export { preparePage };
 ```
 
 - [ ] **Step 5: Typecheck, then run the selftest against the dev-mode server**
@@ -902,7 +904,7 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path}`, async ({ page }) => {
       test.skip(Boolean(entry.skip), entry.skip);
-      await runSeed(page, entry);
+      await runSeed(page, entry, manifest);
       await preparePage(page, entry, manifest);
       await page.goto(entry.path, { waitUntil: 'load' });
       await assertAuthenticated(page, entry.path);
@@ -1243,7 +1245,7 @@ regeneration, dead pages are dropped.
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
-| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. |
+| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. `runSeed` prepares the page first, so the seed runs in the dev-mode session on a deterministic page — use `page.request` for API seeding or `page.goto` for UI-driven seeding. |
 | `globalMasks` | Applied to every page (`#toast-stack` by default). |
 
 ## The accessibility allowlist only shrinks
