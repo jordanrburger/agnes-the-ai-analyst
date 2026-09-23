@@ -1435,7 +1435,7 @@ def session_facets_repo() -> Any:
     return _build("session_facets")
 
 
-# Session-analysis clustering (0123_session_topics) — POSTGRES-ONLY, same as
+# Session-analysis clustering (0138_session_topics) — POSTGRES-ONLY, same as
 # session_facets above. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; let it propagate.
 def session_facet_embeddings_repo() -> Any:
