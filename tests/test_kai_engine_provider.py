@@ -3452,3 +3452,47 @@ def test_an_ordinary_engine_card_carries_no_plan_field():
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
+    """Clients branch on the `plan` FIELD, so lifting it from any tool's
+    arguments would turn an ordinary call into a plan card — its real
+    arguments hidden, "allow for session" gone, the user deciding on a card
+    that does not describe the call. Only the plan exit carries one (Devin
+    review on #2725)."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-12",
+                        "toolName": "create_config",
+                        "input": {"name": "x", "plan": "a deployment plan, not plan mode"},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-12"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-12", "output": "ok"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while True:
+            card = json.loads(await handle.stdout.readline())
+            if card.get("type") == "approval_request":
+                break
+        assert "plan" not in card
+        await _send(handle, {"type": "approval_decision", "request_id": "call-12", "decision": "allow"})
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
