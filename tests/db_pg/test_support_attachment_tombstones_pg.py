@@ -437,6 +437,74 @@ class TestASentUploadIsTombstoned:
         assert not _upload_path(row["id"], up["id"]).exists()
         assert c.get(f"/api/issues/{row['id']}/uploads/{up['id']}", headers=_auth(tok)).status_code == 404
 
+    def test_a_removal_committed_while_the_id_is_being_recorded_still_applies(self, state_backend, seeded_app_both):
+        """Both transaction orders, deterministically: the push holds the
+        report's lock (as `apply_external_change` does) with its upload scan
+        already done, and `mark_upload_external` must wait for it and then
+        read the committed removal, not a snapshot from before it."""
+        _pg_only(state_backend)
+        import threading
+
+        from src.db_pg import get_engine
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok)
+        push = get_engine().connect()
+        tx = push.begin()
+        push.execute(
+            sa.text("UPDATE issue_reports SET removed_attachment_ids = ARRAY['26880'] WHERE id = :id"),
+            {"id": row["id"]},
+        )
+        # The push's scan runs now, while the upload still has no id: a miss.
+        assert (
+            push.execute(
+                sa.text(
+                    "SELECT count(*) FROM issue_comment_uploads WHERE id = :id AND external_attachment_id = '26880'"
+                ),
+                {"id": up["id"]},
+            ).scalar()
+            == 0
+        )
+        recorder = threading.Thread(
+            target=lambda: _repo().mark_upload_external(up["id"], external_attachment_id="26880")
+        )
+        recorder.start()
+        recorder.join(timeout=1.0)
+        assert recorder.is_alive(), "the recorder waits on the report's lock"
+        tx.commit()
+        push.close()
+        recorder.join(timeout=10)
+        assert not recorder.is_alive()
+
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["removed_at"] is not None, "it read the committed removal"
+        assert not _upload_path(row["id"], up["id"]).exists()
+
+    def test_a_push_from_another_ticket_removes_nothing(self, state_backend, seeded_app_both):
+        """After an unlink and a refile, a late push from the old ticket names
+        the old ticket's ids; they are not this ticket's."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok, sent_as="26880")
+        assert _push(c, [_change(row["id"])]).status_code == 200  # the report now points at SUP-7
+
+        r = _push(c, [_change(row["id"], issue_key="SUP-OLD", updated_at=T1, removed_attachments=["26880"])])
+
+        assert r.json()["attachments_removed"] == 0
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["removed_at"] is None
+        [report] = _rows("issue_reports", id=row["id"])
+        assert report["removed_attachment_ids"] is None
+
+    def test_unlinking_forgets_the_old_tickets_removals(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        _remove(c, row["id"], ["26880"])
+        _repo().clear_external_link(row["id"])
+        [report] = _rows("issue_reports", id=row["id"])
+        assert report["removed_attachment_ids"] is None
+
     def test_the_remembered_ids_only_grow(self, state_backend, seeded_app_both):
         """A stale push carries a subset of the history; it must not make the
         report forget a newer removal."""

@@ -641,6 +641,11 @@ class IssueReportsPgRepository:
         column's note in ``src/models/issue_reports.py``.
         """
         with self._engine.begin() as conn:
+            # The ticket the report points at BEFORE this snapshot, which the
+            # UPDATE below may overwrite: what a removal is checked against.
+            prior_key = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+            ).scalar()
             applied = conn.execute(
                 sa.text(
                     """
@@ -714,7 +719,9 @@ class IssueReportsPgRepository:
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
-            outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
+            outcome["attachments_removed"], files = self._apply_removals(
+                conn, issue_id, removed_attachments, external_key, prior_key
+            )
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
@@ -842,7 +849,9 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
+    def _apply_removals(
+        conn: Any, issue_id: str, external_ids: Sequence[str], external_key: str | None, current_key: str | None
+    ) -> tuple[int, list[tuple[str, str]]]:
         """Tombstone every file support removed, on THIS report only.
 
         Returns how many rows were newly removed, and EVERY removed row the
@@ -862,6 +871,12 @@ class IssueReportsPgRepository:
         file, and must not lose it to this push.
         """
         if not external_ids:
+            return 0, []
+        # **Only from the ticket the report points at now.** A tracker id is
+        # that ticket's; after an unlink and a refile, a late push from the
+        # old ticket must not tombstone (or teach the report) ids the new one
+        # may reuse. A push naming no key is taken as the current ticket's.
+        if external_key is not None and current_key is not None and external_key != current_key:
             return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
         # Remembered on the report, for an upload whose tracker id is not
@@ -1308,6 +1323,7 @@ class IssueReportsPgRepository:
             "AND CAST(:ext AS text) = ANY(r.removed_attachment_ids)) THEN current_timestamp END)",
             {"ext": external_attachment_id},
             issue_key,
+            lock_report=True,
         )
         if recorded:
             with self._engine.connect() as conn:
@@ -2076,6 +2092,9 @@ class IssueReportsPgRepository:
             conn.execute(
                 sa.text(
                     f"UPDATE issue_reports SET {assignments}, external_attempts = 0, "
+                    # The removed ids are the old ticket's: the next ticket
+                    # numbers its own files and must not inherit them.
+                    "removed_attachment_ids = NULL, "
                     "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
                 ),
                 {"id": issue_id},
@@ -2148,7 +2167,14 @@ class IssueReportsPgRepository:
         )
 
     def _ticket_guarded_update(
-        self, table: str, row_id: str, set_clause: str, params: dict[str, Any], issue_key: str | None
+        self,
+        table: str,
+        row_id: str,
+        set_clause: str,
+        params: dict[str, Any],
+        issue_key: str | None,
+        *,
+        lock_report: bool = False,
     ) -> bool:
         """An outcome the TRACKER returned, written only if it still applies.
 
@@ -2163,6 +2189,11 @@ class IssueReportsPgRepository:
 
         ``table`` and ``set_clause`` come from this class's own callers, never
         from input; both tables carry ``issue_id``.
+
+        ``lock_report`` takes the report's row lock first, for a write whose
+        ``set_clause`` reads the report: it then waits for a push applying to
+        the same report (which locks it first too) and reads what that push
+        committed, instead of a snapshot from before it.
         """
         if table not in ("issue_comments", "issue_comment_uploads"):
             raise ValueError(f"no ticket-guarded update for {table!r}")
@@ -2174,6 +2205,13 @@ class IssueReportsPgRepository:
             )
             bound["key"] = issue_key
         with self._engine.begin() as conn:
+            if lock_report:
+                conn.execute(
+                    sa.text(
+                        f"SELECT 1 FROM issue_reports WHERE id = (SELECT issue_id FROM {table} WHERE id = :id) FOR UPDATE"
+                    ),
+                    {"id": row_id},
+                )
             return bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
