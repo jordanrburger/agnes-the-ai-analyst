@@ -643,8 +643,11 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             # The ticket the report points at BEFORE this snapshot, which the
             # UPDATE below may overwrite: what a removal is checked against.
+            # Locked, so no unlink or refile can land between this read and
+            # the removals; the report first, the order every writer of these
+            # rows takes (`clear_external_link`, `mark_upload_external`).
             prior_key = conn.execute(
-                sa.text("SELECT external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
             ).scalar()
             applied = conn.execute(
                 sa.text(
