@@ -449,8 +449,8 @@ def fact_level_summary(
     Alias clusters are disjoint in ALIAS space but not in FACT space: a
     fact with two aliases can sit in two different clusters and weld them
     together. Summing the clusters separately then counts that fact twice
-    and can report more surplus than the graph contains at all (Devin
-    review on #2752). So the clusters are re-united into connected
+    and can report more surplus than the graph contains at all (review
+    finding on #2752). So the clusters are re-united into connected
     components over FACT ids, and the surplus is counted there.
     """
     parent: dict[str, str] = {}

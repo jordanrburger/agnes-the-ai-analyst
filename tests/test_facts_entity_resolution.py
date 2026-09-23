@@ -297,7 +297,7 @@ def test_partially_merged_cluster_counts_only_the_remaining_surplus():
 
 
 # ---------------------------------------------------------------------------
-# Blocking completeness (Devin review on #2752, findings 1-2).
+# Blocking completeness (review findings on #2752).
 #
 # The tests above prove the RULES. They said nothing about the pipeline, and
 # the pipeline was dropping pairs the rules accept: a one-token acronym never
@@ -370,7 +370,7 @@ def test_blocking_emits_every_pair_the_rules_accept():
 
 
 # ---------------------------------------------------------------------------
-# fact_level_summary over OVERLAPPING alias clusters (Devin finding 3).
+# fact_level_summary over OVERLAPPING alias clusters (review finding on #2752).
 # ---------------------------------------------------------------------------
 
 
@@ -419,7 +419,7 @@ def test_redundant_facts_can_never_exceed_the_graph():
 
 
 # ---------------------------------------------------------------------------
-# Devin second pass on #2752 — findings 2-4.
+# Type authority, normalized duplicates, and exact_core's contract (#2752).
 # ---------------------------------------------------------------------------
 
 

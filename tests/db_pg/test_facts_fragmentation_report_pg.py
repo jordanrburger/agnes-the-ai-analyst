@@ -367,7 +367,7 @@ def test_a_merged_alias_keeps_its_per_corpus_provenance(pg_env, repo):
 
 
 # ---------------------------------------------------------------------------
-# Devin review on #2752 — findings 3 and 4, both data-shaped.
+# Unknown evidence and the ingest-rule baseline (#2752).
 # ---------------------------------------------------------------------------
 
 
@@ -432,7 +432,7 @@ def test_audit_surfaces_blocks_it_skipped(pg_env):
 
 
 # ---------------------------------------------------------------------------
-# Devin second pass on #2752 — findings 1 and 4.
+# Proven splits behind unknown evidence; authoritative alias type (#2752).
 # ---------------------------------------------------------------------------
 
 
@@ -475,7 +475,7 @@ def test_the_stored_alias_type_is_authoritative_over_the_key_prefix(pg_env):
 
 
 # ---------------------------------------------------------------------------
-# Devin third pass on #2752 — findings 1 and 2.
+# Snapshot consistency and per-type alias identity (#2752).
 # ---------------------------------------------------------------------------
 
 
@@ -526,7 +526,7 @@ def test_two_types_sharing_a_natural_key_do_not_corrupt_each_other(pg_env):
 
 
 # ---------------------------------------------------------------------------
-# Devin fourth pass on #2752 — withheld incident edges.
+# Withheld incident edges (#2752).
 # ---------------------------------------------------------------------------
 
 

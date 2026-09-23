@@ -100,7 +100,7 @@ def test_an_unknown_tier_is_rejected_before_connecting(capsys):
 
 
 # ---------------------------------------------------------------------------
-# Devin review on #2752 — findings 5-9.
+# Redaction, skipped blocks and argument validation (#2752).
 # ---------------------------------------------------------------------------
 
 
@@ -169,7 +169,7 @@ def test_render_states_that_missed_now_is_a_lower_bound():
 
 
 # ---------------------------------------------------------------------------
-# Devin third pass on #2752 — findings 3 and 4.
+# Clean JSON failure and the --tiers contract (#2752).
 # ---------------------------------------------------------------------------
 
 

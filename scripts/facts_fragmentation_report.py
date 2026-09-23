@@ -149,7 +149,7 @@ def _redactor(enabled: bool, salt: bytes = b""):
     Keyed, not a bare hash: a slug is short and drawn from a small real-world
     vocabulary, so an unsalted SHA-256 prefix of it is recovered offline with
     a wordlist in seconds — which would defeat the only purpose `--redact`
-    has (Devin review on #2752). The salt is random per run, so a shared
+    has (review finding on #2752). The salt is random per run, so a shared
     report stays internally consistent while carrying nothing reversible.
     """
     if not enabled:
@@ -287,7 +287,7 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
         # Only a pair spanning two DIFFERENT facts counts as reached: ingest
         # proposes a `possible_duplicate_of` EDGE, and there is no such thing
         # as a self-edge, so a match between two aliases of one already-merged
-        # fact cannot connect the fact still adrift (Devin review on #2752).
+        # fact cannot connect the fact still adrift (review finding on #2752).
         missed = 0
         if current_rule is not None:
             for entry in summary["members"]:
@@ -306,7 +306,7 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
         # A fact with no readable evidence has an UNKNOWN collection set, not
         # a disjoint one — an empty set intersects nothing, so treating the
         # two alike would report every unevidenced cluster as a tenant-
-        # crossing merge (Devin review on #2752). Counted separately instead.
+        # crossing merge (review finding on #2752). Counted separately instead.
         cross = 0
         unknown = 0
         for entry in summary["members"]:
