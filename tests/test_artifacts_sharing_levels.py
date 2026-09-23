@@ -66,3 +66,22 @@ def test_an_unknown_level_is_a_422_not_a_403(level):
     assert caught.value.status_code == 422
     assert caught.value.detail["error"] == "invalid_level"
     assert caught.value.detail["allowed"] == ["read", "contribute", "manage"]
+
+
+# -- levels the caller may not share with survive the owner's save ----------
+
+
+def test_saving_keeps_an_admin_given_level_on_a_group_the_owner_is_not_in(repo):
+    """PO bug: an admin gave group g-foreign Manage; the owner (not a member,
+    so the group is outside their shareable set) saves their own groups —
+    the page leaves the foreign row out of the payload, and the reconcile
+    used to clear its level, dropping the group back to Read."""
+    repo.grants = {"g-foreign": "manage", "g-mine": "contribute"}
+    out = sharing._apply_publication_levels("p1", {"g-mine": "manage"}, actor_id="u1", is_admin=False)
+    assert out == {"g-foreign": "manage", "g-mine": "manage"}
+
+
+def test_the_owner_can_still_lower_their_own_group_to_read(repo):
+    repo.grants = {"g-foreign": "contribute", "g-mine": "manage"}
+    out = sharing._apply_publication_levels("p1", {}, actor_id="u1", is_admin=False)
+    assert out == {"g-foreign": "contribute"}

@@ -383,6 +383,85 @@
 
     hydrateRelTimes(document);
 
+    // Collapsible sections + "Show more" pagers live in js/detail_sections.js;
+    // these two wrappers keep this file working if it is ever loaded alone.
+    function sectionStatus(id, text) {
+      if (window.AgnesDetailSections) window.AgnesDetailSections.setStatus(id, text);
+    }
+    function paginate(parent, opts) {
+      if (window.AgnesDetailSections) window.AgnesDetailSections.paginate(parent, opts);
+    }
+    function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+    // Choice cards (Data mode, who can open the link): the WHOLE card picks
+    // its radio, not only the label text inside it. The label keeps working
+    // natively; a click anywhere else on the card — except on a control of
+    // its own (the technical-account select, a link) — clicks the radio,
+    // which fires the same `change` the page already listens to.
+    page.querySelectorAll(".pd-mode").forEach(function (card) {
+      const radio = card.querySelector('input[type="radio"]');
+      if (!radio) return;
+      card.addEventListener("click", function (e) {
+        if (e.target.closest("label, a, button, input, select, textarea, .pd-mode__extra")) return;
+        if (!radio.checked) radio.click();
+        radio.focus({ preventScroll: true });
+      });
+    });
+
+    // Row menus (the version table's "⋯"): a <details>, so it opens from the
+    // keyboard with no script. While open, its panel moves to <body> and is
+    // placed next to the button (`position: fixed`): inside the table it
+    // would be clipped by the scrolling wrap, offset by the animated section
+    // (a transform makes that section the containing block) and painted
+    // under the next section. One open at a time; Escape, an outside click
+    // or picking an item closes it and puts the panel back.
+    const rowMenus = Array.prototype.slice.call(page.querySelectorAll("details.pd-rowmenu")).map(function (menu) {
+      return { menu: menu, btn: menu.querySelector("summary"), panel: menu.querySelector(".pd-rowmenu__panel") };
+    }).filter(function (m) { return m.btn && m.panel; });
+    function placeRowMenu(m) {
+      const r = m.btn.getBoundingClientRect();
+      const w = m.panel.offsetWidth;
+      const h = m.panel.offsetHeight;
+      const below = r.bottom + 6 + h <= window.innerHeight;
+      m.panel.style.top = (below ? r.bottom + 6 : Math.max(8, r.top - 6 - h)) + "px";
+      m.panel.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
+    }
+    function closeRowMenu(m, refocus) {
+      if (!m.menu.open && m.panel.parentNode === m.menu) return;
+      m.menu.open = false;
+      if (m.panel.parentNode !== m.menu) m.menu.appendChild(m.panel);
+      if (refocus) m.btn.focus();
+    }
+    rowMenus.forEach(function (m) {
+      m.menu.addEventListener("toggle", function () {
+        if (!m.menu.open) { closeRowMenu(m, false); return; }
+        rowMenus.forEach(function (o) { if (o !== m) closeRowMenu(o, false); });
+        document.body.appendChild(m.panel);
+        placeRowMenu(m);
+        const first = m.panel.querySelector(".pd-rowmenu__item");
+        if (first) first.focus({ preventScroll: true });
+      });
+      m.panel.querySelectorAll(".pd-rowmenu__item").forEach(function (item) {
+        item.addEventListener("click", function () { closeRowMenu(m, false); });
+      });
+      [m.menu, m.panel].forEach(function (node) {
+        node.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && m.menu.open) closeRowMenu(m, true);
+        });
+      });
+    });
+    if (rowMenus.length) {
+      document.addEventListener("click", function (e) {
+        rowMenus.forEach(function (m) {
+          if (m.menu.open && !m.menu.contains(e.target) && !m.panel.contains(e.target)) closeRowMenu(m, false);
+        });
+      });
+      // Follow the button while the page or the table wrap scrolls.
+      function placeOpen() { rowMenus.forEach(function (m) { if (m.menu.open) placeRowMenu(m); }); }
+      window.addEventListener("scroll", placeOpen, true);
+      window.addEventListener("resize", placeOpen);
+    }
+
     async function reload() { window.location.reload(); }
 
     async function withConfirmedAction(opts, run) {
@@ -1100,9 +1179,14 @@
       }
       radios.forEach(function (r) { r.addEventListener("change", syncModeCards); });
 
+      const accountLink = $("pd-data-identity-open");
       function showAudience() {
         if (!identitySel || !audienceEl) return;
         const opt = identitySel.options[identitySel.selectedIndex];
+        if (accountLink) {
+          accountLink.hidden = !(opt && opt.value);
+          if (opt && opt.value) accountLink.href = accountLink.dataset.accountLink + encodeURIComponent(opt.value);
+        }
         const groups = opt && opt.dataset.audience;
         audienceEl.textContent = opt && opt.value
           ? (groups ? "May serve readers in: " + groups : "This account may not serve any group yet.")
@@ -1142,6 +1226,8 @@
           summaryEl.appendChild(document.createTextNode(" · a refresh is possible now"));
         }
         if (failed) summaryEl.appendChild(document.createTextNode(" · the last refresh of a query failed"));
+        sectionStatus("pd-data", "Same for everyone · "
+          + (failed ? "last refresh failed" : refreshed.length ? "refreshed " + relText(refreshed[0]) : "not refreshed yet"));
         dotEl.classList.toggle("is-fresh", !failed && refreshed.length > 0);
         dotEl.classList.toggle("is-failed", failed);
       }
@@ -1176,6 +1262,7 @@
           }
           tbody.appendChild(tr);
         });
+        paginate(tbody);
       }
 
       async function loadManifest() {
@@ -1285,6 +1372,8 @@
           setTile("pd-reads-unique", Number(s.unique_readers != null ? s.unique_readers : (s.readers || 0)).toLocaleString());
           setTile("pd-reads-anonymous", Number(s.anonymous || 0).toLocaleString());
           setTile("pd-reads-last", s.last_read_at ? timeEl(s.last_read_at) : "Never");
+          sectionStatus("pd-analytics", (enableCheck.checked ? "recording on" : "recording off")
+            + " · " + plural(Number(s.total || 0), "open", "opens"));
           const readers = body.readers || [];
           if (!enableCheck.checked) {
             summaryEl.textContent = readers.length
@@ -1308,6 +1397,7 @@
             tr.appendChild(cell(timeEl(r.last_read_at)));
             tbody.appendChild(tr);
           });
+          paginate(tbody);
         } catch (e) {
           summaryEl.textContent = "Could not load access analytics: " + (e && e.message ? e.message : e);
         }
@@ -1328,6 +1418,20 @@
     })();
 
     // ── Webhooks panel (wave 2 Task 5) ────────────────────────────────────
+    // Notifications section status: "1 webhook, 2 watches". The watch count
+    // comes from js/artifact_watch.js as an `artifact-watch:count` event.
+    const notifCounts = { webhooks: null, watches: null };
+    function renderNotifStatus() {
+      const parts = [];
+      if (notifCounts.webhooks != null) parts.push(plural(notifCounts.webhooks, "webhook", "webhooks"));
+      if (notifCounts.watches != null) parts.push(plural(notifCounts.watches, "watch", "watches"));
+      sectionStatus("pd-notifications", parts.join(", "));
+    }
+    document.addEventListener("artifact-watch:count", function (e) {
+      notifCounts.watches = e.detail && typeof e.detail.count === "number" ? e.detail.count : null;
+      renderNotifStatus();
+    });
+
     (function webhooksPanel() {
       const addBtn = $("pd-webhook-add");
       if (!addBtn) return;
@@ -1367,7 +1471,13 @@
           if (!res.ok) { messageRow(tbody, 4, await errorMessage(res, "Could not load webhooks")); return; }
           const body = await res.json();
           const rows = body.data || [];
-          if (!rows.length) { messageRow(tbody, 4, "No notifications yet — add a URL or connect your agent."); return; }
+          notifCounts.webhooks = rows.length;
+          renderNotifStatus();
+          if (!rows.length) {
+            messageRow(tbody, 4, "No notifications yet — add a URL or connect your agent.");
+            paginate(tbody);
+            return;
+          }
           tbody.replaceChildren();
           rows.forEach(function (w) {
             const tr = document.createElement("tr");
@@ -1408,6 +1518,7 @@
             tr.appendChild(actions);
             tbody.appendChild(tr);
           });
+          paginate(tbody);
         } catch (e) {
           messageRow(tbody, 4, "Could not load webhooks: " + (e && e.message ? e.message : e));
         }
@@ -1597,13 +1708,16 @@
             const c = body.counts;
             countsEl.textContent = c ? (c.open + " open · " + c.addressed + " addressed · " + c.dismissed + " dismissed") : "";
           }
+          if (body.counts) sectionStatus("pd-feedback-section", body.counts.open + " open");
           list.replaceChildren();
+          paginate(list);
           if (!rows.length) {
             const empty = status === "open" ? "No open feedback." : "No feedback here.";
             list.appendChild(el("li", "pd-note", body.scope === "own" ? empty + " You see only feedback you sent." : empty));
             return;
           }
           rows.forEach(function (row) { list.appendChild(card(row)); });
+          paginate(list);
         } catch (e) {
           list.replaceChildren(el("li", "pd-note", "Could not load feedback: " + (e && e.message ? e.message : e)));
         }

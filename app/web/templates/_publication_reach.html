@@ -13,7 +13,7 @@
 {% set _rs_owner = level in ('owner', 'admin') %}
 {% set _rs_live = pub.status != 'trashed' %}
 {% if reach_variant == 'side' %}{{ detail.side_open('Who sees what', icon='share', id='pd-reach') }}
-{% else %}{{ detail.section_open('Who sees what', icon='share', id='pd-reach') }}{% endif %}
+{% else %}{{ detail.section_open('Who sees what', icon='share', id='pd-reach', collapse='artifact-reach', status=reach.who.text) }}{% endif %}
   <dl class="pd-reach">
     <div class="pd-reach__row">
       <dt class="pd-reach__key">Who can open it</dt>
@@ -29,7 +29,13 @@
     <div class="pd-reach__row">
       <dt class="pd-reach__key">Live data</dt>
       <dd class="pd-reach__val">
+        {%- set _acct = reach.data.account_name if (is_page_admin and reach.data.account_id) else '' -%}
+        {%- if _acct and _acct in reach.data.text -%}
+        {%- set _parts = reach.data.text.split(_acct, 1) %}
+        <span class="pd-reach__text" id="pd-reach-data">{{ _parts[0] }}<a href="/admin/users/{{ reach.data.account_id | urlencode }}" target="_blank" rel="noopener" data-reach-account>{{ _acct }}</a>{{ _parts[1] }}</span>
+        {%- else %}
         <span class="pd-reach__text" id="pd-reach-data">{{ reach.data.text }}</span>
+        {%- endif %}
         {% if _rs_manage and _rs_live %}
         <span class="pd-reach__actions"><a class="pd-reach__link" href="#pd-data">Change data</a></span>
         {% endif %}

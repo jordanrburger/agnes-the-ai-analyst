@@ -289,6 +289,11 @@
     var formRoot = panel.querySelector("[data-aw-form]");
     formRoot.setAttribute("data-aw-watch-url", base);
     var form = channelForm(formRoot, refresh);
+    // A long watch list pages like every other list on the page
+    // (js/detail_sections.js, "Show 10 more · Show all").
+    function paginate() {
+      if (window.AgnesDetailSections && list.id) window.AgnesDetailSections.paginate(list);
+    }
 
     async function refresh() {
       try {
@@ -298,9 +303,12 @@
         var res = await api("GET", base);
         if (!res.ok) throw new Error(await errorOf(res, "Could not load your watches"));
         var rows = (await res.json()).data || [];
+        // The page's Notifications header shows "N watches" (publications.js).
+        document.dispatchEvent(new CustomEvent("artifact-watch:count", { detail: { count: rows.length } }));
         list.replaceChildren();
         if (!rows.length) {
           list.appendChild(el("li", "aw-note", "No notifications yet — add a URL or connect your agent."));
+          paginate();
           return;
         }
         rows.forEach(function (w) {
@@ -323,6 +331,7 @@
           li.appendChild(actions);
           list.appendChild(li);
         });
+        paginate();
       } catch (e) {
         list.replaceChildren(el("li", "aw-err", e && e.message ? e.message : String(e)));
       }
