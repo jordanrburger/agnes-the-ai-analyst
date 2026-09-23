@@ -1430,6 +1430,156 @@ def _flatten_text_content(content: Any) -> str:
     return ""
 
 
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _usage_block(usage: Any) -> dict | None:
+    """Map a raw ``message.usage`` onto the viewer's four token kinds, or None
+    when it is absent or malformed (same field mapping as
+    ``_sum_usage_from_turns``)."""
+    if not isinstance(usage, dict) or not usage:
+        return None
+    out = {}
+    for src_key, out_key in (
+        ("input_tokens", "input"),
+        ("output_tokens", "output"),
+        ("cache_read_input_tokens", "cache_read"),
+        ("cache_creation_input_tokens", "cache_creation"),
+    ):
+        v = usage.get(src_key)
+        out[out_key] = v if isinstance(v, int) and not isinstance(v, bool) else 0
+    return out
+
+
+def _line_meta(turn: dict) -> dict:
+    """Per-line metadata copied onto every event emitted from ``turn``.
+    Only well-typed values are copied; anything else is omitted."""
+    meta: dict[str, Any] = {}
+    parent = _str_or_none(turn.get("parentUuid"))
+    if parent:
+        meta["parent_uuid"] = parent
+    if isinstance(turn.get("isSidechain"), bool):
+        meta["is_sidechain"] = turn["isSidechain"]
+    if turn.get("isMeta") is True:
+        meta["is_meta"] = True
+    if turn.get("type") == "assistant":
+        msg = turn.get("message") or {}
+        if isinstance(msg, dict):
+            for src, dst in (("model", "model"), ("id", "message_id"), ("stop_reason", "stop_reason")):
+                v = _str_or_none(msg.get(src))
+                if v:
+                    meta[dst] = v
+    return meta
+
+
+def _session_meta(turns: list[dict]) -> dict:
+    """Session-level facts for the viewer header: the FIRST line carrying each
+    field wins; ``models`` lists distinct assistant models in first-use order.
+    Absent fields are omitted rather than null-filled."""
+    meta: dict[str, Any] = {}
+    models: list[str] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        for src, dst in (
+            ("sessionId", "session_id"),
+            ("cwd", "cwd"),
+            ("gitBranch", "git_branch"),
+            ("version", "cli_version"),
+        ):
+            if dst not in meta:
+                v = _str_or_none(turn.get(src))
+                if v:
+                    meta[dst] = v
+        if turn.get("type") == "assistant":
+            msg = turn.get("message") or {}
+            model = _str_or_none(msg.get("model")) if isinstance(msg, dict) else None
+            if model and model not in models:
+                models.append(model)
+    if models:
+        meta["models"] = models
+    return meta
+
+
+def _is_turn_start_line(turn: dict) -> bool:
+    """A real user message opens a turn: tool-result echoes and injected
+    ``isMeta`` lines (slash-command caveats) do not. MIRRORED by
+    ``isTurnStart`` in static/js/session_transcript_model.js — the two must
+    agree, and tests/test_session_transcript_model.py asserts they do."""
+    if turn.get("type") != "user" or turn.get("isMeta") is True:
+        return False
+    msg = turn.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str):
+        return bool(content)
+    if isinstance(content, list):
+        return any(isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in content)
+    return False
+
+
+def _turn_costs(turns: list[dict]) -> list[dict]:
+    """USD cost per turn, priced by ``src.llm_pricing`` so the browser never
+    carries its own price table. Usage counts once per ``message.id`` (see
+    ``_render_transcript``). ``cost_usd`` is None when the turn has no usage
+    or uses a model the price table does not know — an unknown model would
+    otherwise be priced at the default tier and read as a measurement."""
+    from src.llm_pricing import cost_usd, resolve_price_key
+
+    out: list[dict] = []
+    current: dict | None = None
+    seen: set[str] = set()
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        if _is_turn_start_line(turn):
+            current = {"turn_key": _str_or_none(turn.get("uuid")), "by_model": {}, "priceable": True}
+            out.append(current)
+            continue
+        if turn.get("type") != "assistant":
+            continue
+        if current is None:
+            current = {"turn_key": "_start", "by_model": {}, "priceable": True}
+            out.append(current)
+        msg = turn.get("message") or {}
+        if not isinstance(msg, dict):
+            continue
+        usage = _usage_block(msg.get("usage"))
+        if usage is None:
+            continue
+        mid = _str_or_none(msg.get("id")) or f"line:{id(turn)}"
+        if mid in seen:
+            continue
+        seen.add(mid)
+        model = _str_or_none(msg.get("model"))
+        if resolve_price_key(model) is None:
+            current["priceable"] = False
+        agg = current["by_model"].setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0})
+        for k in agg:
+            agg[k] += usage[k]
+    result = []
+    for t in out:
+        if t["turn_key"] is None:
+            continue
+        cost = None
+        if t["by_model"] and t["priceable"]:
+            cost = round(
+                sum(
+                    cost_usd(
+                        model=m,
+                        input_tokens=u["input"],
+                        output_tokens=u["output"],
+                        cache_read_tokens=u["cache_read"],
+                        cache_creation_tokens=u["cache_creation"],
+                    )
+                    for m, u in t["by_model"].items()
+                ),
+                6,
+            )
+        result.append({"turn_key": t["turn_key"], "cost_usd": cost})
+    return result
+
+
 def _render_transcript(turns: list[dict]) -> list[dict]:
     """Flatten a Claude Code session jsonl into a chronological list of
     render-ready event dicts. Each event carries enough context for the UI
@@ -1446,6 +1596,12 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
     answers (resolved via ``tool_use_id``) — the raw block only has the id,
     and a result card labeled ``toolu_01Xq…`` gives an operator no way to
     tie the output back to its input.
+
+    Each event also carries its line's metadata (``parent_uuid``,
+    ``is_sidechain``, ``is_meta``, and for assistant lines ``model`` /
+    ``message_id`` / ``stop_reason``); ``usage`` rides once per message id;
+    ``tool_result`` events carry ``duration_ms`` from
+    ``toolUseResult.durationMs`` when numeric.
     """
     # First pass: tool_use_id → tool name, so result events can be labeled.
     tool_names: dict[str, str] = {}
@@ -1460,6 +1616,7 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                 tool_names[block["id"]] = block.get("name") or ""
 
     events: list[dict] = []
+    usage_seen: set[str] = set()
     for turn in turns:
         ttype = turn.get("type")
         if ttype not in ("user", "assistant"):
@@ -1469,55 +1626,59 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
         msg = turn.get("message", {}) or {}
         role = msg.get("role") or ttype
         content = msg.get("content")
+        meta = _line_meta(turn)
 
+        # Usage belongs to the MESSAGE, not the line: Claude Code writes one
+        # assistant message across several lines that repeat the same id and
+        # the same usage. Attach it to the first event of the first line of
+        # each message id (per line when there is no id), so a client-side sum
+        # never double-counts. `id(turn)` is unique for this call's lifetime,
+        # during which every turn stays alive.
+        usage = _usage_block(msg.get("usage")) if ttype == "assistant" else None
+        if usage is not None:
+            usage_key = meta.get("message_id") or f"line:{id(turn)}"
+            if usage_key in usage_seen:
+                usage = None
+            else:
+                usage_seen.add(usage_key)
+
+        duration_ms = None
+        tur = turn.get("toolUseResult")
+        if isinstance(tur, dict):
+            d = tur.get("durationMs")
+            if isinstance(d, (int, float)) and not isinstance(d, bool):
+                duration_ms = d
+
+        line_events: list[dict] = []
         if isinstance(content, str):
-            events.append(
-                {
-                    "kind": "text",
-                    "role": role,
-                    "text": content,
-                    "ts": ts,
-                    "uuid": uuid,
-                }
-            )
-            continue
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            btype = block.get("type")
-            if btype == "text":
-                # Same unvalidated input as _flatten_text_content above. This
-                # branch never raised, it just passed a non-string straight
-                # into an event field the API documents as text (the UI then
-                # renders it by coercion). Drop the block instead.
-                text = block.get("text")
-                if not isinstance(text, str):
+            line_events.append({"kind": "text", "role": role, "text": content, "ts": ts, "uuid": uuid})
+        elif isinstance(content, list):
+            for block in content:
+                if not isinstance(block, dict):
                     continue
-                events.append(
-                    {
-                        "kind": "text",
-                        "role": role,
-                        "text": text,
-                        "ts": ts,
-                        "uuid": uuid,
-                    }
-                )
-            elif btype == "tool_use":
-                events.append(
-                    {
-                        "kind": "tool_use",
-                        "tool_name": block.get("name"),
-                        "input": block.get("input"),
-                        "tool_use_id": block.get("id"),
-                        "ts": ts,
-                        "uuid": uuid,
-                    }
-                )
-            elif btype == "tool_result":
-                events.append(
-                    {
+                btype = block.get("type")
+                if btype == "text":
+                    # Same unvalidated input as _flatten_text_content above. This
+                    # branch never raised, it just passed a non-string straight
+                    # into an event field the API documents as text (the UI then
+                    # renders it by coercion). Drop the block instead.
+                    text = block.get("text")
+                    if not isinstance(text, str):
+                        continue
+                    line_events.append({"kind": "text", "role": role, "text": text, "ts": ts, "uuid": uuid})
+                elif btype == "tool_use":
+                    line_events.append(
+                        {
+                            "kind": "tool_use",
+                            "tool_name": block.get("name"),
+                            "input": block.get("input"),
+                            "tool_use_id": block.get("id"),
+                            "ts": ts,
+                            "uuid": uuid,
+                        }
+                    )
+                elif btype == "tool_result":
+                    ev = {
                         "kind": "tool_result",
                         "tool_use_id": block.get("tool_use_id"),
                         "tool_name": tool_names.get(block.get("tool_use_id") or "") or None,
@@ -1526,7 +1687,14 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                         "ts": ts,
                         "uuid": uuid,
                     }
-                )
+                    if duration_ms is not None:
+                        ev["duration_ms"] = duration_ms
+                    line_events.append(ev)
+        for i, ev in enumerate(line_events):
+            ev.update(meta)
+            if i == 0 and usage is not None:
+                ev["usage"] = usage
+        events.extend(line_events)
     return events
 
 
@@ -1878,6 +2046,8 @@ def transcript(
     events = _render_transcript(turns)
     tokens = _sum_usage_from_turns(turns)
     counts = _count_tools_from_events(events)
+    session_meta = _session_meta(turns)
+    turn_costs = _turn_costs(turns)
 
     # Summary rows are keyed on `<on-disk dir>/<file>`, so look them up with
     # the RESOLVED directory — a caller who passed the display e-mail would
@@ -1913,6 +2083,8 @@ def transcript(
         "tokens": tokens,
         "counts": counts,
         "events": events,
+        "session_meta": session_meta,
+        "turn_costs": turn_costs,
     }
     if freshness_note is not None:
         body["freshness"] = freshness_note
