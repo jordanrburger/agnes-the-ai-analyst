@@ -948,14 +948,26 @@ def switch_value(name: str) -> Any:
     # `src/analytics_backend.py::resolve_analytics_backend_name`.
     import os
 
-    from app.instance_config import LEGACY_ENV_VARS, coerce_flag_value, get_value_with_legacy
+    from app.instance_config import (
+        LEGACY_ENV_VARS,
+        _warn_legacy_once,
+        coerce_flag_value,
+        get_value_with_legacy,
+    )
 
     raw: Any = None
     if switch.env_var:
         raw = os.environ.get(switch.env_var)
         if raw is None and switch.env_var in LEGACY_ENV_VARS:
-            # Retired spelling — see app.instance_config.LEGACY_ENV_VARS.
-            raw = os.environ.get(LEGACY_ENV_VARS[switch.env_var])
+            # Retired spelling — see app.instance_config.LEGACY_ENV_VARS. The
+            # YAML fallback below warns via `get_value_with_legacy`; this
+            # branch has to warn for itself, or an operator who exported ONLY
+            # the retired variable is never told to rename it before the
+            # compatibility window closes.
+            legacy_env = LEGACY_ENV_VARS[switch.env_var]
+            raw = os.environ.get(legacy_env)
+            if raw is not None:
+                _warn_legacy_once(legacy_env, switch.env_var)
     if raw is None and switch.config_keys:
         raw = get_value_with_legacy(*switch.config_keys, default=None)
     if raw is None:

@@ -152,7 +152,7 @@ MAX_INGEST_CLAIMS = 5000
 # distinguishes them is not length but SHAPE — ".pdf" is a punctuation-
 # fringed fragment, dependent on characters outside the quote, never a
 # complete token on its own; "ARR" is not. A constant, not a
-# `facts.single_valued_edges`-style `get_value` knob: this guards evidence
+# `graph.single_valued_edges`-style `get_value` knob: this guards evidence
 # INTEGRITY (can a fabricated/degenerate LLM extraction get past the gate),
 # not a per-instance ontology choice, so it is not something an operator
 # should be able to loosen. See `_is_meaningful_quote`.
@@ -710,7 +710,7 @@ def _is_meaningful_quote(quote: str) -> bool:
 def _single_valued_edge_types() -> frozenset:
     """Edge types a src fact should carry exactly one LIVE dst for (spec
     §7.3) — a second distinct dst is a reconciliation problem, not a fact.
-    Configurable via ``facts.single_valued_edges`` in instance.yaml (plain
+    Configurable via ``graph.single_valued_edges`` in instance.yaml (plain
     data, not a bool/select toggle, so this is an ordinary ``get_value``
     read rather than a switch registry entry); default ``["owned_by",
     "for_client"]``. A malformed (non-list) override falls back to the
@@ -4461,7 +4461,7 @@ class GraphPgRepository:
         endpoints are independently visible to the caller (the same rule
         `neighbors()` applies to every edge — never inferred from an
         endpoint), and `single_valued_conflict` review items (spec §7.3) for
-        a functionally single-valued edge type (`facts.single_valued_edges`)
+        a functionally single-valued edge type (`graph.single_valued_edges`)
         whose src fact carries >1 distinct dst with an independently
         visible claim — every item in ``review_items`` carries a ``kind``
         discriminator so the two shapes coexist in one list.
@@ -4886,7 +4886,7 @@ class GraphPgRepository:
         `_review_items_for_corpus` applies to `possible_duplicate_of` — an
         edge's own claim AND its dst endpoint must each pass
         `_subject_status`/`_is_visible`), for an edge type this instance
-        configured as single-valued (`facts.single_valued_edges`). A dst
+        configured as single-valued (`graph.single_valued_edges`). A dst
         the caller cannot independently see is dropped from the group
         rather than hiding the whole conflict — but if that drops the
         group back to <=1 visible dst, the item disappears entirely (never
@@ -4899,7 +4899,7 @@ class GraphPgRepository:
         pre-fetched by the caller, the sibling of `_review_items_for_corpus`'s
         ``edge_rows`` (TCRD-296 gap #78: same "candidate query moved into
         `collection_graph_summary`'s combined statement" change). An empty
-        ``candidates`` list (no `facts.single_valued_edges` configured, or
+        ``candidates`` list (no `graph.single_valued_edges` configured, or
         none evidenced here) is simply a no-op loop, same result as the old
         early ``if not types: return []``."""
         out: List[Dict[str, Any]] = []

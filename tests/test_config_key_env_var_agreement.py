@@ -102,3 +102,50 @@ def test_the_guard_can_actually_see_the_shape_it_pins():
     assert any(env == "AGNES_GRAPH_ENABLED" for *_rest, env in found), (
         "the graph switch should be among the scanned callsites"
     )
+
+
+def test_a_retired_env_var_warns_by_name_through_the_switch_resolver(monkeypatch, caplog):
+    """The compatibility story promises a one-time warning naming the key to
+    rename. The YAML fallback gets that from `get_value_with_legacy`; the
+    switch resolver's ENV branch reads `os.environ` directly, so it has to
+    warn for itself — otherwise an operator who exported ONLY the retired
+    variable is never told before it stops being read (review finding).
+    """
+    import logging
+
+    from app import instance_config
+    from app.switches import SWITCHES, switch_value
+
+    switch = next(s for s in SWITCHES if s.name == "graph_visibility_mode")
+    monkeypatch.delenv(switch.env_var, raising=False)
+    monkeypatch.setenv(instance_config.LEGACY_ENV_VARS[switch.env_var], "all_evidence")
+    instance_config._LEGACY_WARNED.clear()
+
+    with caplog.at_level(logging.WARNING, logger="app.instance_config"):
+        value = switch_value(switch.name)
+
+    assert value == "all_evidence", "the retired variable must still be honoured"
+    warnings = [r.getMessage() for r in caplog.records if "retired" in r.getMessage()]
+    assert warnings, "the retired env var supplied the value but nothing warned"
+    assert instance_config.LEGACY_ENV_VARS[switch.env_var] in warnings[0]
+    assert switch.env_var in warnings[0], "the warning must name what to rename it TO"
+    instance_config._LEGACY_WARNED.clear()
+
+
+def test_the_current_env_var_still_wins_and_warns_about_nothing(monkeypatch, caplog):
+    import logging
+
+    from app import instance_config
+    from app.switches import SWITCHES, switch_value
+
+    switch = next(s for s in SWITCHES if s.name == "graph_visibility_mode")
+    monkeypatch.setenv(switch.env_var, "any_evidence")
+    monkeypatch.setenv(instance_config.LEGACY_ENV_VARS[switch.env_var], "all_evidence")
+    instance_config._LEGACY_WARNED.clear()
+
+    with caplog.at_level(logging.WARNING, logger="app.instance_config"):
+        value = switch_value(switch.name)
+
+    assert value == "any_evidence"
+    assert not [r for r in caplog.records if "retired" in r.getMessage()]
+    instance_config._LEGACY_WARNED.clear()

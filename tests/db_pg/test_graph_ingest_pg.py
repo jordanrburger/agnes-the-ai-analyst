@@ -1702,7 +1702,7 @@ def test_duplicate_candidate_not_reproposed_when_fact_already_existed(pg_env, re
 
 # ---------------------------------------------------------------------------
 # §7.3 — functionally single-valued edges (`owned_by`/`for_client` by
-# default, `facts.single_valued_edges`): >1 distinct dst with a live claim
+# default, `graph.single_valued_edges`): >1 distinct dst with a live claim
 # becomes a `single_valued_conflict` review item.
 # ---------------------------------------------------------------------------
 
@@ -1804,7 +1804,7 @@ def test_single_valued_conflict_non_listed_edge_type_does_not_flag(pg_env, repo)
 
 
 def test_single_valued_edges_config_override_narrows_the_default_set(pg_env, repo, monkeypatch):
-    """`facts.single_valued_edges` (instance.yaml) overrides the built-in
+    """`graph.single_valued_edges` (instance.yaml) overrides the built-in
     `owned_by`/`for_client` default — an instance that narrows it to an
     empty list stops flagging `owned_by` entirely."""
 
