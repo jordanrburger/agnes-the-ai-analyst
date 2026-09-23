@@ -3949,3 +3949,40 @@ def test_without_the_env_var_the_connection_override_still_wins(monkeypatch):
     _config(monkeypatch, {})
     monkeypatch.delenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", raising=False)
     assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
+
+
+# ---------------------------------------------------------------------------
+# Restoring a batch entry's measurements (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def _restore(entry, work):
+    """The REAL collect-path restore step — the function `_collect_batch`
+    itself calls, not a copy of it."""
+    fe.restore_recorded_measurements(entry, work)
+    return work
+
+
+def test_a_recorded_pair_is_restored_whole():
+    chunks, _overlap = _real_chunks(10_000)
+    work = _restore({"sent_chars": 4321, "overlap_chars": 765}, _work(chunk_texts=chunks))
+    assert (work.sent_chars, work.overlap_chars) == (4321, 765)
+
+
+def test_an_entry_with_only_a_length_keeps_the_length():
+    """The one-release window where `sent_chars` shipped ahead of
+    `overlap_chars`. Discarding the length would report a document that
+    GREW in flight at its new size against a request that sent the old
+    one — strictly worse than a re-derived overlap bounded to it."""
+    chunks, overlap = _real_chunks(10_000)
+    work = _restore({"sent_chars": 6000}, _work(chunk_texts=chunks))
+    assert work.sent_chars == 6000
+    assert work.overlap_chars == duplicated_overlap_chars(chunks_within(chunks, 6000))
+    # Bounded to what was sent, never the whole current document.
+    assert work.overlap_chars < (len(chunks) - 1) * overlap
+
+
+def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
+    chunks, _overlap = _real_chunks(10_000)
+    work = _restore({}, _work(chunk_texts=chunks, sent_chars=111, overlap_chars=22))
+    assert (work.sent_chars, work.overlap_chars) == (111, 22)

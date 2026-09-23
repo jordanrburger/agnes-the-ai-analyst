@@ -4547,6 +4547,38 @@ def _batch_is_expired_by_age(submitted_at: Optional[str]) -> bool:
     return age_s > BATCH_RESULT_RETENTION_DAYS * 86400
 
 
+def restore_recorded_measurements(entry: Dict[str, Any], work: "_Work") -> None:
+    """Put back what the SUBMITTED request measured, in place on ``work``.
+
+    :func:`_load_work_for_file` rebuilds a collected document from CURRENT
+    chunks — right for building a follow-up corrective retry, wrong for
+    reporting the request that produced the reply, since a batch can be in
+    flight for hours and the document can change underneath it.
+
+    Restored as a PAIR whenever both numbers are there: taking the length
+    from submission while leaving the overlap recomputed from
+    collection-time chunks would describe neither version of the document.
+
+    An entry carrying only the length is the one-release window where
+    ``sent_chars`` shipped ahead of ``overlap_chars``. There the honest
+    length is still worth keeping — discarding it would report a document
+    that grew in flight at its NEW size against a request that sent the old
+    one — so the overlap is re-derived, bounded to the length actually
+    sent. Less exact than the recorded pair, strictly better than throwing
+    the length away. An entry with neither leaves both as
+    ``_load_work_for_file`` derived them.
+    """
+    recorded_sent = entry.get("sent_chars")
+    if not isinstance(recorded_sent, int):
+        return
+    work.sent_chars = max(0, recorded_sent)
+    recorded_overlap = entry.get("overlap_chars")
+    if isinstance(recorded_overlap, int):
+        work.overlap_chars = max(0, recorded_overlap)
+    else:
+        work.overlap_chars = duplicated_overlap_chars(chunks_within(work.chunk_texts, work.sent_chars))
+
+
 def _load_work_for_file(
     file_id: str,
     *,
@@ -5595,19 +5627,7 @@ def _run_batch_pass(
                     )
                     continue
                 work, truncated = loaded
-                # `_load_work_for_file` rebuilt this from CURRENT chunks;
-                # the length the request actually carried was recorded at
-                # submission time. Prefer it, and fall back only for an
-                # entry written before this field existed.
-                # Restored as a PAIR. Taking the length from submission
-                # while leaving the overlap recomputed from collection-time
-                # chunks would describe neither version of a document that
-                # changed in flight.
-                recorded_sent = entry.get("sent_chars")
-                recorded_overlap = entry.get("overlap_chars")
-                if isinstance(recorded_sent, int) and isinstance(recorded_overlap, int):
-                    work.sent_chars = max(0, recorded_sent)
-                    work.overlap_chars = max(0, recorded_overlap)
+                restore_recorded_measurements(entry, work)
                 if truncated:
                     report.docs_truncated += 1
                 message = getattr(result, "message", None)
