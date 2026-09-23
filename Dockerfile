@@ -236,6 +236,19 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # pre-conversion step the same way. The typed "not installed" refusal
 # (`409 extraction_dependencies_missing` / `MissingConversionDependency`)
 # remains for bare-metal installs that skipped the extra or the apt packages.
+# ---------------------------------------------------------------------------
+# web — the SPA bundle, built from source so the runtime never depends on a
+# committed build (app/web/static/spa/ is gitignored). Pinned to the same pnpm
+# the repo's packageManager field and CI use.
+# ---------------------------------------------------------------------------
+FROM node:22-alpine AS web
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
 FROM base AS worker
 
 EXPOSE 8000
@@ -249,3 +262,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # stage, unchanged from before `worker` existed).
 # ---------------------------------------------------------------------------
 FROM base AS app
+
+# vite writes to ../app/web/static/spa relative to /src/web (web/vite.config.ts
+# outDir), i.e. /src/app/web/static/spa in the `web` stage above. The `worker`
+# stage does not get the bundle — it serves no HTML.
+COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
