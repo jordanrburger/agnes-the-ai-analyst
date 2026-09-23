@@ -1405,3 +1405,9 @@ def test_own_rows_show_their_active_webhooks(web_client, owner_headers, fake_ser
     monkeypatch.setattr(fake_repo, "list_view", list_view)
     body = web_client.get("/artifacts?view=mine", headers=owner_headers).text
     assert "2 webhooks ✓" in body and f'href="/artifacts/{mine["id"]}#pd-notifications"' in body
+
+
+def test_my_watches_is_reachable_from_the_list_and_the_user_menu(web_client, owner_headers, fake_service):
+    _make_pub(fake_service, "Board pack")  # the filter bar renders once the list has rows
+    body = web_client.get("/artifacts", headers=owner_headers).text
+    assert body.count('href="/me/artifact-watches"') >= 2  # list toolbar + user menu
