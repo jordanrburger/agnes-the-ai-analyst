@@ -641,11 +641,15 @@ operator down the wrong fix:
    [Where the data lands](#where-the-data-lands) above — the *raw* repo
    resolution still raises the typed `RequiresPostgresBackend`, which is
    what the two READ endpoints (`GET /topics`, `GET /topics/{topic_id}`) and
-   both job handlers each catch explicitly). The refit endpoint never
-   touches a Postgres-only repo itself — it only enqueues through `jobs`, a
-   frozen dual-backend pair — so on DuckDB it still answers `"enqueued"`;
-   the `session-topics-fit` job it queues is what actually degrades,
-   skipping with the Postgres-backend reason once a worker picks it up.
+   both job handlers each catch explicitly). The refit endpoint touches no
+   Postgres-only repo of its own — it enqueues through `jobs`, a frozen
+   dual-backend pair — so it used to answer `"enqueued"` on DuckDB and let
+   the queued `session-topics-fit` job degrade later, which meant an
+   operator was told a refit was coming that could never run. The shared
+   availability gate now resolves a clustering repo itself, so this state
+   is refused up front (`"skipped"`, same Postgres-backend reason) and
+   `refit_available` reports it too, which is what keeps the page's button
+   off rather than offering a control guaranteed to do nothing.
 
 States 3 and 4 look identical from `embedding_capability()` alone (it
 returns `False` for both, and it documents that a degraded model IS the

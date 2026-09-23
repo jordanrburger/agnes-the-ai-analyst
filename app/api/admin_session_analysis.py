@@ -567,6 +567,22 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
             return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
     if not clustering_available():
         return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
+    # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
+    # a DuckDB instance raises, and both callers need that answer. `/topics`
+    # already caught it at its own repo call, but `/topics/refit` touches only
+    # `jobs_repo()` — a frozen dual-backend pair that resolves fine — so it
+    # enqueued a fit that `run_fit` could only skip, and answered "enqueued"
+    # to an operator for work that provably could not happen. Worse after the
+    # refit gate was split out: `refit_available` then reported True on
+    # DuckDB, so the page ENABLED the button (Devin review PR #2746).
+    #
+    # Resolved rather than asked (`use_pg()`): the question is "can this
+    # instance serve these repos", and the typed error the factory raises is
+    # the only answer that cannot drift from what the repos actually do.
+    try:
+        session_topics_repo()
+    except RequiresPostgresBackend:
+        return None, "requires the Postgres app-state backend"
     return cfg, None
 
 

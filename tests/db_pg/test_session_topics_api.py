@@ -180,6 +180,9 @@ def test_topic_conversations_empty_state_with_no_run(client, tokens):
 
 
 def test_refit_enqueues_under_the_shared_fixed_key(client, tokens, monkeypatch):
+    if tokens["backend"] != "pg":
+        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
+
     import app.api.admin_session_analysis as api
     from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY
 
@@ -244,6 +247,9 @@ def test_topics_reports_fit_availability_separately_from_its_own(client, tokens,
     gates the button on the second. Inferring it disabled the one control
     that still worked on a degraded worker (Devin review PR #2746).
     """
+    if tokens["backend"] != "pg":
+        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
+
     import app.api.admin_session_analysis as api
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
@@ -284,6 +290,9 @@ def test_topics_reports_the_fit_unavailable_without_scikit_learn(client, tokens,
 def test_an_available_topics_read_still_carries_the_fit_answer(client, tokens, monkeypatch):
     """The happy path must not omit it — the page reads the same two keys on
     every response, and a missing one would silently disable the button."""
+    if tokens["backend"] != "pg":
+        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
+
     import app.api.admin_session_analysis as api
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
@@ -310,6 +319,9 @@ def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, mon
     longer job-chain the fit, so this button is the only way left to refresh
     a stale run (Devin review PR #2746).
     """
+    if tokens["backend"] != "pg":
+        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
+
     import app.api.admin_session_analysis as api
 
     seen = {}
@@ -372,6 +384,67 @@ def test_refit_still_skips_without_scikit_learn(client, tokens, monkeypatch):
     assert r.json()["status"] == "skipped"
     assert "scikit-learn" in r.json()["reason"]
     assert called["enqueue"] is False
+
+
+def _clustering_fully_available(monkeypatch):
+    """Every gate open EXCEPT whatever the caller is actually testing."""
+    import app.api.admin_session_analysis as api
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
+    return api
+
+
+def test_refit_refuses_rather_than_reporting_success_on_duckdb(client, tokens, monkeypatch):
+    """Reporting success for work that provably cannot happen is the wrong answer.
+
+    `jobs_repo()` is a frozen dual-backend pair, so it resolves fine on
+    DuckDB and the enqueue succeeded — but `run_fit` then resolves the
+    Postgres-only topic repos, catches `RequiresPostgresBackend` and skips,
+    so the operator got a queued message and no run, ever. The gate now
+    resolves a clustering repo itself (Devin review PR #2746).
+    """
+    if tokens["backend"] != "duckdb":
+        pytest.skip("DuckDB-side behaviour")
+
+    api = _clustering_fully_available(monkeypatch)
+    called = {"enqueue": False}
+
+    class _Jobs:
+        def enqueue(self, *a, **k):
+            called["enqueue"] = True
+            return "job-1"
+
+    monkeypatch.setattr(api, "jobs_repo", lambda: _Jobs())
+
+    r = client.post("/api/admin/session-analysis/topics/refit", headers=_h(tokens["admin_token"]))
+
+    assert r.status_code == 200, "a clean refusal, not a 501 — same convention as the reads"
+    assert r.json()["status"] == "skipped"
+    assert "Postgres" in r.json()["reason"]
+    assert called["enqueue"] is False, "nothing may be queued that cannot run"
+
+
+def test_topics_reports_the_fit_unavailable_on_duckdb(client, tokens, monkeypatch):
+    """...and the page learns it from the same answer, so the button is off.
+
+    This is the half that made the bug reachable: splitting the refit gate
+    out gave `refit_available` no view of the backend, so it read True on
+    DuckDB and the page ENABLED the one control guaranteed to do nothing.
+    """
+    if tokens["backend"] != "duckdb":
+        pytest.skip("DuckDB-side behaviour")
+
+    _clustering_fully_available(monkeypatch)
+
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+
+    assert body["available"] is False
+    assert body["refit_available"] is False
+    assert "Postgres" in body["refit_reason"]
 
 
 def test_refit_requires_admin(client, tokens):
