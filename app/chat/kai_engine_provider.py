@@ -1441,7 +1441,15 @@ class KaiEngineHandle:
             # is the whole of what makes the engine provider draw the same
             # plan card the native runner does — otherwise the user decides
             # on 2 000 characters of pretty-printed JSON (#2693).
-            plan = args.get("plan") if isinstance(args, dict) else None
+            #
+            # ONLY for the plan exit. Because clients branch on the field, a
+            # `plan` lifted from any other tool's arguments would turn that
+            # call into a plan card: its real arguments hidden behind prose,
+            # "allow for session" gone, and the user deciding on a card that
+            # does not describe the call (Devin review on #2725). The
+            # native runner has the same rule by construction — only
+            # `_check_plan_exit` ever sets `plan`.
+            plan = args.get("plan") if is_plan_exit and isinstance(args, dict) else None
             plan = plan[:_PLAN_MAX_CHARS] if isinstance(plan, str) and plan.strip() else ""
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
