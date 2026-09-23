@@ -3443,10 +3443,21 @@ def test_the_run_report_carries_the_quote_length_histogram():
 # ---------------------------------------------------------------------------
 
 
-def test_duplicated_overlap_chars_measures_what_is_sent_twice():
-    first = "A" * 2800 + "TAIL-OVERLAP"
-    second = "TAIL-OVERLAP" + "B" * 2800
-    assert duplicated_overlap_chars([first, second]) == len("TAIL-OVERLAP")
+def _real_chunks(length: int):
+    """Chunks the REAL windower produces — the only shape this counter is
+    ever run against in production."""
+    from src.ingest.chunking import _OVERLAP_CHARS, _TARGET_CHARS, _window
+
+    # Locally distinctive text, so a match found is a match the chunker
+    # actually created rather than a coincidence of repeated filler.
+    text = "".join(f"{i:07d}|" for i in range(length // 8))
+    return _window(text, _TARGET_CHARS, _OVERLAP_CHARS), _OVERLAP_CHARS
+
+
+def test_duplicated_overlap_chars_measures_what_the_chunker_duplicated():
+    chunks, overlap = _real_chunks(10_000)
+    assert len(chunks) > 2, "the fixture must actually be windowed"
+    assert duplicated_overlap_chars(chunks) == (len(chunks) - 1) * overlap
 
 
 def test_duplicated_overlap_chars_is_zero_for_short_non_overlapping_elements():
@@ -3455,14 +3466,27 @@ def test_duplicated_overlap_chars_is_zero_for_short_non_overlapping_elements():
     assert duplicated_overlap_chars(["a short element", "another one", "a third"]) == 0
 
 
+def test_two_short_elements_sharing_an_edge_are_not_counted_as_duplication():
+    """Suffix/prefix equality alone does not prove duplication. Separate
+    structural elements are never overlapped by the chunker, so two short
+    table elements that happen to share an edge must count zero — an
+    inflated number here would argue for building a lever worth less than
+    it appears."""
+    row = "Quarter | Revenue"
+    assert duplicated_overlap_chars([row, row]) == 0
+    assert duplicated_overlap_chars([f"...{row}", f"{row}..."]) == 0
+
+
 def test_duplicated_overlap_chars_is_zero_for_a_single_chunk():
     assert duplicated_overlap_chars(["only one"]) == 0
 
 
 def test_duplicated_overlap_chars_never_exceeds_the_configured_overlap():
-    from src.ingest.chunking import _OVERLAP_CHARS
+    from src.ingest.chunking import _OVERLAP_CHARS, _TARGET_CHARS
 
-    shared = "Z" * (_OVERLAP_CHARS * 3)
+    # A full window whose tail repeats far more than the overlap: still
+    # only the configured overlap may ever be attributed to one boundary.
+    shared = "Z" * _TARGET_CHARS
     assert duplicated_overlap_chars([shared, shared]) == _OVERLAP_CHARS
 
 
@@ -3606,9 +3630,9 @@ def _fold(result):
     return report, shipper
 
 
-def _doc_result(nodes, *, evidence_doc_id_rewritten=0):
+def _doc_result(nodes, *, evidence_doc_id_rewritten=0, work=None):
     return fe._DocResult(
-        work=_work(),
+        work=work if work is not None else _work(),
         nodes=nodes,
         edges=[],
         dropped=0,
@@ -3736,18 +3760,36 @@ def test_retry_mode_off_still_wins_over_a_connection_override(monkeypatch):
 
 
 def test_the_overlap_at_a_truncation_boundary_is_still_counted():
+    """The boundary chunk's HEAD is where its overlap lives, so keeping it
+    is what makes a truncated document's last real overlap countable."""
     from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
 
-    overlap = "SHARED-TAIL"
-    first = "a" * 50 + overlap
-    second = overlap + "b" * 50
-    joined_first = len(first) + len(CHUNK_JOIN_SEPARATOR)
-    # Cap lands INSIDE the second chunk, just past its duplicated head.
-    sent = joined_first + len(overlap) + 5
-    kept = chunks_within([first, second], sent)
-    assert kept[0] == first
-    assert kept[1] == second[: len(overlap) + 5]
-    assert duplicated_overlap_chars(kept) == len(overlap)
+    chunks, overlap = _real_chunks(10_000)
+    first_two = CHUNK_JOIN_SEPARATOR.join(chunks[:2])
+    # Cap lands inside the THIRD chunk, past its duplicated head.
+    sent = len(first_two) + len(CHUNK_JOIN_SEPARATOR) + overlap + 50
+    kept = chunks_within(chunks, sent)
+    assert len(kept) == 3
+    assert kept[2] == chunks[2][: overlap + 50]
+    # Two boundaries survive: c0|c1 and c1|c2.
+    assert duplicated_overlap_chars(kept) == 2 * overlap
+
+
+def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
+    """The documented residual. A head that is a PREFIX of the overlap is no
+    longer a SUFFIX of the previous chunk, so the suffix/prefix test cannot
+    see it. Left uncounted on purpose: a substring search would count
+    coincidental repeats, and under-counting is the safe direction for a
+    number whose job is to size a lever."""
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    chunks, overlap = _real_chunks(10_000)
+    first = chunks[0]
+    # Only 4 characters of the second chunk's duplicated head made it.
+    sent = len(first) + len(CHUNK_JOIN_SEPARATOR) + 4
+    kept = chunks_within(chunks, sent)
+    assert kept[1] == chunks[1][:4]
+    assert duplicated_overlap_chars(kept) == 0
 
 
 def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
@@ -3765,3 +3807,46 @@ def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
     kept = chunks_within([first, second], sent)
     assert kept[1] == overlap[:4]
     assert duplicated_overlap_chars(kept) == 0
+
+
+# ---------------------------------------------------------------------------
+# The reported cache status may not claim what the transport ignores, and
+# the input counters must survive a resumed batch (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def test_the_cache_is_reported_off_on_the_batch_transport(monkeypatch):
+    """The breakpoint lives in `_Extractor._create`, which the batch
+    transport does not build its requests through. A configured-but-inert
+    `true` is the exact shape of claim this stage was audited for."""
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", None, "batch") == (False, "transport_batch")
+    assert resolve_user_turn_cache("on_gate_fail", None, "sync") == (True, "config")
+
+
+def test_retry_mode_off_outranks_the_transport_reason(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("off", None, "batch") == (False, "retry_mode_off")
+
+
+def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
+    """A batch still in flight when a pass's deadline expires is collected
+    by a LATER pass, which rebuilds the document through
+    `_load_work_for_file` and never walks the plan. Folding the counters at
+    the plan made such a pass report `docs_extracted: N` beside
+    `facts_document_chars: 0`."""
+    chunks, overlap = _real_chunks(10_000)
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    joined = CHUNK_JOIN_SEPARATOR.join(chunks)
+    work = _work(chunk_texts=chunks, sent_chars=len(joined))
+    report, _shipper = _fold(_doc_result([], work=work))
+
+    assert report.facts_document_chars == len(joined)
+    assert report.facts_overlap_chars == (len(chunks) - 1) * overlap
+
+
+def test_a_work_item_that_sent_nothing_contributes_nothing():
+    report, _shipper = _fold(_doc_result([], work=_work(chunk_texts=["abc"], sent_chars=0)))
+    assert report.facts_document_chars == 0
+    assert report.facts_overlap_chars == 0

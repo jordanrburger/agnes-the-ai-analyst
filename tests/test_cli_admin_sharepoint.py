@@ -1567,6 +1567,17 @@ class TestFactsConfig:
         _, kwargs = mock_patch.call_args
         assert kwargs["json"]["retry_mode"] == "always"
 
+    def test_a_failed_pre_read_stops_instead_of_clearing_the_retry_override(self):
+        """`retry_mode` keeps the "omitted == cleared" contract, so a
+        cache-only call must not shrug off a failed pre-read and PATCH a
+        null — that would wipe a retry override this call never meant to
+        touch. Same hard stop `crawl-config`'s own pre-read takes."""
+        with patch("cli.commands.admin_sharepoint.api_patch") as mock_patch:
+            with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(500, {"detail": "boom"})):
+                result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--cache-user-turn"])
+        assert result.exit_code == 1, result.output
+        mock_patch.assert_not_called()
+
     def test_cache_user_turn_and_clear_cache_user_turn_is_a_usage_error(self):
         result = runner.invoke(
             app,

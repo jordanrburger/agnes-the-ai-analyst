@@ -1422,7 +1422,9 @@ def _user_turn_cache_enabled() -> bool:
     )
 
 
-def resolve_user_turn_cache(retry_mode: str, connection: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+def resolve_user_turn_cache(
+    retry_mode: str, connection: Optional[Dict[str, Any]] = None, transport: Optional[str] = None
+) -> Tuple[bool, str]:
     """``(enabled, source)`` for a PASS's user-turn cache breakpoint — a
     per-connection override first, the instance-level
     :func:`_user_turn_cache_enabled` otherwise.
@@ -1438,7 +1440,8 @@ def resolve_user_turn_cache(retry_mode: str, connection: Optional[Dict[str, Any]
 
     ``source`` is ``"connection"`` (the override won), ``"config"`` (the
     instance setting won), ``"invalid"`` (a connection value was set but is
-    not a boolean — ignored and logged) or ``"retry_mode_off"``.
+    not a boolean — ignored and logged), ``"retry_mode_off"`` or
+    ``"transport_batch"``.
 
     Forced OFF, whatever the configuration says, when ``retry_mode`` is
     ``off``: the breakpoint's only payer is a corrective retry re-sending
@@ -1478,6 +1481,15 @@ def resolve_user_turn_cache(retry_mode: str, connection: Optional[Dict[str, Any]
             "(it would pay a 1.25x cache write on every document and collect nothing)"
         )
         return False, "retry_mode_off"
+    if transport == "batch":
+        # The breakpoint lives in `_Extractor._create`, which the batch
+        # transport does not build its requests through (see the scoping
+        # note below). Reported OFF rather than on, because a
+        # configured-but-inert `true` is exactly the kind of claim this
+        # stage has just been audited for: the example config and a code
+        # comment both described the SYSTEM breakpoint as a working cost
+        # lever while it was caching zero times.
+        return False, "transport_batch"
     return True, source
 
 
@@ -2353,14 +2365,29 @@ def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
 
     Measured as the longest suffix of each chunk that is a prefix of the
     next (bounded by the configured overlap), which is what an overlap
-    actually is, rather than assumed from the constants.
+    actually is, rather than assumed from the constants — but only across a
+    boundary where chunking could have PUT one.
+
+    That gate matters, because suffix/prefix equality alone does not prove
+    duplication. ``chunk_text`` windows each structural element separately
+    and adds no overlap between the last chunk of one element and the first
+    of the next, so two short table elements that happen to share an edge
+    ("Quarter | Revenue" ending one and starting the next) would otherwise
+    be reported as duplicated text that was never duplicated. Only a chunk
+    of exactly ``_TARGET_CHARS`` can be a non-final window of a windowed
+    element, so only after one can an overlap exist; a shorter chunk is its
+    element's last (or only) piece, and whatever follows it begins a new
+    element. This is the direction that matters most: an inflated number
+    would argue for building a lever worth less than it appears.
     """
     from itertools import pairwise
 
-    from src.ingest.chunking import _OVERLAP_CHARS
+    from src.ingest.chunking import _OVERLAP_CHARS, _TARGET_CHARS
 
     total = 0
     for first, second in pairwise(chunk_texts):
+        if len(first) != _TARGET_CHARS:
+            continue
         limit = min(len(first), len(second), _OVERLAP_CHARS)
         for size in range(limit, 0, -1):
             if first[-size:] == second[:size]:
@@ -3642,6 +3669,14 @@ def _fold_accepted_result(
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
+    # Folded HERE, not at `_plan_documents`, for the same reason the
+    # citation above is: a batch left in flight when a pass's deadline
+    # expires is collected by a LATER pass, which rebuilds the document
+    # through `_load_work_for_file` and never walks the plan at all. Folded
+    # there, a resume-only pass reported `docs_extracted: 100` beside
+    # `facts_document_chars: 0`.
+    report.facts_document_chars += work.sent_chars
+    report.facts_overlap_chars += duplicated_overlap_chars(chunks_within(work.chunk_texts, work.sent_chars))
     claim_count = sum(len(f.get("evidence") or []) for f in [*result.nodes, *result.edges])
     shipper.add(
         file_id=work.file_id,
@@ -3693,6 +3728,7 @@ class _Work:
         "filename",
         "mapping",
         "path",
+        "sent_chars",
         "sha256",
         "tabular",
         "user_message",
@@ -3711,6 +3747,7 @@ class _Work:
         chunk_texts: List[str],
         user_message: str,
         tabular: bool = False,
+        sent_chars: int = 0,
     ) -> None:
         self.file_id = file_id
         self.doc_id = doc_id
@@ -3727,6 +3764,15 @@ class _Work:
         #: charges the SAME ratio the initial truncation used, rather than
         #: re-deriving it from a document that may already be truncated.
         self.tabular = tabular
+        #: Characters of DOCUMENT TEXT this work item actually sends —
+        #: after both caps, excluding the metadata row and fences. Carried
+        #: on the work item rather than recomputed, because the overlap
+        #: measurement is folded at `_fold_accepted_result` (the one point
+        #: every transport and both the submit and the RESUME paths pass
+        #: through) and a `_Work` rebuilt at collection time by
+        #: `_load_work_for_file` must report the same number as the one
+        #: `_plan_documents` built at submission time.
+        self.sent_chars = sent_chars
 
 
 class _DocResult:
@@ -3893,18 +3939,6 @@ def _plan_documents(
             if truncated:
                 report.docs_truncated += 1
 
-            # Counted HERE, not at `_document_text` above, and on the
-            # FINAL `text`: these two answer "how much of what we actually
-            # SENT was duplicated by chunking" (cost-levers §4), so a
-            # document skipped outright (no text, garbled, oversized
-            # tabular) must contribute nothing, and a truncated one must
-            # contribute only the part that survived. Measured before the
-            # caps, a 200k-character document capped to 120k — or dropped
-            # entirely as garbled — still inflated the ratio the de-
-            # duplication lever would be sized against.
-            report.facts_document_chars += len(text)
-            report.facts_overlap_chars += duplicated_overlap_chars(chunks_within(chunk_texts, len(text)))
-
             metadata = {
                 "doc_id": doc_id,
                 "name": filename,
@@ -3922,6 +3956,7 @@ def _plan_documents(
                 chunk_texts=chunk_texts,
                 user_message=build_user_message(metadata, text),
                 tabular=tabular,
+                sent_chars=len(text),
             )
 
 
@@ -4514,6 +4549,7 @@ def _load_work_for_file(
         chunk_texts=chunk_texts,
         user_message=build_user_message(metadata, text),
         tabular=tabular,
+        sent_chars=len(text),
     )
     return work, truncated
 
@@ -4869,7 +4905,13 @@ def run_facts_extraction(
     # depends on it — a pass that can never retry can never read the
     # cached prefix (see `resolve_user_turn_cache`).
     resolved_retry_mode = retry_mode if retry_mode in _VALID_RETRY_MODES else resolve_retry_mode(connection)[0]
-    cache_user_turn, cache_user_turn_source = resolve_user_turn_cache(resolved_retry_mode, connection)
+    # `mode` is the transport this pass ACTUALLY runs (a vertex-resolved
+    # provider is forced to sync regardless of configuration), so the
+    # breakpoint is decided against what will really happen, not what was
+    # configured. Reached only on the sync path today — the batch dispatch
+    # returns above — and passed explicitly anyway, so the value can never
+    # drift from the transport if that ever changes.
+    cache_user_turn, cache_user_turn_source = resolve_user_turn_cache(resolved_retry_mode, connection, mode)
 
     if extractor is None:
         extractor = _Extractor(

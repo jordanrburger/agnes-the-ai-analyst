@@ -2324,10 +2324,11 @@ def patch_extraction_facts_config(
     provider_value, provider_source = resolve_provider(updated)
     effective_provider, effective_provider_source = resolve_effective_provider(updated)
     vertex_region_value, vertex_region_source = resolve_vertex_region(updated)
-    # Resolved with the retry mode this same call just settled: the
-    # breakpoint is arithmetic-disabled under `retry_mode: off`, so the
-    # response must not advertise it as on.
-    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated)
+    # Resolved with the retry mode AND transport this same call just
+    # settled: the breakpoint is arithmetic-disabled under `retry_mode:
+    # off` and inert on the batch transport, so the response must not
+    # advertise it as on in either case.
+    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated, transport_value)
 
     # More than the fallback middleware can say (it sees only path params
     # and the response status, never the body) — the VALUE an admin set or

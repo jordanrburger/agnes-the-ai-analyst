@@ -1979,9 +1979,15 @@ def facts_config(
         and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
     ):
         current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
-        if current.status_code == 200:
-            facts_now = (((current.json().get("config") or {}).get("extraction") or {}).get("facts")) or {}
-            payload["retry_mode"] = facts_now.get("retry_mode")
+        if current.status_code != 200:
+            # Same hard stop `crawl-config`'s own pre-read takes, and for
+            # the same reason: `retry_mode` keeps the "omitted == cleared"
+            # contract, so shrugging off a failed GET and sending the PATCH
+            # with a null would wipe a retry override this call never meant
+            # to touch.
+            _fail(current)
+        facts_now = (((current.json().get("config") or {}).get("extraction") or {}).get("facts")) or {}
+        payload["retry_mode"] = facts_now.get("retry_mode")
     if touching_transport:
         payload["transport"] = None if clear_transport else transport
     if touching_provider:
