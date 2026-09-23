@@ -1956,6 +1956,47 @@ extraction:
     # without one, with a one-time log line, never a crash.
     # AGNES_EXTRACTION_FACTS_LLM_CACHE overrides this at the environment level.
     llm_cache: true
+    # Whether each document's user turn carries a SECOND prompt-cache
+    # breakpoint, at the end of the base user message, so that the ONE
+    # corrective retry's re-send of the same document text is billed as a
+    # cache READ (0.1x) instead of fresh input (1.0x).
+    #
+    # OFF by default, and the default is the point: this is not a free
+    # lever in either direction. The 1.25x cache WRITE is paid on EVERY
+    # document; the 0.1x read is only ever collected on a RETRIED one.
+    # Break-even is a retry rate of 27.8% — above it this saves money, and
+    # below it it costs money on every document of the pass.
+    #
+    # Turn it on when this connection's own run report says so, not on
+    # principle. The number you need is already in every report and needs
+    # no new instrumentation: `facts_retries / docs_extracted`. Above ~0.28,
+    # turn this on; below it, leave it off. (The measurement that produced
+    # the figures above was taken when that ratio was 0.856, BEFORE the
+    # zero-token deterministic quote repair described under `retry_mode`
+    # closed most first-attempt failures — which is exactly why this ships
+    # off rather than on.)
+    #
+    # A single connection can override this — see
+    # `config.extraction.facts.cache_user_turn` on the connection row,
+    # PATCH /api/admin/sharepoint/connections/{id}/extraction/facts-config
+    # or `agnes admin sharepoint facts-config --cache-user-turn` — which is
+    # the point: the break-even is PER CONNECTION, so a fleet mixing a
+    # 40%-retry connection with a 5% one would otherwise charge the second
+    # to pay for the first.
+    #
+    # It is also forced off, whatever is set here, when `retry_mode: off`:
+    # nothing can ever re-send the prefix, so the write would be paid on
+    # every document and never read. That is arithmetic, not policy.
+    #
+    # Note this is the ONLY breakpoint in the request that can cache at all
+    # on the default (Haiku-class) model. The system prompt + ontology
+    # prefix carries one too, but that prefix renders to roughly
+    # 1,900-2,450 tokens against a 4,096-token minimum cacheable length on
+    # that tier, so it caches zero times; the combined system + document
+    # prefix is ~13k tokens and clears it comfortably.
+    # AGNES_EXTRACTION_FACTS_CACHE_USER_TURN overrides this at the
+    # environment level.
+    cache_user_turn: false
     # Which LLM provider carries this stage's calls. `inherit` (default)
     # follows this instance's own `ai.provider` above — vertex when chat/LLM
     # traffic already runs through Google Vertex AI, anthropic otherwise.
