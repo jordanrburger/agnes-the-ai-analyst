@@ -625,7 +625,10 @@ operator down the wrong fix:
 
 1. `session_analysis.enabled` is `false` — session analysis itself is off.
 2. `session_analysis.clustering.enabled` is `false` — clustering specifically is off.
-3. the embedding model degraded on a worker at runtime — **restart the worker**, not the extra's fault.
+3. the embedding model degraded on a worker at runtime — either an encode
+   failed, or the model never loaded at all. **Restart the worker** (for a
+   model that never loaded, fix its weight cache or the host's egress
+   first) — not the extra's fault.
 4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
 5. the app-state backend is DuckDB — every read answers `available: false`
    with the reason `requires the Postgres app-state backend`, as a clean
@@ -650,7 +653,22 @@ by raising a typed `EmbedderDegraded` on any encode failure, whose message
 carries the marker `embedder_degraded:`; the worker runtime persists that
 into `jobs.error`, and the page reads it back
 (`jobs_repo().list(kind="session-topics-assign", limit=1)`) to report state
-3 specifically. A degraded embedder is **process-wide and sticky until that
+3 specifically.
+
+There are two ways into state 3, and `_load_model` collapses both of them
+with state 4 by caching `_model = False` for all three: a failed *encode*,
+and a failed model *construction* — a rich image on an egress-restricted
+host with no cached weights. The second used to be reported as state 4 and
+skipped cleanly on every tick, while the api process (whose own `_model` is
+still `None`, so `embedding_capability()` falls through to a package probe)
+rendered the feature as healthy indefinitely. The assign job now asks
+whether the package itself is importable — `embedding_extra_installed()`,
+which deliberately ignores the cached model — and treats "importable but
+unloadable" as a degradation, persisted and raised exactly like an encode
+failure. State 4 stays a clean skip, because a missing package is not a
+degradation.
+
+A degraded embedder is **process-wide and sticky until that
 worker restarts** — `embed_texts` flips its cached model off permanently on
 any encode failure — so the assign job keeps failing and retrying (every 5
 minutes, per its `retry_in_seconds`) until someone restarts it. That is

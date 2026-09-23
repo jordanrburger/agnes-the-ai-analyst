@@ -67,6 +67,24 @@ def embedding_capability() -> bool:
     return importlib.util.find_spec("sentence_transformers") is not None
 
 
+def embedding_extra_installed() -> bool:
+    """True when the ``embeddings`` extra is IMPORTABLE, whatever the model did.
+
+    Deliberately not :func:`embedding_capability`: that one folds in the
+    cached ``_model`` and so answers False in both of the states
+    ``_load_model`` collapses together — "the package was never installed"
+    and "the package is here but the model would not construct". Those have
+    different fixes (rebuild the image vs. fix the host's model cache or
+    egress) and, more importantly, only the second is a DEGRADATION worth
+    shouting about: it is sticky for the life of the process but invisible
+    to any other one, because a process that never called ``_load_model``
+    still answers True to the package probe. The clustering worker needs to
+    tell them apart to decide between a clean skip and a persisted marker —
+    see ``app/worker/kinds_session_topics.py::_gate``.
+    """
+    return importlib.util.find_spec("sentence_transformers") is not None
+
+
 def embedding_model_name() -> str:
     """The configured model id, without loading anything.
 

@@ -190,10 +190,19 @@ def test_skips_cleanly_when_clustering_is_off(monkeypatch, pg_app):
 
 
 def test_skips_cleanly_without_the_embeddings_extra(monkeypatch, pg_app, clustering_on):
+    """The extra is genuinely absent — nothing to degrade, so a clean skip.
+
+    `embedding_extra_installed` is patched rather than left to the host: the
+    gate now branches on it, and without this the test would assert "skip" on
+    CI (no extra) and "raise" on a developer machine that has the extra with
+    a broken model — passing for a reason that has nothing to do with it.
+    """
     monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "embedding_extra_installed", lambda: False)
     result = worker.run_assign({})
     assert result["status"] == "skipped"
     assert "embeddings" in result["reason"]
+    assert worker.degradation_state() is None, "a missing package is not a degradation"
 
 
 def test_assign_embeds_only_new_or_changed_facets(pg_app, clustering_on, fake_embedder, seed_facets):
@@ -689,3 +698,71 @@ def test_an_assignment_stranded_by_a_half_finished_retraction_is_swept_next_tick
     assert repo.drift_for(run_id)["total"] == 2, (
         "a cleanup interrupted after the embedding committed must finish on the next tick"
     )
+
+
+def test_a_model_that_will_not_load_is_a_degradation_not_a_missing_extra(monkeypatch, pg_app, clustering_on):
+    """`_load_model` caches False for BOTH states; only one is a skip.
+
+    `src/ingest/embeddings.py` sets `_model = False` on a failed model
+    CONSTRUCTION exactly as it does on a missing import, and that is sticky
+    for the life of the process. So an egress-restricted host that cannot
+    fetch the bge-small weights used to report "the extra is not installed"
+    and skip cleanly on every tick — while the api process, whose own
+    `_model` is still None, fell through `embedding_capability()` to a
+    package probe, answered True, and rendered the feature as healthy
+    (Devin review PR #2746).
+    """
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
+
+    with pytest.raises(worker.EmbedderDegraded, match=r"^embedder_degraded:") as exc:
+        worker.run_assign({})
+
+    # The prefix is the whole cross-process channel: `app/worker/runtime.py`
+    # persists `str(exc)` into `jobs.error`, and that is what the api process
+    # reads back through `last_degradation_from_jobs()`.
+    assert "would not load" in str(exc.value)
+    state = worker.degradation_state()
+    assert state is not None
+    assert state["reason"] == "embedder_unloadable", (
+        "a model that will not load must be distinguishable from an encode failure — "
+        "the first needs a model cache or egress fixed, the second only a restart"
+    )
+
+
+def test_a_worker_whose_model_never_loaded_keeps_reporting_it(monkeypatch, pg_app, clustering_on):
+    """The marker must survive into later ticks, like an encode failure does.
+
+    Once `_DEGRADATION` is set, `_gate`'s first branch short-circuits, so the
+    SECOND tick must still raise (and so still persist a fresh marker) rather
+    than fall through to a clean skip that would let the page read healthy
+    within one scheduler interval.
+    """
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
+
+    with pytest.raises(worker.EmbedderDegraded):
+        worker.run_assign({})
+    with pytest.raises(worker.EmbedderDegraded, match="restart the worker") as second:
+        worker.run_assign({})
+
+    assert str(second.value).startswith("embedder_degraded:")
+
+
+def test_fit_survives_a_model_that_never_loaded(monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets):
+    """The tier split's whole dividend, under the new degradation reason too.
+
+    A fit reads already-stored vectors, so an embedder that never loaded is
+    none of its business — `_gate(needs_embedder=False)` must not see this.
+    """
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+
+    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
+    with pytest.raises(worker.EmbedderDegraded):
+        worker.run_assign({})
+
+    result = worker.run_fit({})
+
+    assert result["status"] == "ok", "a fit over stored vectors must survive an unloadable model"

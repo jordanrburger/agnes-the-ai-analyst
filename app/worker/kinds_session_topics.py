@@ -24,7 +24,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_session_analysis_clustering_config
-from src.ingest.embeddings import embed_texts, embedding_available, embedding_model_name
+from src.ingest.embeddings import (
+    embed_texts,
+    embedding_available,
+    embedding_extra_installed,
+    embedding_model_name,
+)
 from src.repositories import (
     RequiresPostgresBackend,
     session_facet_embeddings_repo,
@@ -64,7 +69,8 @@ class EmbedderDegraded(RuntimeError):
 
 #: Process-local record of an embedder that degraded at runtime. src/ingest/
 #: embeddings.py flips its cached model to False permanently on ANY encode
-#: failure, so this state is sticky until restart. Used ONLY as this worker's
+#: failure AND on a model that will not load at all, so this state is sticky
+#: until restart either way. Used ONLY as this worker's
 #: own in-process short-circuit (see ``_gate``), so a tick after the first
 #: degraded one reports "restart to recover" instead of misreading its own
 #: past degradation as "the extra was never installed". It is NOT the
@@ -145,9 +151,10 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
     defeat the entire point of the tier split (the fit surviving a degraded
     embedder; see ``EmbedderDegraded``'s docstring).
 
-    The one exception to "exactly one non-None": when ``needs_embedder`` and
-    this worker already recorded a degradation, this RAISES ``EmbedderDegraded``
-    rather than returning a skip. A skip here would complete the job cleanly
+    Two exceptions to "exactly one non-None", both raising
+    ``EmbedderDegraded``: when this worker already recorded a degradation,
+    and when the ``embeddings`` extra is installed but its model will not
+    load (see that branch's own comment). The first: A skip here would complete the job cleanly
     (``jobs.error`` stays ``NULL``), and the next hourly enqueue creates a
     brand-new ``session-topics-assign`` row with no marker at all —
     ``last_degradation_from_jobs()`` (a different, api-process reader) orders
@@ -177,6 +184,25 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
             "restart the worker to recover"
         )
     if needs_embedder and not embedding_available():
+        if embedding_extra_installed():
+            # THREE states, not two (Devin review PR #2746). `_load_model`
+            # caches `_model = False` on a failed model CONSTRUCTION exactly
+            # as it does on a missing import, so this branch used to report
+            # an egress-restricted host that cannot fetch the weights as
+            # "the extra is not installed" — and skip cleanly, forever. The
+            # api process makes that worse rather than catching it: its own
+            # `_model` is still None, so `embedding_capability()` falls
+            # through to a package probe and answers True, and the page
+            # reports the feature healthy while every tick silently does
+            # nothing. Persist and raise, exactly as for an encode failure.
+            detail = (
+                f"the {embedding_model_name()} embedding model would not load on this worker "
+                "(missing weights, or no egress to fetch them); fix the model cache or egress "
+                "and restart the worker"
+            )
+            _record_degradation("embedder_unloadable", detail)
+            logger.warning("session-topics: %s", detail)
+            raise EmbedderDegraded(f"embedder_degraded: {detail}")
         return None, _skip("clustering requires the agnes[embeddings] extra (bge-small)")
     if not clustering_available():
         return None, _skip("clustering requires the agnes[embeddings] extra (scikit-learn)")
