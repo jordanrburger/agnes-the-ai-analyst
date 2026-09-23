@@ -206,6 +206,7 @@ _HOLD_HARNESS = """
   global.window = {};
   const calls = [];
   const held = {};
+  const heldAll = {};
   global.hold = {};
   const ok = (body) => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
   global.fetch = function (url, opts) {
@@ -215,8 +216,14 @@ _HOLD_HARNESS = """
     let key = null, body = {};
     if (url.indexOf('/materialize') >= 0) { key = 'materialize'; body = %(materialize)s; }
     else if (url.endsWith('/projection-map')) { key = 'put-map'; }
-    else if (url.indexOf('/api/data-apps') >= 0) { body = []; }
-    if (key && global.hold[key]) return new Promise((resolve) => { held[key] = () => resolve(ok(body)); });
+    else if (url.indexOf('/api/data-apps') >= 0) { body = %(apps)s; }
+    if (key && global.hold[key]) {
+      return new Promise((resolve) => {
+        const release = () => resolve(ok(body));
+        held[key] = release;
+        (heldAll[key] = heldAll[key] || []).push(release);
+      });
+    }
     return Promise.resolve(ok(body));
   };
   const src = require('fs').readFileSync(%(panel)s, 'utf8');
@@ -224,7 +231,7 @@ _HOLD_HARNESS = """
   const panel = window.LinkedAppsPanel.create({
     sourceId: 'src1', toolId: 'src1__get_data_apps',
     candidates: [{ tool_id: 'src1__get_data_apps', name: 'get_data_apps', rank: 0 }],
-    groups: () => [], onChange: () => {},
+    groups: () => [{ id: 'g1', name: 'Everyone' }], onChange: () => {},
   });
   const READ = { hasAttribute: (a) => a === 'data-la-read' };
   const SAVE = { hasAttribute: (a) => a === 'data-la-map-save' };
@@ -238,13 +245,14 @@ _HOLD_HARNESS = """
 """
 
 
-def _run_held(tail: str) -> dict:
+def _run_held(tail: str, apps: list | None = None) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
     script = _HOLD_HARNESS % {
         "materialize": json.dumps(_materialize(1, None)),
         "panel": repr(str(PANEL)),
+        "apps": json.dumps(apps if apps is not None else []),
         "tail": tail,
     }
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
@@ -285,3 +293,123 @@ def test_reading_while_a_save_is_in_flight_does_nothing():
     )
     reads = [c for c in got["calls"] if c["url"].endswith("/materialize")]
     assert len(reads) == 2, f"expected the first read plus one after the save, got {len(reads)}"
+
+
+def _grants(got: dict, upto_key: str | None = None) -> int:
+    return len([c for c in got["calls"] if c["url"].endswith("/api/admin/grants")])
+
+
+def test_publishing_is_refused_while_a_mapping_save_is_in_flight():
+    """Saving a mapping can re-key the apps: grants are keyed by slug, the slug
+    comes from the id. Publishing the PREVIOUS rows while the PUT and the re-read
+    are in flight grants slugs the re-read is about to hide, and reports success
+    for apps nobody was given. Refused in ``publish()`` itself, so a stale-DOM or
+    programmatic click cannot get round a disabled button."""
+    got = _run_held(
+        """
+    global.hold['put-map'] = true;
+    panel.handle(SAVE); await settle();                 // PUT pending
+    const during = await panel.publish();
+    const grantsDuring = count((c) => c.url.endsWith('/api/admin/grants'));
+    const busy = panel.state().busy;
+    held['put-map'](); await settle();                  // save lands, the re-read finishes
+    const after = await panel.publish();
+    globalThis.extra = { during, grantsDuring, busy, after };
+""",
+        apps=_ONE_APP,
+    )
+    assert got["busy"] is True
+    assert got["during"], "publish() returned no refusal while the save was in flight"
+    assert got["grantsDuring"] == 0, "a grant was sent for the rows about to be re-keyed"
+    assert got["after"] == [], "publishing stays refused after the work has finished"
+    assert _grants(got) == 1, "one app x one group once the panel is idle"
+
+
+def test_publishing_is_refused_while_a_read_is_in_flight():
+    got = _run_held(
+        """
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                 // read again: pending
+    const during = await panel.publish();
+    const grantsDuring = count((c) => c.url.endsWith('/api/admin/grants'));
+    held['materialize'](); await settle();
+    globalThis.extra = { during, grantsDuring, busy: panel.state().busy };
+""",
+        apps=_ONE_APP,
+    )
+    assert got["during"] and got["grantsDuring"] == 0
+    assert got["busy"] is False, "the panel is still busy after the read finished"
+
+
+def test_a_read_that_lands_after_the_source_changed_is_discarded():
+    """``setSource`` reset the state but not the in-flight promise, so the old
+    read's answer installed ITS columns and mapping and then listed the NEW
+    source's apps; Save would have sent one server's column to another server's
+    tool."""
+    got = _run_held(
+        """
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                 // server A's read is pending
+    panel.setSource('src2', 'src2__get_data_apps', []); // the admin picks server B
+    held['materialize'](); await settle();              // A's answer arrives late
+    const state = panel.state(), htmlAfter = panel.html();
+    const listedB = count((c) => c.url.indexOf('source=src2') >= 0);
+    global.hold['materialize'] = false;
+    panel.handle(READ); await settle();                 // B is readable at once
+    globalThis.extra = { state, htmlAfter, listedB };
+""",
+    )
+    assert got["state"]["fetched"] is False
+    assert (got["state"]["skipped"], got["state"]["linked"]) == (0, 0)
+    assert "configuration_id" not in got["htmlAfter"], "A's columns are on screen under B"
+    assert got["listedB"] == 0, "the stale read went on to list B's apps"
+    assert [c for c in got["calls"] if c["url"].endswith("/src2/materialize")], "B could not be read at once"
+
+
+def test_a_save_that_lands_after_the_source_changed_does_not_re_read_the_new_one():
+    got = _run_held(
+        """
+    global.hold['put-map'] = true;
+    panel.handle(SAVE); await settle();                 // PUT for A's tool pending
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    held['put-map'](); await settle();
+    globalThis.extra = { state: panel.state() };
+""",
+    )
+    assert [c for c in got["calls"] if c["url"].endswith("/src2/materialize")] == []
+    assert got["state"]["busy"] is False
+
+
+def test_choosing_another_lister_mid_read_discards_the_old_read():
+    got = _run_held(
+        """
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();
+    panel.handleInput({ hasAttribute: (a) => a === 'data-la-lister', value: 'src1__other_tool' });
+    held['materialize'](); await settle();
+    globalThis.extra = { state: panel.state() };
+""",
+    )
+    assert got["state"]["fetched"] is False, "the old lister's answer was installed under the new one"
+
+
+def test_a_dead_read_cannot_end_the_live_ones_busy_state():
+    """Server A's read is still on its way when the admin picks server B and reads it.
+    A's answer arriving in the middle must not clear ``fetching`` for B's read, or
+    Publish and Save would come back to life while B's rows are still being written."""
+    got = _run_held(
+        """
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                 // A's read: pending
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    panel.handle(READ); await settle();                 // B's read: pending
+    heldAll['materialize'][0](); await settle();        // A's dead answer lands first
+    const busyWhileBReads = panel.state().busy;
+    global.hold['materialize'] = false;
+    heldAll['materialize'][1](); await settle();
+    globalThis.extra = { busyWhileBReads, state: panel.state() };
+""",
+    )
+    assert got["busyWhileBReads"] is True, "a dead read ended the live read's busy state"
+    assert got["state"]["busy"] is False
+    assert got["state"]["fetched"] is True, "B's own answer was discarded"

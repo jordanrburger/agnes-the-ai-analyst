@@ -43,6 +43,21 @@ _ALL_SKIPPED = {
 }
 
 
+#: The lister answered with an empty table. The projection ran, saw no rows, and its
+#: safety valve left every catalogued row alone.
+_EMPTIED = {
+    "tables": [{"table": "get_data_apps", "rows": 0, "size_bytes": 0}],
+    "errors": [],
+    "linked_projection": {
+        "created": 0,
+        "updated": 0,
+        "hidden": 0,
+        "skipped": 0,
+        "columns": [],
+        "projection_map": None,
+    },
+}
+
 #: A row an EARLIER read catalogued. The projection's safety valve keeps existing
 #: linked rows when a run yields nothing linkable, so the listing the panel GETs
 #: after a fully skipped re-read is not empty — and says nothing about THIS read.
@@ -146,6 +161,19 @@ def test_the_standalone_pages_preview_does_not_call_a_fully_skipped_read_empty()
     at = body.index("if (progress.skipped && !progress.linked) {")
     assert at < body.index("if (!progress.total) {"), "the empty verdict can return first"
     assert at < body.index("thePanel().chosen()"), "the rows verdict can return first"
+    # publishing still shares what is left on in step 2, and the pane must not imply it does not:
+    # both verdicts that leave an earlier read's rows behind say so through one helper
+    assert "keptWords(progress.total)" in verdict.group(1), (
+        "the fully-skipped verdict does not say what publishing does"
+    )
+    helper = re.search(r"function keptWords\(n\) \{(.*?)\n  \}", page, re.DOTALL)
+    assert helper and "publishing still shares" in helper.group(1)
+    # an emptied upstream over a catalogue is answered as well, before the rows verdict
+    emptied = re.search(r"if \(progress\.emptied\) \{(.*?)\n    \}\n", body, re.DOTALL)
+    assert emptied, "the preview never asks about an emptied upstream"
+    assert "keptWords(progress.total)" in emptied.group(1) and "return previewNothing(" in emptied.group(1)
+    assert body.index("if (progress.emptied) {") < body.index("if (!progress.total) {")
+    assert body.index("if (progress.emptied) {") < body.index("thePanel().chosen()")
 
 
 def test_a_fully_skipped_reread_is_not_hidden_behind_what_an_earlier_read_catalogued():
@@ -175,3 +203,39 @@ def test_a_partly_skipped_read_is_not_called_fully_skipped():
     assert "1 row could not be read" in got["html"]
     assert "none readable" not in got["summary"]
     assert got["state"]["linked"] == 2
+
+
+def test_the_snapshot_sentence_is_not_shown_under_an_earlier_reads_rows():
+    """ "This is what the server listed when you read it" under rows the verdict
+    has just called leftovers from an EARLIER read says the opposite of the
+    verdict. It describes a read that produced the rows, so it goes when the read
+    did not."""
+    for apps in (_CATALOGUED, []):
+        html = _read_then_render(_ALL_SKIPPED, apps)["html"]
+        assert "This is what the server listed when you read it" not in html, apps
+
+
+def test_an_emptied_upstream_over_a_catalogue_is_not_presented_as_current():
+    """The same root as a fully skipped re-read, reached another way: the lister
+    now answers with nothing, the projection's safety valve keeps every catalogued
+    row, and a panel keyed on the catalogue shows them as "1 of 1" as though the
+    server still listed them."""
+    got = _read_then_render(_EMPTIED, _CATALOGUED)
+    assert "The server listed no apps" in got["html"]
+    assert "earlier read" in got["html"]
+    assert "Sales" in got["html"], "the catalogued rows an admin may still publish vanished"
+    assert "This is what the server listed when you read it" not in got["html"]
+    assert got["summary"].startswith("none listed")
+    assert got["state"]["emptied"] is True
+    assert (got["state"]["linked"], got["state"]["skipped"], got["state"]["total"]) == (0, 0, 1)
+
+
+def test_a_read_the_projection_never_saw_is_not_called_emptied():
+    """No ``linked_projection`` in the response means the projection did not run
+    (a tool that is not the lister, a table that is not there). That says nothing
+    about the upstream, so the catalogue reads as the catalogue."""
+    no_projection = {"tables": [], "errors": []}
+    got = _read_then_render(no_projection, _CATALOGUED)
+    assert "The server listed no apps" not in got["html"]
+    assert got["state"]["emptied"] is False
+    assert got["summary"] == "1 of 1"

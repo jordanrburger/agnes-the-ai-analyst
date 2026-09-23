@@ -20,3 +20,9 @@
   hatch and not a step: a read that linked everything, with no mapping stored, shows no controls; while a mapping is
   stored they stay, so a wrong one can be seen and undone. A stored column the tool no longer emits is shown as such
   instead of reading "auto". Same panel in the MCP builder and on `/admin/linked-apps`.
+- **Publish apps no longer acts on a list that is being rewritten.** A mapping save can re-key the apps, so publishing while
+  the save and its re-read were in flight granted slugs the re-read was about to hide and still reported success. The
+  panel now reports when it is reading or saving, both hosts hold Publish and Done while it is, and `publish()` itself
+  refuses. A read or a save that outlives a change of server or lister is discarded instead of installing its columns
+  and mapping under the new one. An upstream that answers with an empty list while earlier apps are still catalogued is
+  now said to be empty, rather than showing those apps as a current "1 of 1".

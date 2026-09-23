@@ -476,3 +476,21 @@ def test_an_id_suffix_alone_does_not_make_a_hosted_url():
     assert keboola_adapter.map_row(raw).name == ""
     raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-7.hub.example.com"}
     assert keboola_adapter.map_row(raw).name == "Sales"
+
+
+def test_new_id_guesses_never_outrank_the_old_ones():
+    """A row that resolved an id before ``configuration_id`` / ``data_app_id`` became
+    guesses must resolve the SAME id after: the slug is derived from the id and
+    grants are keyed by slug, so a different id re-keys the app and orphans them.
+    The two new guesses only reach rows the old aliases could not read at all, and
+    those were skipped, so nothing was ever linked or granted for them."""
+    from src.data_apps import keboola_adapter
+
+    old_in_order = ["external_app_id", "id", "app_id", "config_id"]
+    for i, alias in enumerate(old_in_order):
+        # this alias and every lower-priority old one present, plus BOTH new ones
+        raw = {a: f"old-{a}" for a in old_in_order[i:]}
+        raw.update({"configuration_id": "new-cfg", "data_app_id": "new-dai", "url": "https://example.com/a"})
+        assert keboola_adapter.map_row(raw).external_app_id == f"old-{alias}", alias
+    only_new = {"configuration_id": "new-cfg", "data_app_id": "new-dai", "url": "https://example.com/a"}
+    assert keboola_adapter.map_row(only_new).external_app_id == "new-cfg"

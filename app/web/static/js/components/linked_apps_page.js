@@ -272,6 +272,15 @@
       }).join('') + '</div>';
   }
 
+  /* What is left in the catalogue by an EARLIER read, and what publishing does with
+     it: the rows are not shown here, but they are still on in step 2 and Publish
+     still grants them. */
+  function keptWords(n) {
+    if (!n) return '';
+    return ' ' + (n > 1 ? n + ' apps' : 'One app') + ' from an earlier read ' + (n > 1 ? 'stay' : 'stays') +
+      ' catalogued, and publishing still shares the ones left on in step 2.';
+  }
+
   function previewBody() {
     if (!picked) {
       return previewNothing('Nothing to show yet',
@@ -296,12 +305,17 @@
        run links nothing, so the listing after a fully skipped re-read is not
        empty and the rows below would read as the current result. */
     if (progress.skipped && !progress.linked) {
-      var kept = progress.total;
       return previewNothing('None of them could be read',
         picked.name + ' listed ' + progress.skipped + ' app' + (progress.skipped > 1 ? 's' : '') +
-        ', but the columns did not match what Agnes expects.' +
-        (kept ? ' ' + (kept > 1 ? kept + ' apps' : 'One app') + ' from an earlier read ' + (kept > 1 ? 'stay' : 'stays') + ' catalogued.' : '') +
+        ', but the columns did not match what Agnes expects.' + keptWords(progress.total) +
         ' Step 2 has the details.');
+    }
+    /* The other way a read can leave the catalogue behind: the lister answered with
+       nothing, the projection's safety valve kept every row, and the rows below
+       would read as though the server still listed them. */
+    if (progress.emptied) {
+      return previewNothing('That server now lists no apps',
+        picked.name + ' answered with an empty list.' + keptWords(progress.total));
     }
     if (!progress.total) {
       return previewNothing('That server lists no apps',
@@ -382,11 +396,16 @@
   }
 
   function canPublish() {
-    return !!picked && thePanel().chosen().length > 0 && chosenGroups.length > 0 && !publishing;
+    /* Not while a read or a mapping save is on its way: the rows on screen are the
+       PREVIOUS read's, and a save can re-key them. The panel refuses in publish()
+       too; this keeps the button from inviting a click it would refuse. */
+    return !!picked && thePanel().chosen().length > 0 && chosenGroups.length > 0 && !publishing &&
+      !thePanel().state().busy;
   }
 
   function publishBlocker() {
     if (!picked) return 'Choose a server first.';
+    if (thePanel().state().busy) return 'The app list is still being read.';
     if (!thePanel().chosen().length) return 'Read the app list and leave at least one app on.';
     if (!chosenGroups.length) return 'Add a group — the apps reach nobody until you do.';
     return '';

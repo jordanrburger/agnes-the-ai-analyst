@@ -26,6 +26,9 @@
   var TOOLS_API = '/api/admin/mcp-tools';
   var APPS_API = '/api/data-apps';
   var GRANTS_API = '/api/admin/grants';
+  /* Thrown by a read that finds its context gone (the source or the lister changed
+     under it), and swallowed by that same read's own catch. */
+  var STALE = { stale: true };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -147,6 +150,14 @@
       fetching: false, fetched: false, err: null,
       apps: [], chosen: {}, skipped: 0, linked: 0, columns: [],
       map: {}, mapDraft: {}, savingMap: false,
+      /* The projection ran for the last read (`linked_projection` came back). Without
+         it there is nothing to say about what the upstream listed. */
+      projected: false,
+      /* Bumped whenever the source or the lister changes. A read or a save that
+         started under an older generation is dead: `o` is live, and a chain that
+         re-read it at each stage listed the NEW source's apps under the OLD one's
+         columns, so Save could send one server's column to another server's tool. */
+      gen: 0,
     };
     var repaint = o.onChange || function () {};
 
@@ -169,16 +180,19 @@
          PUT is on its way would show the OLD mapping's list under a fresh save,
          and a save landing mid-read had its "read again" swallowed right here. */
       if (st.fetching || st.savingMap || !o.sourceId || !o.toolId) return;
+      var gen = st.gen, sourceId = o.sourceId, toolId = o.toolId;
       st.fetching = true; st.err = null;
       repaint();
       var mode = { mode: 'materialize', schedule: 'daily 03:00' };
-      sendJson(TOOLS_API + '/' + encodeURIComponent(o.toolId), mode, 'PUT')
+      sendJson(TOOLS_API + '/' + encodeURIComponent(toolId), mode, 'PUT')
         .catch(function (e) { if (!e || e.status !== 409) throw e; })
         .then(function () {
-          return sendJson(SOURCES_API + '/' + encodeURIComponent(o.sourceId) + '/materialize',
-                          { tool_id: o.toolId, lister: true });
+          alive(gen);
+          return sendJson(SOURCES_API + '/' + encodeURIComponent(sourceId) + '/materialize',
+                          { tool_id: toolId, lister: true });
         })
         .then(function (res) {
+          alive(gen);
           st.skipped = (res && res.linked_projection && res.linked_projection.skipped) || 0;
           /* The columns the tool emitted, carried out with the count: a
              skipped row is a column-naming problem, and the admin cannot
@@ -188,6 +202,7 @@
              projection's safety valve keeps existing linked rows when a run
              links nothing, so the listing after a fully skipped re-read is not
              empty. Only the projection result says how this read went. */
+          st.projected = !!(res && res.linked_projection);
           var lp = (res && res.linked_projection) || {};
           st.linked = (lp.created || 0) + (lp.updated || 0);
           st.map = (res && res.linked_projection && res.linked_projection.projection_map) || {};
@@ -206,9 +221,10 @@
               return (e.tool ? e.tool + ': ' : '') + (e.error || e.code || 'unknown error');
             }).join(' · ');
           }
-          return api(APPS_API + '?kind=linked&source=' + encodeURIComponent(o.sourceId));
+          return api(APPS_API + '?kind=linked&source=' + encodeURIComponent(sourceId));
         })
         .then(function (body) {
+          alive(gen);
           var rows = Array.isArray(body) ? body : (body && body.apps) || (body && body.items) || [];
           st.apps = rows.map(function (a) {
             return {
@@ -227,12 +243,15 @@
           st.fetched = true;
         })
         .catch(function (e) {
+          if (e === STALE || gen !== st.gen) return;
           st.err = (e && e.message) === 'data_apps_disabled'
             ? 'Data apps are switched off on this instance, so its apps cannot be cataloged.'
             : ((e && e.message) || 'Could not read the app list.');
         })
-        .then(function () { st.fetching = false; repaint(); });
+        .then(function () { if (gen !== st.gen) return; st.fetching = false; repaint(); });
     }
+
+    function alive(gen) { if (gen !== st.gen) throw STALE; }
 
     /* ── Which columns carry what ──────────────────────────────────────
        #1373 gave the projection a per-tool `projection_map` and the retired
@@ -258,12 +277,14 @@
     }
     function saveMap() {
       if (st.savingMap || st.fetching || !o.toolId) return;
+      var gen = st.gen, toolId = o.toolId;
       st.savingMap = true; st.err = null;
       repaint();
-      sendJson(TOOLS_API + '/' + encodeURIComponent(o.toolId) + '/projection-map',
+      sendJson(TOOLS_API + '/' + encodeURIComponent(toolId) + '/projection-map',
                { projection_map: mapDraftOrNull() }, 'PUT')
-        .then(function () { st.savingMap = false; fetchApps(); })
+        .then(function () { if (gen !== st.gen) return; st.savingMap = false; fetchApps(); })
         .catch(function (e) {
+          if (gen !== st.gen) return;
           st.savingMap = false;
           st.err = 'Could not save the column mapping: ' + ((e && e.message) || 'unknown error');
           repaint();
@@ -328,7 +349,17 @@
        `id_format="<slug>"`. Sending `a.id` wrote grant rows that nothing ever
        reads: publishing reported success, redirected to the Library, and the
        granted group still could not see the apps. */
+    /* A read or a mapping save is on its way. */
+    function busy() { return st.fetching || st.savingMap; }
+
     function publish() {
+      /* Refused while the catalogue is being rewritten. A mapping save can re-key
+         the apps — grants are keyed by slug, the slug comes from the id — so the rows
+         `chosen()` holds are the PREVIOUS read's, and a grant for one the re-read is
+         about to hide reports success for an app nobody was given. Here, and not
+         only on the hosts' buttons, so a stale-DOM or programmatic call cannot get
+         round a disabled one. */
+      if (busy()) return Promise.resolve(['the app list is still being read, try again when it has finished']);
       var groups = (o.groups && o.groups()) || [];
       var calls = [];
       chosen().forEach(function (a) {
@@ -350,9 +381,16 @@
        result, never on how many rows the catalogue holds. */
     function fullySkipped() { return st.skipped > 0 && st.linked === 0; }
 
+    /* The lister answered with nothing at all while the catalogue still holds rows:
+       the projection's safety valve kept them, and they are an earlier read's, not
+       this one's. `projected` says the projection ran and saw no rows; without it
+       there is no such claim to make. */
+    function emptied() { return st.projected && st.linked === 0 && st.skipped === 0 && st.apps.length > 0; }
+
     function summary() {
       if (!st.fetched) return 'not read yet';
       if (fullySkipped()) return st.skipped + ' listed, none readable';
+      if (emptied()) return 'none listed, ' + st.apps.length + ' kept';
       if (!st.apps.length) return 'none listed';
       return chosen().length + ' of ' + st.apps.length;
     }
@@ -433,9 +471,20 @@
             '</p>' +
           '</div>';
       }
-      var fully = fullySkipped();
+      function emptiedVerdict() {
+        return '<div class="ag-slot">' +
+            '<p class="ag-slot-head">The server listed no apps.</p>' +
+            '<p class="ag-slot-body">It answered, and the list was empty. What is listed below was catalogued ' +
+              'by an earlier read and left as it was.</p>' +
+          '</div>';
+      }
+      var fully = fullySkipped(), gone = emptied();
+      /* "This is what the server listed when you read it" describes a read that
+         PRODUCED the rows below it. When the read did not, it says the opposite of
+         the verdict above it. */
+      var note = (fully || gone) ? '' : refresh;
       if (!st.apps.length) {
-        if (st.skipped) return skippedVerdict(false) + chooser + refresh + fetchBtn + mappingHtml();
+        if (st.skipped) return skippedVerdict(false) + chooser + note + fetchBtn + mappingHtml();
         return '<div class="ag-slot">' +
             '<p class="ag-slot-head">The server listed no apps.</p>' +
             '<p class="ag-slot-body">It answered, and the list was empty.</p>' +
@@ -456,8 +505,9 @@
         ? '<div class="ag-note ag-note--warn">' + st.skipped + ' row' + (st.skipped > 1 ? 's' : '') +
           ' could not be read — the columns did not match what Agnes expects of an app.</div>'
         : '';
-      return (fully ? skippedVerdict(true) : '') + '<div class="ag-rows">' + rows + '</div>' + skipped +
-        chooser + refresh + fetchBtn + mappingHtml();
+      var head = fully ? skippedVerdict(true) : (gone ? emptiedVerdict() : '');
+      return head + '<div class="ag-rows">' + rows + '</div>' + skipped +
+        chooser + note + fetchBtn + mappingHtml();
     }
 
     /* One click handler for the whole panel. Returns true when it acted, so a
@@ -479,6 +529,18 @@
     /* The select's counterpart to `handle`. A host routes its existing
        `input` listener here the way it routes clicks — the panel still owns
        what the change MEANS, which is the rule both hosts are held to. */
+    /* The source or the lister changed: everything read so far belongs to the old
+       one, and so does any read or save still on its way. Bumping `gen` kills those
+       chains, and clearing the two flags lets the new context be read at once
+       instead of waiting for a dead promise to finish. */
+    function resetContext() {
+      st.gen++;
+      st.apps = []; st.chosen = {}; st.fetched = false; st.err = null;
+      st.skipped = 0; st.linked = 0; st.projected = false; st.columns = [];
+      st.map = {}; st.mapDraft = {};
+      st.fetching = false; st.savingMap = false;
+    }
+
     function handleInput(t) {
       if (!t || !t.hasAttribute) return false;
       if (t.hasAttribute('data-la-map')) {
@@ -493,8 +555,7 @@
            reason `setSource` does: a list read through one tool, shown under
            another tool's name, is the bug that would replace this one. */
         o.toolId = tid;
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.linked = 0; st.columns = [];
-        st.map = {}; st.mapDraft = {};
+        resetContext();
         repaint();
       }
       return true;
@@ -514,8 +575,7 @@
         o.sourceId = sourceId || null;
         o.toolId = toolId || null;
         o.candidates = candidates || [];
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.linked = 0; st.columns = [];
-        st.map = {}; st.mapDraft = {};
+        resetContext();
       },
       sourceId: function () { return o.sourceId; },
       /* Read-only view of the panel's progress, for a host that renders
@@ -526,7 +586,7 @@
          object each call: the internals stay the panel's. */
       state: function () {
         return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, skipped: st.skipped,
-                 linked: st.linked, err: st.err };
+                 linked: st.linked, busy: busy(), emptied: emptied(), err: st.err };
       },
     };
   }
