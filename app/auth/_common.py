@@ -123,9 +123,11 @@ def safe_next_path(candidate: str | None, default: str | None = None, user_id: s
     """Return `candidate` if it's a same-origin absolute path, else `default`.
 
     Open-redirect guard: must start with a single `/` and must NOT start with
-    `//` (which browsers treat as protocol-relative, i.e. cross-origin).
-    Accepts plain paths like `/catalog` or `/foo?bar=baz`. Rejects
-    `javascript:...`, `http://...`, `//evil/`, bare `dashboard`, empty/None, etc.
+    `//` or a backslash spelling of it (`/\\evil`, `\\\\evil`; browsers treat
+    all of these as protocol-relative, i.e. cross-origin — see
+    `src.url_safety`'s module docstring). Accepts plain paths like `/catalog`
+    or `/foo?bar=baz`. Rejects `javascript:...`, `http://...`, `//evil/`,
+    `/\\evil/`, bare `dashboard`, empty/None, etc.
 
     When `default` is None, resolves via `resolve_post_login_redirect(user_id)`
     — the operator-configured home route (`AGNES_HOME_ROUTE` env >
@@ -146,9 +148,10 @@ def safe_next_path(candidate: str | None, default: str | None = None, user_id: s
         # `app/data_apps_subdomain.py`), so returning the caller to the app
         # afterwards needs a cross-host `next`.
         return candidate if _is_own_data_app_origin(candidate) else default
-    if candidate.startswith("//"):
-        return default
-    return candidate
+
+    from src.url_safety import SAME_ORIGIN, classify
+
+    return candidate if classify(candidate, SAME_ORIGIN).ok else default
 
 
 def _is_own_data_app_origin(candidate: str) -> bool:
