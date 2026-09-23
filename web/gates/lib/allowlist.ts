@@ -1,0 +1,46 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { AxeResults } from 'axe-core';
+import { WEB_DIR } from './manifest';
+
+export const ALLOWLIST_JSON = resolve(WEB_DIR, 'gates', 'a11y-allowlist.json');
+export const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+export const RECORD = process.env.AGNES_A11Y_RECORD === '1';
+
+export interface AllowEntry { id: string; target: string; reason: string }
+export interface Allowlist { pages: Record<string, AllowEntry[]> }
+export interface ViolationKey { id: string; target: string; help: string; impact: string }
+
+export function loadAllowlist(): Allowlist {
+  if (!existsSync(ALLOWLIST_JSON)) return { pages: {} };
+  return JSON.parse(readFileSync(ALLOWLIST_JSON, 'utf8')) as Allowlist;
+}
+
+export function saveAllowlist(list: Allowlist): void {
+  const sorted: Allowlist = { pages: {} };
+  for (const path of Object.keys(list.pages).sort()) {
+    const entries = list.pages[path] ?? [];
+    if (entries.length === 0) continue;
+    sorted.pages[path] = [...entries].sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
+  }
+  writeFileSync(ALLOWLIST_JSON, JSON.stringify(sorted, null, 2) + '\n');
+}
+
+export function keyOf(v: { id: string; target: string }): string {
+  return `${v.id}::${v.target}`;
+}
+
+/** One key per (rule, node) so an allowlist entry pins a single element, not a whole rule. */
+export function violationKeys(results: AxeResults): ViolationKey[] {
+  const keys: ViolationKey[] = [];
+  for (const v of results.violations) {
+    for (const node of v.nodes) {
+      const target = node.target.map((t) => (Array.isArray(t) ? t.join(' >>> ') : String(t))).join(' ');
+      keys.push({ id: v.id, target, help: v.help, impact: v.impact ?? 'unknown' });
+    }
+  }
+  return keys.sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
+}
+
+export const RECORDED_REASON =
+  'baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page';

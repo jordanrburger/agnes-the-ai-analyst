@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "packageManager": "pnpm@11.9.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "gates": "playwright test",
     "gates:parity": "playwright test parity",
@@ -17,6 +19,7 @@
     "@playwright/test": "^1.54.0",
     "@types/node": "^22.0.0",
     "@types/pngjs": "^6.0.5",
+    "axe-core": "^4.10.0",
     "pixelmatch": "^7.1.0",
     "pngjs": "^7.0.0",
     "typescript": "^5.9.0"
