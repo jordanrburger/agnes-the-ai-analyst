@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- A reply from the support tracker, or a status change it made, only showed up after a page reload. An open report now checks for new comments every 10 seconds and the list refreshes every 30, both only while the tab is visible and again straight away when it becomes visible. A refresh adds the comments it has not seen in `created_at` order, so a late-delivered reply lands where a reload would put it, and retries a new reply's images for a couple of minutes, since the tracker's files are fetched after its push is answered. It never touches the reply box or pending attachments, and repaints the admin panels only when the status or tracker link they act on actually moved.
+- A reply from the support tracker, or a status change it made, only showed up after a page reload. An open report now refreshes every 10 seconds and the list every 30, while the tab is visible and again when it becomes visible, without touching the reply box, pending attachments or a note being typed. An attached image that is not fetched yet is retried for about two minutes before it reads "not available".

@@ -379,28 +379,24 @@
 
   // ── List ──────────────────────────────────────────────────────────────
 
-  //: A loud load (page start, filter click) that has not answered yet. A
-  //: quiet refresh started while one is out stands down: taking a generation
-  //: would drop the loud answer, and the quiet one may fail silently and leave
-  //: the spinner that load put up with nothing under it.
-  var listLoading = false;
-  //: The rows last painted, as data. A refresh that brings the same answer
-  //: back only re-reads the relative times, so the table under a reader's
-  //: selection or hover is not torn down every 30 seconds.
+  //: The rendered fields of the rows last painted. A refresh bringing the
+  //: same back only re-reads the relative times, so a selection in the table
+  //: survives the tick.
   var listSignature = null;
 
   // `quiet` is the live refresh: the table stays up while it fetches, and a
   // failed refresh says nothing, because the rows on screen are still the
   // last good answer and a toast every 30 seconds on a flaky connection is
-  // noise.
+  // noise. It stands down while a loud load's spinner is up: taking a
+  // generation would drop that answer, and failing quietly would leave the
+  // spinner over nothing.
   function loadList(quiet) {
-    if (quiet && listLoading) return;
     var loading = document.getElementById("iss-loading");
+    if (quiet && !loading.hidden) return;
     var empty = document.getElementById("iss-empty");
     var wrap = document.getElementById("iss-table-wrap");
     var tbody = document.getElementById("iss-tbody");
     if (!quiet) {
-      listLoading = true;
       loading.hidden = false;
       empty.hidden = true;
       wrap.hidden = true;
@@ -409,7 +405,6 @@
     var generation = ++listGeneration;
     getJson(url).then(function (res) {
       if (generation !== listGeneration) return;
-      listLoading = false;
       loading.hidden = true;
       if (res.status !== 200) {
         if (quiet) return;
@@ -418,9 +413,9 @@
         return;
       }
       var rows = (res.body && res.body.data) || [];
-      var signature = JSON.stringify(rows);
+      var signature = rows.map(rowSignature).join("\n");
       if (quiet && signature === listSignature) {
-        refreshRowTimes(tbody, rows);
+        refreshTimes(tbody);
         return;
       }
       listSignature = signature;
@@ -438,25 +433,25 @@
       // `getJson` turns a malformed BODY into {status, body: null} but lets a
       // transport failure reject. Without this the spinner outlived the
       // failure and the page stayed blank until a reload (#2402).
-      if (generation !== listGeneration) return;
-      listLoading = false;
-      if (quiet) return;
+      if (generation !== listGeneration || quiet) return;
       loading.hidden = true;
       empty.hidden = false;
       toast("warn", "Couldn't load reports — check your connection.");
     });
   }
 
-  // Same rows as on screen, so only "3m ago" can have moved. Positional,
-  // because an unchanged signature means the same rows in the same order.
-  function refreshRowTimes(tbody, rows) {
-    var trs = tbody.children;
-    for (var i = 0; i < rows.length && i < trs.length; i++) {
-      var updated = trs[i].querySelector('[data-field="updated"]');
-      var created = trs[i].querySelector('[data-field="created"]');
-      if (updated) updated.textContent = relTime(rows[i].last_activity_at || rows[i].created_at);
-      if (created) created.textContent = relTime(rows[i].created_at);
-    }
+  // What `renderRow` paints, and nothing else: a push that only refreshes
+  // metadata moves `updated_at` and must not rebuild the table.
+  function rowSignature(row) {
+    return [
+      row.id, issueRef(row), row.title, row.created_by_email || row.created_by, categoryLabel(row),
+      row.status, row.external_error, row.last_activity_at, row.created_at,
+    ].join("\u0001");
+  }
+
+  function refreshTimes(tbody) {
+    var cells = tbody.querySelectorAll("td[data-iso]");
+    for (var i = 0; i < cells.length; i++) cells[i].textContent = relTime(cells[i].getAttribute("data-iso"));
   }
 
   function renderRow(row) {
@@ -513,7 +508,7 @@
   // the wrong column the next time either table's shape changes. The absolute
   // time rides as the title, because "3d ago" is not something to quote.
   function timeCell(iso, field) {
-    return el("td", { text: relTime(iso), attrs: { "data-field": field, title: absTime(iso) } });
+    return el("td", { text: relTime(iso), attrs: { "data-field": field, "data-iso": iso || "", title: absTime(iso) } });
   }
 
   // ── Detail drawer ────────────────────────────────────────────────────
@@ -919,34 +914,6 @@
     return null;
   }
 
-  // A tracker reply's files are fetched AFTER its push is answered, so a card
-  // that arrives live can render before its images exist, and the renderer's
-  // fallback says "(not available)". A reload used to be the retry. Now the
-  // refresh is: a card still showing one is re-rendered from the same body,
-  // a bounded number of times, since a file past the tracker's size cap
-  // never arrives at all.
-  var MISSING_MEDIA_RETRIES = 12;
-
-  function retryMissingMedia() {
-    var byId = {};
-    ((currentDetailRow && currentDetailRow.comments) || []).forEach(function (c) {
-      byId[c.id] = c;
-    });
-    var missing = document.querySelectorAll("#iss-comments .iss-attachment-missing");
-    var retried = [];
-    for (var i = 0; i < missing.length; i++) {
-      var card = missing[i].closest(".iss-comment");
-      if (!card || retried.indexOf(card) !== -1) continue;
-      retried.push(card);
-      var c = byId[card.getAttribute("data-comment-id")];
-      var tries = Number(card.getAttribute("data-media-retries") || 0);
-      if (!c || tries >= MISSING_MEDIA_RETRIES) continue;
-      card.setAttribute("data-media-retries", String(tries + 1));
-      var body = card.querySelector(".iss-comment-body");
-      if (body) renderMarkdownInto(body, c.body);
-    }
-  }
-
   // **One table, read once, for both the badge and the side of the thread.**
   //
   // Three parties share a thread, not two. `reporter` filed the report.
@@ -956,13 +923,10 @@
   // **Admin** over words the reporter's own colleagues did not write, naming
   // a role on an instance that person has no account on.
   //
-  // A table rather than two conditionals, because the badge, the alignment
-  // and the tint are the same question asked three times and a fourth kind
-  // must not need an edit in three places.
-  //
-  // **The tint is support's alone.** Side separates the reporter from
-  // everybody answering them; the tint separates the support desk from this
-  // instance's own admin, who sits on the same side and is not us.
+  // A table rather than conditionals, because the badge, the alignment and
+  // the tint are one question asked three times and a fourth kind must not
+  // need an edit in three places. The tint is support's alone: it is what
+  // tells the desk from this instance's own admin on the same side.
   //
   // **An unknown kind is "Other", on the right.** The page used to read
   // anything that was not `admin` as the reporter, which is the one mistake
@@ -1088,8 +1052,8 @@
 
   // ── Actions ───────────────────────────────────────────────────────────
 
-  // Apply a mutation's row to the drawer only if it is NOT OLDER than what is
-  // already on screen.
+  // Apply a newer row of the OPEN report to the drawer: a mutation's answer
+  // or a live refresh. Only if it is NOT OLDER than what is already on screen.
   //
   // `detailGeneration` answers "is this still the same report?", and both
   // actions on a parked report share one value of it — by design, they ARE the
@@ -1106,14 +1070,38 @@
   // arrived first, neither of which start-order tracking would get right.
   // Missing on either side, the row is applied: a fence is not worth a blank
   // drawer.
+  //
+  // **Repainted in place, never through `renderDetail`.** That is for a
+  // drawer moving to another report: it empties the reply box and rebuilds
+  // every card, which on the same report wiped a reply being typed and
+  // orphaned the cards uploads were landing in. Here each part repaints only
+  // when the fields it shows moved, and a panel's input clears with it: a
+  // resolve moves `status`, so the note box empties, as it should.
   function applyMutationRow(row) {
-    var seen = currentDetailRow && currentDetailRow.updated_at;
+    var prev = currentDetailRow || {};
+    var seen = prev.updated_at;
     if (seen && row && row.updated_at && Date.parse(row.updated_at) < Date.parse(seen)) return false;
-    // `row` is `repo.get()`'s shape (no `comments` key) — merge onto what is
-    // already rendered rather than replacing it, or the thread on screen
-    // vanishes.
-    currentDetailRow = Object.assign({}, currentDetailRow, row);
-    renderDetail(currentDetailRow);
+    // `row` may be `repo.get()`'s shape (no `comments` key). The thread is
+    // what is on screen, and `appendComments` adds what is new to it.
+    currentDetailRow = Object.assign({}, prev, row, { comments: prev.comments || [] });
+    var next = currentDetailRow;
+    appendComments(row.comments || []);
+    if (
+      prev.updated_at !== next.updated_at ||
+      prev.last_activity_at !== next.last_activity_at ||
+      prev.status !== next.status
+    ) {
+      renderHeader(next);
+      renderContext(next);
+    }
+    if (prev.screenshot_path !== next.screenshot_path) renderScreenshot(next);
+    if (
+      IS_ADMIN &&
+      (prev.status !== next.status || prev.external_key !== next.external_key || prev.external_error !== next.external_error)
+    ) {
+      renderExternal(next);
+      renderResolve(next);
+    }
     return true;
   }
 
@@ -1530,84 +1518,44 @@
 
   // ── Live refresh ──────────────────────────────────────────────────────
   //
-  // Support's replies and status moves arrive by the inbound push, written
-  // straight to the database, and nothing told an open page. Polling, while
-  // the tab is visible, is the whole mechanism: the push is at most one per
-  // tracker event, a reply is read by a person, and ten seconds is well
-  // inside the time it takes them to notice. A socket would buy seconds at
-  // the cost of a server-side fan-out this page does not otherwise need.
-  //
-  // **The drawer is never repainted by it.** `renderDetail` empties the reply
-  // box and the admin forms, which is right when the drawer moves to another
-  // report and wrong while somebody is typing. A refresh appends comments it
-  // has not seen and repaints the header; the admin panels are repainted only
-  // when the state they describe actually moved.
-  var DETAIL_REFRESH_MS = 10000;
-  var LIST_REFRESH_MS = 30000;
-  //: When the refresh now in the air was sent, or 0. A time rather than a
-  //: flag: `fetch` has no timeout of its own, so a request lost to a laptop
-  //: sleeping mid-flight would otherwise hold a flag set, and stop the drawer
-  //: refreshing, for the rest of the page's life.
-  var detailRefreshSentAt = 0;
-  var REFRESH_STALE_MS = 30000;
+  // Support's replies and status moves arrive by the inbound push, straight to
+  // the database, and nothing told an open page. Polling while the tab is
+  // visible is the whole mechanism: the drawer every 10 seconds, the list
+  // every third tick. Two refreshes in the air at once are harmless, since
+  // the opening check, the `updated_at` fence and the comment ids each drop
+  // what is stale or already shown.
+  var REFRESH_MS = 10000;
+  var LIST_EVERY = 3;
+  var refreshTicks = 0;
 
   function refreshDetail() {
     if (!currentDetailId || !currentDetailRow) return;
-    if (detailRefreshSentAt && Date.now() - detailRefreshSentAt < REFRESH_STALE_MS) return;
     // Pinned like every drawer action, for the same reason (#2402).
     var id = currentDetailId;
     var opening = detailGeneration;
-    var sentAt = (detailRefreshSentAt = Date.now());
     getJson("/api/issues/" + encodeURIComponent(id))
       .then(function (res) {
-        if (detailRefreshSentAt === sentAt) detailRefreshSentAt = 0;
         if (opening !== detailGeneration || res.status !== 200 || !res.body) return;
-        applyLiveRow(res.body);
+        applyMutationRow(res.body);
       })
       .catch(function () {
-        // Quiet for the reason the list refresh is: the drawer still shows
-        // the last good answer, and the next tick asks again.
-        if (detailRefreshSentAt === sentAt) detailRefreshSentAt = 0;
+        // Quiet: the drawer still shows the last good answer.
       });
   }
 
-  function applyLiveRow(row) {
-    var prev = currentDetailRow;
-    // The same fence as `applyMutationRow`: a refresh read before a resolve
-    // committed must not paint the report open again.
-    if (prev.updated_at && row.updated_at && Date.parse(row.updated_at) < Date.parse(prev.updated_at)) return;
-    currentDetailRow = Object.assign({}, prev, row, { comments: prev.comments || [] });
-    appendComments(row.comments || []);
-    retryMissingMedia();
-    renderHeader(currentDetailRow);
-    // Neither holds an input, so repainting them costs nothing a reader has
-    // typed: the context list carries the Resolved pair, and the screenshot
-    // can land after a report that was opened the moment it was filed.
-    renderContext(currentDetailRow);
-    if (prev.screenshot_path !== row.screenshot_path) renderScreenshot(currentDetailRow);
-    if (
-      IS_ADMIN &&
-      (prev.status !== row.status || prev.external_key !== row.external_key || prev.external_error !== row.external_error)
-    ) {
-      renderExternal(currentDetailRow);
-      renderResolve(currentDetailRow);
-    }
-  }
-
-  function refreshVisible() {
+  function refresh(withList) {
     if (document.hidden) return;
     refreshDetail();
-    loadList(true);
+    if (withList) loadList(true);
   }
 
   setInterval(function () {
-    if (!document.hidden) refreshDetail();
-  }, DETAIL_REFRESH_MS);
-  setInterval(function () {
-    if (!document.hidden) loadList(true);
-  }, LIST_REFRESH_MS);
+    refresh(++refreshTicks % LIST_EVERY === 0);
+  }, REFRESH_MS);
   // Back on the tab is when a reader expects the page to have caught up.
-  document.addEventListener("visibilitychange", refreshVisible);
+  document.addEventListener("visibilitychange", function () {
+    refresh(true);
+  });
 
   // ── Wiring ────────────────────────────────────────────────────────────
 

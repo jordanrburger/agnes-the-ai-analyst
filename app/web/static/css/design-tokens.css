@@ -319,13 +319,13 @@
     --ds-assistant-soft: #e0f2fe;
     --ds-assistant-line: #bae6fd;
 
-    /* Support desk identity — soft yellow. The card a reply from the support
-       tracker sits on in an issue thread (issue_pages.css), told apart from
-       the instance's own admin on the same side. Its own pair rather than
-       the warn status accent: a reply is not a warning, and the drawer's
-       "Open" badge already wears warn. */
-    --ds-support-soft: #fff8e1;
-    --ds-support-line: #f3dc9b;
+    /* Support desk identity — soft yellow, for a support tracker's reply in
+       an issue thread (issue_pages.css). Its own pair, not the warn status
+       accent: a reply is not a warning, and the "Open" badge wears warn.
+       -soft and -line derive from -ink, so a re-tint is one value. */
+    --ds-support-ink: #f2b705;
+    --ds-support-soft: color-mix(in srgb, var(--ds-support-ink) 12%, var(--ds-surface));
+    --ds-support-line: color-mix(in srgb, var(--ds-support-ink) 40%, var(--ds-surface));
 
     --ds-motion-fast: .16s;
     --ds-motion-med: .24s;
@@ -440,11 +440,6 @@
    over whatever surface it lands on. Declaring -ink first lets -soft and
    -line derive from it, so a re-tint stays a one-value edit per resource. */
 :root[data-theme="dark"] {
-    /* Same derivation for the support desk's card tint (issue threads). */
-    --ds-support-ink:  #ffd970;
-    --ds-support-soft: color-mix(in srgb, var(--ds-support-ink) 14%, var(--ds-surface));
-    --ds-support-line: color-mix(in srgb, var(--ds-support-ink) 38%, var(--ds-surface));
-
     --ds-resource-data-ink:  #5ccdc2;
     --ds-resource-data-soft: color-mix(in srgb, var(--ds-resource-data-ink) 16%, var(--ds-surface));
     --ds-resource-data-line: color-mix(in srgb, var(--ds-resource-data-ink) 38%, var(--ds-surface));
@@ -755,6 +750,10 @@
     --ds-accent-warn-bg:    rgba(245, 200, 75, 0.18);
     --ds-accent-warn-ink:   #ffd970;
     --ds-accent-warn-line:  #f5c84b;
+
+    /* Support desk identity (see :root). Only -ink changes: -soft and -line
+       re-derive against this theme's surface. */
+    --ds-support-ink: #ffd970;
 
     --ds-accent-success-bg: rgba(22, 163, 74, 0.20);
     --ds-accent-success-ink: #86e1a3;

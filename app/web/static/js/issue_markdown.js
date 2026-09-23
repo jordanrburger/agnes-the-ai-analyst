@@ -1267,6 +1267,13 @@
    *  `alt` carries the filename for the same reason, so a screen reader and
    *  a failed load say the same thing.
    */
+  // A tracker reply's files are fetched AFTER its push is answered, so a
+  // thread refreshed live can render the picture before its bytes exist. The
+  // first 404s are retried on this backoff, about two minutes in all, before
+  // the fallback. Bounded, because a file past the tracker's size cap never
+  // arrives. The query only defeats a cached 404.
+  var ATTACHMENT_RETRY_MS = [5000, 10000, 20000, 40000, 60000];
+
   function attachmentImage(node) {
     var alt = node.alt || "attachment";
     // A wrapper the handler can rewrite, rather than the <img> replacing
@@ -1285,7 +1292,15 @@
     // one thread can carry several of these.
     img.setAttribute("loading", "lazy");
     img.setAttribute("decoding", "async");
+    var retries = 0;
     img.addEventListener("error", function () {
+      if (retries < ATTACHMENT_RETRY_MS.length) {
+        var delay = ATTACHMENT_RETRY_MS[retries++];
+        setTimeout(function () {
+          img.setAttribute("src", node.src + (node.src.indexOf("?") === -1 ? "?" : "&") + "retry=" + retries);
+        }, delay);
+        return;
+      }
       wrap.setAttribute("class", "iss-attachment-missing");
       wrap.textContent = alt + " (not available)";
     });

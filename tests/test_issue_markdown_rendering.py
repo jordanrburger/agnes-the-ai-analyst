@@ -704,32 +704,54 @@ def test_a_minted_attachment_renders_as_an_image():
     assert images[0]["attrs"]["loading"] == "lazy"
 
 
-def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
-    """The serve route answers 404 for three states a reader cannot tell
-    apart — not fetched yet, fetch failed, too large to fetch at all — so the
-    fallback is the filename in plain text rather than a broken-image icon.
-
-    The handler is fired directly: there is no network in this harness, which
-    is the only reason this behaviour is reachable at all."""
+def _fail_attachment_load(times: int) -> dict:
+    """Render one minted attachment and fail its load `times` times, with the
+    retry timer run at once."""
     script = (
         DOM_SHIM
+        + "globalThis.setTimeout = function (fn) { fn(); return 0; };\n"
         + MARKDOWN_JS.read_text(encoding="utf-8")
         + "\nvar out = globalThis.AgnesIssueMarkdown.render("
         + json.dumps(f"![screenshot.png]({MINTED})")
         + ");\n"
         # Walk to the <img>, fire what the renderer registered, then serialize.
         + """
-        (function fire(node) {
+        function fire(node) {
           if (node.tagName === "IMG" && node.listeners && node.listeners.error) {
             node.listeners.error();
             return true;
           }
           return (node.childNodes || []).some(fire);
-        })(out);
+        }
+        for (var i = 0; i < """
+        + str(times)
+        + """; i++) fire(out);
         process.stdout.write(JSON.stringify(tree(out)));
         """
     )
-    tree_ = json.loads(_node_run(script))
+    return json.loads(_node_run(script))
+
+
+def test_a_first_failed_load_is_retried_not_given_up():
+    """A tracker reply's files are fetched after its push is answered, so a
+    thread refreshed live can show the picture before its bytes exist. The
+    first 404 retries with a query that defeats the cached answer."""
+    tree_ = _fail_attachment_load(times=1)
+    (img,) = elements(tree_, "img")
+    assert img["attrs"]["src"] == MINTED + "?retry=1"
+    assert "not available" not in text_of(tree_)
+
+
+def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
+    """The serve route answers 404 for three states a reader cannot tell
+    apart — not fetched yet, fetch failed, too large to fetch at all — so the
+    fallback is the filename in plain text rather than a broken-image icon.
+
+    The handler is fired directly: there is no network in this harness, which
+    is the only reason this behaviour is reachable at all. It fires once per
+    failed load, and the first few are retried (see the next test), so it is
+    fired until the retries run out."""
+    tree_ = _fail_attachment_load(times=6)
     assert elements(tree_, "img") == []
     assert text_of(tree_) == "screenshot.png (not available)"
     assert [e["attrs"].get("class") for e in walk(tree_) if e["tag"] == "span"] == [
@@ -1030,8 +1052,11 @@ def test_the_support_tint_is_a_token_pair_with_a_dark_override():
     assert "var(--ds-support-soft)" in rule and "var(--ds-support-line)" in rule
     assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", rule), "a literal colour does not survive a theme flip"
     tokens = (css_dir / "design-tokens.css").read_text(encoding="utf-8")
-    dark = [b for b in tokens.split(':root[data-theme="dark"] {')[1:] if "--ds-support-soft:" in b.split("\n}")[0]]
-    assert dark, "--ds-support-soft has no dark-theme value"
+    # -soft and -line derive from -ink against the theme's own surface, so a
+    # dark -ink is what flips the pair.
+    dark = [b for b in tokens.split(':root[data-theme="dark"] {')[1:] if "--ds-support-ink:" in b.split("\n}")[0]]
+    assert dark, "--ds-support-ink has no dark-theme value"
+    assert "var(--ds-support-ink)" in tokens and "var(--ds-surface)" in tokens
 
 
 def test_the_report_body_renders_through_the_same_renderer():

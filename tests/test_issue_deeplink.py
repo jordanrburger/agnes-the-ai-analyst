@@ -188,7 +188,8 @@ globalThis.appToast = (t) => TOASTS.push(t);
 // test say exactly which tick it is describing.
 const INTERVALS = [];
 globalThis.setInterval = (fn, ms) => { INTERVALS.push({ fn, ms }); return INTERVALS.length; };
-const tick = (ms) => INTERVALS.filter((t) => t.ms === ms).forEach((t) => t.fn());
+// One timer: the drawer every tick, the list every third.
+const tick = (n) => { for (let i = 0; i < (n || 1); i++) INTERVALS.forEach((t) => t.fn()); };
 
 const ASKED = [];
 globalThis.fetch = async (url) => {
@@ -632,7 +633,7 @@ _THEN_A_REPLY = [_DETAIL, {"status": 200, "body": {**_ROW, "comments": [_REPLY],
 
 def test_a_reply_that_lands_while_the_drawer_is_open_appears_without_a_reload():
     res = _run(
-        "boot();\nawait settle();\ntick(10000);\nawait settle();\nemit();\n",
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
         url=_OPEN,
         responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
     )
@@ -645,7 +646,7 @@ def test_a_refresh_does_not_touch_what_the_reader_is_typing():
     and wrong mid-sentence. The refresh must not go through it."""
     res = _run(
         'boot();\nawait settle();\nNODES["iss-comment-body"].value = "half a sen";\n'
-        "tick(10000);\nawait settle();\nemit();\n",
+        "tick();\nawait settle();\nemit();\n",
         url=_OPEN,
         responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
     )
@@ -655,7 +656,7 @@ def test_a_refresh_does_not_touch_what_the_reader_is_typing():
 
 def test_a_refresh_repaints_the_status_badge():
     res = _run(
-        "boot();\nawait settle();\ntick(10000);\nawait settle();\n"
+        "boot();\nawait settle();\ntick();\nawait settle();\n"
         # The last badge: the harness's `textContent = ""` does not drop
         # children the way a real element's does.
         'emit({badge: byId("iss-detail-badges").children.at(-1).textContent});\n',
@@ -670,7 +671,7 @@ def test_a_comment_the_refresh_showed_first_is_not_shown_twice():
     201 is handled. The card is keyed by id, so the 201 finds it there."""
     res = _run(
         'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
-        'tick(10000);\nawait settle();\nclick(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
+        'tick();\nawait settle();\nclick(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
         url=_OPEN,
         responses={
             _LIST_URL: _LIST_OK,
@@ -683,7 +684,7 @@ def test_a_comment_the_refresh_showed_first_is_not_shown_twice():
 
 def test_a_hidden_tab_is_not_polled_and_catches_up_when_it_is_seen():
     res = _run(
-        "boot();\nawait settle();\ndocument.hidden = true;\ntick(10000);\ntick(30000);\nawait settle();\n"
+        "boot();\nawait settle();\ndocument.hidden = true;\ntick(3);\nawait settle();\n"
         "const whileHidden = ASKED.length;\n"
         "document.hidden = false;\n(docListeners.visibilitychange || []).forEach((fn) => fn());\nawait settle();\n"
         "emit({whileHidden});\n",
@@ -697,7 +698,7 @@ def test_a_hidden_tab_is_not_polled_and_catches_up_when_it_is_seen():
 
 def test_a_failed_list_refresh_keeps_the_rows_and_says_nothing():
     res = _run(
-        "boot();\nawait settle();\ntick(30000);\nawait settle();\nemit();\n",
+        "boot();\nawait settle();\ntick(3);\nawait settle();\nemit();\n",
         url="https://x.example.com/me/issues",
         responses={_LIST_URL: [_LIST_OK, {"throws": True}]},
     )
@@ -712,7 +713,7 @@ def test_a_late_delivered_reply_takes_its_place_by_time_not_arrival():
     reload would put it."""
     early = {**_REPLY, "id": "c0", "created_at": "2026-09-10T10:30:00Z"}
     res = _run(
-        "boot();\nawait settle();\ntick(10000);\nawait settle();\nemit();\n",
+        "boot();\nawait settle();\ntick();\nawait settle();\nemit();\n",
         url=_OPEN,
         responses={
             _LIST_URL: _LIST_OK,
@@ -731,7 +732,7 @@ def test_a_refresh_during_a_failed_open_paints_nothing_onto_the_last_report():
     res = _run(
         "boot();\nawait settle();\n"
         'click(byId("iss-tbody").children[1]);\nawait settle();\n'
-        "tick(10000);\nawait settle();\nemit();\n",
+        "tick();\nawait settle();\nemit();\n",
         url=_OPEN,
         responses={
             "/api/issues/mine?status=active&limit=200": {
@@ -753,7 +754,7 @@ def test_a_quiet_refresh_stands_down_while_a_filter_load_is_out():
         'const seg = byId("iss-status-filter").appendChild(new El("button"));\n'
         'seg.className = "fbar-seg__btn";\nseg.setAttribute("data-status", "active");\n'
         "boot();\nawait settle();\nclick(seg);\n"
-        "tick(30000);\nawait settle();\nemit();\n",
+        "tick(3);\nawait settle();\nemit();\n",
         url="https://x.example.com/me/issues",
         responses={_LIST_URL: _LIST_OK},
     )
@@ -766,7 +767,7 @@ def test_an_unchanged_list_is_not_rebuilt():
     nothing. The same answer only re-reads the relative times."""
     res = _run(
         "boot();\nawait settle();\nconst before = byId(\"iss-tbody\").children[0];\n"
-        "tick(30000);\nawait settle();\nemit({same: byId(\"iss-tbody\").children[0] === before});\n",
+        "tick(3);\nawait settle();\nemit({same: byId(\"iss-tbody\").children[0] === before});\n",
         url="https://x.example.com/me/issues",
         responses={_LIST_URL: _LIST_OK},
     )
