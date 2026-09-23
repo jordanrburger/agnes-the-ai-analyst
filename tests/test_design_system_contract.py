@@ -1096,8 +1096,12 @@ def light_only_tint_offenders(css: str, light_only: set[str]) -> list[str]:
 
 
 def _css_sources() -> dict[str, str]:
-    """Every stylesheet the app ships, plus each template's inline <style>."""
-    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css"))}
+    """Every stylesheet the app ships, plus each template's inline <style>.
+
+    ``spa/`` is the Vite build output (``app/web/static/spa/``) — a compiled
+    bundle, not a page stylesheet this repo authors — so it is skipped.
+    """
+    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css")) if "spa" not in p.parts}
     for path in _all_html():
         inline = _inline_styles_in_template(path.read_text(encoding="utf-8"))
         if inline.strip():
@@ -1256,7 +1260,7 @@ def test_no_raw_hex_light_background_outside_theme_scope() -> None:
     seen_files: set[str] = set()
     seen_selectors: set[tuple[str, str]] = set()
     for path in sorted(STATIC.rglob("*.css")):
-        if "vendor" in path.parts:
+        if "vendor" in path.parts or "spa" in path.parts:
             continue
         rel = str(path.relative_to(STATIC))
         found = raw_hex_light_background_offenders(path.read_text(encoding="utf-8"))
