@@ -46462,6 +46462,42 @@
             }
           },
           {
+            "description": "Find this builder's conversation instead of the history",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Find this builder's conversation instead of the history",
+              "title": "Profile"
+            }
+          },
+          {
+            "description": "What that builder is building (an agent id)",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What that builder is building (an agent id)",
+              "title": "Subject"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

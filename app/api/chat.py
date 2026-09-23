@@ -33,7 +33,7 @@ from app.chat.manager import (
 from app.chat.message_parts import parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
-from app.chat.profile_context import profile_takes_context, render_profile_context
+from app.chat.profile_context import profile_subject_id, profile_takes_context, render_profile_context
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
@@ -316,6 +316,7 @@ async def create_session(
             surface=Surface(body.surface),
             title=body.title,
             profile=body.profile,
+            profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
@@ -523,6 +524,8 @@ async def list_sessions(
     # does.
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
+    profile: str | None = Query(None, description="Find this builder's conversation instead of the history"),
+    subject: str | None = Query(None, description="What that builder is building (an agent id)"),
     user: dict = Depends(require_chat_access),
 ):
     """The caller's conversations, pinned first then by last message.
@@ -541,6 +544,21 @@ async def list_sessions(
     _reject_restricted_principal(user, "list conversations")
     check_limit(limit, SESSIONS_MAX_PAGE_SIZE)
     repo = _get_repo(request)
+    # A builder asking for its own conversation, not a history read: a
+    # profiled session is deliberately absent from every list below, so
+    # without this the page had no way to find the transcript it opened
+    # last time and started a fresh session on every reload (0145).
+    if profile is not None or subject is not None:
+        if not profile or not subject:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "kind": "invalid_query",
+                    "hint": "profile and subject go together — name the builder and what it is building.",
+                },
+            )
+        found = repo.find_profile_session(user["email"], profile, subject)
+        return [_session_row(found, {})] if found is not None else []
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:

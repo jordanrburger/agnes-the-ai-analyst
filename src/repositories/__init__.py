@@ -234,7 +234,7 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
-    # Session-analysis clustering (0145_session_topics) — Postgres-only
+    # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
 ]
@@ -857,7 +857,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
     },
-    # Session-analysis clustering (0145_session_topics) — POSTGRES-ONLY under
+    # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
     "session_facet_embeddings": {
         PG: (
@@ -1461,7 +1461,7 @@ def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
 
 
-# Session-analysis clustering (0145_session_topics) — POSTGRES-ONLY, same as
+# Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as
 # session_facets above. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; let it propagate.
 def session_facet_embeddings_repo() -> Any:

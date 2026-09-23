@@ -17,8 +17,8 @@ trusting a match nothing ever verified.
 PG-only under the A3 ratchet, same as the table itself: no ``src/db.py``
 step, no DuckDB sibling.
 
-Revision ID: 0146_facet_embedding_model
-Revises: 0145_session_topics
+Revision ID: 0147_facet_embedding_model
+Revises: 0146_session_topics
 Create Date: 2026-09-23
 """
 
@@ -29,8 +29,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0146_facet_embedding_model"
-down_revision: str | None = "0145_session_topics"
+revision: str = "0147_facet_embedding_model"
+down_revision: str | None = "0146_session_topics"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

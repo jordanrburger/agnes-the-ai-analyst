@@ -38,4 +38,4 @@ def test_revision_is_shipped():
     from pathlib import Path
 
     shipped = Path("migrations/shipped_revision_ids.txt").read_text().split()
-    assert "0145_session_topics" in shipped
+    assert "0146_session_topics" in shipped

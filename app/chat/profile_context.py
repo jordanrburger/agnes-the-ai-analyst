@@ -27,6 +27,22 @@ def profile_takes_context(profile: str) -> bool:
     return profile == AGENT_BUILDER_SLUG
 
 
+def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | None:
+    """What this profiled session is authoring, as an id — or None.
+
+    Stored on the session row (0145) so the conversation belongs to the thing
+    it builds: the rail leaves it out and the builder finds it again when the
+    owner reopens that draft. Kept beside the renderer because the answer is
+    per-profile, and a profile that takes no context has no subject.
+    """
+    if not context:
+        return None
+    if profile == AGENT_BUILDER_SLUG:
+        agent_id = context.get("agent_id")
+        return str(agent_id) if agent_id else None
+    return None
+
+
 def render_profile_context(profile: str, context: dict[str, Any], user: dict[str, Any]) -> str:
     """Raises pydantic's ``ValidationError`` (a ``ValueError``) on a malformed
     context, ``ValueError`` for a profile that takes none, and the

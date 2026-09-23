@@ -8,8 +8,8 @@ the precedent for a multi-table revision.
 PG-ONLY (A3 PG-first ratchet): Alembic-only, with no matching
 ``_vN_to_v(N+1)`` step in ``src/db.py`` and no DuckDB repository siblings.
 
-Revision ID: 0145_session_topics
-Revises: 0144_session_saved_views
+Revision ID: 0146_session_topics
+Revises: 0145_chat_sessions_profile
 Create Date: 2026-09-16
 """
 
@@ -21,8 +21,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
-revision: str = "0145_session_topics"
-down_revision: str | None = "0144_session_saved_views"
+revision: str = "0146_session_topics"
+down_revision: str | None = "0145_chat_sessions_profile"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

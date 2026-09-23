@@ -1826,3 +1826,66 @@ def test_create_session_hands_the_rendered_context_to_the_manager(api_client: Te
     assert r.status_code == 201, r.text
     mgr = api_client.app.state.chat_manager
     assert mgr._session_profile_contexts[r.json()["id"]] == "## Session context\nagent a1"
+
+
+def test_builder_lookup_needs_both_halves(api_client: TestClient, logged_in_user):
+    """`profile` and `subject` name one conversation together. Half a pair is
+    a client bug, and answering it with the caller's whole history — what an
+    ignored parameter would do — hands a builder somebody's chat list."""
+    for query in ("?profile=agent-builder", "?subject=agent-1"):
+        r = api_client.get("/api/chat/sessions" + query)
+        assert r.status_code == 400, query
+        assert r.json()["detail"]["kind"] == "invalid_query"
+
+
+def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user):
+    """With no marker stored (the frozen DuckDB app-state backend) the answer
+    is an empty array, not an error: the page then opens a fresh conversation,
+    which is what it did before the marker existed."""
+    api_client.post("/api/chat/sessions", json={"surface": "web"})
+
+    r = api_client.get("/api/chat/sessions?profile=agent-builder&subject=agent-1")
+
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+def test_a_restored_builder_turn_shows_what_the_owner_typed():
+    """The page appends to what it SENDS — the opening directive, the
+    hand-edit note, the resumed-conversation relay — so the stored message
+    carries more than the owner's sentence. A restore must not read that back
+    to them as their own words; the relay can carry the whole configuration
+    (Devin Review, #2736). Pinned here because a template has no test of its
+    own: the helper's rule is reimplemented and checked against the markers
+    the page itself declares.
+    """
+    import re
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
+        encoding="utf-8"
+    )
+    helper = page[page.index("function ownWords(text) {") :][:700]
+    assert "text.indexOf(mark)" in helper, "cut at the marker, not a regex — values carry parentheses"
+    assert "cut === -1 || i < cut" in helper, "the FIRST marker wins; a turn can carry two"
+
+    marks = ["\n\n(Builder:"]
+    for const in ("HAND_EDIT_NOTE", "RESUMED_NOTE"):
+        m = re.search(const + r" = '([^']+)'", page)
+        assert m, f"{const} must be a literal the strip can build on"
+        assert const in helper, f"{const} must be one of the markers"
+        marks.append("\n\n(" + m.group(1))
+
+    def own_words(text: str) -> str:
+        hits = [i for i in (text.find(k) for k in marks) if i != -1]
+        return (text if not hits else text[: min(hits)]).strip()
+
+    typed = "Potřebuji agenta na denní pozdrav"
+    assert own_words(typed + marks[0] + " call the tool first.)") == typed
+    # A relay whose values carry parentheses of their own, and a turn carrying
+    # both a note and the directive.
+    assert own_words(typed + marks[1] + ': role → "Answers (finance) questions")' + marks[0] + " …)") == typed
+    assert own_words(typed + marks[2] + ': tone → "friendly")') == typed
+    # ...and a message that merely mentions the words is left alone.
+    plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
+    assert own_words(plain) == plain
