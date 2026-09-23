@@ -1751,6 +1751,22 @@ class ChatManager:
                 # as two different facts.
                 session_ids=tuple(sorted(open_ids)),
             )
+        if profile and profile_subject_id:
+            # One live builder conversation per draft. Two tabs on the same
+            # one each create a session, both leave the rail, and the lookup
+            # hands back only the newest — so the older transcript was
+            # reachable from nowhere (Devin Review, #2736). Releasing before
+            # the insert hands it back to the archive, where its owner can
+            # still read it, and leaves exactly one conversation current.
+            # Best-effort: a failure here must not refuse a conversation.
+            try:
+                self._repo.release_profile_subject(profile_subject_id)
+            except Exception:
+                logger.warning(
+                    "chat: could not release the earlier builder conversations of %s",
+                    profile_subject_id,
+                    exc_info=True,
+                )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,

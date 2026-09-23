@@ -188,10 +188,14 @@ class ChatSessionPgRepository:
         """The caller's live builder conversation for this subject, if any.
 
         Live, so an archived one is not resurrected under the reader — that is
-        what archiving a builder conversation means here: start over. Newest
-        first because a row predating 0145 carries no marker and a user may
-        legitimately hold more than one (two tabs on the same draft); the most
-        recent is the one whose transcript the page would show.
+        what archiving a builder conversation means here: start over.
+
+        At most one row can qualify: creating a builder session releases the
+        earlier ones for its subject (``ChatManager.create_session``), which
+        is what keeps a second tab's transcript reachable rather than hidden
+        behind this query. The ordering is the belt under that — a row
+        predating that rule, or written by another writer, still resolves to
+        the most recent rather than an arbitrary one.
         """
         with self._engine.connect() as conn:
             row = (
