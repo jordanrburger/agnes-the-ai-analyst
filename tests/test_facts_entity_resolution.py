@@ -1,0 +1,290 @@
+"""Pure-core entity-resolution tests (no DB, no HTTP, no LLM).
+
+These pin the MEASUREMENT semantics first: the instrument that answers
+"how much fragmentation exists in this graph" has to be trustworthy before
+any of its rules are promoted into the ingest path as candidate proposals.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from src.facts.resolution import (
+    TIERS,
+    Name,
+    candidate_pairs,
+    classify,
+    cluster,
+    fact_level_summary,
+    measure,
+    normalize,
+)
+
+
+def _names(*natural_keys: str) -> list[Name]:
+    out = []
+    for key in natural_keys:
+        name = normalize(key)
+        assert name is not None, key
+        out.append(name)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# normalize
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_splits_type_prefix_and_tokens():
+    name = normalize("client:acme-corp")
+    assert name is not None
+    assert name.type == "client"
+    assert name.slug == "acme-corp"
+    assert name.tokens == ("acme", "corp")
+    # "corp" is a legal form -> dropped from the comparison core.
+    assert name.core == ("acme",)
+
+
+def test_normalize_rejects_malformed_node_ids():
+    for bad in ("", "client:", ":acme", "acme", "client", ":"):
+        assert normalize(bad) is None, bad
+
+
+def test_normalize_keeps_full_tokens_when_stripping_would_empty_the_core():
+    # "the-group" is generic end to end. Dropping everything would make it
+    # match every other emptied name, so the core falls back to the full
+    # token tuple.
+    name = normalize("client:the-group")
+    assert name is not None
+    assert name.core == ("the", "group")
+
+
+def test_normalize_is_case_and_whitespace_insensitive():
+    a = normalize("client:ACME Corp")
+    b = normalize("client:acme-corp")
+    assert a is not None and b is not None
+    assert a.core == b.core
+
+
+# ---------------------------------------------------------------------------
+# classify — the pairwise rules, strongest tier wins
+# ---------------------------------------------------------------------------
+
+
+def test_the_motivating_case_acme_variants_are_one_cluster():
+    names = _names("client:acme-corp", "client:acme-corporation", "client:acme")
+    clusters = cluster(names, candidate_pairs(names), tiers=("exact_core",))
+    assert clusters == [("client:acme", "client:acme-corp", "client:acme-corporation")]
+
+
+def test_sibling_entities_sharing_a_head_token_do_not_cluster():
+    # The failure mode that makes auto-merge dangerous: two REAL, different
+    # entities that share a leading word. No tier may join these.
+    names = _names("client:acme-east", "client:acme-west")
+    assert cluster(names, candidate_pairs(names), tiers=TIERS) == []
+
+
+def test_typo_tier_catches_a_single_character_slip():
+    a, b = _names("client:corundum-foods", "client:corundum-food")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "typo"
+
+
+def test_acronym_tier_matches_initials_of_a_multi_token_name():
+    a, b = _names("client:ofg", "client:osprey-fulfillment-group")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "acronym"
+
+
+def test_single_letter_acronyms_are_not_matched():
+    a, b = _names("client:a", "client:acme")
+    result = classify(a, b)
+    assert result is None or result[0] != "acronym"
+
+
+def test_subset_tier_is_weaker_than_exact_core():
+    # {acme} is a proper subset of {acme, industrial} -> a candidate, but
+    # only at the `subset` tier, never `exact_core`.
+    a, b = _names("client:acme", "client:acme-industrial")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "subset"
+
+
+def test_short_stub_tokens_do_not_earn_a_subset_match():
+    # A 2-char stub trivially subsets almost anything; the existing
+    # `_duplicate_candidate_reason` guards this and so must we.
+    a, b = _names("client:hq", "client:hq-industrial-systems")
+    result = classify(a, b)
+    assert result is None
+
+
+def test_classify_never_pairs_a_name_with_itself():
+    (a,) = _names("client:acme-corp")
+    assert classify(a, a) is None
+
+
+def test_exact_core_outranks_weaker_tiers():
+    a, b = _names("client:acme-inc", "client:acme-corporation")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "exact_core"
+
+
+# ---------------------------------------------------------------------------
+# candidate_pairs — blocking
+# ---------------------------------------------------------------------------
+
+
+def test_candidate_pairs_never_crosses_types():
+    names = _names("client:acme-corp", "person:acme-corp")
+    assert candidate_pairs(names) == []
+
+
+def test_candidate_pairs_is_order_independent():
+    keys = [
+        "client:acme-corp",
+        "client:acme-corporation",
+        "client:acme",
+        "client:vantable-systems",
+        "client:vantable-systems-inc",
+    ]
+    forward = candidate_pairs(_names(*keys))
+    backward = candidate_pairs(_names(*reversed(keys)))
+    assert forward == backward
+
+
+def test_oversized_blocks_are_skipped_and_reported():
+    # A token shared by a large number of names is a common word, not N
+    # variants of one entity. The instrument must skip it AND say so.
+    names = _names(*[f"person:jan-{i:03d}" for i in range(60)])
+    pairs, skipped = candidate_pairs(names, max_block=10, report_skipped=True)
+    assert pairs == []
+    assert skipped, "an oversized block must be reported, not silently dropped"
+
+
+# ---------------------------------------------------------------------------
+# cluster
+# ---------------------------------------------------------------------------
+
+
+def test_cluster_output_is_deterministic_and_sorted():
+    names = _names("client:zeta-inc", "client:zeta", "client:alpha-llc", "client:alpha")
+    clusters = cluster(names, candidate_pairs(names), tiers=("exact_core",))
+    assert clusters == [
+        ("client:alpha", "client:alpha-llc"),
+        ("client:zeta", "client:zeta-inc"),
+    ]
+
+
+def test_cluster_ignores_tiers_not_selected():
+    names = _names("client:acme", "client:acme-industrial")
+    assert cluster(names, candidate_pairs(names), tiers=("exact_core",)) == []
+    assert len(cluster(names, candidate_pairs(names), tiers=("exact_core", "subset"))) == 1
+
+
+def test_cluster_takes_the_transitive_closure_within_selected_tiers():
+    names = _names("client:acme", "client:acme-inc", "client:acme-corporation")
+    clusters = cluster(names, candidate_pairs(names), tiers=("exact_core",))
+    assert len(clusters) == 1
+    assert len(clusters[0]) == 3
+
+
+# ---------------------------------------------------------------------------
+# measure — the number the design decision hangs on
+# ---------------------------------------------------------------------------
+
+
+def test_measure_counts_redundant_aliases_not_clusters():
+    # Three names for one entity + two for another = 5 aliases, 2 clusters,
+    # 3 redundant (5 - 2): the honest "how many nodes are surplus" figure.
+    names = _names(
+        "client:acme",
+        "client:acme-inc",
+        "client:acme-corporation",
+        "client:vantable",
+        "client:vantable-llc",
+    )
+    report = measure(names, tiers=("exact_core",))
+    assert report["aliases"] == 5
+    assert report["clusters"] == 2
+    assert report["aliases_in_clusters"] == 5
+    assert report["redundant_aliases"] == 3
+    assert report["largest_cluster"] == 3
+
+
+def test_measure_on_a_clean_graph_reports_zero():
+    names = _names("client:acme", "client:vantable", "client:corundum")
+    report = measure(names, tiers=TIERS)
+    assert report["clusters"] == 0
+    assert report["redundant_aliases"] == 0
+    assert report["fragmentation_rate"] == 0.0
+
+
+def test_measure_reports_each_tier_cumulatively():
+    names = _names("client:acme", "client:acme-inc", "client:acme-industrial")
+    report = measure(names, tiers=TIERS)
+    # exact_core alone joins acme + acme-inc; adding subset pulls in
+    # acme-industrial, so the cumulative count can only grow.
+    assert report["by_tier"]["exact_core"]["redundant_aliases"] == 1
+    assert report["by_tier"]["subset"]["redundant_aliases"] == 2
+
+
+def test_measure_handles_an_empty_graph():
+    report = measure([], tiers=TIERS)
+    assert report["aliases"] == 0
+    assert report["fragmentation_rate"] == 0.0
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_every_tier_is_measurable(tier):
+    assert measure([], tiers=(tier,))["by_tier"][tier]["clusters"] == 0
+
+
+# ---------------------------------------------------------------------------
+# fact_level_summary — alias clusters are not themselves fragmentation
+# ---------------------------------------------------------------------------
+
+
+def test_aliases_already_merged_onto_one_fact_are_not_fragmentation():
+    # The post-merge shape: one fact, three names. Counting this as three
+    # duplicates would make the graph look worse every time it was repaired.
+    clusters = [("client:acme", "client:acme-corp", "client:acme-corporation")]
+    fact_by_key = {
+        "client:acme": "f_1",
+        "client:acme-corp": "f_1",
+        "client:acme-corporation": "f_1",
+    }
+    summary = fact_level_summary(clusters, fact_by_key, total_facts=1)
+    assert summary["clusters"] == 0
+    assert summary["redundant_facts"] == 0
+    assert summary["fragmentation_rate"] == 0.0
+
+
+def test_a_cluster_spanning_distinct_facts_counts_its_surplus():
+    clusters = [("client:acme", "client:acme-corp", "client:acme-corporation")]
+    fact_by_key = {
+        "client:acme": "f_1",
+        "client:acme-corp": "f_2",
+        "client:acme-corporation": "f_3",
+    }
+    summary = fact_level_summary(clusters, fact_by_key, total_facts=10)
+    assert summary["clusters"] == 1
+    assert summary["facts_in_clusters"] == 3
+    assert summary["redundant_facts"] == 2
+    assert summary["fragmentation_rate"] == pytest.approx(0.2)
+
+
+def test_partially_merged_cluster_counts_only_the_remaining_surplus():
+    # Two of the three names already share a fact; one node is still adrift.
+    clusters = [("client:acme", "client:acme-corp", "client:acme-corporation")]
+    fact_by_key = {
+        "client:acme": "f_1",
+        "client:acme-corp": "f_1",
+        "client:acme-corporation": "f_2",
+    }
+    summary = fact_level_summary(clusters, fact_by_key, total_facts=2)
+    assert summary["clusters"] == 1
+    assert summary["redundant_facts"] == 1
