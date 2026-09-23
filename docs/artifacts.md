@@ -518,15 +518,30 @@ Audited as `artifact.webhook.test`.
   sandboxed frame (`sandbox="allow-scripts"`, no referrer) of the reader
   host's read-only `GET /p/{share_id}/v/{number}/embed` — see *Security
   model* for why that one route, and only it, admits the main origin as a
-  parent. The frames use the viewer's reader-host session; a browser that
-  has none gets a small gate page that tells the modal, which then asks the
-  viewer to open the artifact once to sign in. The reader-host session
-  cookie is `SameSite=Lax`, so a framed request carries it only when the
-  publications host is **same-site** with the main origin (a subdomain of
-  the same registrable domain, same scheme — the usual
-  `hub.agnes.example.com` next to `agnes.example.com`). On a cross-site
-  pairing, instance-only artifacts always show the hint and the per-version
-  *Open* links are the way in; public artifacts render either way.
+  parent. The frames do **not** depend on the reader-host session cookie,
+  which a browser does not send into a frame whose top-level page is
+  another site: before each load the modal asks the main origin for
+  one-time codes (`POST /api/artifacts/{id}/embed-codes`, read level, at
+  most two versions) and frames `…/embed?c=<code>`. A code is single-use,
+  lives 120 seconds, is bound to the artifact, that one version, the
+  viewer and the reader host, is stored only as a hash in the coordination
+  backend and is never logged; the reader host spends it with a
+  get-and-delete, re-checks the viewer's current access and that the
+  artifact is not in the bin, and renders the preview for that one response
+  without setting any cookie (`Referrer-Policy: no-referrer` on the
+  response and `referrerpolicy="no-referrer"` on the frames keep it out of
+  any `Referer`). A proposal is codeable only by a manager or its author.
+  So the comparison works on any host pairing, same-site or not. A spent,
+  expired or refused code gets the same small gate page a signed-out frame
+  gets, which tells the modal to show its hint; a password-protected
+  artifact still needs its unlock (or manage level) — the code proves who
+  is asking, not the password. Without a code the embed behaves as before:
+  the reader-host session if the browser sends one, else the gate.
+  *Local stack:* the bundled e2e stack serves the reader host through Caddy
+  with `tls internal` (a self-signed certificate — see
+  `tests/e2e/publications/Caddyfile`), so the frames stay blank until the
+  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
+  once and accept the certificate.
 - Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
   evict silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
@@ -785,8 +800,9 @@ because the embed is a read-only preview that carries no live-data token.
 It sends **no** `X-Frame-Options` (the header cannot name one other origin;
 the route marks itself so the app-wide security-header middleware does not
 default `DENY` onto it). The sandbox stays exactly as it is, access is the
-version view's (reader session, proposal visibility), there is no reader
-menu, and it is not counted as a read. A signed-out or locked caller gets a
+version view's (reader session or a one-time embed code from the main
+origin, proposal visibility), there is no reader menu, and it is not counted
+as a read. A signed-out or locked caller gets a
 gate page framable by the same origin that only `postMessage`s its reason to
 that origin — never the sign-in page, whose handoff cannot run in a frame.
 Every other reader route keeps `frame-ancestors 'none'`/`'self'`. A reverse

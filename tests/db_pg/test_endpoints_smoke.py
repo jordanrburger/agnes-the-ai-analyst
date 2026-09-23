@@ -4694,6 +4694,10 @@ KNOWN_UNTESTED = {
     "DELETE /api/artifacts/{publication_id}/versions/{number}",
     "POST /api/artifacts/{publication_id}/versions/{number}/promote",
     "GET /api/artifacts/{publication_id}/diff/{spec}",
+    # Compare modal's one-time embed codes: needs a created artifact and a
+    # configured reader host; covered by tests/test_artifacts_embed_codes.py
+    # and the e2e side-by-side test in tests/e2e/publications/.
+    "POST /api/artifacts/{publication_id}/embed-codes",
     "GET /api/artifacts/{publication_id}/invitations",
     "POST /api/artifacts/{publication_id}/invitations",
     "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}",

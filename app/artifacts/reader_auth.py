@@ -104,6 +104,11 @@ HANDOFF_NONCE_TTL_SECONDS = 5 * 60
 #: How long a redeemable handoff code lives in the coordination backend.
 HANDOFF_CODE_TTL_SECONDS = 60
 
+#: How long a one-time embed code (compare modal, side by side) lives. Long
+#: enough for the modal to set both frame ``src`` attributes after the POST
+#: that minted them; a frame that has not loaded by then asks again.
+EMBED_CODE_TTL_SECONDS = 120
+
 
 def unlock_cookie_name(share_id: str) -> str:
     return f"{UNLOCK_COOKIE_PREFIX}{share_id}"

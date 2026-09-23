@@ -65,6 +65,10 @@ _GUEST_SECRET_BYTES = 24
 #: Coordination-backend key prefix for a pending handoff code.
 _HANDOFF_KEY_PREFIX = "publications:handoff:"
 
+#: Coordination-backend key prefix for a pending one-time embed code (the
+#: compare modal's side-by-side preview; ``POST /api/artifacts/{id}/embed-codes``).
+_EMBED_KEY_PREFIX = "publications:embed:"
+
 #: One hasher for the process. ``PasswordHasher`` holds only parameters and
 #: is safe to share; constructing one per call would be pure overhead.
 _hasher = PasswordHasher()
@@ -237,6 +241,15 @@ def handoff_key(code: str) -> str:
     then holds a value that cannot be replayed as a redemption.
     """
     return _HANDOFF_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def embed_code_key(code: str) -> str:
+    """The coordination-backend key a one-time embed code is stored under.
+
+    Same derivation as :func:`handoff_key` under its own prefix, so an embed
+    code can never be redeemed as a handoff code or the other way round.
+    """
+    return _EMBED_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
 def nonce_hash(nonce: str) -> str:

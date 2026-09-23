@@ -490,18 +490,55 @@
       // `/v/{n}/embed` (the one reader route that names this origin in its
       // `frame-ancestors`). Loaded only while that tab is showing, so the
       // Changes tab never pays for two document renders.
+      //
+      // The reader host's session cookie does not ride into a frame whose
+      // top-level page is another site, so each load first asks THIS origin
+      // for single-use, two-minute codes (`POST .../embed-codes`) and puts
+      // them in `?c=`. A code is spent by the frame's one request, so every
+      // (re)load mints fresh ones; `loadedPair` stops a tab switch from
+      // re-framing what is already showing.
       const frames = { from: $("pd-compare-frame-from"), to: $("pd-compare-frame-to") };
       const gate = $("pd-compare-gate");
       const gateText = $("pd-compare-gate-text");
       let sidePair = null;
+      let loadedPair = null;
+      let frameSeq = 0;
 
-      function loadFrames() {
+      function showGate(reason) {
+        if (!gate) return;
+        if (gateText) {
+          gateText.textContent = reason === "password"
+            ? "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison."
+            : "Open the artifact once to sign in on the reader host, then reopen this comparison.";
+        }
+        gate.hidden = false;
+      }
+
+      async function loadFrames() {
         if (!sidePair || !readerUrl || !panes.side || panes.side.hidden) return;
-        [["from", sidePair[0]], ["to", sidePair[1]]].forEach(function (p) {
+        const pair = sidePair.slice();
+        const key = pair.join("..");
+        if (loadedPair === key) return;
+        loadedPair = key;
+        const seq = ++frameSeq;
+        const numbers = Array.from(new Set(pair.map(Number)));
+        let codes = {};
+        try {
+          const res = await postJSON(base + "/embed-codes", { versions: numbers });
+          if (res.ok) codes = ((await res.json()) || {}).codes || {};
+        } catch (_) {
+          codes = {};
+        }
+        if (seq !== frameSeq) return;
+        [["from", pair[0]], ["to", pair[1]]].forEach(function (p) {
           const frame = frames[p[0]];
           if (!frame) return;
-          const src = readerUrl + "/v/" + encodeURIComponent(p[1]) + "/embed";
-          if (frame.getAttribute("src") !== src) frame.setAttribute("src", src);
+          const code = codes[String(p[1])];
+          // Without a code the frame falls back to the reader's own session
+          // (a same-site deployment) and, failing that, the gate page.
+          let src = readerUrl + "/v/" + encodeURIComponent(p[1]) + "/embed";
+          if (code) src += "?c=" + encodeURIComponent(code);
+          frame.setAttribute("src", src);
         });
       }
 
@@ -513,13 +550,10 @@
         const fromOurFrame = Object.keys(frames).some(function (k) {
           return frames[k] && e.source === frames[k].contentWindow;
         });
-        if (!fromOurFrame || !e.data || e.data.type !== "agnes-artifact-embed-gate" || !gate) return;
-        if (gateText) {
-          gateText.textContent = e.data.reason === "password"
-            ? "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison."
-            : "Open the artifact once to sign in on the reader host, then reopen this comparison.";
-        }
-        gate.hidden = false;
+        if (!fromOurFrame || !e.data || e.data.type !== "agnes-artifact-embed-gate") return;
+        // A spent or refused code lands here too: let the next load retry.
+        loadedPair = null;
+        showGate(e.data.reason);
       });
 
       function setSideLinks(a, b) {
