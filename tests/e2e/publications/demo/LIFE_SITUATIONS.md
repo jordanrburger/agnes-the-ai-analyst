@@ -184,16 +184,22 @@ their own tool is notified of reads, new versions, comments and proposals.
 **Steps**
 
 1. Be bob and open the announcement. Then be carol and open it.
-2. As the admin, open the artifact page and look at **Readers**.
-3. Webhook: follow `README.md` > Webhooks (HTTPS tunnel + `webhook_receiver.py`), re-run
-   the seed with `DEMO_WEBHOOK_URL`, then read the page or add a comment.
+2. As the admin, open the artifact page and look at **Access analytics**.
+3. Webhook: open https://webhook.site (it gives you a public https URL, no sign-up), paste
+   that URL into **Webhooks > Receiver URL** on the artifact page, press **Add webhook**,
+   then **Send test**. Then read the page as bob or add a comment. (An HTTPS tunnel plus
+   `webhook_receiver.py`, see `README.md` > Webhooks, works too and verifies signatures.)
 
 **What you should see**
 
-- Readers shows two readers, with the time of the last read and a count per version.
+- Access analytics shows two readers by name (Bob Sales, Carol Sales), total and unique
+  opens, the time of the last read and the version read.
 - The reader menu tells readers that reads are recorded.
-- The receiver prints an `artifact.changed` event with the kind (`read`, `version`,
-  `comment` or `proposal`) and "signature: valid".
+- **Send test** answers "Test delivered — HTTP 200" and webhook.site shows a request with
+  `"kinds":["test"]`.
+- Reading or commenting delivers an `artifact.changed` event with the kind (`read`,
+  `version`, `comment` or `proposal`) within a few seconds: only ids and the link, no
+  content.
 
 **Checklist**
 
