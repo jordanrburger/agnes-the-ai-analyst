@@ -373,7 +373,7 @@ app.add_typer(collections_app, name="collections")
 app.add_typer(graph_app, name="graph")
 # Retired `agnes facts …` verb — one release of grace. `hidden=True` keeps it
 # out of `--help` so nothing teaches it, while muscle memory and any script
-# written against the old name keep working. Remove with the 0138 view drop.
+# written against the old name keep working. Remove with the 0139 view drop.
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(issue_app, name="issue")
 app.add_typer(connectors_app, name="tools")

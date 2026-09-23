@@ -1525,12 +1525,12 @@ function _spSettingsPanelHtml(row) {
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">Name</span>
       <span class="ds-src__fact-v">${_esc(row.name || "")}</span>
-      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpRenameRow('${id}')">Rename</button></span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Rename</button></span>
     </div>
-    <div class="ds-rotate-row" id="sp-rename-row-${id}">
-      <input type="text" id="sp-rename-input-${id}" value="${_esc(row.name || "")}">
-      <button type="button" class="btn btn-primary" onclick="saveSpRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleSpRenameRow('${id}')">Cancel</button>
+    <div class="ds-rotate-row" id="rename-row-${id}">
+      <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
+      <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
+      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">${isSecretAuth ? "Client secret" : "Credential"}</span>
@@ -1636,35 +1636,48 @@ function _spSettingsPanelHtml(row) {
   </details>`;
 }
 
-function toggleSpRenameRow(id) {
-  const rowEl = document.getElementById(`sp-rename-row-${id}`);
+/* Generic rename affordance — SharePoint's own inline rename row (§2.1),
+   generalized so ANY connection with a stored name can be renamed, not
+   just SharePoint's. A half-finished Keboola connection left at its
+   generated "Untitled project <epoch>" name used to be reachable only
+   through Delete; this is the same UI pattern reused rather than
+   duplicated per source type — one function set, one `rename-row-${id}` /
+   `rename-input-${id}` DOM id pair, wired from both the SharePoint
+   Settings panel and the generic card's own Name fact. */
+function toggleRenameRow(id) {
+  const rowEl = document.getElementById(`rename-row-${id}`);
   if (!rowEl) return;
   setSourceOpen(id, true);
   rowEl.classList.toggle("show");
   if (rowEl.classList.contains("show")) {
-    const input = document.getElementById(`sp-rename-input-${id}`);
+    const input = document.getElementById(`rename-input-${id}`);
     if (input) input.focus();
   }
 }
 
 /* Overflow menu's `Rename…` (§2.1) — opens the Settings panel (a native
-   `<details>`, collapsed by default) and its inline rename row together,
-   rather than duplicating the form. */
-function openSpSettingsRename(id) {
+   `<details>`, collapsed by default) when the row has one (SharePoint),
+   and its inline rename row together, rather than duplicating the form.
+   A generic (non-SharePoint) row has no Settings `<details>` to open, so
+   the querySelector below simply finds none and this falls through to
+   toggling the rename row alone. */
+function openSettingsRename(id) {
   setSourceOpen(id, true);
   const details = document.querySelector(`#ds-conn-${id} .ds-src__panel--settings`);
   if (details) details.open = true;
-  const rowEl = document.getElementById(`sp-rename-row-${id}`);
+  const rowEl = document.getElementById(`rename-row-${id}`);
   if (rowEl && !rowEl.classList.contains("show")) rowEl.classList.add("show");
-  const input = document.getElementById(`sp-rename-input-${id}`);
+  const input = document.getElementById(`rename-input-${id}`);
   if (input) input.focus();
 }
 
 /* `PUT /api/admin/source-connections/{id}` — a bare `{name}` body carries
    forward every other field (config, confirmed scopes, extraction schedule
-   state) unchanged, same contract `agnes admin connection rename` uses. */
-async function saveSpRename(id) {
-  const input = document.getElementById(`sp-rename-input-${id}`);
+   state) unchanged, same contract `agnes admin connection rename` uses.
+   Generic across source types: the endpoint itself never distinguished
+   SharePoint from any other connection. */
+async function saveRename(id) {
+  const input = document.getElementById(`rename-input-${id}`);
   if (!input) return;
   const name = input.value.trim();
   if (!name) {
@@ -1681,7 +1694,7 @@ async function saveSpRename(id) {
     const body = await r.json().catch(() => ({}));
     if (r.ok) {
       showToast("Connection renamed.", true);
-      const rowEl = document.getElementById(`sp-rename-row-${id}`);
+      const rowEl = document.getElementById(`rename-row-${id}`);
       if (rowEl) rowEl.classList.remove("show");
       await loadConnections();
     } else {
@@ -2032,6 +2045,16 @@ function _connectionCardHtml(row) {
     : row.source_type === "sharepoint"
     ? _sharepointFactsHtml(row)
     : `
+    <div class="ds-src__fact">
+      <span class="ds-src__fact-k">Name</span>
+      <span class="ds-src__fact-v">${name}</span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Rename</button></span>
+    </div>
+    <div class="ds-rotate-row" id="rename-row-${id}">
+      <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
+      <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
+      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+    </div>
     <div class="ds-src__fact">
       <span class="ds-src__fact-k" title="Where Agnes reads this project's storage token from.">Storage token</span>
       <span class="ds-src__fact-v">${_secretBadgeHtml(row)}</span>
@@ -5390,7 +5413,17 @@ async function _loadWizardTables(connId) {
 async function finishWizard() {
   await closeWizard();
   if (_wizardSource === "snowflake") {
-    window.location.reload();
+    // Strip ?add=1 first: a plain reload() keeps the query string, and
+    // `?add=1` re-enters this same deep link on load — reopening an empty
+    // wizard on top of the page an admin just finished adding a source to.
+    const url = new URL(window.location.href);
+    const hadAddParam = url.searchParams.has("add");
+    url.searchParams.delete("add");
+    if (hadAddParam) {
+      window.location.replace(url.toString());
+    } else {
+      window.location.reload();
+    }
   }
 }
 
@@ -6390,23 +6423,32 @@ function _sourceMenuItems(row) {
   // Facts/Access panels, Settings › Legacy tools / Credential).
   if (row.source_type === "sharepoint") {
     return `
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); openSpSettingsRename('${id}')">Rename…</button>
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); openSettingsRename('${id}')">Rename…</button>
     <button type="button" class="apg-menu__item" role="menuitem" data-role="test" onclick="closeSourceMenu(); testSpConn('${id}')">Test connection</button>
     <a class="apg-menu__item" role="menuitem" href="/admin/extraction" onclick="closeSourceMenu()">Open fleet view</a>
     <div class="apg-menu__sep"></div>
     <button type="button" class="apg-menu__item apg-menu__item--danger" role="menuitem" onclick="closeSourceMenu(); deleteConn('${id}')">Delete source</button>`;
   }
   const isDefault = row.is_default === true || row.is_default === 1;
+  const isKeboola = row.source_type === "keboola";
   const hasMaster = row.has_master_secret === true;
+  const hasStorageToken = row.has_secret === true;
   const chatOn = row.has_chat_tools === true;
+  // Rotate storage token / Semantic-layer token / Make default project are
+  // Keboola-only concepts (a Storage API token, a Metastore master token, a
+  // multi-project default) — pruned here the same way SharePoint's branch
+  // above prunes its own menu, so a Snowflake/Databricks/BigQuery/Jira/local
+  // row does not offer an action it cannot honor.
   return `
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleBrowse('${id}')">Add tables…</button>
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRenameRow('${id}')">Rename…</button>
     <button type="button" class="apg-menu__item" role="menuitem" data-role="test" onclick="closeSourceMenu(); testConn('${id}')">Test connection</button>
     <div class="apg-menu__sep"></div>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">Rotate storage token</button>
+    ${isKeboola ? `
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">${hasStorageToken ? "Rotate storage token" : "Set token"}</button>
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleMasterToken('${id}')">Semantic-layer token <span class="note">${hasMaster ? "set" : "not set"}</span></button>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleChatTools('${id}', ${chatOn ? "true" : "false"})">${chatOn ? "Turn off chat tools" : "Turn on chat tools"} <span class="note">${chatOn ? "on" : "off"}</span></button>
-    ${isDefault ? "" : `
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleChatTools('${id}', ${chatOn ? "true" : "false"})">${chatOn ? "Turn off chat tools" : "Turn on chat tools"} <span class="note">${chatOn ? "on" : "off"}</span></button>` : ""}
+    ${(isDefault || !isKeboola) ? "" : `
     <div class="apg-menu__sep"></div>
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); setDefaultConn('${id}')">Make default project</button>`}
     <div class="apg-menu__sep"></div>

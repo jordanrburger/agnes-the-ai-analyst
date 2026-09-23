@@ -5098,6 +5098,51 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _rebuild_keboola_remote_extract() -> str | None:
+    """Refresh ``extracts/keboola/extract.duckdb``'s `remote` surface AND the
+    analytics master views over it; return a note for the response.
+
+    Called after a ``query_mode='remote'`` Keboola row is registered. Unlike
+    the Databricks/Snowflake extracts (built solely from ``remote`` rows,
+    and optional there), a Keboola remote row's ``kbc*.<bucket>.<table>``
+    view is its ONLY query path — so this makes the row queryable
+    synchronously, rather than waiting for the next scheduler tick's bare
+    sweep (see ``app.api.sync._run_sync``, which now folds ``remote`` rows
+    into that sweep too — #2624).
+
+    Devin review on #2624/#2711 (BUG_..._0001): rewriting the extract alone
+    is not enough — analysts query the MASTER view in ``analytics.duckdb``,
+    which only ``SyncOrchestrator.rebuild()`` creates from the extract's
+    ``_meta``. Mirrors ``_materialize_bigquery_extract``, the one other
+    synchronous-registration path that already does both steps.
+
+    Never raises: the registry row is already committed and correct, and the
+    only thing a failure here costs is the view being stale until the next
+    sweep. Surfacing it as a 500 would tell the admin their registration
+    failed when it did not.
+    """
+    try:
+        from connectors.keboola.extract_init import rebuild_from_registry
+
+        result = rebuild_from_registry()
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("keboola remote extract rebuild failed: %s", e)
+        return "Registered. The kbc remote extract could not be rebuilt; see server logs."
+    if result.get("skipped"):
+        return None
+    errors = result.get("errors") or []
+    try:
+        from src.orchestrator import SyncOrchestrator
+
+        SyncOrchestrator().rebuild()
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("keboola remote extract rebuilt but master-view rebuild failed: %s", e)
+        return "Registered. The extract was rebuilt but the master view could not be; see server logs."
+    if errors:
+        return f"Registered. Keboola extract rebuilt with {len(errors)} error(s); see server logs."
+    return None
+
+
 def _databricks_default_catalog(connection_id: str | None) -> str:
     """Resolve the default catalog a schema-only ``bucket`` (no dotted
     ``catalog.schema``) falls back on.
@@ -6881,6 +6926,14 @@ def register_table(
         status_label = (
             "registered" if _source_type_has_real_configuration(request.source_type) else "registered_unverified"
         )
+        if request.source_type == "keboola" and request.query_mode == "remote":
+            # Unlike Databricks/Snowflake, a Keboola remote row's `kbc*` view
+            # is its ONLY query path — so this rebuild is what makes the row
+            # queryable at all, not merely an optional local join target.
+            # Best-effort: the row stays registered even if the rebuild
+            # fails (message-only, no 500) — the next scheduled sweep (which
+            # now also reaches `remote` rows, #2624) retries it.
+            message = _rebuild_keboola_remote_extract()
         if request.source_type == "databricks" and request.query_mode == "remote":
             # A remote Databricks row is queryable the moment it is registered
             # — `agnes query --remote` reads the registry directly and ships

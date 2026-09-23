@@ -978,7 +978,7 @@ def list_ingest_runs(
 # drift — a route added later is aliased automatically and there is no second
 # list to forget.
 #
-# Remove together with the 0138 compatibility-view drop.
+# Remove together with the 0139 compatibility-view drop.
 # ---------------------------------------------------------------------------
 legacy_router = APIRouter(
     prefix="/api/facts",

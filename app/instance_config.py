@@ -593,7 +593,7 @@ def feature_enabled(*keys: str, env_var: str | None = None, default: bool = Fals
 #: `instance.yaml` or `.env` written against the old spelling keeps working
 #: through the upgrade instead of silently falling back to the default — which,
 #: for `graph.enabled`, means the whole graph going dark on an instance that
-#: had deliberately switched it on. Remove with the 0138 view drop.
+#: had deliberately switched it on. Remove with the 0139 view drop.
 LEGACY_CONFIG_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("graph", "enabled"): ("facts", "enabled"),
     ("graph", "visibility_mode"): ("facts", "visibility_mode"),

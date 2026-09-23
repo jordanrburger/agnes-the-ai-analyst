@@ -3158,7 +3158,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}
 - /api/issues/{issue_id}/screenshot
 - /api/issues/{issue_id}/attachments/{attachment_id}
+- /api/issues/{issue_id}/uploads/{upload_id}
 - /api/issues/{issue_id}/comments
+- /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
@@ -3230,6 +3232,30 @@ and the thread says which by naming the file in the picture's place. Only
 allowlisted image types are served with their own media type and shown
 inline — everything else, `image/svg+xml` included, is handed back as
 `application/octet-stream` with a download disposition.
+
+`POST /api/issues/{issue_id}/comments/{comment_id}/uploads?filename=&media_type=`
+(reporter or admin, on a comment they wrote themselves) attaches one file to
+a comment that already exists. The body is the raw file and the
+`Content-Type` must be `application/octet-stream` — not
+`multipart/form-data`, and that is what stands in for a CSRF token: a
+cross-origin HTML form cannot set that type or send a raw binary body, so the
+request is preflighted rather than simple. The file's own type travels as the
+`media_type` query parameter, where it is data rather than a transport
+instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
+allowlist on the way in (a log or a zip is the commonest attachment after a
+screenshot), `413 upload_too_large` pointing at email for anything over.
+`GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
+one back with the same allowlist, headers and 404 posture as the inbound
+attachment route above. **A separate route segment from `/attachments/` on
+purpose**: the two read different tables, and an id minted here may equal a
+tracker's, so one route trying both would authorize a file with the other
+direction's rules.
+
+`POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
+(default `0`) saying how many uploads are coming on follow-up requests. It is
+what stops the outbound mirror sending the comment before its files exist —
+the same deferral, and the same deadline, as `expect_screenshot` on the
+report.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -3790,7 +3816,29 @@ caller's unsaved copy, narrowed to the patchable keys and used only to build
 the prompt. With no AI credential configured the endpoint answers
 `503 builder_llm_unavailable` and the form stays fully usable by hand.
 
+`POST /api/agents/{agent_id}/builder/engine-reply` (owner only) is the
+engine-backed builder's half of the same contract. The `/agents` page
+prefers a real chat session on the turn engine (`POST /api/chat/sessions`
+with `profile: "agent-builder"` and a `profile_context` of
+`{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
+default agent — never as the agent being edited); the assistant's reply
+streams over the ordinary WebSocket. The assistant hands its configuration
+over through the `agent_builder_propose` MCP tool (its one output channel —
+the tool posts `{patch}` here under the caller's own credential), or, as the
+fallback the profile allows, by ending the reply with a fenced
+`builder_patch` block. The page posts each tool call's argument and each final
+reply here as `{patch?, text?, config, plugin_candidates}` and the server does
+the parsing: `patch` wins over a trailer in `text`, `next_actions` and the
+engine's `sources` trailer are stripped, the same sanitizer as the turn
+endpoint runs (with `plugin_candidates` omitted — the tool has no picker to
+consult — plugin ids pass through for the page's own call to gate), and the
+answer is the same `{reply, patch, agent, suggestions, slots, engine}`
+envelope with `engine: "engine"` and `agent` always `null` — there is no
+`apply` on this path; Save is the only write. When the session cannot be
+opened (chat disabled, no chat grant), the page falls back to `builder/turn`.
+
 - /api/agents/{agent_id}/builder/turn
+- /api/agents/{agent_id}/builder/engine-reply
 ### `/api/sharing` — Owner-initiated sharing of Library items
 
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator

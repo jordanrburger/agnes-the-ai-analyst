@@ -743,6 +743,13 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    # The `/agents` builder conversation's one output channel: the model
+    # proposes a configuration patch for the agent being built and the page
+    # fills its panel from the call. Chat-only by nature (it addresses the
+    # unsaved draft of a builder session); its REST twin is
+    # POST /api/agents/{agent_id}/builder/engine-reply, web-only for the same
+    # reason. Read-only: it writes nothing — Save is the owner's click.
+    "agent_builder_propose",
     # The non-admin counterpart to `admin_job_get` — reads back the status/
     # result of the caller's OWN `agent_response` job (owner-scoped, no
     # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
@@ -964,7 +971,17 @@ GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
 #: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
 #: router, so it is gated exactly like its six siblings.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention", "agent_job_get"}
+    {
+        "agent_list",
+        "agent_ask",
+        "agent_usage",
+        "agent_runs",
+        "agent_run_get",
+        "agent_attention",
+        "agent_job_get",
+        # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
+        "agent_builder_propose",
+    }
 )
 
 
@@ -987,7 +1004,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: unconditionally, so nothing advertises a name we no longer want taught.
 #: Callable-but-unlisted reuses the mechanism the feature gate already relies
 #: on ("hidden only, never unregistered"), rather than inventing a second one.
-#: Remove together with the 0138 compatibility-view drop.
+#: Remove together with the 0139 compatibility-view drop.
 RETIRED_TOOL_ALIASES: dict[str, str] = {
     "fact_search": "graph_search",
     "fact_type_map": "graph_type_map",
@@ -3435,6 +3452,7 @@ def register_foundation_tools(
         description: str = "",
         category: str = "",
         video_url: str = "",
+        access: str = "",
     ) -> dict:
         """Edit the metadata of an owned Flea Market entity (owner or admin).
 
@@ -3450,6 +3468,19 @@ def register_foundation_tools(
             description: New description (empty = unchanged).
             category:    New category, case-insensitive (empty = unchanged).
             video_url:   New demo-video URL (empty = unchanged).
+            access:      ``"private"`` or ``"everyone"`` (empty = unchanged).
+                         private→everyone re-enters guardrail review and lands
+                         on ``pending``, never straight to ``approved``;
+                         everyone→private is a plain, review-free visibility
+                         flip. Refused on an archived entity, and refused when
+                         privatizing an organization-published entity (change
+                         publisher attribution back to the owner first).
+                         MUST be passed alone — not combined with
+                         description/category/video_url (or, on the CLI/REST
+                         form, a bundle/photo replacement) in the same call.
+                         Call this tool a second time for the other fields;
+                         combining them errors with
+                         ``access_change_must_be_standalone``.
 
         Returns the updated entity ``{"id", "version", …}``.
         """
@@ -3460,10 +3491,18 @@ def register_foundation_tools(
             data["category"] = category
         if video_url:
             data["video_url"] = video_url
+        if access:
+            data["access"] = access
         if not data:
             return {
                 "error": "nothing_to_update",
-                "hint": "Pass at least one of description / category / video_url.",
+                "hint": "Pass at least one of description / category / video_url / access.",
+            }
+        if access and len(data) > 1:
+            return {
+                "error": "access_change_must_be_standalone",
+                "hint": "access must be the only field changed in this call — "
+                "call store_update again for description/category/video_url.",
             }
         async with httpx.AsyncClient() as c:
             r = await c.put(
@@ -5428,6 +5467,54 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def agent_builder_propose(agent_id: str, patch: dict) -> dict:
+        """Propose configuration for the agent you are building in THIS builder session.
+
+        The owner is looking at a configuration panel next to the
+        conversation; this is the one way to change it. ``patch`` holds ONLY
+        the fields you are changing: ``name``, ``role``, ``instructions``
+        (the agent's system prompt), ``tone`` (concise|friendly|formal|
+        playful), ``greeting``, ``knowledge`` (list of knowledge-source ids
+        from the session context), ``plugins`` (list of capability ids),
+        ``surfaces`` (object of web/slack/telegram/cli/mcp to booleans).
+        Anything else — ``status``, scope modes, budgets — is the owner's
+        decision and is dropped. Ids the owner cannot reach are dropped too.
+
+        Nothing is written: the panel fills in at once and the owner saves
+        with a click. Returns ``{accepted, slots, note}`` — ``accepted`` is
+        the patch after sanitizing, ``slots`` what the draft still needs.
+        Mirrors ``POST /api/agents/{agent_id}/builder/engine-reply`` (web
+        builder only; there is no CLI form because the draft lives on the
+        page). Requires an interactive session credential, like agent_list.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/agents/{agent_id}/builder/engine-reply",
+                json={"patch": patch},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            body = r.json()
+            accepted = dict(body.get("patch") or {})
+            # Capability ids cannot be verified on this call: the picker list
+            # they are checked against lives on the page, which gates them on
+            # its own pass. Reporting them as accepted would let the model tell
+            # the owner a capability is on when the panel dropped it.
+            unverified: dict = {}
+            if "plugins" in accepted:
+                unverified["plugins"] = accepted.pop("plugins")
+            note = "Shown to the owner in the configuration panel; nothing is saved until they click Save."
+            if unverified:
+                note += " Capability ids are checked by the page against its picker; the panel shows the result."
+            return {
+                "accepted": accepted,
+                "unverified": unverified,
+                "slots": body.get("slots") or [],
+                "note": note,
+            }
 
     @tool(read_only=False, open_world=True)
     async def agent_ask(slug: str, prompt: str, timeout_s: int = 120) -> dict:

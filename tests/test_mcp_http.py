@@ -464,7 +464,7 @@ class TestToolRegistration:
             # `tools/list` unconditionally (see RETIRED_TOOL_ALIASES and
             # test_retired_graph_tool_aliases_are_never_advertised), so they
             # are part of the REGISTERED set without being advertised.
-            # Removed with the 0138 compatibility-view drop.
+            # Removed with the 0139 compatibility-view drop.
             "fact_search",
             "fact_neighbors",
             "fact_edges",
@@ -632,6 +632,7 @@ class TestToolRegistration:
             # job's status/result — the counterpart to `admin_job_get` for a
             # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
             "agent_job_get",
+            "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.

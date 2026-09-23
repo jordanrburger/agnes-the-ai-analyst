@@ -9,10 +9,10 @@ import json
 import logging
 import os
 import subprocess
+from datetime import UTC
 from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers: local bare repo as a fake "remote"
@@ -98,7 +98,7 @@ def clean_env(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     # Reset the shared system DB connection so it picks up the new DATA_DIR.
-    import src.db as db
+    from src import db
 
     if getattr(db, "_system_db_conn", None) is not None:
         try:
@@ -158,12 +158,12 @@ def test_registry_crud(clean_env):
         assert len(rows) == 1
         assert rows[0]["name"] == "Foo v2"
 
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         repo.update_sync_status(
             "foo",
             commit_sha="abc123",
-            synced_at=datetime.now(timezone.utc),
+            synced_at=datetime.now(UTC),
         )
         row = repo.get("foo")
         assert row["last_commit_sha"] == "abc123"
@@ -174,7 +174,7 @@ def test_registry_crud(clean_env):
         repo.update_sync_status("foo", error="boom")
         assert repo.get("foo")["last_error"] == "boom"
         # Success after error clears it
-        repo.update_sync_status("foo", commit_sha="def456", synced_at=datetime.now(timezone.utc))
+        repo.update_sync_status("foo", commit_sha="def456", synced_at=datetime.now(UTC))
         assert repo.get("foo")["last_error"] is None
 
         repo.unregister("foo")
@@ -425,8 +425,8 @@ def test_is_valid_ref():
 
 
 def test_sync_spec_rejects_branch_and_ref_together(clean_env, fake_remote):
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -442,8 +442,8 @@ def test_sync_spec_rejects_branch_and_ref_together(clean_env, fake_remote):
 
 
 def test_sync_spec_rejects_invalid_ref_format(clean_env, fake_remote):
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -461,8 +461,8 @@ def test_sync_spec_rejects_invalid_ref_format(clean_env, fake_remote):
 def test_sync_one_pinned_tag_stays_when_remote_moves(clean_env, fake_remote):
     """A tag pin resolves via the same fetch+reset path as branch, and stays
     fixed across syncs even after the remote's default branch moves on."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     tag_sha = _add_tag(fake_remote, "v1.0.0")
@@ -490,8 +490,8 @@ def test_sync_one_pinned_tag_stays_when_remote_moves(clean_env, fake_remote):
 def test_sync_one_pinned_sha_stays_when_remote_moves(clean_env, fake_remote):
     """A commit-SHA pin stays fixed across syncs even after the remote's
     default branch moves forward past it."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     pinned_sha = fake_remote["sha"]
@@ -521,8 +521,8 @@ def test_sync_one_pinned_sha_mismatch_fails_and_keeps_previous_checkout(clean_en
     """An unreachable SHA pin fails the sync (RuntimeError) and leaves the
     previously-synced working tree exactly as it was — same contract as any
     other sync failure."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -1458,6 +1458,35 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     assert body["action"] == "clone"
 
 
+def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
+    """A ValueError from sync_one is bad-input-shaped and should be a 400,
+    not the generic 500 RuntimeError gets."""
+    client = seeded_app["client"]
+    token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    from src.db import get_system_db
+    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
+
+    conn = get_system_db()
+    try:
+        MarketplaceRegistryRepository(conn).register(
+            id="bad-input-row", name="Bad Input", url="https://example.invalid/repo.git", branch="main"
+        )
+    finally:
+        conn.close()
+
+    import app.api.marketplaces as marketplaces_mod
+
+    def _raise_value_error(marketplace_id):
+        raise ValueError("bad config value")
+
+    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise_value_error)
+
+    r = client.post("/api/marketplaces/bad-input-row/sync", headers=token_headers)
+    assert r.status_code == 400, r.text
+    assert "bad config value" in r.json()["detail"]
+
+
 def test_api_sync_nonexistent_returns_404(seeded_app):
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
@@ -1466,7 +1495,7 @@ def test_api_sync_nonexistent_returns_404(seeded_app):
 
 
 def test_api_sync_builtin_returns_409(seeded_app):
-    """"Sync now" on a built-in row is refused, not attempted.
+    """ "Sync now" on a built-in row is refused, not attempted.
 
     Built-in rows carry a `builtin://` sentinel URL. Before the guard, this
     endpoint passed it to git — which failed with "remote helper 'builtin'
@@ -1554,8 +1583,8 @@ def test_api_requires_admin(seeded_app):
 
 
 def test_delete_marketplace_dir(clean_env):
-    from src.marketplace import delete_marketplace_dir
     from app.utils import get_marketplaces_dir
+    from src.marketplace import delete_marketplace_dir
 
     target = get_marketplaces_dir() / "foo"
     target.mkdir(parents=True)

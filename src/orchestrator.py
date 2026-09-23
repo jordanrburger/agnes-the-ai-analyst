@@ -30,8 +30,6 @@ analytics connection is opened.
 import contextlib
 import hashlib
 import logging
-
-from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 import os
 import threading
 from collections.abc import Iterator
@@ -53,6 +51,7 @@ from src.orchestrator_security import (
 from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
 from src.remote_attach_gate import RemoteAttachGate
 from src.sql_ident import quote_ident
+from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +125,10 @@ def _capture_orchestrator_exception(exc: BaseException, **props) -> None:
 # orchestrator and the extractors share the same regex (#81 Group D).
 # The local names are kept as aliases so existing call sites need no
 # rename — they import from a single source of truth now.
-from src.identifier_validation import (  # noqa: E402
-    _SAFE_IDENTIFIER,  # noqa: F401  (re-exported for any historical caller)
+from src.identifier_validation import (
+    _SAFE_IDENTIFIER,
 )
-from src.identifier_validation import (  # noqa: E402
+from src.identifier_validation import (
     validate_identifier as _validate_identifier,
 )
 
@@ -1728,7 +1727,24 @@ class SyncOrchestrator:
                 from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                 token = resolve_snowflake_token_for_token_env(token_env)
-            if not token:
+                if not token:
+                    token = resolve_remote_attach_token(token_env)
+            elif token_env and extension == "keboola":
+                # #2624/#2711 (Devin review — BUG + SEC): shared with the
+                # read-only query path's replay of the same row
+                # (`src.db._reattach_remote_extensions`), so the two can
+                # never drift apart on which credential a Keboola alias
+                # resolves to. For a connection-scoped alias
+                # (`kbc_<connection_id>`) this DELIBERATELY does not fall
+                # through to the generic env/named-secret resolver below —
+                # every Keboola `_remote_attach` row shares the same literal
+                # `token_env`, so a fallback would silently ATTACH a named
+                # connection's URL with the GLOBAL project's token (CWE-668)
+                # instead of skipping the ATTACH.
+                from connectors.keboola.remote_attach import resolve_keboola_attach_token
+
+                token = resolve_keboola_attach_token(alias, token_env, fallback=resolve_remote_attach_token)
+            elif token_env:
                 token = resolve_remote_attach_token(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)
@@ -2098,8 +2114,7 @@ class SyncOrchestrator:
                         # a frozen entry for a corrupt file is not
                         # (2026-09-08 review finding).
                         reason = (
-                            f"{len(rejected)} partition file(s) failed verification this pass "
-                            f"(first: {rejected[0]})"
+                            f"{len(rejected)} partition file(s) failed verification this pass (first: {rejected[0]})"
                             if rejected
                             else "the directory published nothing this pass"
                         )

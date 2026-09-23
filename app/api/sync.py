@@ -1411,6 +1411,30 @@ def _run_sync(
             # bare sweep materializes every source's rows — so this is the two
             # halves of one pass agreeing, not a new policy.
             table_configs = repo.list_local(source_type_filter) if source_type_filter else repo.list_local()
+            # #2624: `list_local()` only ever returns `query_mode='local'`
+            # rows, so a Keboola `remote` (live) row never reached this pass
+            # at all — the extractor subprocess below only knows how to
+            # (re)create a row's `_meta` entry and view from what it is
+            # handed, so an unreached remote row's `kbc*` view and
+            # `_remote_attach` row were never (re)created by the bare sweep,
+            # only by an explicit `{tables: [...]}` trigger. Unlike a
+            # Databricks/Snowflake remote row (served live at query time by
+            # the warehouse path, independent of any local extract), a
+            # Keboola remote row's `kbc*` view IS its only query path, so it
+            # needs the same periodic refresh a local row gets — a bucket or
+            # table renamed/dropped upstream must still be able to update or
+            # remove the view. Folded in here (rather than a separate pass)
+            # so the existing per-connection grouping / due-check / merge
+            # logic below treats a remote row exactly like a local one.
+            if source_type_filter in (None, "keboola"):
+                _already_covered = {_registry_row_key(tc) for tc in table_configs}
+                for _row in registry_rows:
+                    if (
+                        _is_keboola_row(_row)
+                        and (_row.get("query_mode") or "local") == "remote"
+                        and _registry_row_key(_row) not in _already_covered
+                    ):
+                        table_configs.append(_row)
             # Without this filter, every scheduler tick would re-sync
             # every table regardless of its sync_schedule cadence,
             # making the field a no-op at trigger time. Tables with
@@ -1481,7 +1505,15 @@ def _run_sync(
         run_extractor_subprocess = bool(keboola_configs) and keboola_extract_in_scope
         # Independent of the Keboola predicate — see the custom-connector block
         # below for why.
-        run_custom_connectors = bool(table_configs)
+        #
+        # Devin review on #2624/#2711 (BUG_..._0003): `table_configs` can now
+        # carry `query_mode='remote'` Keboola rows too (folded in above), and
+        # `bool(table_configs)` doesn't distinguish those from `local` ones —
+        # a pass with only a due remote row (no local row at all) used to
+        # launch every mounted custom connector for nothing. The gate is
+        # explicitly "any LOCAL row", per the comment at this block's other
+        # use below — never widen it back to "any row".
+        run_custom_connectors = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
         if not run_extractor_subprocess:
             logger.info(
                 "No local-mode tables to sync for source_type=%s "
@@ -1508,9 +1540,12 @@ def _run_sync(
             # attributed row: on a multi-connection instance the global
             # pair belongs to a DIFFERENT project, and using it would
             # silently extract the wrong data rather than fail loudly.
-            _by_connection: dict = {}
-            for _tc in keboola_configs:
-                _by_connection.setdefault(_tc.get("connection_id"), []).append(_tc)
+            # Shared with `connectors.keboola.extract_init.rebuild_from_
+            # registry` (the synchronous at-registration rebuild) so the two
+            # dispatch paths can never disagree about grouping or ordering.
+            from connectors.keboola.extract_init import group_keboola_rows_by_connection
+
+            _by_connection = group_keboola_rows_by_connection(keboola_configs)
 
             # Every group writes the SAME extracts/keboola/extract.duckdb,
             # and extractor.run()'s default mode rebuilds it from scratch
