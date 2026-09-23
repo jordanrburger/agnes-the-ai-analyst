@@ -19,8 +19,8 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
@@ -58,9 +58,9 @@ def published(pg_engine, config, monkeypatch):
     """A real artifact, in Postgres, readable over the reader host."""
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
-    from src.repositories.design_systems_pg import DesignSystemsPgRepository
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
     _upgrade(pg_engine)
     with pg_engine.begin() as conn:
@@ -119,7 +119,6 @@ def published(pg_engine, config, monkeypatch):
         return {"id": COMMENTER, "name": "Dana"} if request.headers.get("x-test-user") == COMMENTER else None
 
     monkeypatch.setattr(reader_auth, "_viewer_user", _viewer)
-    monkeypatch.setattr(reader_auth, "_viewer_is_view_as", lambda request, host: False)
     monkeypatch.setattr(
         reader_auth, "reader_level", lambda user, pub: "contribute" if user.get("id") == COMMENTER else "read"
     )
