@@ -6,8 +6,8 @@
 Agnes only delivers to a public https URL (SSRF guard), so put an HTTPS
 tunnel of your choice in front of this port and register the tunnel URL -
 see README.md -> Webhooks. If DEMO_WEBHOOK_SECRET holds the secret the seed
-printed, each delivery's `x-agnes-signature` is verified: the HMAC-SHA256
-key is sha256(secret) as hex, over the raw body.
+printed, each delivery's `x-agnes-signature` is verified: HMAC-SHA256 of the
+raw body, keyed with the secret itself.
 """
 
 import argparse
@@ -26,8 +26,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         verdict = "unchecked (DEMO_WEBHOOK_SECRET not set)"
         if SECRET:
-            key = hashlib.sha256(SECRET.encode()).hexdigest().encode()
-            expected = "sha256=" + hmac.new(key, body, hashlib.sha256).hexdigest()
+            expected = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
             ok = hmac.compare_digest(expected, self.headers.get("x-agnes-signature", ""))
             verdict = "valid" if ok else "INVALID"
         try:

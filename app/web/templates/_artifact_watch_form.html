@@ -1,0 +1,53 @@
+{#
+  The "watch channel" form — shared by the Watch panel on the artifact detail
+  page (`aw_mode = 'watch'`: pick one of your channels or make one inline,
+  then choose the events) and the /me/artifact-watches page
+  (`aw_mode = 'channel'`: only the new-channel part). Filled and driven by
+  js/artifact_watch.js — your channels, your runnable agents and the surfaces
+  you have linked all come from the API, so the markup only carries fields.
+#}
+<div class="aw-form" data-aw-form data-aw-mode="{{ aw_mode }}">
+  {% if aw_mode == 'watch' %}
+  <div class="aw-row">
+    {{ ds.drawer_select(id='aw-channel', label='Deliver through', options=[{'value': '', 'label': 'Loading your channels…'}]) }}
+  </div>
+  {% endif %}
+  <div class="aw-new" data-aw-new{% if aw_mode == 'watch' %} hidden{% endif %}>
+    {{ ds.drawer_field(id='aw-name', label='Channel name', placeholder='My policy agent', attrs='maxlength="64"') }}
+    <fieldset class="aw-choice" data-aw-kind>
+      <legend>What happens</legend>
+      <label class="aw-choice__opt"><input type="radio" name="aw-kind" value="agent" checked> Run my agent</label>
+      <label class="aw-choice__opt"><input type="radio" name="aw-kind" value="url"> Notify a URL</label>
+    </fieldset>
+    <div class="aw-agent" data-aw-agent-fields>
+      {{ ds.drawer_select(id='aw-agent', label='Agent', options=[{'value': '', 'label': 'Loading your agents…'}]) }}
+      {{ ds.drawer_field(id='aw-instruction', label='Instruction', type='textarea',
+                         placeholder='When the policy changes, summarize what changed and tell me whether it affects my team.',
+                         attrs='rows="4" maxlength="4000"') }}
+      {{ ds.drawer_select(id='aw-deliver-to', label='Send the answer to', options=[{'value': 'agnes', 'label': 'Agnes (notification + session history)'}]) }}
+    </div>
+    <div class="aw-url" data-aw-url-fields hidden>
+      {{ ds.drawer_field(id='aw-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes') }}
+    </div>
+    {{ ds.drawer_select(id='aw-digest', label='Bundle changes', selected='15', options=[
+         {'value': '0', 'label': 'Deliver each change right away'},
+         {'value': '15', 'label': 'Every 15 minutes'},
+         {'value': '60', 'label': 'Every hour'},
+         {'value': '1440', 'label': 'Once a day'},
+       ]) }}
+    <p class="aw-note" data-aw-agent-note hidden></p>
+  </div>
+  {% if aw_mode == 'watch' %}
+  <fieldset class="aw-choice" data-aw-events>
+    <legend>Tell me about</legend>
+    <label class="aw-choice__opt"><input type="checkbox" value="version" checked> New version</label>
+    <label class="aw-choice__opt"><input type="checkbox" value="comment"> Comment</label>
+    <label class="aw-choice__opt"><input type="checkbox" value="proposal"> Proposal</label>
+    <label class="aw-choice__opt"><input type="checkbox" value="feedback"> Feedback</label>
+  </fieldset>
+  {% endif %}
+  <p class="aw-err" data-aw-err hidden></p>
+  <div class="aw-row">
+    {{ ds.button('Watch this artifact' if aw_mode == 'watch' else 'Create channel', variant='primary', size='sm', attrs='data-aw-submit') }}
+  </div>
+</div>

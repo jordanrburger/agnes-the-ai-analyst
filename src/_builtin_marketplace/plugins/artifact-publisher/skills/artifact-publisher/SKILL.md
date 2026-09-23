@@ -599,9 +599,9 @@ read,version,comment,proposal,feedback]`) to have Agnes POST one `artifact.chang
 event — `{event, artifact_id, url, kinds, ts, event_id}`, no content —
 whenever something happens; the receiver reads details back through the
 API. `event_id` is stable across delivery retries, so de-duplicate on it. The response's
-`secret` is shown exactly once: the receiver verifies a delivery by hashing
-it (`sha256(secret)`) and HMAC-SHA256-ing the raw body with that as the key,
-comparing against the `x-agnes-signature` header. `artifact_webhook_list`
+`secret` is shown exactly once and is the signing key: the receiver
+HMAC-SHA256s the raw body with it and compares against the
+`x-agnes-signature` header (`sha256=<hex>`). `artifact_webhook_list`
 / `artifact_webhook_remove` (`agnes artifact webhook list|remove`) manage
 the rest.
 

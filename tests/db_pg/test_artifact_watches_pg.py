@@ -1,0 +1,627 @@
+"""Artifact watches — channels, the read gate, fan-out, digest delivery and
+the agent-run relay, against real Postgres and the real service.
+
+Runs on the ``state_backend`` fixture's Postgres leg only (both tables are
+Postgres-only, A3); every repository is reached through its factory, the way
+the app and the worker reach them. Outbound edges — the signed POST, the
+Telegram/Slack senders, the in-app notification — are replaced at their seams.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import sqlalchemy as sa
+
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
+
+OWNER = "wt-owner"
+READER = "wt-reader"
+OTHER = "wt-other"
+
+
+@pytest.fixture(autouse=True)
+def _publications_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+
+
+@pytest.fixture
+def env(state_backend, monkeypatch, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import users_repo
+
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    for uid in (OWNER, READER, OTHER):
+        users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+        user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
+    # An agent run needs chat access, exactly as `POST /agents/{slug}/responses` does.
+    resource_grants_repo().create(everyone["id"], "chat", "chat")
+    import src.artifacts.watches as w
+
+    monkeypatch.setattr(w, "validate_url", lambda url: None)
+    monkeypatch.setattr(w, "agent_profiles_enabled", lambda: True)
+    monkeypatch.setattr(w, "telegram_token", lambda: "")
+    monkeypatch.setattr(w, "slack_token", lambda: "")
+    from src.artifacts.service import service
+
+    return service()
+
+
+def _publication(svc, **over):
+    kwargs = {
+        "actor": {"id": OWNER},
+        "title": "Travel policy",
+        "content": {"markdown": "# Travel policy\n\nEconomy class for flights under 6 hours.\n"},
+        "visibility": "instance",
+        "instance_audience": "everyone",
+        "accept_versions_mode": "off",
+        "comments_mode": "anyone",
+        "reader_menu": True,
+        "password": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.create(**kwargs)
+
+
+def _new_version(svc, pub_id, text, base):
+    return svc.submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        publication_id=pub_id,
+        content={"markdown": text},
+        base_version=base,
+        note=None,
+        title=None,
+        design_system_ref=None,
+    )
+
+
+def _agent(pg_engine, owner=READER, slug="policy-bot"):
+    from src.repositories import agents_repo
+
+    agent_id = f"agt_{owner}_{slug}"
+    agents_repo().create(id=agent_id, owner_user_id=owner, slug=slug, name=slug)
+    return agent_id
+
+
+def _jobs(pg_engine, kind):
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT payload_json, run_after, idempotency_key FROM jobs WHERE kind = :k ORDER BY created_at"),
+            {"k": kind},
+        ).all()
+    return [
+        {"payload": r[0] if isinstance(r[0], dict) else json.loads(r[0]), "run_after": r[1], "key": r[2]} for r in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# channels
+# ---------------------------------------------------------------------------
+
+
+def test_watch_events_match_the_owner_webhook_vocabulary():
+    from src.artifacts.service import WEBHOOK_EVENTS
+    from src.artifacts.watches import WATCH_EVENTS
+
+    assert WATCH_EVENTS == WEBHOOK_EVENTS
+
+
+def test_url_channel_shows_its_secret_once(env):
+    import src.artifacts.watches as w
+
+    made = w.create_channel(READER, name="my hook", target_kind="url", url="https://example.com/hook")
+    assert made["secret"] and "signing_key" not in made
+    listed = w.list_channels(READER)
+    assert [c["name"] for c in listed["data"]] == ["my hook"]
+    assert "secret" not in listed["data"][0] and "signing_key" not in listed["data"][0]
+    assert listed["surfaces"] == {"agnes": True, "telegram": False, "slack": False}
+
+
+def test_agent_channel_needs_agent_profiles(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import PublicationError
+
+    _agent(pg_engine)
+    monkeypatch.setattr(w, "agent_profiles_enabled", lambda: False)
+    with pytest.raises(PublicationError) as info:
+        w.create_channel(READER, name="bot", target_kind="agent", agent="policy-bot", instruction="Assess it.")
+    assert info.value.code == "agent_profiles_disabled" and info.value.status == 409
+
+
+def test_agent_channel_needs_an_agent_the_user_may_run(env, pg_engine):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import NotFound
+
+    theirs = _agent(pg_engine, owner=OTHER, slug="theirs")
+    with pytest.raises(NotFound):
+        w.create_channel(READER, name="bot", target_kind="agent", agent=theirs, instruction="Assess it.")
+    _agent(pg_engine)
+    made = w.create_channel(READER, name="bot", target_kind="agent", agent="policy-bot", instruction="Assess it.")
+    assert made["agent_slug"] == "policy-bot" and made["deliver_to"] == "agnes" and made["digest_minutes"] == 15
+
+
+def test_telegram_is_offered_only_when_linked(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import PublicationError
+
+    _agent(pg_engine)
+    with pytest.raises(PublicationError) as info:
+        w.create_channel(
+            READER, name="tg", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="telegram"
+        )
+    assert info.value.code == "surface_unavailable"
+    monkeypatch.setattr(w, "telegram_token", lambda: "token")
+    monkeypatch.setattr(w, "telegram_chat_id", lambda uid: 42)
+    made = w.create_channel(
+        READER, name="tg", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="telegram"
+    )
+    assert made["deliver_to"] == "telegram"
+
+
+def test_instruction_bounds_duplicate_names_and_the_channel_cap(env, monkeypatch):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import InvalidContent, PublicationError, QuotaExceeded
+
+    w.create_channel(READER, name="a", target_kind="url", url="https://example.com/a")
+    with pytest.raises(PublicationError) as info:
+        w.create_channel(READER, name="a", target_kind="url", url="https://example.com/b")
+    assert info.value.code == "channel_exists"
+    monkeypatch.setattr(w, "agent_profiles_enabled", lambda: True)
+    with pytest.raises(InvalidContent):
+        w._check_instruction("x" * 4001)
+    monkeypatch.setattr(w, "max_channels_per_user", lambda: 2)
+    w.create_channel(READER, name="b", target_kind="url", url="https://example.com/b")
+    with pytest.raises(QuotaExceeded):
+        w.create_channel(READER, name="c", target_kind="url", url="https://example.com/c")
+
+
+def test_channels_are_private_and_updates_are_scoped(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import InvalidContent, NotFound
+
+    mine = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    assert w.list_channels(OTHER)["data"] == []
+    with pytest.raises(NotFound):
+        w.update_channel(OTHER, mine["id"], active=False)
+    with pytest.raises(InvalidContent):
+        w.update_channel(READER, "hook", instruction="agents only")
+    assert w.update_channel(READER, "hook", digest_minutes=0)["digest_minutes"] == 0
+    with pytest.raises(NotFound):
+        w.delete_channel(OTHER, "hook")
+    assert w.delete_channel(READER, "hook")["id"] == mine["id"]
+
+
+def test_testing_a_url_channel_posts_one_signed_test(env, monkeypatch):
+    import src.artifacts.watches as w
+
+    sent = []
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body: sent.append((url, key, body)) or 204)
+    made = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    result = w.test_channel(READER, "hook")
+    assert result["ok"] is True and result["status_code"] == 204
+    assert sent[0][2]["test"] is True and sent[0][2]["changes"] == []
+    assert sent[0][1] == made["secret"]  # signed with the very key the user was shown
+
+
+# ---------------------------------------------------------------------------
+# watches on an artifact
+# ---------------------------------------------------------------------------
+
+
+def test_a_reader_watches_and_the_owner_never_sees_it(env):
+    import src.artifacts.watches as w
+
+    pub = _publication(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    watch = env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+
+    assert watch["events"] == ["version"] and watch["channel_name"] == "hook"
+    assert [x["id"] for x in env.list_watches(actor={"id": READER}, publication_id=pub["id"])] == [watch["id"]]
+    assert env.list_watches(actor={"id": OWNER}, publication_id=pub["id"]) == []
+    assert [x["id"] for x in env.list_all_watches(pub["id"])] == [watch["id"]]
+
+
+def test_a_user_who_cannot_read_may_not_watch(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import NotFound
+
+    pub = _publication(env, instance_audience="shared")
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    with pytest.raises(NotFound):
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+
+
+def test_the_channel_must_be_the_callers_own_and_used_once_per_artifact(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import NotFound, PublicationError
+
+    pub = _publication(env)
+    theirs = w.create_channel(OTHER, name="theirs", target_kind="url", url="https://example.com/x")
+    with pytest.raises(NotFound):
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel=theirs["id"])
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    with pytest.raises(PublicationError) as info:
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["comment"])
+    assert info.value.code == "watch_exists"
+
+
+def test_only_the_watcher_removes_their_watch(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import NotFound
+
+    pub = _publication(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    watch = env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    with pytest.raises(NotFound):
+        env.delete_watch(actor={"id": OWNER}, publication_id=pub["id"], watch_id=watch["id"])
+    env.delete_watch(actor={"id": READER}, publication_id=pub["id"], watch_id=watch["id"])
+    assert env.list_watches(actor={"id": READER}, publication_id=pub["id"]) == []
+
+
+# ---------------------------------------------------------------------------
+# fan-out and the digest window
+# ---------------------------------------------------------------------------
+
+
+def test_a_new_version_queues_one_digest_for_the_window(env, pg_engine):
+    import src.artifacts.watches as w
+    from src.repositories import artifact_watches_repo
+
+    a, b = _publication(env), _publication(env, title="Expenses")
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=15)
+    for pub in (a, b):
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, a["id"], "# Travel policy\n\nBusiness class above 6 hours.\n", 1)
+    _new_version(env, b["id"], "# Expenses\n\nNew limits.\n", 1)
+
+    jobs = _jobs(pg_engine, "artifact-watch-deliver")
+    assert len(jobs) == 1 and jobs[0]["payload"] == {"channel_id": ch["id"]} and jobs[0]["run_after"] is not None
+    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 2
+
+
+def test_digest_zero_delivers_each_change_now(env, pg_engine):
+    import src.artifacts.watches as w
+
+    pub = _publication(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# Travel policy\n\nv2\n", 1)
+    _new_version(env, pub["id"], "# Travel policy\n\nv3\n", 2)
+    jobs = _jobs(pg_engine, "artifact-watch-deliver")
+    assert len(jobs) == 2 and all(j["run_after"] is None for j in jobs) and jobs[0]["key"] != jobs[1]["key"]
+
+
+def test_an_unsubscribed_kind_or_a_disabled_channel_queues_nothing(env, pg_engine):
+    import src.artifacts.watches as w
+    from src.repositories import artifact_watches_repo
+
+    pub = _publication(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["comment"])
+    _new_version(env, pub["id"], "# Travel policy\n\nv2\n", 1)
+    assert _jobs(pg_engine, "artifact-watch-deliver") == []
+    ch = w.create_channel(READER, name="off", target_kind="url", url="https://example.com/off")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="off")
+    artifact_watches_repo().disable_channel(ch["id"])
+    _new_version(env, pub["id"], "# Travel policy\n\nv3\n", 2)
+    assert _jobs(pg_engine, "artifact-watch-deliver") == []
+
+
+# ---------------------------------------------------------------------------
+# delivery
+# ---------------------------------------------------------------------------
+
+
+def _capture_posts(monkeypatch, ok=True):
+    import app.chat.webhook_delivery as wd
+
+    posts = []
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or ok)
+    return posts
+
+
+def test_url_digest_posts_every_changed_artifact_once(env, monkeypatch):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    posts = _capture_posts(monkeypatch)
+    a, b = _publication(env), _publication(env, title="Expenses")
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    for pub in (a, b):
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, a["id"], "# Travel policy\n\nv2\n", 1)
+    _new_version(env, a["id"], "# Travel policy\n\nv3\n", 2)
+    _new_version(env, b["id"], "# Expenses\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert len(posts) == 1
+    body = posts[0]
+    assert body["event"] == "artifacts.changed"
+    assert [(c["artifact_id"], c["head_version"]) for c in body["changes"]] == [(a["id"], 3), (b["id"], 2)]
+    assert "diff" not in json.dumps(body["changes"])  # metadata only, never content
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_status"] == "delivered" and row["pending_count"] == 0
+
+
+def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, monkeypatch):
+    import hashlib
+    import hmac
+
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+
+    sent = []
+
+    def _capture(url, key, ip, body):
+        raw = json.dumps(body).encode()
+        sent.append((raw, wd.sign(key, raw)))
+        return True
+
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", _capture)
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    raw, header = sent[0]
+    expected = "sha256=" + hmac.new(ch["secret"].encode(), raw, hashlib.sha256).hexdigest()
+    assert hmac.compare_digest(header, expected)
+
+
+def test_revoked_access_and_trash_are_skipped_and_recorded(env, monkeypatch):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    posts = _capture_posts(monkeypatch)
+    kept, revoked, trashed = _publication(env), _publication(env, title="Revoked"), _publication(env, title="Bin")
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    watch_ids = {
+        p["id"]: env.create_watch(actor={"id": READER}, publication_id=p["id"], channel="hook")["id"]
+        for p in (kept, revoked, trashed)
+    }
+    for p in (kept, revoked, trashed):
+        _new_version(env, p["id"], "# changed\n\nv2\n", 1)
+    env.update_settings(actor={"id": OWNER, "level": "owner"}, publication_id=revoked["id"], instance_audience="shared")
+    env.trash(actor={"id": OWNER, "level": "owner"}, publication_id=trashed["id"])
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert [c["artifact_id"] for c in posts[0]["changes"]] == [kept["id"]]
+    repo = artifact_watches_repo()
+    assert repo.get_watch(watch_ids[revoked["id"]])["last_error"] == "you can no longer read this artifact"
+    assert repo.get_watch(watch_ids[trashed["id"]])["last_error"] == "the artifact is in the trash"
+    assert repo.get_watch(watch_ids[kept["id"]])["last_status"] == "delivered"
+
+
+def test_nothing_readable_left_is_a_skip_not_a_failure(env, monkeypatch):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    posts = _capture_posts(monkeypatch)
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    env.update_settings(actor={"id": OWNER, "level": "owner"}, publication_id=pub["id"], instance_audience="shared")
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert posts == []
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_status"] == "skipped" and row["failure_count"] == 0
+
+
+def test_a_failing_url_retries_with_its_changes_and_disables_after_five(env, monkeypatch):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    _capture_posts(monkeypatch, ok=False)
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    repo = artifact_watches_repo()
+    for attempt in range(1, 6):
+        with pytest.raises(RuntimeError):
+            deliver_digest({"channel_id": ch["id"]})
+        row = repo.get_channel(ch["id"])
+        assert row["failure_count"] == attempt and row["pending_count"] == 1
+    assert repo.get_channel(ch["id"])["active"] is False
+
+
+def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    agent_id = _agent(pg_engine)
+    a, b = _publication(env), _publication(env, title="Expenses")
+    ch = w.create_channel(
+        READER,
+        name="policy",
+        target_kind="agent",
+        agent="policy-bot",
+        instruction="When an artifact changes, assess the change and tell me whether it affects my team.",
+    )
+    for pub in (a, b):
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="policy")
+    _new_version(env, a["id"], "# Travel policy\n\nBusiness class above 6 hours.\n", 1)
+    _new_version(env, b["id"], "# Expenses\n\nNew limits.\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    runs = _jobs(pg_engine, "agent_response")
+    assert len(runs) == 1
+    payload = runs[0]["payload"]
+    # The subscriber's identity — never the artifact owner's.
+    assert payload["owner_user_id"] == READER and payload["owner_email"] == f"{READER}@example.com"
+    assert payload["agent_id"] == agent_id
+    assert payload["metadata"]["trigger"] == "artifact_watch" and payload["metadata"]["channel_id"] == ch["id"]
+    prompt = payload["prompt"]
+    assert prompt.startswith("When an artifact changes, assess the change")
+    assert a["id"] in prompt and b["id"] in prompt and "Business class above 6 hours" in prompt
+    assert len(prompt.encode("utf-8")) <= w.MAX_PROMPT_BYTES
+    with pg_engine.connect() as conn:
+        run = conn.execute(sa.text("SELECT owner_user_id, triggered_by_user_id, trigger_kind FROM agent_runs")).one()
+    assert run.triggered_by_user_id == READER and run.trigger_kind == "webhook"
+    assert artifact_watches_repo().get_channel(ch["id"])["last_status"] == "dispatched"
+
+
+def test_agent_digest_with_agent_profiles_off_is_skipped(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    _agent(pg_engine)
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="policy")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    monkeypatch.setattr(w, "agent_profiles_enabled", lambda: False)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert _jobs(pg_engine, "agent_response") == []
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_status"] == "skipped" and row["failure_count"] == 0
+
+
+def test_an_agent_no_longer_runnable_counts_as_a_failure(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    _agent(pg_engine)
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="policy")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    monkeypatch.setattr(w, "runnable_agent", lambda uid, ref: None)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_status"] == "failed" and row["failure_count"] == 1
+    assert "no longer available" in row["last_error"]
+
+
+# ---------------------------------------------------------------------------
+# relaying the answer
+# ---------------------------------------------------------------------------
+
+
+def _finished_run(pg_engine, channel_id, answer="The policy now allows business class above 6 hours."):
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue(
+        "agent_response",
+        {"owner_user_id": READER, "metadata": {"trigger": "artifact_watch", "channel_id": channel_id}},
+    )
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET payload_json = CAST(:p AS JSONB) WHERE id = :id"),
+            {
+                "id": job["id"],
+                "p": json.dumps(
+                    {
+                        "owner_user_id": READER,
+                        "metadata": {"trigger": "artifact_watch", "channel_id": channel_id},
+                        "result": {"answer": answer, "session_id": "chat_1"},
+                    }
+                ),
+            },
+        )
+    return jobs_repo().get(job["id"])
+
+
+def test_the_relay_is_queued_only_for_watch_runs(env, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import enqueue_relay
+
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    enqueue_relay({"id": "job_x", "payload_json": {"metadata": {"trigger": "agent_schedule"}}}, "completed")
+    assert _jobs(pg_engine, "artifact-watch-relay") == []
+    job = _finished_run(pg_engine, ch["id"])
+    enqueue_relay(job, "completed")
+    enqueue_relay(job, "completed")  # the completion seam firing twice relays once
+    relays = _jobs(pg_engine, "artifact-watch-relay")
+    assert len(relays) == 1 and relays[0]["payload"] == {
+        "channel_id": ch["id"],
+        "job_id": job["id"],
+        "status": "completed",
+    }
+
+
+def test_relay_to_agnes_notifies_in_app(env, monkeypatch, pg_engine):
+    import app.artifacts.watch_delivery as d
+    import src.artifacts.watches as w
+
+    _agent(pg_engine)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    sent = []
+    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)))
+    job = _finished_run(pg_engine, ch["id"])
+
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+
+    assert sent[0][0] == READER and sent[0][1]["kind"] == "artifact_watch"
+    assert "business class" in sent[0][1]["summary"] and "type" not in sent[0][1]
+
+
+def test_relay_to_telegram_and_a_failed_send_is_recorded(env, monkeypatch, pg_engine):
+    import app.artifacts.watch_delivery as d
+    import src.artifacts.watches as w
+    from src.repositories import artifact_watches_repo
+
+    monkeypatch.setattr(w, "telegram_token", lambda: "token")
+    monkeypatch.setattr(w, "telegram_chat_id", lambda uid: 42)
+    _agent(pg_engine)
+    ch = w.create_channel(
+        READER, name="tg", target_kind="agent", agent="policy-bot", instruction="Assess.", deliver_to="telegram"
+    )
+    messages = []
+    monkeypatch.setattr(d, "send_telegram", lambda uid, text: messages.append((uid, text)) or True)
+    job = _finished_run(pg_engine, ch["id"])
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+    assert (
+        messages[0][0] == READER
+        and "business class" in messages[0][1]
+        and messages[0][1].startswith("Artifact watch — tg")
+    )
+
+    monkeypatch.setattr(d, "send_telegram", lambda uid, text: False)
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["failure_count"] == 1 and "Telegram" in row["last_error"]
+
+
+def test_testing_an_agent_channel_dispatches_one_run(env, pg_engine):
+    import src.artifacts.watches as w
+
+    _agent(pg_engine)
+    w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    result = w.test_channel(READER, "policy")
+    assert result["ok"] is True and result["job_id"]
+    run = _jobs(pg_engine, "agent_response")[0]["payload"]
+    assert run["owner_user_id"] == READER and run["metadata"]["test"] is True and "TEST delivery" in run["prompt"]

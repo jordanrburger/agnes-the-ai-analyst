@@ -2877,6 +2877,13 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     # Readership + change webhooks (wave 2 Task 5, spec §3).
     "max_webhooks_per_publication": 5,
     "max_reads_listed": 200,
+    # Readers' watch channels (src/artifacts/watches.py): one user's reusable
+    # delivery targets. Watches themselves are uncapped beyond one per
+    # (artifact, channel) — the channel's digest window bounds the cost.
+    "max_watch_channels_per_user": 20,
+    # "Send test" to a URL that is not a webhook yet (an arbitrary URL, so
+    # capped per caller per hour).
+    "max_webhook_tests_per_hour": 20,
 }
 
 _PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {

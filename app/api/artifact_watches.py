@@ -1,0 +1,300 @@
+"""Artifact watches — REST surface (readers subscribe to an artifact's changes).
+
+Two resources, both owned by the calling user and invisible to an artifact's
+owner (``src/artifacts/watches.py`` has the model):
+
+- ``/api/me/artifact-watch-channels`` — the user's reusable delivery
+  channels (a signed URL, or one of their agents with a standing instruction
+  whose answer reaches Agnes, Telegram or Slack), CRUD + a test delivery.
+- ``/api/artifacts/{id}/watches`` — route one artifact into one of those
+  channels. Gated by ``require_publication_level("read")``: anyone who may
+  read the artifact may watch it (404 for an artifact the caller cannot see
+  at all). ``?all=true`` lists every user's watches, for an admin only.
+- ``/api/me/artifact-watches`` — everything the caller watches.
+
+A standing channel and a watch are set up by a person, not granted by an
+agent's tool call to itself: the mutating routes refuse a restricted
+principal (an in-sandbox agent credential) with ``403``, the same line
+``app/api/agent_schedules.py`` draws for unattended runs.
+
+Postgres-only (A3): ``_service()`` resolves the PG-only repositories first, so
+a DuckDB-backed instance answers the typed ``501``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.artifacts import _actor, _service, _translate
+from app.artifacts.access import human_id, require_publication_level
+from app.auth.dependencies import get_current_user
+from app.auth.session_principal import PRINCIPAL_TYPES
+from src.artifacts import watches as w
+from src.artifacts.errors import PublicationError
+from src.audit_helpers import log_safe
+
+router = APIRouter(tags=["artifacts"])
+
+_require_read = require_publication_level("read")
+
+_Event = Literal["read", "version", "comment", "proposal", "feedback"]
+
+
+class WatchChannelCreate(BaseModel):
+    name: str = Field(max_length=w.MAX_CHANNEL_NAME_CHARS, description="Your label, unique among your channels.")
+    target_kind: Literal["url", "agent"]
+    url: str | None = Field(default=None, description="url channels: the receiver Agnes POSTs digests to.")
+    agent: str | None = Field(
+        default=None, description="agent channels: your agent's slug, or the id of an agent shared with you."
+    )
+    instruction: str | None = Field(
+        default=None,
+        max_length=w.MAX_INSTRUCTION_CHARS,
+        description="agent channels: what the agent does with each digest of changes.",
+    )
+    deliver_to: Literal["agnes", "telegram", "slack"] = Field(
+        default="agnes", description="agent channels: where the agent's answer reaches you."
+    )
+    digest_minutes: int = Field(
+        default=w.DEFAULT_DIGEST_MINUTES,
+        ge=0,
+        le=w.MAX_DIGEST_MINUTES,
+        description="Coalesce changes for this many minutes into one delivery; 0 = every change on its own.",
+    )
+
+
+class WatchChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=w.MAX_CHANNEL_NAME_CHARS)
+    instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
+    deliver_to: Literal["agnes", "telegram", "slack"] | None = None
+    digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
+    active: bool | None = None
+
+
+class WatchCreate(BaseModel):
+    channel: str = Field(description="One of your watch channels, by id or name.")
+    events: list[_Event] | None = Field(default=None, description="Change kinds to deliver; default new versions.")
+
+
+def _person(user: Any) -> str:
+    """The signed-in person behind a mutating call — never an agent's own
+    sandbox credential."""
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "watch_requires_user_credential",
+                "message": "watches and watch channels are set up by a person, not by an agent's own tool call",
+            },
+        )
+    return human_id(user)
+
+
+# ---------------------------------------------------------------------------
+# channels
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/me/artifact-watch-channels")
+async def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """Your channels, the surfaces an agent channel can deliver to right now
+    (``surfaces``), and the per-user channel cap."""
+    return w.list_channels(human_id(user))
+
+
+@router.post("/api/me/artifact-watch-channels", status_code=201)
+async def create_watch_channel(
+    body: WatchChannelCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
+    """Create a channel. A URL channel's ``secret`` is shown ONCE."""
+    uid = _person(user)
+    try:
+        row = w.create_channel(uid, **body.model_dump())
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=uid,
+        action="artifact.watch_channel.create",
+        resource=row["id"],
+        params={
+            "target_kind": row["target_kind"],
+            "deliver_to": row.get("deliver_to"),
+            "digest": row["digest_minutes"],
+        },
+    )
+    return row
+
+
+@router.patch("/api/me/artifact-watch-channels/{channel_id}")
+async def update_watch_channel(
+    channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
+    """Rename, retune or switch a channel on/off (``channel_id`` may be its name)."""
+    uid = _person(user)
+    fields = body.model_dump(exclude_unset=True)
+    try:
+        row = w.update_channel(uid, channel_id, **fields)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params={"fields": sorted(fields)})
+    return row
+
+
+@router.delete("/api/me/artifact-watch-channels/{channel_id}", status_code=204)
+async def delete_watch_channel(
+    channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> None:
+    """Delete a channel and every watch that used it."""
+    uid = _person(user)
+    try:
+        gone = w.delete_channel(uid, channel_id)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=uid, action="artifact.watch_channel.delete", resource=gone["id"], params={})
+
+
+@router.post("/api/me/artifact-watch-channels/{channel_id}/test")
+async def test_watch_channel(
+    channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
+    """Send one test through the channel. URL: a signed POST now, answered
+    with ``{ok, status_code, error, duration_ms}``. Agent: one real run of the
+    agent (``{ok, job_id, run_id}``) whose answer is relayed like a real one."""
+    from starlette.concurrency import run_in_threadpool
+
+    uid = _person(user)
+    try:
+        channel = w.get_channel(uid, channel_id)
+        result = await run_in_threadpool(w.test_channel, uid, channel["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=uid,
+        action="artifact.watch_channel.test",
+        resource=channel["id"],
+        params={"target_kind": channel["target_kind"], "ok": result.get("ok")},
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# owner webhooks: "Send test" before the webhook exists
+# ---------------------------------------------------------------------------
+
+_require_manage = require_publication_level("manage")
+
+
+class WebhookTestUrl(BaseModel):
+    url: str = Field(max_length=2048, description="The receiver to try — it need not be a saved webhook yet.")
+
+
+@router.post("/api/artifacts/{publication_id}/webhooks/test-url")
+async def send_webhook_test_url(
+    body: WebhookTestUrl, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    """Send one signed ``kinds: ["test"]`` delivery to a URL before saving it
+    as a webhook (manage). ``200`` with ``{status_code, ok, error,
+    duration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF
+    rules refuse; ``429`` past ``max_webhook_tests_per_hour``."""
+    from starlette.concurrency import run_in_threadpool
+
+    user, pub, level = ctx
+    try:
+        result = await run_in_threadpool(
+            svc.send_test_url, actor=_actor(user, level=level), publication_id=pub["id"], url=body.url
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    # The URL is the caller's content, not ours to keep: only the outcome.
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.webhook.test_url",
+        resource=pub["id"],
+        params={"ok": result["ok"], "status_code": result["status_code"]},
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# watches
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/me/artifact-watches")
+async def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """Every artifact you watch, with its channel and last delivery status."""
+    rows = svc.watches.list_watches_for_user(human_id(user))
+    titles: dict[str, Any] = {}
+    for row in rows:
+        pid = row["publication_id"]
+        if pid not in titles:
+            pub = svc.repo.get(pid)
+            titles[pid] = (pub or {}).get("title")
+        row["artifact_title"] = titles[pid]
+    return {"data": rows}
+
+
+@router.get("/api/artifacts/{publication_id}/watches")
+async def list_watches(
+    all_users: bool = Query(False, alias="all"),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Your watches on this artifact. ``?all=true``: every user's — admin only,
+    for support; an owner or manager never sees who watches their artifact."""
+    from app.auth.access import is_user_admin
+
+    user, pub, level = ctx
+    if all_users:
+        if isinstance(user, PRINCIPAL_TYPES) or not is_user_admin(human_id(user)):
+            raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
+        rows = svc.list_all_watches(pub["id"])
+        log_safe(
+            user_id=human_id(user),
+            action="artifact.watch.list_all",
+            resource=pub["id"],
+            params={"count": len(rows)},
+        )
+        return {"data": rows, "scope": "all"}
+    try:
+        rows = svc.list_watches(actor=_actor(user, level=level), publication_id=pub["id"])
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    return {"data": rows, "scope": "own"}
+
+
+@router.post("/api/artifacts/{publication_id}/watches", status_code=201)
+async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """Watch this artifact through one of your channels."""
+    user, pub, level = ctx
+    uid = _person(user)
+    try:
+        row = svc.create_watch(
+            actor=_actor(user, level=level), publication_id=pub["id"], channel=body.channel, events=body.events
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=uid,
+        action="artifact.watch.create",
+        resource=pub["id"],
+        params={"watch_id": row["id"], "channel_id": row["channel_id"], "events": row["events"]},
+    )
+    return row
+
+
+@router.delete("/api/artifacts/{publication_id}/watches/{watch_id}", status_code=204)
+async def delete_watch(watch_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
+    user, pub, level = ctx
+    uid = _person(user)
+    try:
+        svc.delete_watch(actor=_actor(user, level=level), publication_id=pub["id"], watch_id=watch_id)
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=uid, action="artifact.watch.delete", resource=pub["id"], params={"watch_id": watch_id})
+
+
+__all__ = ["router"]

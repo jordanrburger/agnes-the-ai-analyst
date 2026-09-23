@@ -1,0 +1,214 @@
+"""Artifact watches over HTTP — what the routes add to the service rules
+(``tests/db_pg/test_artifact_watches_pg.py``): the read gate, privacy toward
+the owner, the admin-only ``?all=true``, the once-shown secret, the typed 501
+on DuckDB and the audit rows.
+"""
+
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+
+
+@pytest.fixture(autouse=True)
+def _publications_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+    import src.artifacts.watches as w
+
+    monkeypatch.setattr(w, "validate_url", lambda url: None)
+
+
+def _create(c, tok, **extra) -> dict:
+    body = {"markdown": "# Travel policy\n\nv1", "instance_audience": "everyone", **extra}
+    r = c.post("/api/artifacts", json=body, headers=tok)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _channel(c, tok, name="hook") -> dict:
+    r = c.post(
+        "/api/me/artifact-watch-channels",
+        json={"name": name, "target_kind": "url", "url": "https://example.com/hook"},
+        headers=tok,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_a_reader_watches_through_their_channel_and_the_owner_sees_nothing(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+
+    ch = _channel(c, reader)
+    assert ch["secret"].startswith("whsec_") and "signing_key" not in ch
+    listed = c.get("/api/me/artifact-watch-channels", headers=reader).json()
+    assert [x["name"] for x in listed["data"]] == ["hook"] and "secret" not in listed["data"][0]
+    assert listed["surfaces"]["agnes"] is True and listed["max_channels"] == 20
+
+    made = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook"}, headers=reader)
+    assert made.status_code == 201, made.text
+    watch = made.json()
+    assert watch["events"] == ["version"] and watch["channel_name"] == "hook"
+
+    mine = c.get(f"/api/artifacts/{pub['id']}/watches", headers=reader).json()
+    assert mine["scope"] == "own" and [x["id"] for x in mine["data"]] == [watch["id"]]
+    assert c.get(f"/api/artifacts/{pub['id']}/watches", headers=owner).json()["data"] == []
+    everything = c.get("/api/me/artifact-watches", headers=reader).json()["data"]
+    assert everything[0]["artifact_title"] == "Travel policy"
+
+    assert c.delete(f"/api/artifacts/{pub['id']}/watches/{watch['id']}", headers=owner).status_code == 404
+    assert c.delete(f"/api/artifacts/{pub['id']}/watches/{watch['id']}", headers=reader).status_code == 204
+
+
+def test_all_watches_is_admin_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+    _channel(c, reader)
+    c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook"}, headers=reader)
+
+    assert c.get(f"/api/artifacts/{pub['id']}/watches?all=true", headers=owner).status_code == 403
+    listed = c.get(f"/api/artifacts/{pub['id']}/watches?all=true", headers=admin)
+    assert listed.status_code == 200 and listed.json()["scope"] == "all" and len(listed.json()["data"]) == 1
+
+
+def test_an_artifact_the_caller_cannot_read_is_404(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    stranger = _auth(_other_user(state_backend))
+    pub = _create(c, owner, instance_audience="shared")
+    _channel(c, stranger)
+    r = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook"}, headers=stranger)
+    assert r.status_code == 404
+
+
+def test_channel_errors_are_typed(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import src.artifacts.watches as w
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr(w, "agent_profiles_enabled", lambda: False)
+    r = c.post(
+        "/api/me/artifact-watch-channels",
+        json={"name": "bot", "target_kind": "agent", "agent": "x", "instruction": "Assess."},
+        headers=tok,
+    )
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "agent_profiles_disabled"
+    _channel(c, tok)
+    dup = c.post(
+        "/api/me/artifact-watch-channels",
+        json={"name": "hook", "target_kind": "url", "url": "https://example.com/x"},
+        headers=tok,
+    )
+    assert dup.status_code == 409 and dup.json()["detail"]["error"] == "channel_exists"
+    assert c.patch("/api/me/artifact-watch-channels/nope", json={"active": False}, headers=tok).status_code == 404
+
+
+def test_update_test_and_delete_a_channel_with_audit_rows(state_backend, seeded_app_both, monkeypatch, pg_engine):
+    _skip_unless_pg(state_backend)
+    import src.artifacts.watches as w
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    ch = _channel(c, tok)
+    upd = c.patch(f"/api/me/artifact-watch-channels/{ch['id']}", json={"digest_minutes": 0}, headers=tok)
+    assert upd.status_code == 200 and upd.json()["digest_minutes"] == 0
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body: 200)
+    tested = c.post("/api/me/artifact-watch-channels/hook/test", headers=tok)
+    assert tested.status_code == 200 and tested.json()["ok"] is True
+    assert c.delete("/api/me/artifact-watch-channels/hook", headers=tok).status_code == 204
+
+    with pg_engine.connect() as conn:
+        actions = {
+            r[0]
+            for r in conn.execute(
+                sa.text("SELECT action, params FROM audit_log WHERE action LIKE 'artifact.watch%'")
+            ).all()
+        }
+        params = [
+            str(r[0])
+            for r in conn.execute(sa.text("SELECT params FROM audit_log WHERE action LIKE 'artifact.watch%'")).all()
+        ]
+    assert {
+        "artifact.watch_channel.create",
+        "artifact.watch_channel.update",
+        "artifact.watch_channel.test",
+        "artifact.watch_channel.delete",
+    } <= actions
+    assert not any("example.com" in p for p in params)  # the target never enters params
+
+
+def test_duckdb_answers_the_typed_501(state_backend, seeded_app_both):
+    if state_backend != "duckdb":
+        pytest.skip("the DuckDB leg pins the typed 501")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.get("/api/me/artifact-watch-channels", headers=tok)
+    assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def _stub_webhook_io(monkeypatch, sent: list) -> None:
+    from src.artifacts.service import PublicationsService
+
+    def _validate(url):
+        if "internal" in url:
+            raise ValueError("resolves to a private address")
+        return "203.0.113.9"
+
+    def _send(url, key, body):
+        sent.append((url, key, body))
+        return 204
+
+    monkeypatch.setattr(PublicationsService, "_webhook_url_validator", staticmethod(lambda: _validate))
+    monkeypatch.setattr(PublicationsService, "_webhook_sender", staticmethod(lambda: _send))
+
+
+def test_webhook_test_url_before_saving(state_backend, seeded_app_both, monkeypatch, pg_engine):
+    """`POST .../webhooks/test-url`: manage-gated, SSRF-validated, signed
+    with a throwaway key, audited without the URL."""
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+    sent: list = []
+    _stub_webhook_io(monkeypatch, sent)
+    path = f"/api/artifacts/{pub['id']}/webhooks/test-url"
+
+    ok = c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=owner)
+    assert ok.status_code == 200 and ok.json()["ok"] is True and ok.json()["status_code"] == 204
+    url, key, body = sent[0]
+    assert url == "https://receiver.example.com/hook" and key.startswith("whsec_") and body["kinds"] == ["test"]
+
+    refused = c.post(path, json={"url": "https://internal.example.com"}, headers=owner)
+    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_content"
+    assert c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=reader).status_code == 403
+
+    with pg_engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'artifact.webhook.test_url'")).all()
+    assert rows and not any("receiver.example.com" in str(r[0]) for r in rows)
+
+
+def test_webhook_test_url_is_capped_per_hour(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.instance_config as ic
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, owner)
+    _stub_webhook_io(monkeypatch, [])
+    real_limits = ic.publications_limits
+    monkeypatch.setattr(ic, "publications_limits", lambda: {**real_limits(), "max_webhook_tests_per_hour": 2})
+    path = f"/api/artifacts/{pub['id']}/webhooks/test-url"
+
+    for _ in range(2):
+        assert c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=owner).status_code == 200
+    capped = c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=owner)
+    assert capped.status_code == 429 and capped.json()["detail"]["error"] == "quota_exceeded"

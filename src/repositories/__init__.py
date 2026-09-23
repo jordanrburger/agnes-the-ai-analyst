@@ -236,6 +236,7 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_feedback_repo",
+    "artifact_watches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -879,6 +880,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_feedback": {
         PG: ("src.repositories.artifact_feedback_pg", "ArtifactFeedbackPgRepository"),
     },
+    # Artifact watches (migration 0128_artifact_watches) — POSTGRES-ONLY,
+    # A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_watches": {
+        PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -1506,6 +1512,11 @@ def artifact_user_tags_repo() -> Any:
 def artifact_feedback_repo() -> Any:
     """Document-level artifact feedback (PG-only)."""
     return _build("artifact_feedback")
+
+
+def artifact_watches_repo() -> Any:
+    """Readers' subscriptions to an artifact's changes (PG-only)."""
+    return _build("artifact_watches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises

@@ -3462,7 +3462,14 @@ browser-only route is `embed-codes` (the compare modal's visual side-by-side).
 - /api/artifacts/{publication_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`guest`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
 - /api/artifacts/{publication_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once.
 - /api/artifacts/{publication_id}/webhooks/{webhook_id} — `DELETE` (manage).
+- /api/artifacts/{publication_id}/webhooks/test-url — `POST {url}` (manage): one signed `kinds: ["test"]` delivery to a URL that is not a webhook yet — the detail page's *Send test* next to the URL field. Same SSRF validation (`400 invalid_content` when refused) and body as a real delivery, signed with a throwaway key; `{status_code, ok, error, duration_ms}` (`200` whatever the receiver answered); `429 quota_exceeded` past `publications.limits.max_webhook_tests_per_hour` (default 20) per caller. Audited `artifact.webhook.test_url` (outcome only, never the URL).
 - /api/artifacts/{publication_id}/webhooks/{webhook_id}/test — `POST` (manage): delivers one signed `kinds: ["test"]` notification synchronously through the same SSRF-pinned transport as real deliveries and answers `{status_code, ok, error, duration_ms}` (`200` even when the receiver fails — that is the answer). Never counts toward the failure/auto-disable counter.
+- /api/artifacts/{publication_id}/watches — readers' watches (any READ level). `POST {channel, events?}` routes this artifact into one of the caller's own watch channels (by id or name; `events` ⊆ read|version|comment|proposal|feedback, default `["version"]`; one watch per (artifact, channel) → `409 watch_exists`). `GET` lists the caller's OWN watches (`scope: "own"`) — an owner or manager never sees who watches; `GET ?all=true` lists every user's, admin only (`403` otherwise; audited `artifact.watch.list_all`). Restricted (in-sandbox agent) principals may not create or delete a watch (`403 watch_requires_user_credential`).
+- /api/artifacts/{publication_id}/watches/{watch_id} — `DELETE` your own watch (`404` for anyone else's).
+- /api/me/artifact-watches — `GET` every artifact the caller watches, each with `artifact_title`, `channel_name`, `events` and its last `last_status`/`last_error` (`skipped` when access was revoked or the artifact trashed).
+- /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `publications.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15)}` → `201`; a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
+- /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?}` (`active: true` also clears the failure streak); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
+- /api/me/artifact-watch-channels/{channel_id}/test — `POST`: a url channel gets one signed `artifacts.changed` POST with `test: true` now (`{ok, status_code, error, duration_ms}`); an agent channel runs the agent once with a test notice (`{ok, job_id, run_id}`) and relays its answer like a real one. Never counts toward auto-disable.
 - /api/artifacts/{publication_id}/data-settings
 - /api/artifacts/{publication_id}/data
 - /api/artifacts/{publication_id}/data/refresh
@@ -3613,16 +3620,14 @@ events — a version submitted or promoted, a comment or reply, a proposal,
 feedback sent or resolved, or a recorded read. `POST` validates the URL through the same
 resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
-resolved address must be public) and returns the signing **secret once**;
-only its SHA-256 hex digest (`secret_hash`) is ever stored. Delivery
+resolved address must be public) and returns the signing **secret once** —
+the secret IS the HMAC key; it is stored (`signing_key`, to sign with) and
+never returned again. Delivery
 (`artifact-webhook-deliver` job kind, `app/worker/kinds.py`) POSTs
 `{event: "artifact.changed", artifact_id, url, kinds: [kind], ts,
-event_id}` with an `x-agnes-signature: sha256=<hmac>` header, where the
-HMAC-SHA256 KEY is `secret_hash` itself (the hex digest of `sha256(secret)`)
-— never the plaintext secret, which Agnes never stores past the `POST`
-response. A receiver verifies a delivery by computing `sha256(secret)` from
-the value it was shown once, then HMAC-SHA256-ing the raw request body with
-that as the key and comparing it to the header. A webhook is deactivated
+event_id}` with an `x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw
+body)>` header; a receiver recomputes it over the raw request body with the
+secret it was shown and compares in constant time. A webhook is deactivated
 after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.

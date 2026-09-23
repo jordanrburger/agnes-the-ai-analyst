@@ -3593,6 +3593,7 @@ KNOWN_UNTESTED = {
     "GET /me/connections",  # per-user MCP connect page tested in tests/test_me_connections_page.py
     "GET /me/cowork",
     "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
+    "GET /me/artifact-watches",  # static page shell; rendering in tests/test_artifacts_web.py
     "GET /me/mcp",
     "GET /me/profile",
     "GET /me/stats",
@@ -4317,6 +4318,22 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{publication_id}/feedback",
     "GET /api/artifacts/{publication_id}/feedback/{feedback_id}",
     "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}",
+    # Readers' watches + watch channels — PG-only; the read gate, privacy
+    # toward the owner, admin-only ?all=true, typed errors, the audit rows and
+    # the DuckDB 501 are covered end to end by
+    # tests/db_pg/test_artifact_watches_api_pg.py.
+    "GET /api/artifacts/{publication_id}/watches",
+    "POST /api/artifacts/{publication_id}/watches",
+    "DELETE /api/artifacts/{publication_id}/watches/{watch_id}",
+    "GET /api/me/artifact-watches",
+    "GET /api/me/artifact-watch-channels",
+    "POST /api/me/artifact-watch-channels",
+    "PATCH /api/me/artifact-watch-channels/{channel_id}",
+    "DELETE /api/me/artifact-watch-channels/{channel_id}",
+    "POST /api/me/artifact-watch-channels/{channel_id}/test",
+    # Covered by tests/db_pg/test_artifact_watches_api_pg.py (manage gate,
+    # SSRF refusal, the hourly cap, the audit row).
+    "POST /api/artifacts/{publication_id}/webhooks/test-url",
     # Data-apps ingress proxy (Task 8) — `GET /apps/{slug}` (redirect to the
     # trailing-slash form) is the only piece of this surface that still
     # appears in the OpenAPI schema: the catch-all proxy/wake/holding-page

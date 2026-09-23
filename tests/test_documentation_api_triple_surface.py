@@ -428,6 +428,18 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
     "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
+    # Readers' watches: a user's own delivery channels (CRUD + test) and the
+    # artifacts routed into them. One row per PATH; the other verbs on a path
+    # ride the same row (GET/POST /api/me/artifact-watch-channels are
+    # `channel list`/`add`; PATCH/DELETE on the item are `update`/`remove`).
+    "/api/me/artifact-watch-channels": ("artifact channel add", "artifact_watch_channel_add"),
+    "/api/me/artifact-watch-channels/{channel_id}": ("artifact channel update", "artifact_watch_channel_update"),
+    "/api/me/artifact-watch-channels/{channel_id}/test": ("artifact channel test", "artifact_watch_channel_test"),
+    "/api/me/artifact-watches": ("artifact watch list", "artifact_watch_list"),
+    # "Send test" to a URL before it is saved as a webhook.
+    "/api/artifacts/{publication_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
+    "/api/artifacts/{publication_id}/watches": ("artifact watch add", "artifact_watch_add"),
+    "/api/artifacts/{publication_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     # Artifacts GC (Task 8, spec §6, §18; renamed from Publications GC
     # 2026-09-22) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.

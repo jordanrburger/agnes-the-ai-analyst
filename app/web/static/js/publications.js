@@ -1367,7 +1367,7 @@
           if (!res.ok) { messageRow(tbody, 4, await errorMessage(res, "Could not load webhooks")); return; }
           const body = await res.json();
           const rows = body.data || [];
-          if (!rows.length) { messageRow(tbody, 4, "No webhooks yet."); return; }
+          if (!rows.length) { messageRow(tbody, 4, "No notifications yet — add a URL or connect your agent."); return; }
           tbody.replaceChildren();
           rows.forEach(function (w) {
             const tr = document.createElement("tr");
@@ -1397,7 +1397,13 @@
                 function () { return del(base + "/webhooks/" + encodeURIComponent(w.id)); }
               );
             });
+            const howBtn = el("button", "btn btn-secondary btn-sm", "How to verify");
+            howBtn.type = "button";
+            howBtn.addEventListener("click", function () {
+              if (window.AgnesWebhookGuide) window.AgnesWebhookGuide.open({});
+            });
             actions.appendChild(testBtn);
+            actions.appendChild(howBtn);
             actions.appendChild(removeBtn);
             tr.appendChild(actions);
             tbody.appendChild(tr);
@@ -1419,10 +1425,16 @@
           const res = await postJSON(base + "/webhooks", { url: url, events: events });
           if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the webhook")); return; }
           const webhook = await res.json();
-          await window.alertModal({
-            title: "Webhook created — signing secret shown once",
-            message: "Store this secret to verify deliveries:\n" + webhook.secret,
-          });
+          // The guide (artifact_watch.js) shows the secret once, with the
+          // verification recipe; a bare alert is the fallback only.
+          if (window.AgnesWebhookGuide) {
+            window.AgnesWebhookGuide.open({ secret: webhook.secret });
+          } else {
+            await window.alertModal({
+              title: "Webhook created — signing secret shown once",
+              message: "Store this secret to verify deliveries:\n" + webhook.secret,
+            });
+          }
           urlInput.value = "";
           await loadWebhooks();
         } finally {

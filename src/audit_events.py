@@ -1870,6 +1870,42 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Artifact feedback was marked addressed, dismissed, withdrawn by its author, or reopened.",
     ),
+    # Readers' watches (src/artifacts/watches.py): a user's own delivery
+    # channels and the artifacts routed into them. The owner never sees them.
+    "artifact.webhook.test_url": AuditEvent(
+        "artifact.webhook.test_url",
+        "mutation",
+        "A manager sent one test delivery to a URL before saving it as a webhook (an outbound request).",
+    ),
+    "artifact.watch_channel.create": AuditEvent(
+        "artifact.watch_channel.create",
+        "mutation",
+        "A user created a watch channel (their URL or their agent) for artifact change digests.",
+    ),
+    "artifact.watch_channel.update": AuditEvent(
+        "artifact.watch_channel.update",
+        "mutation",
+        "A user renamed, retuned or switched on/off one of their artifact watch channels.",
+    ),
+    "artifact.watch_channel.delete": AuditEvent(
+        "artifact.watch_channel.delete",
+        "mutation",
+        "A user deleted one of their artifact watch channels and every watch using it.",
+    ),
+    "artifact.watch_channel.test": AuditEvent(
+        "artifact.watch_channel.test",
+        "mutation",
+        "A user sent one test through their watch channel (a signed POST, or one run of their agent).",
+    ),
+    "artifact.watch.create": AuditEvent(
+        "artifact.watch.create", "mutation", "A user started watching an artifact through one of their channels."
+    ),
+    "artifact.watch.delete": AuditEvent(
+        "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
+    ),
+    "artifact.watch.list_all": AuditEvent(
+        "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
+    ),
     "artifact.version.summary.update": AuditEvent(
         "artifact.version.summary.update",
         "mutation",

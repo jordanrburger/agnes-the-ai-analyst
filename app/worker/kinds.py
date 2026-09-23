@@ -102,10 +102,20 @@ distribution mirror, and the api-role write conversions) map onto:
   ``read``/``version``/``comment``/``proposal``). Enqueued by
   ``src.artifacts.service.PublicationsService.notify_changed``. A separate
   kind rather than a branch inside ``_run_webhook_deliver`` because
-  ``artifact_webhooks`` stores only the signing secret's HASH (never the
-  plaintext ``agent_webhooks.secret``) and is reached through its own repo
-  factory — see ``_run_artifact_webhook_deliver``'s docstring. Registered
+  ``artifact_webhooks`` has its own row shape (``signing_key``) and is
+  reached through its own repo factory — see
+  ``_run_artifact_webhook_deliver``'s docstring. Registered
   UNCONDITIONALLY, same reasoning as ``webhook-deliver``.
+- ``artifact-watch-deliver`` (LIGHT) — one digest of a reader's watch
+  channel: the changes of the channel's window, filtered to the artifacts the
+  user can still read, delivered as ONE signed POST or ONE run of the user's
+  agent (an ``agent_response`` job under the user's identity). Enqueued by
+  ``src.artifacts.watches.schedule_digest``. Registered UNCONDITIONALLY — it
+  only POSTs or enqueues, it never needs the live chat manager itself.
+- ``artifact-watch-relay`` (LIGHT) — hands a finished watch-agent run's
+  answer to the channel's surface (in-app notification, Telegram, Slack).
+  Enqueued from ``app/worker/runtime.py``'s ``agent_response`` completion
+  seam. See ``app/artifacts/watch_delivery.py`` for both.
 - ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
   call that writes a summary + keywords for a version published without an
   author summary. Enqueued by
@@ -1317,10 +1327,10 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
     transport (``app.chat.webhook_delivery._post_to_pinned_ip`` via a small
     adapter — see below) rather than the ``agent_webhooks``-bound
-    ``deliver()``: ``artifact_webhooks`` rows store only the signing
-    secret's HASH (never the plaintext — see
-    ``src/repositories/artifact_webhooks_pg.py``), and the row shape/repo
-    factory differ from ``agent_webhooks`` entirely, so binding this kind to
+    ``deliver()``: ``artifact_webhooks`` rows carry their own
+    ``signing_key`` (see ``src/repositories/artifact_webhooks_pg.py``), and
+    the row shape/repo factory differ from ``agent_webhooks`` entirely, so
+    binding this kind to
     ``deliver()`` directly would mean threading an artifact-specific branch
     through an already agent-specific function.
 
@@ -1351,15 +1361,10 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
         logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
     else:
         try:
-            # The signing KEY is the stored `secret_hash` itself (the hex
-            # digest of `sha256(secret)`) — never the plaintext secret, which
-            # Agnes never stores past creation. See
-            # `src.artifacts.service.PublicationsService.create_webhook`'s
-            # docstring for why this still lets the receiver verify: it
-            # independently computes `sha256(secret)` from the secret it was
-            # shown once, then HMAC-SHA256s the body with THAT as the key —
-            # the same value this line uses.
-            ok = _post_to_pinned_ip(webhook["url"], webhook["secret_hash"], pinned_ip, body)
+            # Signed with the stored `signing_key` — the very value the owner
+            # was shown once as `secret` — so a receiver verifies with
+            # HMAC-SHA256(secret, raw body) and nothing else.
+            ok = _post_to_pinned_ip(webhook["url"], webhook["signing_key"], pinned_ip, body)
         except Exception:
             logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
             ok = False
@@ -1374,6 +1379,20 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
                 "artifact-webhook-deliver %s: disabled after %d consecutive delivery failures", webhook_id, failures
             )
         raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
+
+
+def _run_artifact_watch_deliver(payload: dict) -> None:
+    """``artifact-watch-deliver`` — see ``app.artifacts.watch_delivery.deliver_digest``."""
+    from app.artifacts.watch_delivery import deliver_digest
+
+    deliver_digest(payload)
+
+
+def _run_artifact_watch_relay(payload: dict) -> None:
+    """``artifact-watch-relay`` — see ``app.artifacts.watch_delivery.relay_agent_result``."""
+    from app.artifacts.watch_delivery import relay_agent_result
+
+    relay_agent_result(payload)
 
 
 def _run_artifacts_summarize(payload: dict) -> dict:
@@ -2181,6 +2200,31 @@ def register_all_kinds() -> None:
             # this job's attempts) is what ultimately disables a
             # permanently-dead endpoint.
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-watch-deliver",
+            handler=_run_artifact_watch_deliver,
+            lane=LIGHT_LANE,
+            # One signed POST or one enqueue per digest — same cost class as
+            # `artifact-webhook-deliver`.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # Only a failed URL delivery raises (its changes are put back
+            # first); the channel's own failure counter, not this job's
+            # attempts, is what disables a dead receiver.
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-watch-relay",
+            handler=_run_artifact_watch_relay,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # A relay records its own failure on the channel and never
+            # raises for a refused send; a retry would double-post.
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -1394,4 +1394,14 @@ for _name, _fn in (
 publish_app.add_typer(_publish_webhook_app, name="webhook", hidden=True)
 
 
+# Readers' watches — their own module (cli/commands/artifact_watch.py).
+from cli.commands.artifact_watch import channel_app as _watch_channel_app  # noqa: E402
+from cli.commands.artifact_watch import watch_app as _watch_app  # noqa: E402
+from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url  # noqa: E402
+
+artifact_app.add_typer(_watch_channel_app, name="channel")
+artifact_app.add_typer(_watch_app, name="watch")
+webhook_app.command("test-url")(_webhook_test_url)
+
+
 __all__ = ["artifact_app", "publish_app"]

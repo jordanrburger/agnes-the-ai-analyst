@@ -194,3 +194,4 @@
 0125_artifact_user_tags
 0126_artifact_summaries
 0127_artifact_feedback
+0128_artifact_watches

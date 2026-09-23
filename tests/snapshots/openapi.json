@@ -16081,6 +16081,192 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "WatchChannelCreate": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "agent channels: your agent's slug, or the id of an agent shared with you.",
+            "title": "Agent"
+          },
+          "deliver_to": {
+            "default": "agnes",
+            "description": "agent channels: where the agent's answer reaches you.",
+            "enum": [
+              "agnes",
+              "telegram",
+              "slack"
+            ],
+            "title": "Deliver To",
+            "type": "string"
+          },
+          "digest_minutes": {
+            "default": 15,
+            "description": "Coalesce changes for this many minutes into one delivery; 0 = every change on its own.",
+            "maximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Digest Minutes",
+            "type": "integer"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "agent channels: what the agent does with each digest of changes.",
+            "title": "Instruction"
+          },
+          "name": {
+            "description": "Your label, unique among your channels.",
+            "maxLength": 64,
+            "title": "Name",
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "url",
+              "agent"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "url channels: the receiver Agnes POSTs digests to.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "target_kind"
+        ],
+        "title": "WatchChannelCreate",
+        "type": "object"
+      },
+      "WatchChannelUpdate": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "deliver_to": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "telegram",
+                  "slack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deliver To"
+          },
+          "digest_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest Minutes"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "WatchChannelUpdate",
+        "type": "object"
+      },
+      "WatchCreate": {
+        "properties": {
+          "channel": {
+            "description": "One of your watch channels, by id or name.",
+            "title": "Channel",
+            "type": "string"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "read",
+                    "version",
+                    "comment",
+                    "proposal",
+                    "feedback"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Change kinds to deliver; default new versions.",
+            "title": "Events"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "title": "WatchCreate",
+        "type": "object"
+      },
       "WebhookCreate": {
         "properties": {
           "events": {
@@ -16100,6 +16286,21 @@
           "events"
         ],
         "title": "WebhookCreate",
+        "type": "object"
+      },
+      "WebhookTestUrl": {
+        "properties": {
+          "url": {
+            "description": "The receiver to try \u2014 it need not be a saved webhook yet.",
+            "maxLength": 2048,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "WebhookTestUrl",
         "type": "object"
       },
       "_AppendRowsBody": {
@@ -48993,6 +49194,197 @@
         ]
       }
     },
+    "/api/artifacts/{publication_id}/watches": {
+      "get": {
+        "description": "Your watches on this artifact. ``?all=true``: every user's \u2014 admin only,\nfor support; an owner or manager never sees who watches their artifact.",
+        "operationId": "list_watches_api_artifacts__publication_id__watches_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Watches Api Artifacts  Publication Id  Watches Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Watches",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Watch this artifact through one of your channels.",
+        "operationId": "create_watch_api_artifacts__publication_id__watches_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Watch Api Artifacts  Publication Id  Watches Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Watch",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/watches/{watch_id}": {
+      "delete": {
+        "operationId": "delete_watch_api_artifacts__publication_id__watches__watch_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watch_id",
+            "required": true,
+            "schema": {
+              "title": "Watch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Watch",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{publication_id}/webhooks": {
       "get": {
         "operationId": "list_webhooks_api_artifacts__publication_id__webhooks_get",
@@ -49110,6 +49502,74 @@
           }
         },
         "summary": "Create Webhook",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/webhooks/test-url": {
+      "post": {
+        "description": "Send one signed ``kinds: [\"test\"]`` delivery to a URL before saving it\nas a webhook (manage). ``200`` with ``{status_code, ok, error,\nduration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF\nrules refuse; ``429`` past ``max_webhook_tests_per_hour``.",
+        "operationId": "send_webhook_test_url_api_artifacts__publication_id__webhooks_test_url_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookTestUrl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Webhook Test Url Api Artifacts  Publication Id  Webhooks Test Url Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Webhook Test Url",
         "tags": [
           "artifacts"
         ]
@@ -61129,6 +61589,388 @@
         "summary": "Get Me",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/artifact-watch-channels": {
+      "get": {
+        "description": "Your channels, the surfaces an agent channel can deliver to right now\n(``surfaces``), and the per-user channel cap.",
+        "operationId": "list_watch_channels_api_me_artifact_watch_channels_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Watch Channels Api Me Artifact Watch Channels Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Watch Channels",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Create a channel. A URL channel's ``secret`` is shown ONCE.",
+        "operationId": "create_watch_channel_api_me_artifact_watch_channels_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchChannelCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Watch Channel Api Me Artifact Watch Channels Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Watch Channel",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-watch-channels/{channel_id}": {
+      "delete": {
+        "description": "Delete a channel and every watch that used it.",
+        "operationId": "delete_watch_channel_api_me_artifact_watch_channels__channel_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Watch Channel",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Rename, retune or switch a channel on/off (``channel_id`` may be its name).",
+        "operationId": "update_watch_channel_api_me_artifact_watch_channels__channel_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchChannelUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Watch Channel Api Me Artifact Watch Channels  Channel Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Watch Channel",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-watch-channels/{channel_id}/test": {
+      "post": {
+        "description": "Send one test through the channel. URL: a signed POST now, answered\nwith ``{ok, status_code, error, duration_ms}``. Agent: one real run of the\nagent (``{ok, job_id, run_id}``) whose answer is relayed like a real one.",
+        "operationId": "test_watch_channel_api_me_artifact_watch_channels__channel_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Watch Channel Api Me Artifact Watch Channels  Channel Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Watch Channel",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-watches": {
+      "get": {
+        "description": "Every artifact you watch, with its channel and last delivery status.",
+        "operationId": "list_my_watches_api_me_artifact_watches_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List My Watches Api Me Artifact Watches Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Watches",
+        "tags": [
+          "artifacts"
         ]
       }
     },
@@ -79062,6 +79904,56 @@
           }
         },
         "summary": "Me Ai Connector Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/me/artifact-watches": {
+      "get": {
+        "description": "A reader's artifact watches: their channels (Test, Pause, Remove),\nevery artifact they watch, and a form for a new channel. A static shell \u2014\njs/artifact_watch.js fetches everything from\n``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.",
+        "operationId": "me_artifact_watches_page_me_artifact_watches_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Me Artifact Watches Page",
         "tags": [
           "web"
         ]

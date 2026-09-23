@@ -6067,6 +6067,18 @@ async def me_memory_mining(
     return templates.TemplateResponse(request, "me_memory_mining.html", _chrome_ctx(request, user))
 
 
+@router.get("/me/artifact-watches", response_class=HTMLResponse)
+async def me_artifact_watches_page(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """A reader's artifact watches: their channels (Test, Pause, Remove),
+    every artifact they watch, and a form for a new channel. A static shell —
+    js/artifact_watch.js fetches everything from
+    ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
+
+
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,

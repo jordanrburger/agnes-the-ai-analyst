@@ -882,6 +882,36 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 
 
 # ---------------------------------------------------------------------------
+# Readers' watches — the Watch panel and the /me/artifact-watches page
+# ---------------------------------------------------------------------------
+
+
+def test_watch_panel_is_offered_to_a_plain_reader(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="aw-panel"' in text and f'data-watches-url="/api/artifacts/{pub["id"]}/watches"' in text
+    assert 'data-aw-mode="watch"' in text and 'id="aw-channel"' in text
+    # Both targets, the example instruction, and the events — new versions by default.
+    assert 'value="agent" checked' in text and 'value="url"' in text
+    assert "summarize what changed and tell me whether it affects my team" in text
+    assert 'value="version" checked' in text
+    assert "js/artifact_watch.js" in text and "css/artifact_watch.css" in text
+
+
+def test_watch_panel_is_not_drawn_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Old policy")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="aw-panel"' not in text
+
+
+def test_my_watches_page_renders(web_client, viewer_headers):
+    r = web_client.get("/me/artifact-watches", headers=viewer_headers)
+    assert r.status_code == 200
+    assert 'id="aw-page"' in r.text and 'data-aw-mode="channel"' in r.text
+    assert "data-aw-channels" in r.text and "data-aw-watches" in r.text
+
+
 # /artifacts — "What can artifacts do?" (_artifacts_landing.html)
 # ---------------------------------------------------------------------------
 
@@ -986,6 +1016,79 @@ def test_landing_css_uses_design_tokens_and_narrow_layout():
 
 
 # ---------------------------------------------------------------------------
+# Notifications panel: "Notify me" (readers) + "Artifact webhooks" (managers)
+# ---------------------------------------------------------------------------
+
+
+def _snippet(text: str, lang: str) -> str:
+    import html
+    import re
+
+    m = re.search(r'<code data-snippet="' + lang + r'">(.*?)</code>', text, re.S)
+    assert m, f"no {lang} snippet on the page"
+    return html.unescape(m.group(1))
+
+
+def test_one_notifications_panel_for_a_manager(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.count('id="pd-notifications"') == 1
+    assert ">Webhooks<" not in text and ">Watch<" not in text  # the two old panels are gone
+    assert "Notify me" in text and "Artifact webhooks" in text
+    # "Send test" works before saving, and the agent path is one click away.
+    assert f'data-test-url="/api/artifacts/{pub["id"]}/webhooks/test-url"' in text
+    assert 'id="pd-webhook-test-url"' in text and "data-aw-use-agent" in text
+    assert 'id="aw-guide"' in text
+
+
+def test_a_reader_gets_notify_me_but_not_the_webhooks(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="aw-panel"' in text and "Notify me" in text
+    assert 'id="pd-webhooks-part"' not in text and 'id="pd-webhook-test-url"' not in text
+
+
+def test_webhook_guide_python_snippet_verifies_a_real_delivery(web_client, owner_headers, fake_service):
+    """The Python recipe on the page, executed as written, accepts the header
+    the server puts on a delivery and rejects a tampered body."""
+    from app.chat.webhook_delivery import sign
+    from src.artifacts.secrets import new_signing_key
+
+    pub = _make_pub(fake_service, "Hooked")
+    code = _snippet(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text, "python")
+    secret = new_signing_key()
+    namespace: dict = {}
+    exec(code.replace("whsec_your-secret", secret), namespace)  # noqa: S102 — our own snippet
+    body = b'{"artifact_id":"a1","event":"artifact.changed","event_id":"evt_1","kinds":["version"]}'
+
+    assert namespace["verify"](body, sign(secret, body)) is True
+    assert namespace["verify"](body + b" ", sign(secret, body)) is False
+    assert namespace["verify"](body, None) is False
+
+
+def test_webhook_guide_node_and_shell_snippets_use_the_same_recipe(web_client, owner_headers, fake_service):
+    import shutil
+    import subprocess
+
+    from app.chat.webhook_delivery import sign
+
+    pub = _make_pub(fake_service, "Hooked")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    node = _snippet(text, "node")
+    assert 'createHmac("sha256", SECRET)' in node and "timingSafeEqual" in node and '"sha256="' in node
+    assert "x-agnes-signature" in node and "express.raw" in node
+    shell = _snippet(text, "shell")
+    assert "openssl dgst -sha256 -hmac" in shell and "sha256=" in shell
+
+    if shutil.which("openssl") is None:
+        return
+    secret = "whsec_shell-test"
+    body = b'{"event":"artifact.changed","kinds":["test"]}'
+    script = shell.replace("whsec_your-secret", secret).replace("< body.json", "")
+    out = subprocess.run(["sh", "-c", script], input=body, capture_output=True, check=True).stdout.decode().strip()
+    assert out == sign(secret, body)
+
+
 # People & access — sharing on the page, plain-language settings (PO, 2026-09-23)
 # ---------------------------------------------------------------------------
 _ACCESS_GROUPS = [
