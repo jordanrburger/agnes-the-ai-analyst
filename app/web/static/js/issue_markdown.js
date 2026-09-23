@@ -91,10 +91,52 @@
  *    means a panel — which arrives as a blockquote led by a bold label —
  *    survives the trip whole.
  *
- *  • THERE ARE NO BACKSLASH ESCAPES. Backticks are the escape hatch, which
- *    is what the hint under the reply box tells people: a line mixing
- *    `*.csv` and `**` loses asterisks to emphasis parsing in CommonMark
- *    itself, so wrapping it in code is the only fix any renderer can offer.
+ *  • THERE ARE NO BACKSLASH ESCAPES. Backticks are the escape hatch, and
+ *    the only one. With raw HTML, which this file refuses outright, it is
+ *    the whole of what separates this renderer from CommonMark: `foo *\**`
+ *    renders the backslash rather than an escaped asterisk.
+ *
+ *  • EMPHASIS IS COMMONMARK'S, delimiter runs and all: flanking,
+ *    nearest-opener matching and the rule of three (`flanking`,
+ *    `processEmphasis`). It was a forward scan from each opener until
+ *    2026-09-22, and that got 45 of 114 spec and glob cases wrong — a
+ *    closer matched the FIRST opener rather than the nearest, punctuation
+ *    flanking did not exist, and neither did the rule of three, so
+ *    `use **\/*.csv as the glob` rendered as `use *<em>\/</em>.csv`. Every
+ *    one of those was also the writer's preview disagreeing with the
+ *    reader's thread: the reply box (js/issue_editor.js) parses with
+ *    CodeMirror's own GFM grammar, which had these right all along.
+ *
+ *  • AND THAT GRAMMAR IS THE ORACLE, NOT THE PARSER. The obvious question
+ *    is why this file ports an algorithm CodeMirror already implements
+ *    correctly a few hundred kilobytes away. Three reasons, in order of
+ *    weight:
+ *
+ *    The bundle is 490 KB and LAZY — issue_editor.js injects it when a
+ *    reply box mounts, and its mount "never throws at the caller" because
+ *    the degraded path is the default. This file is `defer`-loaded
+ *    unconditionally on both pages and renders the thread synchronously.
+ *    Reading a thread would start depending on a network fetch that is
+ *    allowed to fail, and a failed fetch would cost the whole thread its
+ *    formatting instead of costing the reply box its toolbar.
+ *
+ *    The dialect here is NARROWER than CommonMark on purpose, and it is
+ *    shared with a converter in another repository: headings collapse to
+ *    one level, blockquotes have no lazy continuation, an image renders
+ *    only for a minted attachment path. A syntax tree still has to be
+ *    walked into those rules, so the swap buys a tokenizer and none of the
+ *    decisions.
+ *
+ *    CodeMirror hands back a Lezer tree of positions, which issue_editor.js
+ *    uses to HIDE marker characters. It never builds semantic DOM and has
+ *    never been asked to.
+ *
+ *    So: two small implementations of one frozen spec, each conformant, is
+ *    the model — not one library. What keeps them honest is a differential
+ *    test against a reference implementation
+ *    (tests/test_issue_markdown_rendering.py). The next report of "the box
+ *    and the thread disagree" about some OTHER construct deserves the same
+ *    treatment rather than a one-off patch.
  */
 (function (global) {
   "use strict";
@@ -196,16 +238,36 @@
    *  `runLength` measures runs in full, and capping one there erased text
    *  (see matchCodeSpan).
    *
-   *  What this leaves is O(1000·n), not O(n): a body of "**a " repeated to
-   *  the 8 000-character cap both write paths enforce measures ~40 ms,
-   *  against ~0.5 ms for the same length of ordinary prose. Accepted rather
-   *  than fixed. The proper fix is CommonMark's own — one delimiter-run pass
-   *  per parseInline, recording each run's start, length and can-close flag,
-   *  with matchEmphasis walking that array — and it is a rewrite of the
-   *  function three separate defects have already been found in during this
-   *  change, for an input nobody writes by accident. Worth doing the day
-   *  emphasis needs another rule anyway. */
+   *  EMPHASIS NO LONGER USES IT. This paragraph used to end "worth doing the
+   *  day emphasis needs another rule anyway", describing CommonMark's own
+   *  fix: one delimiter-run pass per parseInline, with the matching done
+   *  over that array. That day came, because the forward scan was getting
+   *  emphasis WRONG as well as slowly, and the pass is now `processEmphasis`.
+   *  The case this paragraph was written about, "**a " repeated to the 8 000
+   *  character cap, went from 27 ms to 1.8 ms.
+   *
+   *  What still scans forward, and so still needs the bound, is `[`, `(` and
+   *  code spans: 8 000 unclosed brackets measure ~14 ms. Those are worth the
+   *  same treatment the day one of them needs another rule. */
   var MAX_INLINE_SCAN = 1000;
+
+  /** Deepest an emphasis run may nest inside another.
+   *
+   *  `renderInlineInto` walks the tree recursively, so nesting depth is stack
+   *  depth, and the tree is built from text an external tracker chose. "*a "
+   *  three thousand times followed by " b*" three thousand times is a legal
+   *  18 KB comment nesting three thousand deep, and rendering it threw
+   *  `RangeError: Maximum call stack size exceeded`. `renderMarkdownInto`
+   *  (issue_pages.js) catches that and falls back to plain text, so ONE such
+   *  run costs the whole comment its formatting.
+   *
+   *  The forward scan this file used before capped nesting as a side effect
+   *  of capping how far an opener would look. Delimiter runs do not scan, so
+   *  the bound has to be said out loud. Past it the delimiters stay literal,
+   *  which is what this renderer does with everything it declines and the
+   *  same answer MAX_BLOCK_DEPTH gives a list nested too deep. Twelve is far
+   *  beyond the two levels `***bold italic***` needs. */
+  var MAX_INLINE_DEPTH = 12;
 
   /** Content of a code span, CommonMark's stripping rules cut to size. */
   function stripCodeSpan(value) {
@@ -216,18 +278,19 @@
     return v;
   }
 
-  /** How many of `ch` run consecutively from `i`, at most `cap`.
+  /** How many of `ch` run consecutively from `i`. Always the TRUE length.
    *
-   *  `cap` is `Infinity` everywhere the TRUE length is what matters, and a
-   *  small number only where the excess genuinely cannot change the answer
-   *  (emphasis reads at most three). Measuring a run costs one pass over the
-   *  run itself and each character belongs to exactly one run, so an honest
-   *  measurement is linear — the bound buys nothing here and, capped where
-   *  it did not belong, it silently split one run into two equal halves that
-   *  then matched each other (see matchCodeSpan). */
-  function runLength(text, i, ch, cap) {
+   *  It used to take a `cap`, and every caller but one passed `Infinity`.
+   *  The one that did not was the old emphasis matcher, which read at most
+   *  three — and the parameter is gone with it rather than left as an option
+   *  nobody takes, because capping a run where it did not belong is a real
+   *  bug this file has already had: it silently split one run into two equal
+   *  halves that then matched each other (see matchCodeSpan). Measuring
+   *  honestly is linear anyway, since each character belongs to exactly one
+   *  run, so the bound never bought anything. */
+  function runLength(text, i, ch) {
     var end = i;
-    while (end - i < cap && text.charAt(end) === ch) end++;
+    while (text.charAt(end) === ch) end++;
     return end - i;
   }
 
@@ -245,7 +308,7 @@
     // run of 2 000 backticks read as two runs of 1 000 — an opener and a
     // closer of equal length — so the whole run vanished into an empty code
     // span, taking 2 000 characters of the reader's text with it (#2644).
-    var openLength = runLength(text, start, "`", Infinity);
+    var openLength = runLength(text, start, "`");
     var open = start + openLength;
     // Bounded like every other scan here. Nothing needs it under the 8 000
     // character cap both write paths enforce on a body (app/api/issues.py,
@@ -259,7 +322,7 @@
         i++;
         continue;
       }
-      var closeLength = runLength(text, i, "`", Infinity);
+      var closeLength = runLength(text, i, "`");
       // Only a run of exactly the same length closes the span; a longer one
       // is ordinary text, as CommonMark has it.
       if (closeLength === openLength) return { value: text.slice(open, i), length: i + closeLength - start };
@@ -295,60 +358,208 @@
     return { label: text.slice(start + 1, labelEnd), href: dest, length: destEnd + 1 - start };
   }
 
-  /** `*em*` / `**strong**` / `***both***` / the `_` spellings, at `i`, or
-   *  null. `marks` on the result is how many delimiters matched: 1 em,
-   *  2 strong, 3 em wrapping strong.
+  /** CommonMark's delimiter-run flanking rules, which decide whether a run
+   *  of `*` or `_` may open emphasis, close it, both, or neither.
    *
-   *  Delimiters are matched as RUNS, not as single characters. That is the
-   *  difference between this and the naive version: in "*.csv and **" the
-   *  naive one closes the emphasis on the SECOND asterisk of the trailing
-   *  run, because the character before it is an asterisk rather than a
-   *  space. Reading the run as a unit sees it is preceded by a space, so it
-   *  cannot close, and the whole line stays literal — the same answer
-   *  CommonMark gives. */
-  function matchEmphasis(text, i) {
-    var ch = text.charAt(i);
-    // An underscore inside a word never opens emphasis, or every
-    // snake_case_identifier in a bug report turns into italics.
-    if (ch === "_" && /[0-9A-Za-z]/.test(text.charAt(i - 1) || "")) return null;
-    // The OPENING run decides how many delimiters are in play. Taking only
-    // the first two made "***bold***" open one asterisk late and leave one
-    // behind: `<strong>*bold</strong>*` on screen.
-    // Read at most three: nothing above three changes the answer, and a
-    // body of 32 000 asterisks would otherwise scan to the end once per
-    // character (measured at 8 s before this bound).
-    var marks = runLength(text, i, ch, 3);
-    var from = i + marks;
-    var opener = text.charAt(from);
-    if (!opener || /\s/.test(opener)) return null;
-    // A run longer than three opens nothing. Saying so here rather than
-    // discovering it in the search loop is what keeps a body of nothing but
-    // asterisks linear — each position answers in constant time instead of
-    // scanning its whole window.
-    if (opener === ch) return null;
-    var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
-    var search = from;
-    while (search < limit) {
-      var at = text.indexOf(ch, search);
-      if (at < 0 || at >= limit) return null;
-      var runEnd = at + runLength(text, at, ch, Infinity);
-      var closes =
-        runEnd - at >= marks &&
-        at > from &&
-        !/\s/.test(text.charAt(at - 1)) &&
-        !(ch === "_" && /[0-9A-Za-z]/.test(text.charAt(at + marks) || ""));
-      if (!closes) {
-        search = runEnd;
+   *  `before` and `after` are the characters either side of the WHOLE run,
+   *  empty at the ends of the text — which count as whitespace, exactly as
+   *  the spec says a line boundary does.
+   *
+   *  This replaced a forward scan that asked "is there a closer after this
+   *  opener", and the difference is not a detail. That scan matched the
+   *  FIRST closer it could rather than the nearest opener to each closer,
+   *  knew nothing of punctuation flanking, and had no rule of three — so
+   *  `use **\/*.csv as the glob` came out `use *<em>\/</em>.csv`, text the
+   *  writer never typed and the reply box's own preview never showed. 45 of
+   *  114 spec and glob cases disagreed with CommonMark before this. */
+  /** The whole character ending at `i`, and the whole character starting at
+   *  `i`. Empty at the ends of the text, which count as whitespace exactly
+   *  as a line boundary does.
+   *
+   *  `charAt` is not enough and that was a real bug. A JavaScript string is
+   *  UTF-16, so anything outside the Basic Multilingual Plane is two code
+   *  units, and `charAt` beside one hands the flanking test a lone
+   *  surrogate. No Unicode property matches half a character, so every emoji
+   *  read as "not punctuation" and `a😀_x_😀b` kept its underscores where
+   *  CommonMark italicises — 7 of 20 astral cases. The categories were right
+   *  by then; the READ was wrong. */
+  function charEndingAt(text, i) {
+    if (i <= 0) return "";
+    var code = text.charCodeAt(i - 1);
+    var isLowSurrogate = code >= 0xdc00 && code <= 0xdfff;
+    return isLowSurrogate && i >= 2 ? text.slice(i - 2, i) : text.charAt(i - 1);
+  }
+
+  function charStartingAt(text, i) {
+    if (i >= text.length) return "";
+    var code = text.charCodeAt(i);
+    var isHighSurrogate = code >= 0xd800 && code <= 0xdbff;
+    return isHighSurrogate ? text.slice(i, i + 2) : text.charAt(i);
+  }
+
+  /** `before` and `after` are each ONE character, whole — never half of a
+   *  surrogate pair. See charEndingAt. */
+  function flanking(ch, before, after) {
+    var afterWs = after === "" || /\s/.test(after);
+    var beforeWs = before === "" || /\s/.test(before);
+    var afterPunct = !afterWs && PUNCT.test(after);
+    var beforePunct = !beforeWs && PUNCT.test(before);
+    var left = !afterWs && (!afterPunct || beforeWs || beforePunct);
+    var right = !beforeWs && (!beforePunct || afterWs || afterPunct);
+    if (ch === "_") {
+      // An underscore inside a word never opens or closes, or every
+      // snake_case_identifier in a bug report turns into italics.
+      return { canOpen: left && (!right || beforePunct), canClose: right && (!left || afterPunct) };
+    }
+    return { canOpen: left, canClose: right };
+  }
+
+  /** What CommonMark counts as punctuation for flanking, which is its own
+   *  definition verbatim: every character in the Unicode `P` (punctuation)
+   *  or `S` (symbol) general categories.
+   *
+   *  Said with property escapes rather than as ranges, because listing them
+   *  is what got this wrong twice. The first version was a hand-listed set
+   *  missing nine ASCII characters, so `set x=_value_ in the config`
+   *  rendered literally where CommonMark italicises `value` — 89 mismatches
+   *  in an 8 000-case fuzz. The second covered ASCII and the typographic
+   *  ranges a tracker carries, and still missed the whole `S` category:
+   *  `the invoice shows €_500_€` is 14 of 64 currency and sign cases that
+   *  disagreed. There is no third list worth writing.
+   *
+   *  `\p{…}` needs the `u` flag and is ES2018 — Safari 11.1, well under the
+   *  17.1 floor icon_sprite.js already works around. A browser without it
+   *  fails to parse this file, which leaves `AgnesIssueMarkdown` undefined
+   *  and issue_pages.js rendering the comment as plain text: the degraded
+   *  path this file already promises, not a blank thread. */
+  var PUNCT = /[\p{P}\p{S}]/u;
+
+  /** CommonMark's "process emphasis": walk the delimiter runs left to right
+   *  and, for each one that can close, match it against the NEAREST opener
+   *  that can pair with it.
+   *
+   *  `delims` is in document order, each entry holding the text node that
+   *  carries its literal characters. A matched pair takes one or two
+   *  characters off each end, wraps everything between them in an `em` or
+   *  `strong`, and kills the delimiters it swallowed. Whatever is never
+   *  matched keeps its characters and renders as the text it is, which is
+   *  what this renderer does with everything it declines.
+   *
+   *  `openersBottom` is the spec's own bound on the backward search: once a
+   *  closer of a given shape has failed to find an opener, no later closer
+   *  of that shape needs to look further back than this one did. Without it
+   *  a body of nothing but asterisks re-scans the whole list per closer. */
+  /** Take every node strictly between `from` and `to` off the list and put
+   *  the ones with anything in them into `sink`.
+   *
+   *  Shared by `wrapNodes` and `flatten` because it is the same loop: both
+   *  empty a run of the list, both drop the bookkeeping keys on the way out,
+   *  and both skip a delimiter an earlier pair emptied. `***foo* bar**`
+   *  resolves inner-first, so by the time the outer pair wraps the range it
+   *  holds a text node with nothing left in it. */
+  function detachRun(from, to, sink) {
+    var node = from.next;
+    while (node && node !== to) {
+      var next = node.next;
+      delete node.prev;
+      delete node.next;
+      delete node.depth;
+      if (node.type !== "text" || node.value !== "") sink.push(node);
+      node = next;
+    }
+  }
+
+  /** How deep the deepest node strictly between `from` and `to` already
+   *  nests. Only a node still at the top level of the list carries `depth`;
+   *  one moved inside a wrapper loses it, because its parent's own depth
+   *  accounts for it from then on. */
+  function rangeDepth(from, to) {
+    var max = 0;
+    var node = from.next;
+    while (node && node !== to) {
+      if (node.depth > max) max = node.depth;
+      node = node.next;
+    }
+    return max;
+  }
+
+  /** Move everything strictly between `from` and `to` into one `tag` node,
+   *  left where the range was. `depth` is its nesting depth, measured by the
+   *  caller, which had to measure it anyway to decide whether to wrap. */
+  function wrapNodes(from, to, tag, depth) {
+    var wrapper = { type: tag, children: [], depth: depth };
+    detachRun(from, to, wrapper.children);
+    wrapper.prev = from;
+    wrapper.next = to;
+    from.next = wrapper;
+    to.prev = wrapper;
+  }
+
+  function processEmphasis(delims) {
+    var openersBottom = {};
+    var closerIdx = 0;
+    while (closerIdx < delims.length) {
+      var closer = delims[closerIdx];
+      if (!closer.canClose || closer.length === 0) {
+        closerIdx++;
         continue;
       }
-      return { marks: marks, text: text.slice(from, at), length: at + marks - i };
+      var key = closer.ch + (closer.canOpen ? "o" : "-") + (closer.origLength % 3);
+      var bottom = openersBottom[key] == null ? -1 : openersBottom[key];
+      var openerIdx = closerIdx - 1;
+      var opener = null;
+      while (openerIdx > bottom) {
+        var cand = delims[openerIdx];
+        if (cand.length > 0 && cand.ch === closer.ch && cand.canOpen) {
+          // The rule of three: when either delimiter of a pair could also
+          // play the other role, a combined run length divisible by three
+          // forbids the match unless BOTH are. It is the rule that keeps
+          // `use **\/*.csv as the glob` literal.
+          var oddMatch =
+            (closer.canOpen || cand.canClose) &&
+            (closer.origLength + cand.origLength) % 3 === 0 &&
+            !(closer.origLength % 3 === 0 && cand.origLength % 3 === 0);
+          if (!oddMatch) {
+            opener = cand;
+            break;
+          }
+        }
+        openerIdx--;
+      }
+      if (!opener) {
+        openersBottom[key] = closerIdx - 1;
+        // A run that cannot open either will never be anyone's opener, so
+        // it is done: skipping it here is what stops the next closer
+        // walking back over it again.
+        if (!closer.canOpen) closer.length = 0;
+        closerIdx++;
+        continue;
+      }
+      var depth = rangeDepth(opener.node, closer.node) + 1;
+      if (depth > MAX_INLINE_DEPTH) {
+        // Declined, not deferred: recording it as "no opener found" is what
+        // stops the next closer walking back over the same range again.
+        openersBottom[key] = closerIdx - 1;
+        closerIdx++;
+        continue;
+      }
+      var useStrong = opener.length >= 2 && closer.length >= 2;
+      var used = useStrong ? 2 : 1;
+      wrapNodes(opener.node, closer.node, useStrong ? "strong" : "em", depth);
+      // Everything between the pair is now inside it, so it can no longer
+      // pair with anything outside.
+      for (var k = openerIdx + 1; k < closerIdx; k++) delims[k].length = 0;
+      opener.length -= used;
+      closer.length -= used;
+      opener.node.value = opener.node.value.slice(used);
+      closer.node.value = closer.node.value.slice(used);
+      if (closer.length === 0) closerIdx++;
     }
-    return null;
   }
 
   /** `~~struck~~` at `i`, or null.
    *
-   *  Its own function rather than a case in `matchEmphasis`, because the
+   *  Its own function rather than a case in the emphasis pass, because the
    *  rules genuinely differ: GFM's tilde run is EXACTLY two — one is not a
    *  mark and three is not a longer one — so there is no run length to
    *  carry, no ***x*** analogue, and no word-boundary rule of the sort `_`
@@ -361,7 +572,7 @@
     // Measured in FULL, never capped — the same fault that made a long
     // backtick run read as a matching pair would make "~~~~" read as two
     // marks and swallow what is between them (see matchCodeSpan).
-    if (runLength(text, i, "~", Infinity) !== 2) return null;
+    if (runLength(text, i, "~") !== 2) return null;
     var from = i + 2;
     var opener = text.charAt(from);
     if (!opener || /\s/.test(opener)) return null;
@@ -370,7 +581,7 @@
     while (search < limit) {
       var at = text.indexOf("~", search);
       if (at < 0 || at >= limit) return null;
-      var run = runLength(text, at, "~", Infinity);
+      var run = runLength(text, at, "~");
       if (run === 2 && !/\s/.test(text.charAt(at - 1))) {
         return { text: text.slice(from, at), length: at + 2 - i };
       }
@@ -380,15 +591,32 @@
   }
 
   /** `text` -> a list of inline AST nodes. `inLink` suppresses nested
-   *  links, which would otherwise build an <a> inside an <a>. */
+   *  links, which would otherwise build an <a> inside an <a>.
+   *
+   *  The nodes are built as a DOUBLY-LINKED LIST and flattened at the end,
+   *  because emphasis is resolved in a second pass over them: a matched
+   *  pair has to wrap an arbitrary range that was already emitted, and
+   *  splicing that range out of an array would move every index the
+   *  delimiter list is holding. The list is private to this function, and
+   *  `prev`/`next` never leave it. */
   function parseInline(text, inLink) {
-    var out = [];
+    var head = { type: "sentinel" };
+    var tail = head;
+    var delims = [];
     var buf = "";
     var i = 0;
 
+    function push(node) {
+      node.prev = tail;
+      node.next = null;
+      tail.next = node;
+      tail = node;
+      return node;
+    }
+
     function flush() {
       if (buf) {
-        out.push({ type: "text", value: buf });
+        push({ type: "text", value: buf });
         buf = "";
       }
     }
@@ -400,7 +628,7 @@
         var span = matchCodeSpan(text, i);
         if (span) {
           flush();
-          out.push({ type: "code", value: stripCodeSpan(span.value) });
+          push({ type: "code", value: stripCodeSpan(span.value) });
           i += span.length;
           continue;
         }
@@ -408,7 +636,7 @@
         // rather than one character at a time is what keeps a body of
         // nothing but backticks from re-scanning the rest of the text once
         // per backtick.
-        var run = runLength(text, i, "`", Infinity);
+        var run = runLength(text, i, "`");
         buf += text.slice(i, i + run);
         i += run;
         continue;
@@ -422,7 +650,7 @@
           var minted = mintedAttachmentPath(img.href);
           if (minted) {
             flush();
-            out.push({ type: "image", src: minted, alt: img.label });
+            push({ type: "image", src: minted, alt: img.label });
           } else {
             buf += text.slice(i, i + 1 + img.length);
           }
@@ -444,7 +672,7 @@
           var href = safeUrl(link.href) || mintedAttachmentPath(link.href);
           if (href) {
             flush();
-            out.push({ type: "link", href: href, children: parseInline(link.label, true) });
+            push({ type: "link", href: href, children: parseInline(link.label, true) });
           } else {
             // Refused: the source text stands where the anchor would have.
             buf += text.slice(i, i + link.length);
@@ -453,28 +681,34 @@
           continue;
         }
       } else if (ch === "*" || ch === "_") {
-        var emph = matchEmphasis(text, i);
-        if (emph) {
-          flush();
-          var inner = parseInline(emph.text, inLink);
-          if (emph.marks === 1) out.push({ type: "em", children: inner });
-          else if (emph.marks === 2) out.push({ type: "strong", children: inner });
-          else out.push({ type: "em", children: [{ type: "strong", children: inner }] });
-          i += emph.length;
-          continue;
-        }
+        // The run is emitted as the literal text it is and recorded; whether
+        // it turns into emphasis is decided after the whole line is scanned,
+        // by processEmphasis. Nothing scans forward from here.
+        var runLen = runLength(text, i, ch);
+        var flank = flanking(ch, charEndingAt(text, i), charStartingAt(text, i + runLen));
+        flush();
+        delims.push({
+          node: push({ type: "text", value: text.slice(i, i + runLen) }),
+          ch: ch,
+          length: runLen,
+          origLength: runLen,
+          canOpen: flank.canOpen,
+          canClose: flank.canClose,
+        });
+        i += runLen;
+        continue;
       } else if (ch === "~") {
         var struck = matchStrike(text, i);
         if (struck) {
           flush();
-          out.push({ type: "del", children: parseInline(struck.text, inLink) });
+          push({ type: "del", children: parseInline(struck.text, inLink) });
           i += struck.length;
           continue;
         }
         // Whatever the run was, it is literal — and taking it WHOLE is what
         // keeps a body of nothing but tildes linear, exactly as the backtick
         // branch above does.
-        var tildes = runLength(text, i, "~", Infinity);
+        var tildes = runLength(text, i, "~");
         buf += text.slice(i, i + tildes);
         i += tildes;
         continue;
@@ -484,6 +718,15 @@
       i++;
     }
     flush();
+    processEmphasis(delims);
+    return flatten(head);
+  }
+
+  /** The linked list above as the plain array the rest of the file expects,
+   *  dropping the links and any delimiter node emphasis emptied out. */
+  function flatten(head) {
+    var out = [];
+    detachRun(head, null, out);
     return out;
   }
 
@@ -693,23 +936,42 @@
 
   /** The blockquote starting at `start`. Every line carries its own `>`:
    *  there is no lazy continuation here (see the header). */
-  function parseQuote(lines, start, depth) {
+  function parseQuote(lines, start, depth, track) {
     var inner = [];
+    var innerAt = [];
     var i = start;
     while (i < lines.length && QUOTE.test(lines[i])) {
       // One optional space after the marker is the marker's, per CommonMark;
       // anything beyond it is the quoted content's own indentation.
       inner.push(lines[i].replace(/^ {0,3}> ?/, ""));
+      innerAt.push(i);
       i++;
     }
-    return { node: { type: "quote", children: parseBlocks(inner, depth + 1) }, next: i };
+    return { node: { type: "quote", children: parseBlocks(inner, depth + 1, nested(track, innerAt)) }, next: i };
+  }
+
+  /** Does `lines[i]` continue the body of the table above it? */
+  function isTableRow(lines, i, nestable) {
+    var line = lines[i];
+    return line != null && !!line.trim() && line.indexOf("|") >= 0 && !blockAtNoTable(lines, i, nestable);
+  }
+
+  /** Does `line` close the code block `fence` (an isFenceOpen match) opened?
+   *  A closing fence is an opening one with nothing after it. */
+  function closesFence(line, fence) {
+    var close = FENCE.exec(line);
+    return !!(
+      close &&
+      !close[2].trim() &&
+      close[1].charAt(0) === fence[1].charAt(0) &&
+      close[1].length >= fence[1].length
+    );
   }
 
   function parseTable(lines, start, header, nestable) {
     var rows = [];
     var i = start + 2;
-    while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0) {
-      if (blockAtNoTable(lines, i, nestable)) break;
+    while (isTableRow(lines, i, nestable)) {
       var cells = tableCells(lines[i]);
       var row = [];
       // GFM: a short row is padded and a long one truncated, so the table is
@@ -732,7 +994,7 @@
     };
   }
 
-  function parseList(lines, start, depth) {
+  function parseList(lines, start, depth, track) {
     var first = ITEM.exec(lines[start]);
     var ordered = /\d/.test(first[2].charAt(0));
     var startNumber = ordered ? parseInt(first[2], 10) : 1;
@@ -769,6 +1031,7 @@
       // unchecked.
       var mark = TASK.exec(m[4]);
       var buf = [mark ? m[4].slice(mark[0].length) : m[4]];
+      var bufAt = [i];
       i++;
       // A continuation line aligned under the item's TEXT is indented past
       // `contentIndent` by the width of the marker the first line just lost,
@@ -790,7 +1053,10 @@
           var after = i;
           while (after < lines.length && !lines[after].trim()) after++;
           if (after >= lines.length || leadingSpaces(lines[after]) < contentIndent) break;
-          for (var b = i; b < after; b++) buf.push("");
+          for (var b = i; b < after; b++) {
+            buf.push("");
+            bufAt.push(b);
+          }
           loose = true;
           i = after;
           continue;
@@ -798,10 +1064,11 @@
         if (leadingSpaces(lines[i]) < contentIndent) break;
         var rest = lines[i].slice(contentIndent);
         buf.push(taskWidth ? rest.slice(Math.min(leadingSpaces(rest), taskWidth)) : rest);
+        bufAt.push(i);
         i++;
       }
       var checked = mark ? mark[1] !== " " : null;
-      var blocks = parseBlocks(buf, depth + 1);
+      var blocks = parseBlocks(buf, depth + 1, nested(track, bufAt));
       if (checked !== null) {
         // The glyph belongs at the head of the item's own PROSE, not beside
         // it: a loose list wraps that prose in a <p>, and a block-level <p>
@@ -824,7 +1091,29 @@
     };
   }
 
-  function parseBlocks(lines, depth) {
+  /** A tracker for lines taken out of a container: `at[i]` is the index,
+   *  in the lines the container was parsed from, of `inner[i]`. */
+  function nested(track, at) {
+    if (!track) return null;
+    return {
+      at: at.map(function (j) {
+        return track.at[j];
+      }),
+      code: track.code,
+    };
+  }
+
+  /** Record lines [from, to) of this level as ones a mark may not wrap. */
+  function claim(track, from, to) {
+    if (!track) return;
+    for (var j = from; j < to; j++) track.code[track.at[j]] = true;
+  }
+
+  /** `track`, when given, is `{at, code}`: `at[i]` is the SOURCE line that
+   *  `lines[i]` came from, through every quote and list item it sits in,
+   *  and a fence, the code inside it, a rule and a table's rows set their
+   *  source lines in `code`. Only markableLines passes one. */
+  function parseBlocks(lines, depth, track) {
     var nestable = depth < MAX_BLOCK_DEPTH;
     var blocks = [];
     var i = 0;
@@ -840,22 +1129,17 @@
       if (kind === "fence") {
         var fence = isFenceOpen(lines[i]);
         var body = [];
+        var opened = i;
         i++;
         while (i < lines.length) {
-          // A closing fence is an opening one with nothing after it.
-          var close = FENCE.exec(lines[i]);
-          if (
-            close &&
-            !close[2].trim() &&
-            close[1].charAt(0) === fence[1].charAt(0) &&
-            close[1].length >= fence[1].length
-          ) {
+          if (closesFence(lines[i], fence)) {
             i++;
             break;
           }
           body.push(lines[i]);
           i++;
         }
+        claim(track, opened, i);
         // An unclosed fence runs to the end of the comment, as CommonMark
         // says — the alternative is the rest of the thread rendering as
         // prose that was meant to be code.
@@ -873,13 +1157,14 @@
       }
 
       if (kind === "rule") {
+        claim(track, i, i + 1);
         blocks.push({ type: "rule" });
         i++;
         continue;
       }
 
       if (kind === "quote") {
-        var quote = parseQuote(lines, i, depth);
+        var quote = parseQuote(lines, i, depth, track);
         blocks.push(quote.node);
         i = quote.next;
         continue;
@@ -887,13 +1172,14 @@
 
       if (kind === "table") {
         var table = parseTable(lines, i, tableAt(lines, i), nestable);
+        claim(track, i, table.next);
         blocks.push(table.node);
         i = table.next;
         continue;
       }
 
       if (kind === "item") {
-        var list = parseList(lines, i, depth);
+        var list = parseList(lines, i, depth, track);
         blocks.push(list.node);
         i = list.next;
         continue;
@@ -1139,5 +1425,25 @@
     return frag;
   }
 
-  global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl };
+  /** For each line of `text`, whether an inline mark may go round it:
+   *  false for a fence and the code inside it, a rule, and a table's rows,
+   *  which a `**` would end, print or unmake.
+   *
+   *  For the reply box's toolbar (js/issue_editor.js), which has to agree
+   *  with this file about what a line is rather than keep a second copy of
+   *  these rules. It is the real block parse, containers and all, so a `>`
+   *  inside a fence is code and `- - -` is a rule. It builds no DOM. */
+  function markableLines(text) {
+    var lines = String(text == null ? "" : text)
+      .replace(/\r\n?/g, "\n")
+      .replace(/\t/g, "    ")
+      .split("\n");
+    var track = { at: lines.map(function (_, i) { return i; }), code: [] };
+    parseBlocks(lines, 0, track);
+    return lines.map(function (_, i) {
+      return !track.code[i];
+    });
+  }
+
+  global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl, markableLines: markableLines };
 })(typeof window !== "undefined" ? window : globalThis);

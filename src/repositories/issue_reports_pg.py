@@ -184,10 +184,7 @@ class IssueReportsPgRepository:
             # The id sorts first, so nothing an external tracker writes can
             # shadow a row addressed by its own id. `LIMIT 2` is how the
             # ambiguity below is detected — see the branch after the query.
-            where = (
-                "(r.id = :ref OR (r.external_key IS NOT NULL "
-                "AND UPPER(BTRIM(r.external_key)) = UPPER(:ref)))"
-            )
+            where = "(r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(BTRIM(r.external_key)) = UPPER(:ref)))"
             params = {"ref": ref}
         order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 2" if not m else ""
         with self._engine.connect() as conn:
@@ -300,6 +297,20 @@ class IssueReportsPgRepository:
             )
 
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
+        """One thread, each comment carrying the files uploaded onto it.
+
+        ``uploads`` is a list on every comment, empty where there are none,
+        so the page never has to branch on a missing key. Two queries rather
+        than a join: a join multiplies the comment row by its files and the
+        caller would have to undo that, while the second query is one indexed
+        read over a table that is empty on almost every instance.
+
+        **Inbound attachments are deliberately NOT here.** A file that came
+        FROM the tracker reaches the reader through the comment's own body —
+        the sender rewrites it to a minted URL that ``issue_markdown.js``
+        renders — so surfacing those rows as well would draw every synced
+        picture twice.
+        """
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -309,7 +320,25 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+            uploads = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT id, comment_id, filename, media_type, size_bytes, created_at
+                          FROM issue_comment_uploads
+                         WHERE issue_id = :id
+                         ORDER BY created_at, id
+                        """
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        by_comment: dict[str, list[dict[str, Any]]] = {}
+        for upload in uploads:
+            by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
+        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), [])} for r in rows]
 
     # -- writes --------------------------------------------------------
     def create(
@@ -363,8 +392,26 @@ class IssueReportsPgRepository:
         return self.get(issue_id)  # type: ignore[return-value]
 
     def add_comment(
-        self, issue_id: str, *, author_id: str | None, author_email: str | None, author_kind: str, body: str
+        self,
+        issue_id: str,
+        *,
+        author_id: str | None,
+        author_email: str | None,
+        author_kind: str,
+        body: str,
+        attachments_expected: int = 0,
     ) -> dict[str, Any]:
+        """Add one comment to a thread.
+
+        ``attachments_expected`` records that the client said it is about to
+        upload that many files on LATER requests, and it has to be persisted
+        for the reason ``create``'s ``screenshot_expected`` does: the send
+        queue is the other reader, and without it a worker tick cannot tell a
+        comment awaiting its uploads from any other and sends it naming
+        pictures the tracker does not have. Defaults to ``0`` because three
+        non-web callers (CLI, MCP, admin CLI) post ``{body}`` alone and must
+        keep sending immediately.
+        """
         comment_id = f"isc_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
             owner = conn.execute(
@@ -375,8 +422,10 @@ class IssueReportsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body, created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :body, current_timestamp)
+                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
+                                                attachments_expected, created_at)
+                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :body,
+                            :attachments_expected, current_timestamp)
                     """
                 ),
                 {
@@ -387,6 +436,7 @@ class IssueReportsPgRepository:
                     "author_email": author_email,
                     "author_kind": author_kind,
                     "body": body,
+                    "attachments_expected": int(attachments_expected),
                 },
             )
             conn.execute(
@@ -742,9 +792,10 @@ class IssueReportsPgRepository:
         it.
         """
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    """
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
                     SELECT id, issue_id, external_attachment_id, filename, media_type,
                            size_bytes, stored_path, fetch_error
                       FROM issue_comment_attachments
@@ -753,9 +804,12 @@ class IssueReportsPgRepository:
                      ORDER BY (stored_path IS NULL), created_at
                      LIMIT 1
                     """
-                ),
-                {"issue_id": issue_id, "external_attachment_id": external_attachment_id},
-            ).mappings().first()
+                    ),
+                    {"issue_id": issue_id, "external_attachment_id": external_attachment_id},
+                )
+                .mappings()
+                .first()
+            )
             return dict(row) if row else None
 
     def mark_attachment_stored(self, attachment_id: str, *, stored_path: str) -> None:
@@ -823,6 +877,141 @@ class IssueReportsPgRepository:
                 {"id": attachment_id, "err": error},
             )
 
+    # -- uploads: the files a reporter attached to their OWN comment ----
+    #
+    # The mirror image of the attachment methods above, and separate for the
+    # reason migration 0137 gives: the lifecycles are inverted, so a shared
+    # method would need a flag deciding which half of its own contract it is
+    # honouring.
+
+    def create_upload(
+        self,
+        *,
+        upload_id: str,
+        comment_id: str,
+        issue_id: str,
+        filename: str,
+        media_type: str,
+        size_bytes: int,
+        stored_path: str,
+        max_uploads: int,
+    ) -> dict[str, Any] | None:
+        """Record one uploaded file, or ``None`` when the comment is full.
+
+        **The cap is decided HERE, under the comment's own row lock, and that
+        is the only place it can be decided correctly.** A count taken in the
+        route and an insert issued afterwards are two transactions with a gap
+        between them: two uploads landing together both read four files and
+        both wrote a fifth. The ``FOR UPDATE`` serializes them on the comment
+        they share, so the second one reads five and is refused.
+
+        ``None`` rather than an exception because "this comment is full" is an
+        ordinary answer the route turns into a typed 400 — the same shape
+        ``resolve()``'s guarded UPDATE uses to report a decision it made
+        rather than an error it hit.
+
+        ``upload_id`` is minted by the ROUTE (never by the HTTP caller) and
+        the bytes are already on disk under it. The row is written last on
+        purpose: a crash between them leaves a file nothing points at rather
+        than a row whose picture is missing — the first costs disk, the second
+        is a broken image on the reporter's thread with no way to repair it.
+        """
+        with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
+            ).scalar()
+            if locked is None:
+                raise KeyError(comment_id)
+            held = int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM issue_comment_uploads WHERE comment_id = :id"),
+                    {"id": comment_id},
+                ).scalar()
+                or 0
+            )
+            if held >= int(max_uploads):
+                return None
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO issue_comment_uploads
+                          (id, comment_id, issue_id, filename, media_type, size_bytes, stored_path, created_at)
+                        VALUES (:id, :comment_id, :issue_id, :filename, :media_type, :size_bytes, :stored_path,
+                                current_timestamp)
+                        RETURNING id, comment_id, issue_id, filename, media_type, size_bytes, created_at
+                        """
+                    ),
+                    {
+                        "id": upload_id,
+                        "comment_id": comment_id,
+                        "issue_id": issue_id,
+                        "filename": filename,
+                        "media_type": media_type,
+                        "size_bytes": int(size_bytes),
+                        "stored_path": stored_path,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def get_upload(self, issue_id: str, upload_id: str) -> dict[str, Any] | None:
+        """One uploaded file on one report, for the serve route.
+
+        Scoped by ``issue_id`` rather than found by its id alone, and that IS
+        the authorization rather than a convenience — the same property
+        :meth:`get_attachment` states: the caller has established that this
+        person may read THIS report, so a row belonging to another must not be
+        reachable by naming its id.
+        """
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path
+                          FROM issue_comment_uploads
+                         WHERE issue_id = :issue_id AND id = :upload_id
+                        """
+                    ),
+                    {"issue_id": issue_id, "upload_id": upload_id},
+                )
+                .mappings()
+                .first()
+            )
+            return dict(row) if row else None
+
+    def count_uploads(self, comment_id: str) -> int:
+        """How many files have actually landed on one comment.
+
+        Two readers, and they ask the same question for opposite reasons: the
+        upload route enforces the per-comment ceiling with it, and the
+        sender's deferral compares it against ``attachments_expected`` to
+        decide whether the comment may go yet.
+        """
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM issue_comment_uploads WHERE comment_id = :id"),
+                    {"id": comment_id},
+                ).scalar()
+                or 0
+            )
+
+    def get_comment(self, comment_id: str) -> dict[str, Any] | None:
+        """One comment by id. The upload route needs the comment it is
+        binding to — that it exists, and that it belongs to the report the
+        caller was authorized for."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM issue_comments WHERE id = :id"), {"id": comment_id})
+                .mappings()
+                .first()
+            )
+            return dict(row) if row else None
+
     def oldest_pending_comment_id(self, issue_id: str) -> str | None:
         """The id of the oldest not-yet-sent reporter comment on one issue.
 
@@ -847,15 +1036,15 @@ class IssueReportsPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT c.id FROM issue_comments c
                      WHERE c.issue_id = :id
-                       AND c.{kinds}
+                       AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
                        AND c.external_comment_id IS NULL
                        AND c.external_error IS NULL
                      ORDER BY c.created_at, c.id
                      LIMIT 1
-                    """.format(kinds=OUTBOUND_AUTHOR_KINDS_SQL)
+                    """
                 ),
                 {"id": issue_id},
             ).scalar()
@@ -1197,7 +1386,7 @@ class IssueReportsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        """
+                        f"""
                         SELECT * FROM (
                             SELECT c.*,
                                    ROW_NUMBER() OVER (
@@ -1209,7 +1398,7 @@ class IssueReportsPgRepository:
                                    ) AS thread_due
                               FROM issue_comments c
                               JOIN issue_reports r ON r.id = c.issue_id
-                             WHERE c.{kinds}
+                             WHERE c.{OUTBOUND_AUTHOR_KINDS_SQL}
                                AND c.external_comment_id IS NULL
                                AND c.external_error IS NULL
                                AND r.external_key IS NOT NULL
@@ -1219,7 +1408,7 @@ class IssueReportsPgRepository:
                            AND thread_due <= current_timestamp
                          ORDER BY thread_started, issue_id, created_at, id
                          LIMIT :limit
-                        """.format(kinds=OUTBOUND_AUTHOR_KINDS_SQL)
+                        """
                     ),
                     {
                         "limit": max(1, min(int(limit), 500)),

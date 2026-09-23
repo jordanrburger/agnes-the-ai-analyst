@@ -1,0 +1,313 @@
+"""`builder_preview.js` driven under node with a scripted socket.
+
+The service is the session/socket/stream half of both builder pages, and
+the review of #2699 found the two ways it could strand a page: a turn
+stopped before its first token ended with `done` alone (no handler → the
+composer stayed locked), and a socket that died before `onopen` never
+settled the pending `send` (no fallback, and the dead socket sat under the
+session key looking reusable). Both are frame-ordering facts a browser test
+would have to race to reproduce; here the socket is scripted.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PREVIEW = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js"
+
+
+def _node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+_HARNESS = r"""
+global.window = global;
+global.location = { protocol: 'https:', host: 'agnes.test' };
+global.document = { addEventListener() {}, querySelector: () => null };
+const SOCKETS = [];
+class FakeSocket {
+  constructor(url) { this.url = url; this.readyState = 0; this.sent = []; SOCKETS.push(this); }
+  send(s) { this.sent.push(JSON.parse(s)); }
+  close() { this.readyState = 3; }
+  open() { this.readyState = 1; this.onopen && this.onopen(); }
+  frame(f) { this.onmessage && this.onmessage({ data: JSON.stringify(f) }); }
+}
+FakeSocket.OPEN = 1;
+global.WebSocket = FakeSocket;
+global.fetch = async () => ({ ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t' }) });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+"""
+
+
+def _run(body: str) -> dict:
+    return _node(_HARNESS + PREVIEW.read_text(encoding="utf-8") + "\n" + body)
+
+
+def test_a_turn_stopped_before_its_first_token_unlocks_the_pane():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'agent-builder' }) });
+  const sent = p.send('hello');
+  await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  const busyAfterSend = p.state.busy;
+  p.cancel();
+  ws.frame({ type: 'done' });
+  console.log(JSON.stringify({ busyAfterSend, busyAfterDone: p.state.busy,
+    cancelSent: ws.sent.some((f) => f.type === 'cancel'), userMsgSent: ws.sent.some((f) => f.type === 'user_msg') }));
+})();
+"""
+    )
+    assert out["userMsgSent"] and out["cancelSent"]
+    assert out["busyAfterSend"] is True
+    assert out["busyAfterDone"] is False, "done alone must unlock the composer"
+
+
+def test_done_does_not_unlock_under_a_reply_still_being_processed():
+    out = _run(
+        r"""
+(async () => {
+  let finish;
+  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'assistant_message', content: 'raw reply' });
+  ws.frame({ type: 'done' });
+  const busyWhileProcessing = p.state.busy;
+  finish('shown'); await tick(); await tick();
+  console.log(JSON.stringify({ busyWhileProcessing, busyAfter: p.state.busy, shown: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["busyWhileProcessing"] is True, "done must not end a turn whose reply is still in flight"
+    assert out["busyAfter"] is False
+    assert out["shown"] == ["hello", "shown"]
+
+
+def test_a_socket_that_dies_before_opening_fails_the_send_and_clears_the_session():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The assistant' });
+  let rejected = null;
+  const sent = p.send('hello').catch((e) => { rejected = { message: e.message, kind: e.kind }; });
+  await tick(); await tick();
+  const ws = SOCKETS[0]; ws.onerror(); ws.onclose();
+  await sent; await tick();
+  console.log(JSON.stringify({ rejected, socketCleared: p.state.socket === null, keyCleared: p.state.key === null,
+    busy: p.state.busy, err: p.state.err }));
+})();
+"""
+    )
+    assert out["rejected"] and out["rejected"]["kind"] == "socket"
+    assert out["socketCleared"] and out["keyCleared"], "a dead socket must not sit under the session key"
+    assert out["busy"] is False
+    assert out["err"].startswith("The assistant")
+
+
+def test_tool_call_and_question_frames_reach_the_page():
+    out = _run(
+        r"""
+(async () => {
+  const calls = [];
+  const p = BuilderPreview({ resolveSlug: () => '', onToolCall: (f) => calls.push(f.tool) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'tool_call', tool: 'MCP_HOST_AGENT_BUILDER_PROPOSE', args: { patch: { name: 'X' } } });
+  ws.frame({ type: 'question_request', request_id: 'q1', questions: [{ question: 'Who?', options: [{ label: 'A' }] }] });
+  const parked = !!p.state.question;
+  const ok = p.answerQuestion('q1', { answers: { 'Who?': 'A' } });
+  console.log(JSON.stringify({ calls, parked, ok, cleared: p.state.question === null,
+    answer: ws.sent.find((f) => f.type === 'question_answer') }));
+})();
+"""
+    )
+    assert out["calls"] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"]
+    assert out["parked"] and out["ok"] and out["cleared"]
+    assert out["answer"] == {"type": "question_answer", "request_id": "q1", "answers": {"Who?": "A"}}
+
+
+def test_a_socket_dropped_under_a_parked_card_retires_the_card():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The assistant' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'question_request', request_id: 'q1', questions: [{ question: 'Who?', options: [{ label: 'A' }] }] });
+  const parked = !!p.state.question;
+  ws.onclose();
+  console.log(JSON.stringify({ parked, cleared: p.state.question === null && p.state.approval === null,
+    busy: p.state.busy, err: p.state.err, answerable: p.answerQuestion('q1', { answers: { 'Who?': 'A' } }) }));
+})();
+"""
+    )
+    assert out["parked"] and out["cleared"], "a card whose socket is gone can never be answered — retire it"
+    assert out["busy"] is False and out["answerable"] is False
+    assert "lost its connection" in out["err"]
+
+
+def test_a_reply_still_processing_when_the_service_is_reset_touches_the_new_state_not_at_all():
+    """`reset()` swaps the closure's state; the old reply's continuation must
+    not push stale text into the next session or unlock its turn."""
+    out = _run(
+        r"""
+(async () => {
+  let finish; let updates = 0;
+  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }), onUpdate: () => { updates++; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'assistant_message', content: 'old reply' });
+  p.reset();
+  const fresh = p.state; const updatesBefore = updates;
+  // A new turn on the new session, still in flight when the old reply lands.
+  const sent2 = p.send('next'); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  const busyBefore = p.state.busy;
+  finish('shown late'); await tick(); await tick();
+  console.log(JSON.stringify({ sameState: fresh === p.state, busyBefore, busyAfter: p.state.busy,
+    msgs: p.state.msgs.map((m) => m.text), updatesDelta: updates - updatesBefore }));
+})();
+"""
+    )
+    assert out["sameState"] and out["busyBefore"] is True
+    assert out["busyAfter"] is True, "the old reply must not unlock the new session's turn"
+    assert out["msgs"] == ["next"], "the old reply must not land in the new session"
+
+
+def test_a_queued_frame_from_the_old_socket_cannot_touch_the_new_state():
+    """`reset()` swaps the state; a `done` the browser had already queued
+    from the old socket must not unlock the new session's turn."""
+    out = _run(
+        r"""
+(async () => {
+  let finish;
+  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const old = SOCKETS[0]; old.open(); await sent; await tick();
+  old.frame({ type: 'assistant_message', content: 'old reply' });
+  p.reset();
+  const sent2 = p.send('next'); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  old.frame({ type: 'done' });          // queued before close, delivered after reset
+  old.frame({ type: 'token', text: 'zzz' });
+  const busy = p.state.busy, stream = p.state.stream;
+  finish('late'); await tick(); await tick();
+  console.log(JSON.stringify({ busy, stream, busyAfter: p.state.busy, msgs: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["busy"] is True and out["stream"] == "", "a stale done/token must not reach the new state"
+    assert out["busyAfter"] is True and out["msgs"] == ["next"]
+
+
+def test_reset_while_connecting_settles_the_pending_send():
+    """A send made while the socket was still connecting must not hang
+    forever when the builder is reset underneath it."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  let settled = null;
+  const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
+  await tick(); await tick();            // session created, socket connecting (never opened)
+  p.reset();
+  await sent; await tick();
+  console.log(JSON.stringify({ settled, newBusy: p.state.busy }));
+})();
+"""
+    )
+    assert out["settled"] == "cancelled"
+    assert out["newBusy"] is False
+
+
+def test_reset_during_the_session_post_cancels_the_open_and_leaves_the_new_state_alone():
+    """The phases BEFORE the socket exists (resolveSlug, the session POST)
+    used to run against the mutable state: a reset during the POST let the
+    late response install a socket into the replacement state and its reply
+    reach the new pane. Every phase now belongs to the state it started on."""
+    out = _run(
+        r"""
+(async () => {
+  let resolveFetch;
+  global.fetch = () => new Promise((r) => { resolveFetch = r; });
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  let settled = null;
+  const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
+  await tick(); await tick();            // resolveSlug done, session POST pending
+  p.reset();
+  const fresh = p.state;
+  resolveFetch({ ok: true, status: 201, json: async () => ({ id: 'late', ws_url: '/late' }) });
+  await sent; await tick(); await tick();
+  console.log(JSON.stringify({ settled, socketsOpened: SOCKETS.length, newSession: fresh.session, newSocket: fresh.socket, newBusy: fresh.busy, newErr: fresh.err }));
+})();
+"""
+    )
+    assert out["settled"] == "cancelled"
+    assert out["socketsOpened"] == 0, "a late session response must not open a socket into the new state"
+    assert out["newSession"] is None and out["newSocket"] is None
+    assert out["newBusy"] is False and out["newErr"] is None
+
+
+def test_a_dropped_socket_reconnects_the_same_session_with_a_fresh_ticket():
+    """A post-open drop keeps the session: the next send mints a ticket for
+    it (POST /sessions/{id}/ticket) instead of opening a new conversation
+    under the same visible transcript."""
+    out = _run(
+        r"""
+(async () => {
+  const CALLS = [];
+  global.fetch = async (url, init) => {
+    CALLS.push((init && init.method) + ' ' + url);
+    if (/\/ticket$/.test(url)) return { ok: true, status: 201, json: async () => ({ ticket: 't2', ws_url: '/api/chat/sessions/s1/stream?ticket=t2' }) };
+    return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t1' }) };
+  };
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws1 = SOCKETS[0]; ws1.open(); await sent; await tick();
+  ws1.onclose();                              // dropped after opening
+  const kept = p.state.session && p.state.session.id;
+  const sent2 = p.send('again'); await tick(); await tick(); await tick();
+  const ws2 = SOCKETS[1]; ws2.open(); await sent2; await tick();
+  console.log(JSON.stringify({ kept, calls: CALLS, sockets: SOCKETS.map((s) => s.url), sid: p.state.session.id,
+    secondSent: ws2.sent.some((f) => f.type === 'user_msg' && f.text === 'again') }));
+})();
+"""
+    )
+    assert out["kept"] == "s1", "the session must survive the drop"
+    assert out["calls"] == ["POST /api/chat/sessions", "POST /api/chat/sessions/s1/ticket"]
+    assert out["sockets"][1].endswith("ticket=t2") and out["sid"] == "s1" and out["secondSent"]
+
+
+def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
+    out = _run(
+        r"""
+(async () => {
+  let n = 0;
+  global.fetch = async (url, init) => {
+    if (/\/ticket$/.test(url)) return { ok: false, status: 404, json: async () => ({ detail: 'gone' }) };
+    n += 1; return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/api/chat/sessions/s' + n + '/stream?ticket=t' }) };
+  };
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  SOCKETS[0].open(); await sent; await tick();
+  SOCKETS[0].onclose();
+  const sent2 = p.send('again'); await tick(); await tick(); await tick(); await tick();
+  SOCKETS[1].open(); await sent2; await tick();
+  console.log(JSON.stringify({ sid: p.state.session.id, sockets: SOCKETS.length }));
+})();
+"""
+    )
+    assert out["sid"] == "s2" and out["sockets"] == 2

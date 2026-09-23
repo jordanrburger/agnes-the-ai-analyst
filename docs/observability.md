@@ -336,7 +336,7 @@ different populations on one screen.
 ### What a human decided about a session
 
 Counters say what a session did; `session_facets` says what a model
-concluded about it. `session_annotations` (Postgres-only, migration `0137`)
+concluded about it. `session_annotations` (Postgres-only, migration `0138`)
 is the only place a PERSON's reading lands: tags, a note, a review state and
 a plain good/bad `rating`, one row per session, each write stamped with who
 and when and audited as `admin.session_annotated`. `PUT

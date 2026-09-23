@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
@@ -33,6 +33,7 @@ from app.chat.manager import (
 from app.chat.message_parts import parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
+from app.chat.profile_context import profile_takes_context, render_profile_context
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
@@ -183,6 +184,12 @@ class CreateSessionBody(BaseModel):
     # Optional authoring-agent profile (see app/chat/profiles.py). Spawn-time
     # only — shapes the session persona + knowledge skill; not persisted.
     profile: str | None = None
+    #: Per-session context for a profile that takes one (today: the agent
+    #: builder — the agent being edited and its unsaved draft). Rendered in
+    #: the route, under the caller's identity, into the Markdown the manager
+    #: appends to the profile's CLAUDE.md at spawn; see
+    #: app/chat/profile_context.py. Refused for a profile that takes none.
+    profile_context: dict[str, Any] | None = None
     #: Run one of the caller's OWN named agents in this session instead of
     #: their default. The runtime for this already existed and is surface-
     #: agnostic (``ChatManager.create_session(agent_id=...)``, the same seam
@@ -284,6 +291,24 @@ async def create_session(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
+    context_text: str | None = None
+    if body.profile_context is not None:
+        if body.profile is None or not profile_takes_context(body.profile):
+            raise HTTPException(
+                status_code=400,
+                detail={"kind": "profile_context_unexpected", "hint": body.profile or ""},
+            )
+        try:
+            # Rendered HERE, as the caller: the renderer's own access check
+            # (the agent builder 404s a non-owner) runs before a session
+            # exists, so a refused context never leaves a session behind.
+            context_text = render_profile_context(body.profile, body.profile_context, user)
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            raise HTTPException(
+                status_code=400,
+                detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
+            ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
     try:
         s = await mgr.create_session(
@@ -293,6 +318,7 @@ async def create_session(
             profile=body.profile,
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
+            profile_context=context_text,
         )
     except ConcurrencyCapHit as exc:
         # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3

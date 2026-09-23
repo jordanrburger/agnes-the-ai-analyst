@@ -583,7 +583,7 @@ class UsageRepository:
         # is the backstop, not the path.
         if filters.get("outcome") or filters.get("facet_category"):
             raise RequiresPostgresBackend("session outcome filters")
-        # `session_annotations` (0137) is Postgres-only for the same reason,
+        # `session_annotations` (0138) is Postgres-only for the same reason,
         # and refused here for the same one: a tag filter the backend cannot
         # apply must not come back as an unfiltered list.
         if filters.get("tag") or filters.get("review") or filters.get("rating"):

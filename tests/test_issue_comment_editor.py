@@ -11,6 +11,10 @@ jsdom, and CodeMirror needs a real browser, so anything that can only be
 exercised through a live `EditorView` is untestable here. Keeping the rules
 out of the view is what leaves almost nothing in that category.
 
+The PREVIEW rule, which markers hide for a given caret, is the same idea one
+level up: it is built from an `EditorState`, never a view, so the committed
+bundle's real parser drives it under node too.
+
 The BUNDLE is a committed build artifact, and the risk with one of those is
 that the recipe rots — nobody can rebuild it, so nobody upgrades it. The
 checksum test always runs; the test that actually re-runs the recipe and
@@ -67,19 +71,26 @@ def _node_run(script: str) -> str:
 # why there is none), `test_issue_markdown_rendering.py` carries the meta-test
 # proving it is not so eager that it swallows a real assignment, and a second
 # copy is how one of the two ends up handling a case the other does not.
-from tests.test_issue_markdown_rendering import _code_only  # noqa: E402
+from tests.test_issue_markdown_rendering import DOM_SHIM, MARKDOWN_JS, _code_only, render, tags, text_of  # noqa: E402
 
 
 # ── The editing rules ─────────────────────────────────────────────────────
 
 
 def _eval(expr: str):
-    """Evaluate `expr` with the SHIPPED module loaded, and nothing else.
+    """Evaluate `expr` with the SHIPPED module loaded after the renderer, in
+    the pages' order, and nothing else.
 
     No DOM is defined at all — which is itself part of what is asserted: the
-    module must not touch one at load time, and the editing rules must not
-    need one to answer."""
-    script = EDITOR_JS.read_text(encoding="utf-8") + f"\nprocess.stdout.write(JSON.stringify({expr}));\n"
+    modules must not touch one at load time, and the editing rules must not
+    need one to answer. The renderer is there because a multi-line mark
+    asks it which lines are code, rules or table rows."""
+    script = (
+        MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\n"
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + f"\nprocess.stdout.write(JSON.stringify({expr}));\n"
+    )
     return json.loads(_node_run(script))
 
 
@@ -192,6 +203,153 @@ def test_a_numbered_list_numbers_only_the_lines_that_get_a_marker():
     assert after == "1. one\n\n2. two"
 
 
+@pytest.mark.parametrize(
+    "action_id,tag",
+    [("bold", "strong"), ("italic", "em"), ("code", "code"), ("link", "a")],
+)
+@pytest.mark.parametrize(
+    "doc,start,end",
+    [
+        ("make this bold", 5, 10),  # a double-click that took the space after
+        ("make this bold", 4, 9),  # ...or the one before
+        ("one line\nnext", 0, 9),  # a triple-click takes the newline
+    ],
+)
+def test_whitespace_at_the_edge_of_a_selection_stays_outside_the_markers(
+    action_id: str, tag: str, doc: str, start: int, end: int
+):
+    """`**this **` is not bold: a closing run preceded by a space cannot
+    close. Double-clicking a word takes the space after it on some
+    platforms, and a triple-click takes the line's newline, so the button
+    produced markers the thread printed literally. The whitespace now stays
+    where it was and the markers go round the words."""
+    after, selected = _applied(action_id, doc, start, end)
+    assert tag in tags(render(after)), after
+    assert selected.strip() == selected
+    assert re.sub(r"\*|`|\[|\]\(url\)", "", after) == doc
+
+
+@pytest.mark.parametrize(
+    "doc,start,end,expected",
+    [
+        ("- a\n- b", 0, 7, "- **a**\n- **b**"),
+        ("1. a\n2. b", 0, 9, "1. **a**\n2. **b**"),
+        ("- [ ] a\n- [x] b", 0, 15, "- [ ] **a**\n- [x] **b**"),
+        ("> q1\n> q2", 0, 9, "> **q1**\n> **q2**"),
+        ("a\n\nb", 0, 4, "**a**\n\n**b**"),
+        ("x one\ntwo y", 2, 9, "x **one**\n**two** y"),
+        ("  - a\n  - b", 0, 11, "  - **a**\n  - **b**"),
+    ],
+)
+def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, end: int, expected: str):
+    """One pair of markers round a multi-line selection only works inside a
+    single paragraph. Across list items it put `**` in front of the first
+    item's `- `, so that line stopped being a list item at all, and across a
+    blank line or quote lines neither half could close. Each line's text is
+    now wrapped on its own, after its list or quote marker."""
+    after, _ = _applied("bold", doc, start, end)
+    assert after == expected
+    assert tags(render(after)).count("strong") == 2, render(after)
+
+
+@pytest.mark.parametrize(
+    "doc,expected",
+    [
+        ("intro\n```\ncode\n```\nend", "**intro**\n```\ncode\n```\n**end**"),
+        ("intro\n~~~\n```\n~~~\nend", "**intro**\n~~~\n```\n~~~\n**end**"),
+        ("# Title\nbody", "# **Title**\n**body**"),
+        ("above\n---\nbelow", "**above**\n---\n**below**"),
+        ("| a | b |\n|---|---|\n| 1 | 2 |\nafter", "| a | b |\n|---|---|\n| 1 | 2 |\n**after**"),
+        # The renderer's rules, not an approximation: a shorter fence does
+        # not close a longer one, and a pipe alone does not make a table.
+        ("intro\n````\n```\nx\n```\n````\nend", "**intro**\n````\n```\nx\n```\n````\n**end**"),
+        ("| not a table\nnext", "**| not a table**\n**next**"),
+        # Containers are the renderer's too, not a prefix stripped off
+        # every line: a `>` inside a fence is code, `- - -` is a rule, and
+        # a fence inside a list item or a quote is still a fence.
+        ("```\n> ```\ncode\n```\nend", "```\n> ```\ncode\n```\n**end**"),
+        ("above\n- - -\nbelow", "**above**\n- - -\n**below**"),
+        ("- item\n  ```\n  code\n  ```\nend", "- **item**\n  ```\n  code\n  ```\n**end**"),
+        ("> q\n> ```\n> code\n> ```\nend", "> **q**\n> ```\n> code\n> ```\n**end**"),
+    ],
+)
+def test_a_mark_over_several_lines_leaves_block_structure_alone(doc: str, expected: str):
+    """Wrapping each line put `**` round fence lines, which ended the block
+    and printed the code's markers, and round `# `, which unmade the
+    heading. Fences, code, rules and table rows are stepped over and a
+    heading's hashes count as its prefix."""
+    after, _ = _applied("bold", doc, 0, len(doc))
+    assert after == expected
+    assert "*" not in text_of(render(after)), render(after)
+
+
+def test_a_mark_over_several_lines_inside_a_code_block_changes_nothing():
+    """The fence opened above the selection still makes these code lines."""
+    doc = "```\none\ntwo\n```"
+    after, _ = _applied("bold", doc, 4, 11)
+    assert after == doc
+
+
+@pytest.mark.parametrize(
+    "action_id,doc",
+    [
+        ("bold", "one\ntwo"),
+        ("italic", "- one\n- two"),
+        ("code", "> one\n>\n> two"),
+        ("bold", "# Title\n```\nx\n```\nbody"),
+    ],
+)
+def test_a_mark_over_several_lines_pressed_again_comes_back_off(action_id: str, doc: str):
+    """The single-line toggle did not reach a multi-line selection, which
+    wrapped a second time and gave `****one****`."""
+    once, _ = _applied(action_id, doc, 0, len(doc))
+    twice, _ = _applied(action_id, once, 0, len(once))
+    assert twice == doc
+
+
+@pytest.mark.parametrize(
+    "action_id,doc,start,end,expected",
+    [
+        ("bold", "make **this** bold", 7, 11, "make this bold"),
+        ("bold", "make **this** bold", 5, 13, "make this bold"),
+        ("italic", "make *this* bold", 6, 10, "make this bold"),
+        ("code", "make `this` bold", 6, 10, "make this bold"),
+        ("bold", "***x***", 3, 4, "*x*"),
+        ("italic", "***x***", 3, 4, "**x**"),
+        # Not a toggle: italic inside bold ADDS italic.
+        ("italic", "**x**", 2, 3, "***x***"),
+        ("bold", "*x*", 1, 2, "***x***"),
+    ],
+)
+def test_an_inline_button_pressed_again_takes_its_mark_back_off(
+    action_id: str, doc: str, start: int, end: int, expected: str
+):
+    """The list buttons already toggle, because a reporter who clicks Bullet
+    twice means "no bullets". The inline ones wrapped a second time, giving
+    `****this****`, so the only way to un-bold a word was to find and delete
+    four hidden characters. The mark comes off when the selection sits
+    exactly inside it (or covers it), and a different mark still nests."""
+    after, selected = _applied(action_id, doc, start, end)
+    assert after == expected
+    assert selected == "x" or selected == "this"
+
+
+@pytest.mark.parametrize("start,end", [(0, 15), (2, 13)])
+def test_a_selection_spanning_two_marks_is_not_unwrapped(start: int, end: int):
+    """`**a** and **b**` selected whole starts and ends with a bold run, but
+    taking those two off would leave `a** and **b`, pairing the inner ones
+    wrong."""
+    after, _ = _applied("bold", "**a** and **b**", start, end)
+    assert after != "a** and **b"
+    assert "*" not in text_of(render(after)), "the thread must not print a delimiter"
+
+
+def test_bold_twice_on_an_empty_box_leaves_the_sample_plain():
+    after, _ = _applied("bold", "", 0, 0)
+    e = _edit("bold", after, 2, 11)
+    assert after[: e["from"]] + e["insert"] + after[e["to"] :] == "bold text"
+
+
 def test_the_code_block_button_gives_the_fence_its_own_line():
     """A fence that shares a line with prose is not a fence at all."""
     after, selected = _applied("fence", "run this", 8, 8)
@@ -211,6 +369,23 @@ def test_a_fence_in_the_middle_of_a_line_owns_its_line_at_both_ends():
 def test_a_fence_at_the_end_of_a_document_adds_no_trailing_blank_line():
     after, _ = _applied("fence", "before code", 7, 11)
     assert after == "before \n```\ncode\n```"
+
+
+@pytest.mark.parametrize(
+    "doc,start,end,expected",
+    [
+        # A triple-click takes the line's newline with it.
+        ("run this\nthen that", 0, 9, "```\nrun this\n```\nthen that"),
+        ("before\nrun this", 6, 15, "before\n```\nrun this\n```"),
+        # Indentation inside a block is meaningful, so only newlines go.
+        ("  indented\nnext", 0, 11, "```\n  indented\n```\nnext"),
+    ],
+)
+def test_a_code_block_leaves_out_the_newline_a_selection_picked_up(doc: str, start: int, end: int, expected: str):
+    """Bold and link already trim a selection's edges. The fence did not, so
+    a triple-clicked line came out with a blank line inside the block."""
+    after, _ = _applied("fence", doc, start, end)
+    assert after == expected
 
 
 def test_a_fence_at_the_start_of_a_line_does_not_add_a_blank_one():
@@ -406,28 +581,6 @@ def test_issue_pages_reads_the_reply_from_the_editor_not_the_mirror():
     assert 'var body = (box.value || "").trim();' not in src, "the direct read is the bug"
 
 
-def test_the_preview_never_promises_what_the_thread_will_not_render():
-    """CodeMirror parses more markdown than js/issue_markdown.js renders, and
-    `LinkMark`/`URL` are shared by links, images and autolinks. Hiding those
-    indiscriminately previews `![alt](url)` as the word `alt`, promising a
-    picture, and the reader gets the raw source: the renderer emits images
-    verbatim by decision and has no autolink rule at all.
-
-    Same rule as "no button for a construct the renderer does not render",
-    read in the other direction."""
-    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
-    assert "function rendererLeavesLiteral(" in src
-    assert 'parentName === "Image"' in src
-    assert 'parentName === "Autolink"' in src
-    # And it has to be consulted, not merely defined.
-    assert "rendererLeavesLiteral(owner.name)" in src
-
-    renderer = _code_only(
-        (ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js").read_text(encoding="utf-8")
-    )
-    assert "Autolink" not in renderer, "if the renderer grows autolinks, take it out of the literal set"
-
-
 def test_the_editor_exposes_the_document_it_holds():
     """`getValue` returns null when nothing is mounted, which is what lets
     `commentValue` fall back to the textarea without asking twice."""
@@ -453,6 +606,215 @@ def test_a_stale_mirror_no_longer_costs_the_comment():
 
     assert run("true") == "what they typed", "a live editor must win over the mirror"
     assert run("false") == "a stale mirror", "with no editor the textarea IS the model"
+
+
+# ── The preview: which markers hide, driven through the real parser ─────
+#
+# The committed bundle loads under node with no DOM, and parsing plus
+# decorating a state needs none, so these run the SHIPPED parser and the
+# SHIPPED rule rather than a description of either. The bundle goes first:
+# the page's own globals are all it needs, and `_preview` is handed the
+# module because node has no <script> tag to load it through.
+
+
+def _with_bundle(fn: str, inputs: list, renderer: bool) -> list:
+    """`AgnesIssueEditor[fn](bundle, ...input)` for each input, in one node
+    process with the bundle loaded, because it is half a megabyte to parse.
+
+    The thread's renderer, when asked for, goes AFTER the bundle: its DOM
+    stand-in defines `document`, and CodeMirror probes that global when it
+    loads."""
+    script = (
+        BUNDLE.read_text(encoding="utf-8")
+        + "\nglobalThis.AgnesCodeMirror = AgnesCodeMirror;\n"
+        + ((DOM_SHIM + "\n" + MARKDOWN_JS.read_text(encoding="utf-8") + "\n") if renderer else "")
+        + EDITOR_JS.read_text(encoding="utf-8")
+        + "\nprocess.stdout.write(JSON.stringify("
+        + json.dumps(inputs)
+        + ".map(function (args) { return globalThis.AgnesIssueEditor."
+        + fn
+        + ".apply(null, [globalThis.AgnesCodeMirror].concat(args)); })));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def _shown_many(cases: list[tuple[str, int]], renderer: bool = True) -> list[str]:
+    """What the box shows for each (document, caret) pair: the text with
+    every hidden range cut out, and link-look text between « and ».
+
+    The thread's renderer is loaded beside it, as both pages load it,
+    because the editor asks it which links are links."""
+    return _with_bundle("_preview", [list(c) for c in cases], renderer)
+
+
+def _shown(doc: str, caret: int) -> str:
+    return _shown_many([(doc, caret)])[0]
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "see ![alt](https://x.com/a.png) here",
+        "see <https://x.com> here",
+        "see https://x.com here",
+        "[ref]: https://x.com",
+    ],
+)
+def test_the_preview_never_promises_what_the_thread_will_not_render(doc: str):
+    """CodeMirror parses more markdown than js/issue_markdown.js renders, and
+    `LinkMark`/`URL` are shared by links, images, autolinks and reference
+    definitions. Hiding them previewed `![alt](url)` as the word `alt`,
+    promising a picture, while the reader got the raw source. Each of these
+    reaches the thread as its source text, so the box shows it that way."""
+    shown = _shown_many([(doc + "\nnext", len(doc) + 5)])[0]
+    assert shown == doc + "\nnext"
+    assert tags(render(doc)) == ["p"], "if the renderer grows this construct, the preview may follow"
+
+
+def test_inline_marks_hide_when_the_caret_leaves_them():
+    """The baseline every other construct is held to."""
+    doc = "**bold** text\nnext"
+    assert _shown(doc, len(doc)) == "bold text\nnext"
+    assert _shown(doc, 3) == doc, "a caret inside the span shows its markers"
+
+
+def test_a_code_block_hides_its_fences_when_the_caret_is_elsewhere():
+    """The reported bug. Bold hid its asterisks the moment the caret left
+    the line, and a code block kept both fence lines on screen wherever the
+    caret was. A fence is alone on its line, so the LINE goes, or the code
+    would sit between two blank lines."""
+    doc = "text\n```\ncode\n```\nafter"
+    assert _shown(doc, len(doc)) == "text\ncode\nafter"
+    assert _shown(doc, 0) == "text\ncode\nafter"
+
+
+def test_a_code_block_shows_its_fences_while_the_caret_is_inside():
+    """Same reveal rule as inline marks: the caret touching the CONSTRUCT,
+    fences included, brings both fences back."""
+    doc = "text\n```\ncode\n```\nafter"
+    inside = doc.index("code") + 2
+    end_of_closing = doc.index("\nafter")
+    assert _shown_many([(doc, inside), (doc, end_of_closing), (doc, doc.index("```"))]) == [doc, doc, doc]
+
+
+def test_fence_hiding_follows_the_parser_on_every_spelling():
+    """What a fence is comes from the syntax tree, which follows the same
+    CommonMark rules js/issue_markdown.js does: tildes, an info string, a
+    longer outer fence around a shorter one, and an unterminated fence
+    running to the end of the document."""
+    docs = ["```js\nx\n```\nz", "~~~\nx\n~~~\nz", "````\n```\n````\nz", "```\n```\nz"]
+    cases = [(d, len(d)) for d in docs] + [("a\n```\nnever closed", 0)]
+    assert _shown_many(cases) == ["x\nz", "x\nz", "```\nz", "\nz", "a\nnever closed"]
+
+
+def test_a_fence_sharing_its_line_loses_only_its_backticks():
+    """`- ` or `> ` before a fence is the list item or quote the block opens
+    in, so that line stays and only the fence goes. And every `>` of a
+    quoted code block hides, not just the first one: the later ones sit
+    inside the fence's node, and read as the fence's markers they stayed."""
+    listed = "- ```\n  y\n  ```\n\nz"
+    quoted = "> ```\n> code\n> ```\n\nz"
+    shown = _shown_many([(listed, len(listed)), (quoted, len(quoted))])
+    assert shown[0] == "- \n  y\n\nz"
+    assert ">" not in shown[1] and "`" not in shown[1], shown[1]
+    assert "code" in shown[1]
+
+
+def test_a_bare_url_stays_on_screen():
+    """`URL` is a hidden mark because inside `[text](url)` it is the
+    destination. GFM also parses a bare `https://...` or `www.` address as a
+    `URL` node, straight under the paragraph, and with the paragraph as its
+    "construct" the whole address vanished the moment the caret left the
+    paragraph. The thread renders it as the text it is."""
+    docs = ["see https://example.com here\n\nnext", "see www.example.com\n\nnext"]
+    assert _shown_many([(d, len(d)) for d in docs]) == docs
+
+
+def test_a_link_the_thread_renders_previews_as_its_text():
+    """The destination, a title and the spaces around them all go, not just
+    the bracket characters: `[a]( http://u )` used to preview as `a` plus two
+    stray spaces, and a title as a quoted string after the text."""
+    docs = ["[t](http://u) x\n\nnext", '[t](http://u "title")\n\nnext', "[a]( http://u )\n\nnext", "[**b**](/p)\n\nnext"]
+    assert _shown_many([(d, len(d)) for d in docs]) == [
+        "«t» x\n\nnext",
+        "«t»\n\nnext",
+        "«a»\n\nnext",
+        "«b»\n\nnext",
+    ]
+
+
+def test_a_link_shows_its_source_while_the_caret_is_in_it():
+    doc = "[t](http://u) x"
+    assert _shown(doc, 2) == "[«t»](http://u) x"
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "[WIP] fix",
+        "[t][ref]",
+        "[x]()",
+        "[link](u",
+        "[t](javascript:alert(1))",
+        "[t](//evil.example/x)",
+        "[a](<u v>)",
+        "[](http://x)",
+    ],
+)
+def test_a_link_the_thread_will_not_render_previews_as_source(doc: str):
+    """The parser calls all of these a Link. The renderer builds none of
+    them as one (or, for the empty label, shows the address rather than
+    nothing), so each used to preview as underlined link text with its
+    brackets hidden and reach the reader as literal source. The editor now
+    asks js/issue_markdown.js instead of keeping its own rules."""
+    body = doc + "\n\nnext"
+    assert _shown(body, len(body)) == body
+
+
+def test_with_no_renderer_on_the_page_nothing_previews_as_a_link():
+    """The thread then shows plain text, so the box must not promise more."""
+    doc = "[t](http://u)\n\nnext"
+    assert _shown_many([(doc, len(doc))], renderer=False) == [doc]
+
+
+def test_the_link_look_is_not_a_highlight_rule():
+    """In the highlight style it would land on everything the PARSER calls a
+    link, which is exactly the over-promise the renderer check removes."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    start = src.index("function highlightStyle(")
+    body = src[start : src.index("\n  }", start)]
+    assert "t.link" not in body
+
+
+def _parsed_as(docs: list[str]) -> list[list[str]]:
+    """The node names the box's parser gives each document."""
+    return _with_bundle("_nodes", [[d] for d in docs], renderer=False)
+
+
+def test_the_box_does_not_parse_blocks_the_thread_never_renders():
+    """The renderer knows ATX headings only and has no indented code block.
+    The box's parser knew both, so `Title` over `===` previewed as a heading
+    with the underline hidden, `text` over `---` as a heading where the
+    thread draws a paragraph and a rule, and a line indented four spaces in
+    monospace where the thread shows an ordinary paragraph."""
+    setext = "Title\n===\n\nnext"
+    assert _shown(setext, len(setext)) == setext
+    trees = _parsed_as(["Title\n===", "text\n---", "    indented", "## atx"])
+    assert not any(n.startswith("SetextHeading") for n in trees[0])
+    assert "HorizontalRule" in trees[1] and not any(n.startswith("SetextHeading") for n in trees[1])
+    assert "CodeBlock" not in trees[2]
+    assert "ATXHeading2" in trees[3], "ATX headings are the renderer's, and stay"
+
+
+def test_hiding_a_fence_never_touches_the_document():
+    """The fences are hidden by DECORATION. The document, which is what
+    `getValue` returns, what the counter counts and what gets posted, still
+    holds them."""
+    src = _code_only(EDITOR_JS.read_text(encoding="utf-8"))
+    start = src.index("function hideFence(")
+    body = src[start : src.index("\n  function ", start + 10)]
+    assert "dispatch" not in body and "changes" not in body
+    assert "CM.Decoration.replace({})" in src
 
 
 # ── The vendored bundle and its recipe ────────────────────────────────────

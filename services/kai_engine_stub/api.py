@@ -590,13 +590,97 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
+    # An AskUserQuestion round-trip. The engine parks the question on the
+    # approval channel (`tool-approval-request` on a call named
+    # AskUserQuestion) and the provider turns it into Agnes's own question
+    # card — so a question here is an approval request on the wire, and a
+    # renderer that shows it as an approval card has the bug #2151 fixed.
+    # The tool's output is what the SDK returns from the merged answers; the
+    # stub cannot see the answer, so it scripts the one the test sends.
+    "askuser": [
+        _text("Before I set the tone, one question.\n\n"),
+        _tool_call(
+            "call_q",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "Who will use this agent?",
+                        "header": "Audience",
+                        "options": [
+                            {"label": "Finance team", "description": "Controllers and FP&A"},
+                            {"label": "Everyone", "description": "The whole company"},
+                        ],
+                        "multiSelect": False,
+                    }
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q"},
+        _tool_output("call_q", {"answers": {"Who will use this agent?": "Finance team"}}),
+        _text("\n\nThanks — set for the finance team, in a formal tone.\n\n"),
+        _text('```builder_patch\n{"tone": "formal"}\n```\n'),
+        {"type": "finish"},
+    ],
+    # The agent builder's turn shape: prose, then the `builder_patch` trailer,
+    # then `next_actions` — the order the `agent-builder` profile contract
+    # asks for (app/chat/profiles.py). Split across deltas so the page's
+    # withhold-a-half-open-fence rule (BuilderShell.visibleStream) has a
+    # window to be wrong in.
+    "builder": [
+        _text("I set the name and role from what you said, and drafted instructions for finance questions.\n\n"),
+        _text("```builder_patch\n"),
+        _text('{"name": "Finance helper", "role": "Answers revenue and margin questions for finance", '),
+        _text(
+            '"tone": "concise", "instructions": "You are the finance helper. Answer revenue and margin '
+            'questions from the finance data package; refuse anything about individual salaries."}\n```\n'
+        ),
+        _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
+        {"type": "finish"},
+    ],
+    # The agent builder's PRIMARY channel: the model calls
+    # `agent_builder_propose` (the real engine prefixes the name, e.g.
+    # `MCP_HOST_AGENT_BUILDER_PROPOSE`; the page matches the tail) and the
+    # page fills its panel from the call's argument while the turn is still
+    # running. Two calls, the second correcting the first — the shape the live
+    # run produced — so the in-order queue has something to keep in order.
+    "propose": [
+        _text("Setting the name and role first, then the instructions.\n\n"),
+        _tool_call(
+            "call_p1",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {
+                "agent_id": "(from context)",
+                "patch": {"name": "Finance helper", "role": "Answers revenue questions", "tone": "formal"},
+            },
+        ),
+        _tool_output(
+            "call_p1", {"accepted": {"name": "Finance helper", "role": "Answers revenue questions", "tone": "formal"}}
+        ),
+        _tool_call(
+            "call_p2",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {
+                "agent_id": "(from context)",
+                "patch": {
+                    "role": "Answers revenue and margin questions for finance",
+                    "instructions": "You are the finance helper. Answer revenue and margin questions from the finance data package; refuse anything about individual salaries.",
+                    "greeting": "Ask me about revenue or margins.",
+                },
+            },
+        ),
+        _tool_output("call_p2", {"accepted": {"role": "Answers revenue and margin questions for finance"}}),
+        _text("Done — name, role, instructions and greeting are in the panel. Save when you are happy with them.\n\n"),
+        _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
-            "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `preview`, `deliverable`, `longanswer` or `manysteps`."
+            "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
+            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer` or `manysteps`."
         ),
         {"type": "finish"},
     ],

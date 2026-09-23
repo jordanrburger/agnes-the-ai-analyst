@@ -2420,7 +2420,7 @@ def test_the_call_total_follows_the_rows_processor_version(usage_repo):
 
 # ---------------------------------------------------------------------------
 # Stage 4 of #2649 — what a HUMAN decided about a session. `session_annotations`
-# is Postgres-only (0137), so these follow the verdict filter's contract: PG
+# is Postgres-only (0138), so these follow the verdict filter's contract: PG
 # applies them, DuckDB refuses rather than answering an unfiltered list.
 # ---------------------------------------------------------------------------
 

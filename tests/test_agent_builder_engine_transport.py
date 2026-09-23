@@ -1,0 +1,154 @@
+"""The engine-backed builder pane, pinned where a browser test cannot reach.
+
+Two invariants and one contract. (1) The builder session is opened AS THE
+OWNER on the owner's default agent — `resolveSlug` returns '' and the page
+never sends `agent_slug` for it — because MCP tools then run under exactly
+the grants the sanitizer accepts ids from. (2) Nothing on the engine path
+writes: the page posts the reply to `engine-reply` and merges the returned
+patch into the unsaved draft, the same as a one-shot turn. (3) The shell owns
+the cards, so a fifth builder gets them by using the shell.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
+PREVIEW = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js").read_text(encoding="utf-8")
+SHELL = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")
+
+
+def _block(src: str, start: str, size: int = 2500) -> str:
+    i = src.index(start)
+    return src[i : i + size]
+
+
+def test_the_builder_session_runs_as_the_owner_not_the_edited_agent():
+    block = _block(PAGE, "var builderEngine = BuilderPreview({")
+    assert "resolveSlug: function () { return ''; }" in block, (
+        "the builder session must open on the caller's default agent"
+    )
+    assert "agent_slug" not in block
+    assert "profile: 'agent-builder'" in block
+
+
+def test_the_context_carries_the_draft_and_the_pages_candidates():
+    block = _block(PAGE, "var builderEngine = BuilderPreview({")
+    assert "profile_context:" in block
+    assert "agent_id: a.id" in block
+    assert "config: agentPayload(a)" in block
+    assert "plugin_candidates: pluginCandidates()" in block
+
+
+def test_the_reply_is_parsed_server_side_and_merged_into_the_draft():
+    assert "/builder/engine-reply" in PAGE
+    block = _block(PAGE, "function engineReply(")
+    assert "apply" not in block, "the engine path never writes"
+    assert "mergePatch(" in block
+
+
+def test_the_page_falls_back_to_the_one_shot_turn():
+    assert "engineTransport = false" in PAGE
+    assert "BuilderShell.fallbackNotice(" in PAGE
+    assert "BuilderShell.turn(" in PAGE  # the fallback is the old transport, unchanged
+
+
+def test_the_preview_service_owns_the_cards():
+    for name in ("question_request", "question_resolved", "approval_request", "approval_resolved"):
+        assert name in PREVIEW, f"builder_preview.js ignores {name}"
+    assert "answerQuestion:" in PREVIEW and "decideApproval:" in PREVIEW
+    flat = PREVIEW.replace("'", '"')
+    assert '"question_answer"' in flat and '"approval_decision"' in flat
+
+
+def test_the_shell_draws_the_cards_and_withholds_a_half_open_fence():
+    for name in (
+        "question: question,",
+        "approval: approval,",
+        "fallbackNotice: fallbackNotice,",
+        "visibleStream: visibleStream,",
+    ):
+        assert name in SHELL, f"BuilderShell no longer exports {name.split(':')[0]}"
+    body = re.search(r"function visibleStream\(text\) \{(.*?)\n  \}", SHELL, re.DOTALL)
+    assert body and "```" in body.group(1)
+
+
+def test_a_hand_edit_between_turns_is_told_to_the_session():
+    assert "Edited by hand since your last reply" in PAGE
+
+
+def test_the_tool_call_is_the_patch_channel_and_goes_through_the_same_sanitizer():
+    """The live run showed the model reaches for tools, not trailers: the
+    page must read `agent_builder_propose` off the tool_call frame and still
+    post it to engine-reply (server-side sanitizer), never merge it raw."""
+    assert "opts.onToolCall" in PREVIEW, "builder_preview.js no longer hands tool_call frames to the page"
+    block = _block(PAGE, "onToolCall: function (frame)")
+    assert "agent_builder_propose" in block
+    assert "engineReplyPatch(" in block
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "/builder/engine-reply" in fn and "mergePatch(" in fn
+    assert "a[" not in fn.split("mergePatch(")[0], (
+        "the raw tool argument must not touch the draft before the server sanitized it"
+    )
+
+
+def test_proposals_apply_in_tool_call_order():
+    """Two proposals in one turn (seen live: a retry with corrected ids) must
+    land in the order the model made them, not in response order — one
+    promise chain, and the final reply waits on it."""
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "patchQueue = patchQueue.then(" in fn
+    reply = _block(PAGE, "function engineReply(raw)", 600)
+    assert "patchQueue.then(" in reply
+
+
+def test_the_merge_baseline_is_per_turn_and_follows_only_the_models_writes():
+    """An owner's edit made while a proposal is in the air must survive the
+    next proposal of the same turn; a field the model set in proposal one
+    must still be correctable by proposal two. Both hold when the baseline
+    is snapshotted at dispatch and updated only by mergePatch."""
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "sent[k] = deepCopy(patch[k]);" in merge
+    send = _block(PAGE, "function sendEngineTurn(text)")
+    assert "turnSent = deepCopy(agentPayload(a));" in send
+    fn = _block(PAGE, "function engineReplyPatch(")
+    assert "lastSentCfg = agentPayload(a)" not in fn, "a proposal must not move the hand-edit baseline"
+
+
+def test_the_proposal_queue_is_reset_with_the_builder():
+    reset = _block(PAGE, "function resetBuilderPanes()", 900)
+    assert "patchQueue = Promise.resolve();" in reset
+    assert "turnSent = null;" in reset
+
+
+def test_the_baseline_holds_copies_not_references():
+    """`knowledge`/`plugins` are arrays and `surfaces` an object; the picker
+    edits them in place. A baseline sharing the reference would change with
+    the draft and hand every such edit to the next proposal."""
+    assert "function deepCopy(v)" in PAGE
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "sent[k] = deepCopy(patch[k]);" in merge
+    send = _block(PAGE, "function sendEngineTurn(text)")
+    assert "turnSent = deepCopy(agentPayload(a));" in send
+
+
+def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
+    """Switching agents while the final reply is being parsed: the old
+    reply must not land in the new transcript nor patch the old agent."""
+    fn = _block(PAGE, "function engineReplyText(a, raw)", 1800)
+    assert fn.count("if (current() !== a) return null;") == 2, "both the success and the failure path must check"
+
+
+def test_a_cancelled_send_for_a_builder_that_is_gone_touches_nothing():
+    send = _block(PAGE, "function sendEngineTurn(text)", 1600)
+    assert "err.kind === 'cancelled'" in send and "current() !== a" in send
+
+
+def test_a_git_bound_prompt_is_never_patched_on_either_transport():
+    """main's rule for the one-shot merge (a `prompt_binding` owns
+    `instructions`) must hold in the shared mergePatch, which both
+    transports use."""
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "if (k === 'instructions' && a.prompt_binding) return;" in merge

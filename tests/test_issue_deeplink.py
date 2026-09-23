@@ -117,6 +117,13 @@ byId("iss-page").setAttribute("data-mode", MODE);
 // in _issue_detail_drawer.html).
 const closeBtn = byId("iss-detail").appendChild(new El("button"));
 closeBtn.setAttribute("data-iss-close", "");
+// The other one, reached by CLASS: the reply container that carries the
+// paste/drop listeners for comment attachments. It has to exist here even
+// though no test in this file uses it — the module wires those listeners at
+// load, and a harness where `.iss-reply` resolved to nothing would exercise a
+// different module than the one that ships.
+const replyBox = byId("iss-detail").appendChild(new El("div"));
+replyBox.className = "iss-reply";
 
 const body = new El("body");
 const docListeners = {};
@@ -130,6 +137,14 @@ globalThis.document = {
   // `matches`: an unsupported selector is an error, never an empty result.
   querySelectorAll: (sel) => {
     const parts = sel.trim().split(/\s+/);
+    // A bare simple selector searches every root the harness has built, which
+    // is how `.iss-reply` is found. Still never a quiet empty result: an
+    // unsupported SHAPE throws, and a supported one that matches nothing is a
+    // fact about the harness's markup, which is right here.
+    if (parts.length === 1 && parts[0][0] !== "#") {
+      const roots = Object.values(NODES);
+      return roots.flatMap((n) => [n, ...descendants(n)]).filter((e) => matches(e, parts[0]));
+    }
     if (parts.length !== 2 || parts[0][0] !== "#") throw new Error("harness: unsupported selector " + sel);
     return descendants(byId(parts[0].slice(1))).filter((e) => matches(e, parts[1]));
   },

@@ -961,7 +961,6 @@ def test_the_chat_template_derives_the_picker_instead_of_listing_it():
     assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
 
-
 def test_a_jpeg_is_never_described_as_unsupported():
     """`image/jpeg` is accepted, so a file named `.jpeg` is as accepted as one
     named `.jpg`. The label map keeps one canonical label per type, which made
@@ -984,3 +983,113 @@ def test_the_visible_hint_stays_compact():
     hint = picker_hint("image", "document")
     assert "JPG" in hint and "JPEG" not in hint
     assert "MD" in hint and "MARKDOWN" not in hint
+
+
+def test_spawn_live_explicit_profile_wins_over_the_default_agents_persona(spawn_env):
+    """A default agent whose owner gave it instructions must not hijack a
+    Studio or builder session that asked for a static profile by name."""
+    import asyncio
+
+    from src.repositories import agents_repo
+
+    mgr, repo = spawn_env
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="u1",
+        name="Persona Agent",
+        slug="persona-agent",
+        system_prompt="# Persona\nYou are a specialized persona.",
+    )
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
+        mgr._session_profiles[s.id] = "agent-builder"
+        mgr._session_profile_contexts[s.id] = "## Session context\n- id: agent-xyz"
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md.startswith("# Agent builder")
+            assert "You are a specialized persona." not in claude_md
+            assert claude_md.rstrip().endswith("- id: agent-xyz")
+            skill = live.session_dir / ".claude" / "skills" / "agnes-agent-builder" / "SKILL.md"
+            assert skill.exists()
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_spawn_live_profile_without_context_is_unchanged(spawn_env):
+    import asyncio
+
+    from app.chat.profiles import get_profile
+
+    mgr, repo = spawn_env
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = repo.create_session(user_email="u1@x.com", surface=_surface_web())
+        mgr._session_profiles[s.id] = "data-package-builder"
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md == get_profile("data-package-builder").claude_md
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_spawn_live_recalls_a_profile_another_gateway_created(spawn_env):
+    """`_session_profiles` is process-local; the WebSocket may attach through
+    a gateway that did not create the session. The profile + context ride in
+    the shared coordination KV, and the spawn falls back to it."""
+    import asyncio
+    import json
+
+    from app.coordination.factory import coordination
+
+    mgr, repo = spawn_env
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = repo.create_session(user_email="u1@x.com", surface=_surface_web())
+        # No local dictionaries — as on the other gateway. Only the KV.
+        coordination().kv_set(
+            mgr._PROFILE_KV_PREFIX + s.id,
+            json.dumps({"profile": "agent-builder", "context": "## Session context\n- id: agent-kv"}),
+            ttl_s=60,
+        )
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md.startswith("# Agent builder")
+            assert claude_md.rstrip().endswith("- id: agent-kv")
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+        assert coordination().kv_get(mgr._PROFILE_KV_PREFIX + s.id) is None, "kill forgets the shared profile"
+
+    asyncio.run(_run())
+
+
+def test_create_session_shares_the_profile_in_the_kv(spawn_env):
+    import asyncio
+    import json
+
+    from app.chat.persistence import Surface
+    from app.coordination.factory import coordination
+
+    mgr, repo = spawn_env
+    s = asyncio.run(
+        mgr.create_session(user_email="u1@x.com", surface=Surface.WEB, profile="agent-builder", profile_context="ctx-1")
+    )
+    raw = coordination().kv_get(mgr._PROFILE_KV_PREFIX + s.id)
+    assert raw and json.loads(raw) == {"profile": "agent-builder", "context": "ctx-1"}

@@ -1687,6 +1687,9 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment_upload": AuditEvent(
+        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
+    ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",
