@@ -179,7 +179,7 @@
     <div class="act-strip-stats">
       <div class="stat-card"><div class="stat-card__label">Active days</div><div class="stat-card__value">{{ activity_strip.active_days }}</div></div>
       <div class="stat-card"><div class="stat-card__label">Sessions</div><div class="stat-card__value">{{ activity_strip.sessions }}</div></div>
-      <div class="stat-card"><div class="stat-card__label">Distinct tools</div><div class="stat-card__value">{{ activity_strip.distinct_tools }}</div></div>
+      <div class="stat-card"><div class="stat-card__label">Tools per session</div><div class="stat-card__value">{{ activity_strip.tools_per_session if activity_strip.tools_per_session is not none else "–" }}</div></div>
       <div class="stat-card"><div class="stat-card__label">Data read</div><div class="stat-card__value">{{ activity_strip.distinct_resources }}</div></div>
     </div>
     <div class="act-milestones" aria-label="Active-day milestones">

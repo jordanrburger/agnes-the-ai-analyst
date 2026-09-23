@@ -136,7 +136,7 @@ class TestBuildActivityStrip:
         assert strip["days"] == 30
         assert strip["active_days"] == 1
         assert strip["sessions"] == 2
-        assert strip["distinct_tools"] == 2
+        assert strip["tools_per_session"] == 1.0
         assert strip["prompts"]["total"] == 5
         assert strip["prompts"]["prompted_sessions"] == 1
         assert strip["prompts"]["per_session"] == 2.5

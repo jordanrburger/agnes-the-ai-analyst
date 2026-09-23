@@ -126,7 +126,11 @@ def build_activity_strip(user_id: str, period_days: int) -> dict:
         "days": period_days,
         "active_days": active_days,
         "sessions": sessions,
-        "distinct_tools": tools_used,
+        # `tools_used` sums each session's own distinct-tool count, so across a
+        # window it is NOT a distinct count — two sessions that each used the
+        # same three tools sum to six. Shown as a per-session average, which the
+        # summed column does support honestly.
+        "tools_per_session": round(tools_used / sessions, 1) if sessions else None,
         "distinct_resources": distinct_resources,
         "milestones": _milestone_rows(active_days, period_days),
         "prompts": {
