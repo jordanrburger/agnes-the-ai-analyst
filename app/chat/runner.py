@@ -58,6 +58,12 @@ if TYPE_CHECKING:  # names for annotations only — no runtime import (see below
 # subprocess to broker credentials for.
 _relay: "Relay | None" = None
 
+# The latest ``ticket_push`` frame seen while ``_relay`` was still ``None``.
+# Only ever populated in fake-agent mode (the real loop starts its relay
+# before stdin is read), and only held in memory, like the relay's own copy.
+# ``_fake_ensure_relay`` hands it to a lazily started relay.
+_fake_pending_tickets: "dict | None" = None
+
 # Directory the agnes CLI wheel is staged in by ChatManager at spawn
 # (sandbox_staging.stage_agnes_wheel keeps the wheel's PEP 427 filename).
 # Module-level so tests can point it at a temp dir.
@@ -2181,9 +2187,14 @@ async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
     see a ticket. Every other frame type (``user_msg``, ``cancel``, ``_eof``)
     is queued unchanged, exactly as it always has been.
     """
+    global _fake_pending_tickets
     if frame.get("type") == "ticket_push":
         if _relay is not None:
             _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""))
+        else:
+            # Fake-agent mode starts no relay at boot; keep the latest push
+            # in memory so `__mcp_call__` can arm a lazily started one.
+            _fake_pending_tickets = frame
         return
     await queue.put(frame)
 
@@ -2209,6 +2220,110 @@ async def _stdin_lines() -> "asyncio.Queue[dict]":
 
     _spawn(reader())
     return queue
+
+
+#: Scripted fake-agent trigger: ``__mcp_call__:<tool>:<json args>``. Found
+#: anywhere in the message (an inbound-trigger prompt arrives behind a
+#: preamble), so the marker, not the message start, is what is matched.
+_FAKE_MCP_CALL_MARKER = "__mcp_call__:"
+
+
+def _parse_fake_mcp_call(text: str) -> "tuple[str, dict] | None":
+    """``(sandbox tool name, arguments)`` for a ``__mcp_call__`` message.
+
+    The tool may be given in its sandbox-facing form
+    (``mcp__agnes__<source>.<tool>``) or bare (``<source>.<tool>``, which is
+    namespaced under the Agnes server). The arguments are the first JSON
+    object after the second colon; anything after it is ignored. ``None``
+    when the marker is absent or the arguments are not a JSON object.
+    """
+    idx = text.find(_FAKE_MCP_CALL_MARKER)
+    if idx < 0:
+        return None
+    rest = text[idx + len(_FAKE_MCP_CALL_MARKER) :]
+    tool, sep, raw_args = rest.partition(":")
+    tool = tool.strip()
+    if not tool:
+        return None
+    args: object = {}
+    if sep and raw_args.strip():
+        try:
+            args, _ = json.JSONDecoder().raw_decode(raw_args.lstrip())
+        except ValueError:
+            return None
+    if not isinstance(args, dict):
+        return None
+    if not tool.startswith(_MCP_TOOL_PREFIX):
+        tool = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool}"
+    return tool, args
+
+
+async def _fake_ensure_relay() -> str:
+    """The relay's ``/agnes-mcp`` base URL, starting the relay if needed.
+
+    Fake-agent mode starts no relay at boot (there is no CLI to broker for),
+    so a scripted MCP call starts the SAME ``Relay`` the real loop uses, arms
+    it with the tickets the manager already pushed, and goes through it —
+    relay → broker → ``/api/mcp/passthrough`` → upstream, exactly the path
+    the in-sandbox ``agnes mcp`` server takes. In the sandbox the ``app``
+    package exists only inside the staged CLI wheel; a pure-Python wheel is
+    importable as a zip, so it goes on ``sys.path`` without a pip install
+    (a subprocess spawned once stdin is attached would wedge the reader).
+    """
+    global _fake_pending_tickets
+    if _relay is None:
+        if not os.environ.get("AGNES_SERVER", "").strip():
+            raise RuntimeError("no AGNES_SERVER in this environment")
+        try:
+            import app.chat.relay  # noqa: F401
+        except ImportError:
+            wheels = sorted(glob.glob(f"{_SANDBOX_WHEEL_DIR}/*.whl"))
+            if not wheels:
+                raise RuntimeError("the agnes package is not available (no staged CLI wheel)") from None
+            sys.path.insert(0, wheels[-1])
+        await _start_relay()
+        pending = _fake_pending_tickets
+        _fake_pending_tickets = None
+        if pending is not None and _relay is not None:
+            _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""))
+    return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
+
+
+async def _fake_invoke_passthrough(tool_name: str, args: dict) -> dict:
+    """Call one passthrough tool the way the stdio ``agnes`` MCP server does
+    (``cli/mcp/_dynamic_passthrough.py``): list the caller's tools, find the
+    one whose ``<source_name>.<exposed_name>`` the sandbox name carries, POST
+    its ``/call``. Returns ``{"ok", "status", "text"}``; never raises."""
+    import httpx
+
+    parts = tool_name.split("__", 2)
+    client_exposed = parts[2] if len(parts) == 3 else tool_name
+    try:
+        base = await _fake_ensure_relay()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            listing = await client.get(f"{base}/api/mcp/passthrough/tools")
+            if listing.status_code != 200:
+                return {"ok": False, "status": listing.status_code, "text": listing.text[:500]}
+            match = next(
+                (
+                    t
+                    for t in listing.json()
+                    if f"{t.get('source_name', 'src')}.{t.get('exposed_name')}" == client_exposed
+                ),
+                None,
+            )
+            if match is None:
+                return {"ok": False, "status": 404, "text": f"no passthrough tool named {client_exposed!r}"}
+            resp = await client.post(
+                f"{base}/api/mcp/passthrough/tools/{match['tool_id']}/call",
+                json={"arguments": {k: v for k, v in args.items() if v is not None}},
+            )
+            if resp.status_code != 200:
+                return {"ok": False, "status": resp.status_code, "text": resp.text[:500]}
+            body = resp.json()
+            return {"ok": not body.get("is_error"), "status": 200, "text": str(body.get("text", ""))}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "status": 0, "text": f"{type(exc).__name__}: {exc}"}
 
 
 async def _fake_agent_loop(
@@ -2240,6 +2355,13 @@ async def _fake_agent_loop(
       synthetic AskUserQuestion input so tests exercise the real stdin
       round-trip (question_request out → question_answer in) without the
       SDK.
+    - ``__mcp_call__:<tool>:<json args>`` (anywhere in the message) — a
+      REAL MCP tool call: the ApprovalGate decides it exactly as the SDK's
+      PreToolUse hook would (so an unattended run's card is auto-allowed or
+      denied by the manager), and an allowed call travels relay → broker →
+      ``/api/mcp/passthrough`` → upstream. Emits ``tool_call`` /
+      ``tool_result`` and an ``mcp_call ok: …`` / ``mcp_call denied: …`` /
+      ``mcp_call failed: …`` answer.
 
     Both gate triggers also honour ``stop_signal``: when a round-trip ends
     with nobody having answered, the turn emits the human-timeout error
@@ -2301,6 +2423,58 @@ async def _fake_agent_loop(
                 # Concurrent task: the loop must keep reading stdin so the
                 # approval_decision frame can reach gate.resolve above.
                 _spawn(_run_gate(tool_call))
+                continue
+            parsed_mcp_call = _parse_fake_mcp_call(text) if gate is not None else None
+            if parsed_mcp_call is not None and gate is not None:
+
+                async def _run_mcp_call(tool_name: str, args: dict) -> None:
+                    call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                    _emit(
+                        {
+                            "type": "tool_call",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": tool_name,
+                            "args": args,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    out = await gate.check({"tool_name": tool_name, "tool_input": args}, call_id, {})
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
+                    hook = out.get("hookSpecificOutput") or {}
+                    if hook.get("permissionDecision") == "deny":
+                        reason = str(hook.get("permissionDecisionReason") or "denied")
+                        result: dict = {"denied": True, "reason": reason}
+                        answer = f"mcp_call denied: {reason}"
+                    else:
+                        result = await _fake_invoke_passthrough(tool_name, args)
+                        answer = ("mcp_call ok: " if result["ok"] else "mcp_call failed: ") + result["text"][:500]
+                    _emit(
+                        {
+                            "type": "tool_result",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": call_id,
+                            "result": result,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": answer,
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_mcp_call(*parsed_mcp_call))
                 continue
             if text.startswith("__question__:") and question_gate is not None:
                 question = text.split(":", 1)[1]
