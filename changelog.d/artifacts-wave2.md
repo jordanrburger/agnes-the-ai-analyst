@@ -70,3 +70,4 @@
 - **Artifacts live data:** a shared-mode refresh whose backing account is deactivated or removed while its queries run no longer publishes its results.
 - **Artifacts live data:** two refreshes of the same reader's viewer-mode data no longer let a slower, earlier run overwrite a newer result.
 - **Artifacts live data:** a refresh drops the stored results of queries the current version no longer publishes, so their objects are garbage-collected instead of kept forever.
+- **Artifacts live data:** the daily reconcile pass drops stored results the head version no longer serves (including after the last query was removed), so their objects are collected.

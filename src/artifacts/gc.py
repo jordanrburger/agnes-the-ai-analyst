@@ -308,6 +308,13 @@ def _reconcile_locked(
     # only makes a key look older than it is relative to a stale map, never
     # sweepable while it is still the one a row points at.
     generations = repo.data_generations() if hasattr(repo, "data_generations") else {}
+    # Then drop snapshot rows the head no longer serves, so their objects fall
+    # out of the referenced set below and get swept like any orphan. After
+    # the generations read on purpose: pruning an artifact's last rows would
+    # otherwise make its committed generation look like 0 and shield the
+    # objects as "a run still in flight".
+    if hasattr(repo, "prune_stale_snapshots"):
+        repo.prune_stale_snapshots()
     referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
@@ -318,9 +325,7 @@ def _reconcile_locked(
             seen.add(key)
             if key in referenced or key in pending:
                 continue
-            if prefix == "artifacts/" and not data_key_sweepable(
-                key, generations, grace_seconds=data_grace_seconds
-            ):
+            if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue
             age = _object_age_seconds(store, key)
             if age is None or age >= grace_seconds:

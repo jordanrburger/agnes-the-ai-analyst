@@ -911,6 +911,28 @@ class PublicationsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def prune_stale_snapshots(self) -> int:
+        """Delete live-data snapshot rows the head version no longer serves.
+
+        A row is only ever served while its ``queries_hash`` matches the head
+        version's; once the head publishes a different query set (or none at
+        all, which a refresh can never run against), the row is dead weight
+        that keeps its object referenced. Dropping it here, in the reconcile
+        pass, covers every way the head can move — refresh-time pruning alone
+        misses a head that removed its last query.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_data_snapshots s USING publications p "
+                    "LEFT JOIN publication_versions v "
+                    "  ON v.publication_id = p.id AND v.number = p.head_version "
+                    "WHERE s.publication_id = p.id "
+                    "  AND (v.queries_hash IS NULL OR s.queries_hash IS DISTINCT FROM v.queries_hash)"
+                )
+            )
+        return int(result.rowcount or 0)
+
     def all_referenced_keys(self) -> set[str]:
         """Every object key a live row still points at — the reconcile pass's
         "keep" set, against which an orphan in the bucket is anything else."""

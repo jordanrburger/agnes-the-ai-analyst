@@ -256,9 +256,22 @@ def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, st
     assert abandoned not in store.objects and running in store.objects
 
 
+def _head_with_queries_hash(repos, pid, queries_hash):
+    """Give the artifact a live head version that publishes ``queries_hash``
+    (``None`` = a head without any queries)."""
+    n, _ = _reserve(repos, pid, state="live")
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE publication_versions SET queries_hash = :h WHERE publication_id = :pid AND number = :n"),
+            {"h": queries_hash, "pid": pid, "n": n},
+        )
+    return n
+
+
 def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store):
     pub = _mk(repos)
     pid = pub["id"]
+    _head_with_queries_hash(repos, pid, "h")
     current = f"artifacts/{pid}/data/g2.aa/revenue.json"
     with repos.engine.begin() as conn:
         conn.execute(
@@ -279,6 +292,35 @@ def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(rep
     assert out["unknown_deleted"] == 2
     assert current in store.objects and in_flight in store.objects
     assert loser not in store.objects and older not in store.objects
+
+
+@pytest.mark.parametrize("head_hash", [None, "other"])
+def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_hash):
+    """A head that removed every query (a refresh can no longer run to prune)
+    or publishes a different query set leaves snapshot rows nobody can be
+    served; the reconcile pass drops them so their objects are collected."""
+    pub = _mk(repos)
+    pid = pub["id"]
+    _head_with_queries_hash(repos, pid, head_hash)
+    key = f"artifacts/{pid}/data/g1.aa/revenue.json"
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_data_snapshots (publication_id, query_name, generation, version_number, "
+                "queries_hash, object_key) VALUES (:pid, 'revenue', 1, 1, 'h', :key)"
+            ),
+            {"pid": pid, "key": key},
+        )
+    store.objects[key] = b"{}"
+
+    reconcile(repo=repos, store=store, grace_seconds=0, design_systems_repo=_ds(repos), data_grace_seconds=0)
+
+    with repos.engine.connect() as conn:
+        left = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_data_snapshots WHERE publication_id = :pid"), {"pid": pid}
+        ).scalar()
+    assert left == 0
+    assert key not in store.objects
 
 
 def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
