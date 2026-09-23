@@ -136,7 +136,8 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   box reads the transcripts themselves (and the analysis summaries), on demand
   and bounded — it says how much of the window it actually read. The Review
   column is the human side: tags, a note, a reviewed/needs-review state and a
-  good/bad call, with a queue fed by the analysis pipeline's own flags.
+  good/bad call, with a queue fed by the analysis pipeline's own flags. A
+  filter set can be saved by name and re-applied from the Saved view control.
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,

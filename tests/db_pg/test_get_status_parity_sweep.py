@@ -86,6 +86,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
+    "GET /api/admin/sessions/views": (
+        "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
+        "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
+    ),
     "GET /api/admin/sharepoint/extraction/runs": (
         "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
     ),

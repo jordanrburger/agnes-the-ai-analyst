@@ -156,7 +156,8 @@ mid-turn at tick time is left for the next tick rather than extracted twice.
 ## Incremental caching
 
 Facet extraction costs one LLM call per conversation, so both drivers cache
-on the pair **(source, thread_id, conversation_end)**. `conversation_end`
+on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
+see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
 cache key. A driver reads the current `(thread_id -> conversation_end)` map
 for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
@@ -172,14 +173,16 @@ Two things invalidate the whole cache, not just one conversation:
 
 - **A processor `version` bump.** `FacetsProcessor.version` is read by the
   analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. There is no
-  equivalent lever on the chat-corpus worker job today — see
-  [Known limitations](#known-limitations).
+  every session regardless of its cached `conversation_end`. The
+  chat-corpus worker job has no processor `version`; its equivalent lever is
+  the `PROMPT_VERSION` bump below.
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
-  constant is stored on every row (`prompt_version`) but nothing currently
-  reads it back to force a re-extraction — bumping it is a signal for a
-  human doing a deliberate prompt change to also force a backfill (see
-  [Known limitations](#known-limitations)), not an automatic trigger. Bump
+  constant is stored on every row (`prompt_version`) and read back on every
+  tick: `already_extracted` (`record.py`) treats a stored row as current only
+  when its `prompt_version` is at this generation or newer, and the chat
+  driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
+  bump re-walks and re-extracts the whole corpus automatically (see
+  [Known limitations](#known-limitations)). Bump
   it **only** for a deliberate prompt change: every existing row becomes
   stale project-wide the moment you do, and reprocessing the backlog costs
   real LLM money.

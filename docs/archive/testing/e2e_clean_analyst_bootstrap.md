@@ -92,7 +92,7 @@ Verify EXACTLY this file set is present:
 - AGNES_WORKSPACE.md (does NOT contain $TEST_PAT, no "{placeholder}" leaks,
   contains $SERVER_URL, contains the absolute workspace path,
   has 6 H2 sections matching ^## )
-- .claude/settings.json (hooks.SessionStart with `agnes pull --quiet`,
+- .claude/settings.json (hooks.SessionStart with `agnes update --quiet`,
   hooks.SessionEnd with `agnes push --quiet`, has `model` and `permissions.allow`)
 - .claude/CLAUDE.local.md (stub content "# My Notes")
 - user/duckdb/analytics.duckdb (file exists, non-zero size)
@@ -284,7 +284,7 @@ Sub-agents can't open Claude Code sessions, so this part is manual.
 
 ```bash
 cd /tmp/agnes-e2e-base
-claude                    # opens Claude Code; SessionStart hook fires `agnes pull --quiet`
+claude                    # opens Claude Code; SessionStart hook fires `agnes update --quiet` (which runs `agnes pull`)
 
 # Inside Claude Code, ask: "show me 5 rows of $LOCAL_TABLE"  → should work without errors
 
@@ -367,7 +367,7 @@ It does NOT catch a meaningful slice of real-world failure modes.
 - **Snapshot lifecycle** — estimate → fetch → query → drop
 - **Auth flow** — token CRUD, 401 friendly errors
 - **Help text / flag surface** — every CLI command's `--help` lists expected flags
-- **Hook command shape** — SessionStart→`agnes pull`, SessionEnd→`agnes push`
+- **Hook command shape** — SessionStart→`agnes update` (pulls), SessionEnd→`agnes push`
 
 ### What the plan does NOT reveal (❌)
 

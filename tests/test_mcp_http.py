@@ -464,7 +464,7 @@ class TestToolRegistration:
             # `tools/list` unconditionally (see RETIRED_TOOL_ALIASES and
             # test_retired_graph_tool_aliases_are_never_advertised), so they
             # are part of the REGISTERED set without being advertised.
-            # Removed with the 0145 compatibility-view drop.
+            # Removed with the 0146 compatibility-view drop.
             "fact_search",
             "fact_neighbors",
             "fact_edges",

@@ -72,7 +72,7 @@ agnes admin register-table orders_90d \
     --source-type bigquery \
     --query-mode materialized \
     --query @docs/queries/orders_90d.sql \
-    --schedule "every 6h"
+    --sync-schedule "every 6h"
 ```
 
 `--query` also accepts inline SQL.

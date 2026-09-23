@@ -152,3 +152,90 @@ def test_a_git_bound_prompt_is_never_patched_on_either_transport():
     transports use."""
     merge = _block(PAGE, "function mergePatch(a, patch, sent)")
     assert "if (k === 'instructions' && a.prompt_binding) return;" in merge
+
+
+def test_the_opening_turn_is_told_what_the_conversation_is_for():
+    """The persona alone did not survive the tool surface.
+
+    Measured on the live engine: given "an agent that writes hi to me every
+    day", the model called `agent_list`, `whoami`, `agent_runs` and Bash,
+    found an unrelated draft of the owner's and answered with directions to
+    the Agents page — `agent_builder_propose` never called, the panel still
+    empty. The same message with this directive appended called the tool
+    first. So it is sent, and it is sent on the OPENING turn only: by the
+    second the conversation is already about the panel.
+    """
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "var directive = startersApply() ? OPENING_DIRECTIVE : '';" in block, (
+        "the directive rides on the opening turn only"
+    )
+    assert "builderEngine.send(text + note + directive)" in block, "it must reach the engine"
+    # ...and it is read before the push that ends the opening turn, or every
+    # turn would carry it.
+    assert block.index("var directive") < block.index("conv.push({ role: 'user'")
+    assert "agent_builder_propose" in PAGE[PAGE.index("var OPENING_DIRECTIVE") :][:600]
+
+
+def test_the_directive_is_sent_and_never_shown():
+    """The transcript keeps the owner's own words: `conv` holds the typed
+    text, the directive is appended to what goes over the socket."""
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "conv.push({ role: 'user', text: text });" in block, "the pane shows the typed text alone"
+    assert "conv.push({ role: 'user', text: text + directive" not in block
+
+
+def test_a_turn_that_reports_nothing_says_so():
+    """A turn can end with no reply AND no error.
+
+    Seen twice on a live instance out of memory: the kernel killed the
+    sandbox mid-turn, the socket closed, "Thinking…" vanished and nothing
+    took its place — a page that looks idle and an owner who cannot tell a
+    dead turn from a slow one. The service reports what it knows; when it
+    knows nothing, the page says that much.
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
+    assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
+    assert "ended without an answer" in block
+
+
+def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
+    """A proposal reaches the panel ahead of the reply.
+
+    `onToolCall` sanitizes and merges it on its own, so a turn that dies
+    afterwards has still changed what the owner is looking at — and the
+    notice used to tell them "Nothing was changed", contradicting the
+    configuration in front of them (Devin Review on this PR).
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    # Remembered where the patch LANDS, never on the tool-call frame: that
+    # frame is the model's intent, and the sanitize round trip can still
+    # refuse it, fail, or find every field owned by the owner (Devin Review,
+    # second round). `mergePatch` reports whether the draft actually changed.
+    tool_call = _block(PAGE, "onToolCall: function (frame) {", 700)
+    assert "turnProposed" not in tool_call, "intent is not application"
+    assert "if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;" in PAGE
+    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 1800)
+    assert "if (!Object.keys(patch).length) return false;" in merge
+    assert "var applied = Object.keys(touched).length > 0;" in merge, (
+        "a patch whose every field the owner held changes nothing"
+    )
+    assert merge.index("var applied") < merge.index("renderCfgPane();"), (
+        "captured before the render that clears `touched`"
+    )
+    assert "return applied;" in merge
+    # The denial is reachable ONLY when nothing was proposed.
+    notice = block[block.index("else if (!turnAnswered) {") :]
+    assert "turnProposed" in notice[:400], "the wording has to branch on it"
+    assert "What it proposed is in the configuration, unsaved" in notice
+    assert "Nothing was changed" in notice
+    send = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "turnProposed = false;" in send, "and it is per turn, not per conversation"
+
+
+def test_a_turn_the_owner_stops_is_not_reported_as_silent():
+    """Stop is an answer of its own — the notice above is for a turn that
+    stopped on its own."""
+    stop = _block(PAGE, "if (t.getAttribute('data-ag-stop') === 'create'", 400)
+    assert "turnAnswered = true;" in stop
+    assert stop.index("turnAnswered = true;") < stop.index("builderEngine.cancel();")

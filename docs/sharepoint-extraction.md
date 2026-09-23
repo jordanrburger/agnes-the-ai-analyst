@@ -598,9 +598,11 @@ Should every retry be exhausted, the document lands in the same
 `failed_items` backlog `--retry-failed` above replays.
 
 All three can run against a self-hosted OpenAI-compatible endpoint instead
-of the Anthropic API — globally (`extraction.llm`) or per stage, e.g. the
-NER detector local while facts stay hosted:
-[`self-hosted-llm.md`](self-hosted-llm.md).
+of the Anthropic API — globally (`ai.provider: openai_compat` + `ai.base_url`,
+see the `ai` block in [`config/instance.yaml.example`](../config/instance.yaml.example))
+or per stage (`extraction.facts.provider`, `extraction.scan_ocr.provider`,
+`extraction.anonymization.provider`), e.g. the NER detector local while facts
+stay hosted.
 
 Facts extraction normally runs as the tail of a crawl (`corpus-extraction`),
 so a document only gets a model call once it has been crawled and ingested

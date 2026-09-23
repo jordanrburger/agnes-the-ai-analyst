@@ -73,6 +73,8 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "POST /api/admin/sessions/views": "admin.session_view_saved",
+    "DELETE /api/admin/sessions/views/{view_id}": "admin.session_view_deleted",
     "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
     "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
@@ -950,6 +952,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
     "GET /api/admin/sessions/search": "admin.sessions_search",
+    "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --

@@ -253,7 +253,7 @@ versa.
 |---|---|---|---|
 | `admin` | `/admin/access`, `agnes admin group add-member`, REST | whatever you name it | immediately |
 | `google_sync` | Google Workspace sync at sign-in | the Workspace group's email address | on each Google sign-in |
-| `microsoft_sync` | Entra `GET /me/memberOf` at sign-in (off by default) | the Entra group's `mail`, or `displayName` when it is not mail-enabled | on each Microsoft sign-in |
+| `microsoft_sync` | Entra `GET /me/transitiveMemberOf/microsoft.graph.group` at sign-in (off by default) | the Entra group's `mail`, or `displayName` when it is not mail-enabled | on each Microsoft sign-in |
 | `sharepoint_sync` | the `sharepoint-acl-sync` job | `entra:<group-object-id>` for an Entra/M365 group; `sp-direct:<scope-id>` for the synthetic group collecting direct user assignments on a folder | every ACL sync run (§7) |
 | `system_seed` | the seeded `Admin` / `Everyone` groups | — | — |
 

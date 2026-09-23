@@ -141,6 +141,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."
     ),
+    "admin_elevation_resumed": AuditEvent(
+        "admin_elevation_resumed", "system", "An admin resumed their elevated (god-mode) authority."
+    ),
     "agent_schedules.run_due.tick": AuditEvent(
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
     ),
@@ -1196,6 +1199,16 @@ CATALOG: dict[str, AuditEvent] = {
         "admin.session_annotated",
         "mutation",
         "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_view_saved": AuditEvent(
+        "admin.session_view_saved",
+        "mutation",
+        "An admin saved a named filter set on the sessions browser.",
+    ),
+    "admin.session_view_deleted": AuditEvent(
+        "admin.session_view_deleted",
+        "mutation",
+        "An admin deleted a saved sessions-browser view.",
     ),
     "admin.session_annotation_cleared": AuditEvent(
         "admin.session_annotation_cleared",
