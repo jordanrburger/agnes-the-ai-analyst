@@ -236,6 +236,68 @@ def test_refit_skips_rather_than_enqueues_when_unavailable(client, tokens, monke
     assert called["enqueue"] is False
 
 
+def test_topics_reports_fit_availability_separately_from_its_own(client, tokens, monkeypatch):
+    """The page must not infer the refit button's state from `available`.
+
+    A read and a fit ask different questions — the fit clusters vectors that
+    are already stored — so the read reports BOTH answers and the browser
+    gates the button on the second. Inferring it disabled the one control
+    that still worked on a degraded worker (Devin review PR #2746).
+    """
+    import app.api.admin_session_analysis as api
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
+    monkeypatch.setattr(
+        api,
+        "last_degradation_from_jobs",
+        lambda: {"reason": "embedder_degraded", "at": "2026-09-16T12:00:00+00:00"},
+    )
+
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+
+    assert body["available"] is False
+    assert body["refit_available"] is True, "a fit over stored vectors survives a degraded embedder"
+    assert body["refit_reason"] is None
+
+
+def test_topics_reports_the_fit_unavailable_without_scikit_learn(client, tokens, monkeypatch):
+    """The one dependency that does stop a fit — and the reason travels with
+    the flag, so the button can say why it is disabled."""
+    import app.api.admin_session_analysis as api
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "clustering_available", lambda: False)
+
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+
+    assert body["available"] is False
+    assert body["refit_available"] is False
+    assert "scikit-learn" in body["refit_reason"]
+
+
+def test_an_available_topics_read_still_carries_the_fit_answer(client, tokens, monkeypatch):
+    """The happy path must not omit it — the page reads the same two keys on
+    every response, and a missing one would silently disable the button."""
+    import app.api.admin_session_analysis as api
+
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
+
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+
+    assert body["refit_available"] is True
+    assert body["refit_reason"] is None
+
+
 def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, monkeypatch):
     """A fit clusters stored vectors, so a dead embedder must not block it.
 

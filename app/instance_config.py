@@ -1,6 +1,7 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
 import logging
+import math
 import os
 from typing import Any
 
@@ -3012,7 +3013,12 @@ def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
     """
     try:
         value = int(raw)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError is not hypothetical: YAML parses `.inf` / `-.inf` as
+        # real floats, `int(float("inf"))` raises it, and without it here the
+        # exception escapes the resolver — a 500 on every page that reads the
+        # config and a crash in the worker, for one malformed knob that is
+        # supposed to fall back to its default like any other.
         return default
     return max(lo, min(hi, value))
 
@@ -3176,6 +3182,18 @@ def get_session_analysis_clustering_config() -> dict | None:
     try:
         drift = float(raw_drift)
     except (TypeError, ValueError):
+        drift = _DRIFT_THRESHOLD_DEFAULT
+    if not math.isfinite(drift):
+        # `.nan` is the dangerous one, and it is dangerous QUIETLY: YAML
+        # parses it as a real float, so `float()` never raises, and every
+        # comparison against it is False — which means `min(HI, nan)` returns
+        # HI and the clamp hands back 1.0. A drift RATIO cannot exceed 1.0
+        # and `_refit_reason` compares with `>`, so the threshold that looks
+        # merely strict is in fact unreachable, and drift-triggered refits
+        # stop happening at all with nothing logged. `-.inf` fails the other
+        # way, clamping to 0.0 and refitting on every single tick. Neither is
+        # a threshold anyone meant, so both take the documented fallback for
+        # a malformed value rather than a clamp.
         drift = _DRIFT_THRESHOLD_DEFAULT
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 

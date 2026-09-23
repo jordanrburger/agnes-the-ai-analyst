@@ -570,6 +570,26 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     return cfg, None
 
 
+def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
+    """The zeroed ``/topics`` payload, carrying BOTH availability answers.
+
+    ``reason`` is why the panel cannot render; ``refit_reason`` is why a fit
+    cannot run, which is a strictly weaker condition — see ``get_topics``.
+    Factored out so a future return path cannot ship one answer and forget
+    the other, which is how the page came to disable a working button.
+    """
+    return {
+        "available": False,
+        "reason": reason,
+        "refit_available": refit_reason is None,
+        "refit_reason": refit_reason,
+        "run": None,
+        "topics": [],
+        "drift": dict(_EMPTY_DRIFT),
+        "pending_embeddings": 0,
+    }
+
+
 @router.get("/topics")
 def get_topics(_user: dict = Depends(require_admin)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
@@ -580,29 +600,23 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
     (``topics: []``) when clustering is on but no run has completed yet.
     """
     cfg, reason = _clustering_availability()
+    # Answered SEPARATELY, because it is a different question: a fit clusters
+    # vectors that are already stored, so it survives a degraded embedder that
+    # has stopped incremental assignment dead — the exact state in which a
+    # stale run most needs refitting. The page used to infer the refit
+    # button's state from `available` and so disabled the one control that
+    # still worked (Devin review PR #2746). Both gates live here; neither is
+    # for a browser to guess at.
+    _fit_cfg, refit_reason = _clustering_availability(needs_embedder=False)
     if reason is not None:
-        return {
-            "available": False,
-            "reason": reason,
-            "run": None,
-            "topics": [],
-            "drift": dict(_EMPTY_DRIFT),
-            "pending_embeddings": 0,
-        }
+        return _unavailable_topics(reason, refit_reason=refit_reason)
     assert cfg is not None  # narrows for mypy: _clustering_availability's contract
 
     try:
         topics_repo = session_topics_repo()
         embeddings_repo = session_facet_embeddings_repo()
     except RequiresPostgresBackend:
-        return {
-            "available": False,
-            "reason": "requires the Postgres app-state backend",
-            "run": None,
-            "topics": [],
-            "drift": dict(_EMPTY_DRIFT),
-            "pending_embeddings": 0,
-        }
+        return _unavailable_topics("requires the Postgres app-state backend", refit_reason=refit_reason)
 
     run = topics_repo.active_run()
     # topics_for_display, NOT topics_for: the latter includes each topic's
@@ -631,6 +645,8 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
     return {
         "available": True,
         "reason": None,
+        "refit_available": refit_reason is None,
+        "refit_reason": refit_reason,
         "run": run,
         "topics": topics_list,
         "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),

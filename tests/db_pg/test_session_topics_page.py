@@ -30,6 +30,29 @@ def test_provisional_names_are_escaped_not_raw(client, tokens):
     assert "innerHTML" not in topics_block
 
 
+def test_the_refit_button_is_gated_on_the_servers_fit_answer(client, tokens):
+    """A template-level guard, in the same grep style as the one above.
+
+    There is no JS runner here, so this pins the shape rather than the
+    behaviour: the topics block must consult `refit_available` and must not
+    carry an unconditional `disable the refit button` line. A read and a fit
+    have different requirements — the fit clusters vectors that are already
+    stored — so inferring the button's state from `available` disabled the
+    one control that still worked on a degraded worker (Devin review
+    PR #2746).
+    """
+    from pathlib import Path
+
+    template = Path("app/web/templates/admin_session_analysis.html").read_text()
+    topics_block = template[template.index('id="topics"') :]
+
+    assert "refit_available" in topics_block, "the button must read the server's fit-side answer"
+    assert "$('tp-refit').disabled = true;" not in topics_block, (
+        "an unconditional disable is exactly the bug: it cannot distinguish a read that "
+        "cannot render from a fit that cannot run"
+    )
+
+
 def test_no_new_nav_entry_is_required(client, tokens):
     """The section lives on an existing page, so nav reachability is unchanged."""
     from app.web.admin_nav import ADMIN_NAV_SECTIONS

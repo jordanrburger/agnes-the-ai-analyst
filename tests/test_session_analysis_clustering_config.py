@@ -81,6 +81,54 @@ def test_drift_threshold_is_clamped_as_a_fraction(monkeypatch):
     assert get_session_analysis_clustering_config()["refit_drift_threshold"] == 1.0
 
 
+@pytest.mark.parametrize("raw", [".nan", ".inf", "-.inf"])
+def test_a_non_finite_drift_threshold_takes_the_default_not_a_clamp(monkeypatch, raw):
+    """Clamping a NaN is worse than rejecting it, and silently so.
+
+    YAML parses `.nan` as a real float, so `float()` never raises and the
+    malformed-value fallback never fires. Every comparison against NaN is
+    False, which makes `min(HI, nan)` return HI — so the threshold resolves
+    to 1.0, and since a drift RATIO cannot exceed 1.0 and `_refit_reason`
+    compares with `>`, drift-triggered refits become unreachable with
+    nothing logged. `-.inf` fails the opposite way, clamping to 0.0 and
+    refitting on every tick. Neither is a threshold anyone typed on purpose
+    (Devin review PR #2746).
+    """
+    import yaml
+
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "true")
+    value = yaml.safe_load(raw)  # exactly what a YAML config would hand the resolver
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *path, default=None: value if path[-1] == "refit_drift_threshold" else default,
+    )
+
+    assert get_session_analysis_clustering_config()["refit_drift_threshold"] == 0.20
+
+
+@pytest.mark.parametrize("raw", [".inf", "-.inf"])
+def test_a_non_finite_int_knob_defaults_instead_of_raising(monkeypatch, raw):
+    """`int(float("inf"))` raises OverflowError, not ValueError.
+
+    So it escaped `_clamped_int`'s `(TypeError, ValueError)` and left the
+    whole resolver raising — a 500 on every page that reads the config and a
+    crash on the scheduler tick, for one malformed knob that is documented to
+    fall back to its default.
+    """
+    import yaml
+
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "true")
+    value = yaml.safe_load(raw)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *path, default=None: value if path[-1] == "target_topic_size" else default,
+    )
+
+    assert get_session_analysis_clustering_config()["target_topic_size"] == 200
+
+
 def test_yaml_path_enables_without_any_env_var(monkeypatch):
     """Pins the nested-key traversal. A dotted key path would make this fail
     while every env-var-driven test above still passed."""

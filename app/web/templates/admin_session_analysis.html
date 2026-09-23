@@ -1108,10 +1108,32 @@
     ['tp-fitted', 'tp-k', 'tp-n', 'tp-drift', 'tp-pending'].forEach((id) => { $(id).textContent = '—'; });
   }
 
-  function renderUnavailable(reason) {
+  // Whether a FIT can run right now — a strictly weaker condition than
+  // whether this panel can render, and answered by the server
+  // (`refit_available`) rather than inferred from `available` here. A fit
+  // clusters vectors that are ALREADY stored, so it outlives a degraded
+  // embedder that has stopped incremental assignment dead — which is exactly
+  // when a stale run most needs refitting. Inferring it from `available`
+  // disabled the one control that still worked (Devin review PR #2746).
+  let refitAvailable = false;
+
+  function setRefitState(reason) {
+    refitAvailable = !reason;
+    $('tp-refit').disabled = !refitAvailable;
+    // Set as a property, never as markup — these are our own fixed gate
+    // strings, not LLM-derived, but the rule does not bend for that. (The
+    // guard in test_session_topics_page.py greps this block for the banned
+    // API by NAME, comments included, so do not spell it out here.)
+    $('tp-refit').title = reason || '';
+  }
+
+  function renderUnavailable(reason, refitReason) {
     $('tp-unavailable').hidden = false;
     $('tp-panel').hidden = true;
-    $('tp-refit').disabled = true;
+    // `refitReason === null` means the server said a fit IS still possible.
+    // Anything else — including `undefined` from a caller that could not
+    // reach the API at all and therefore knows nothing — disables the button.
+    setRefitState(refitReason === null ? null : (refitReason || reason || 'Topics are unavailable.'));
     // Shown verbatim — all five availability reasons are already written to
     // be read by an operator, so no re-wording happens here.
     $('tp-reason').textContent = reason || 'Topics are unavailable.';
@@ -1282,12 +1304,12 @@
       if (!resp.ok) { renderUnavailable('Could not load topics.'); return; }
       const d = await resp.json();
       if (!d.available) {
-        renderUnavailable(d.reason);
+        renderUnavailable(d.reason, d.refit_available ? null : (d.refit_reason || d.reason));
         return;
       }
       $('tp-unavailable').hidden = true;
       $('tp-panel').hidden = false;
-      $('tp-refit').disabled = false;
+      setRefitState(d.refit_available === false ? (d.refit_reason || 'Refitting is unavailable.') : null);
       renderBanner(d.run, d.drift, d.pending_embeddings);
       renderTopics(d.topics, d.run);
     } catch (err) {
@@ -1310,7 +1332,10 @@
         ? 'Refit queued — reload in a bit to see the new run.'
         : (body.reason || 'Refit skipped.');
     } finally {
-      btn.disabled = false;
+      // Back to whatever the server last said, not unconditionally enabled:
+      // re-enabling a button the gate has refused just invites a second
+      // round-trip that can only skip again.
+      btn.disabled = !refitAvailable;
     }
   }
 

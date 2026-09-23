@@ -677,6 +677,17 @@ needs a human to notice it, and it is why state 3 is reported as its own
 page state instead of folded into state 4 — the fixes are different
 (restart a process vs. rebuild an image).
 
+The page's **Refit topics** button follows a *different* gate from the panel
+around it, and `GET /topics` answers both questions rather than letting the
+browser infer one from the other: `available` for the read, `refit_available`
+(with `refit_reason`) for a fit. A fit clusters vectors that are already
+stored, so it survives states 3 and 4 — and state 3 is exactly when a stale
+run most needs refitting, because a degraded assign job raises at its own
+embedder gate and can no longer job-chain a refit. Gating the button on
+`available` disabled the one control still capable of recovering the run.
+Both gates are `_clustering_availability`, called with and without
+`needs_embedder`; neither is a browser's to guess at.
+
 ### Known limitations
 
 - **Assignment rows have no foreign key to `session_facets`.** This is
