@@ -66,3 +66,4 @@
 - **Artifacts webhooks (security):** listing or creating an artifact's change webhooks (API, CLI, MCP) no longer returns the webhook's stored signing key; only the one-time secret shown at creation leaves the server.
 - **Artifacts live data:** a refresh job's status reports the generation the refresh actually committed, not the one it was queued for.
 - **Artifacts live data:** a shared-mode refresh whose backing account is deactivated or removed while its queries run no longer publishes its results.
+- **Artifacts live data:** two refreshes of the same reader's viewer-mode data no longer let a slower, earlier run overwrite a newer result.

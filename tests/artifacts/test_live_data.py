@@ -533,6 +533,26 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     assert cache.ttls[key] == 7200
 
 
+def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos, live, runner, cache, monkeypatch):
+    """Two tabs of one reader refresh at once: the run that STARTED later wins
+    even if the earlier one finishes last."""
+    pub = _artifact(svc, repos, mode="viewer")
+    newer = {"refreshed_at": "2999-01-01T00:00:00+00:00", "results": {"revenue": {"rows": [[42]]}}}
+    calls = {"n": 0}
+
+    def cached(publication, viewer):
+        calls["n"] += 1
+        # First read (carry-forward) sees nothing; the re-read before the
+        # write sees the newer run that finished meanwhile.
+        return None if calls["n"] == 1 else newer
+
+    monkeypatch.setattr(live, "_viewer_cached", cached)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["refreshed"] is False
+    assert out["results"]["revenue"]["rows"] == [[42]]
+    assert not cache.values, "the older run must not write over the newer one"
+
+
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)

@@ -511,6 +511,20 @@ class LiveDataService:
                 continue
             results[query.name] = entry
         payload = {"refreshed_at": attempt, "results": results}
+        # A slower run that started earlier must not replace a newer one that
+        # finished first: re-read just before writing and keep whichever run
+        # STARTED later. ISO-8601 UTC stamps compare correctly as strings. The
+        # window between this read and the write is microseconds; the cache
+        # is per reader, so the only racer is the same reader's second tab.
+        latest = self._viewer_cached(publication, viewer) or {}
+        if str(latest.get("refreshed_at") or "") > attempt:
+            return {
+                "generation": 0,
+                "results": latest.get("results") or {},
+                "refreshed_at": latest.get("refreshed_at"),
+                "next_allowed_at": _iso(self.next_allowed_at(publication, viewer)),
+                "refreshed": False,
+            }
         # Cached, never stored: a viewer-mode result belongs to one reader,
         # and an object in the bucket is one bug away from belonging to all
         # of them. Kept for two cadences, not one: the entry must still exist
