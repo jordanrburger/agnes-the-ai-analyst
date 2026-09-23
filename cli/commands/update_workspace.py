@@ -22,7 +22,6 @@ to preview, then `--yes` to apply after the analyst confirms.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -35,7 +34,6 @@ from cli.lib.initial_workspace import (
     probe_status,
     prompt_update_confirmation,
 )
-
 
 update_workspace_app = typer.Typer(help="Safely re-apply the Initial Workspace Template into this workspace")
 
@@ -51,7 +49,7 @@ def _agnes_version() -> str:
 
 @update_workspace_app.callback(invoke_without_command=True)
 def update_workspace(
-    workspace_str: Optional[str] = typer.Option(None, "--workspace", help="Target workspace dir (default: cwd)"),
+    workspace_str: str | None = typer.Option(None, "--workspace", help="Target workspace dir (default: cwd)"),
     yes: bool = typer.Option(
         False,
         "--yes",
@@ -134,61 +132,69 @@ def update_workspace(
     plan = preview_update(workspace, new_zip)
 
     nothing_to_do = not (plan.created or plan.updated or plan.backed_up)
-    if nothing_to_do:
-        typer.echo("Workspace already matches the latest template — nothing to do.")
-        raise typer.Exit(0)
 
     if dry_run:
-        typer.echo("Dry run — no changes written.\n")
-        _print_plan(plan)
+        if nothing_to_do:
+            typer.echo("Workspace already matches the latest template — nothing to do.")
+        else:
+            typer.echo("Dry run — no changes written.\n")
+            _print_plan(plan)
         raise typer.Exit(0)
 
-    if not yes:
-        if not prompt_update_confirmation(workspace, plan):
-            typer.echo("Aborted by user; workspace unchanged.", err=True)
-            raise typer.Exit(1)
+    if not nothing_to_do and not yes and not prompt_update_confirmation(workspace, plan):
+        typer.echo("Aborted by user; workspace unchanged.", err=True)
+        raise typer.Exit(1)
 
-    result = apply_update(
-        workspace,
-        new_zip,
-        status,
-        server_url,
-        token,
-        agnes_version=_agnes_version(),
-    )
+    if nothing_to_do:
+        typer.echo("Workspace already matches the latest template.")
+    else:
+        result = apply_update(
+            workspace,
+            new_zip,
+            status,
+            server_url,
+            token,
+            agnes_version=_agnes_version(),
+        )
+        typer.echo("Workspace updated from the Initial Workspace Template.")
+        typer.echo(f"  Template : {status.template_source or '—'} @ {(status.template_sha or '')[:10] or '—'}")
+        typer.echo(f"  Created  : {len(result.created)}")
+        typer.echo(f"  Updated  : {len(result.updated)}")
+        typer.echo(f"  Backed up: {len(result.backed_up)}")
+        for orig, bak in result.backed_up:
+            typer.echo(f"    ~ {orig}  →  {bak}")
 
     # ------------------------------------------------------------------
     # Re-assert Agnes-owned settings (hooks / statusLine / managed slash
-    # commands) AFTER the template merge. `apply_update` may have just
+    # commands) UNCONDITIONALLY — even when the template itself had nothing
+    # to change (Devin Review on this PR: the early `nothing_to_do` return
+    # used to skip this entirely, so a workspace whose hooks were stripped
+    # or never installed by some OTHER means — a corrupted settings.json, a
+    # workspace that predates hook installation — stayed broken forever if
+    # its template content already happened to match, since re-running the
+    # advertised repair command never reached this code at all). A prior
+    # `apply_update` call (when there WAS something to do) may have just
     # overwritten `.claude/settings.json` with the template's own version
     # (backing up the analyst's copy first, per the 3-way diff) — that
-    # template version does not carry Agnes's `Bash(agnes:*)` allow-rules
-    # or SessionStart/SessionEnd hooks, since operators are told NOT to
-    # ship those (`docs/initial-workspace-override.md` — Agnes re-asserts
-    # them on every `agnes update`). `agnes update`'s own convergence runs
-    # its template-merge step immediately followed by this same
-    # reassertion (`_step_workspace` then `_step_agnes_owned` in
-    # `cli/commands/update.py`); this command is the other documented path
-    # to the same end state ("prefer the unattended `agnes update` or the
+    # template version does not carry Agnes's `Bash(agnes:*)` allow-rules or
+    # SessionStart/SessionEnd hooks, since operators are told NOT to ship
+    # those (`docs/initial-workspace-override.md` — Agnes re-asserts them on
+    # every `agnes update`). `agnes update`'s own convergence runs its
+    # template-merge step and this same reassertion as two INDEPENDENT
+    # top-level steps (`_step_workspace` then `_step_agnes_owned` in
+    # `cli/commands/update.py`) — the second always runs, whether or not the
+    # first did anything. This command is the other documented path to the
+    # same end state ("prefer the unattended `agnes update` or the
     # interactive `agnes update-workspace`" — `docs/initial-workspace-override.md`
-    # § Sync workflow) and must leave the workspace equally converged, not
-    # regressed until the next SessionStart quietly repairs it.
+    # § Sync workflow) and must match that unconditional behavior, not just
+    # approximate it. Idempotent and side-effect-only — never the reason
+    # `dry_run` or an aborted confirmation exited above, so it's safe to run
+    # here even when `nothing_to_do`.
     from cli.lib.commands import install_claude_commands
     from cli.lib.hooks import install_claude_hooks
 
     install_claude_hooks(workspace)
     install_claude_commands(workspace)
-
-    # ------------------------------------------------------------------
-    # Report.
-    # ------------------------------------------------------------------
-    typer.echo("Workspace updated from the Initial Workspace Template.")
-    typer.echo(f"  Template : {status.template_source or '—'} @ {(status.template_sha or '')[:10] or '—'}")
-    typer.echo(f"  Created  : {len(result.created)}")
-    typer.echo(f"  Updated  : {len(result.updated)}")
-    typer.echo(f"  Backed up: {len(result.backed_up)}")
-    for orig, bak in result.backed_up:
-        typer.echo(f"    ~ {orig}  →  {bak}")
 
 
 def _print_plan(plan) -> None:

@@ -523,6 +523,48 @@ def test_command_yes_reasserts_agnes_hooks_after_template_overwrites_settings(tm
     assert (ws / ".claude" / "commands" / "agnes-private.md").exists()
 
 
+def test_command_yes_reasserts_hooks_even_when_template_already_matches(tmp_path, monkeypatch):
+    """Devin Review on this PR: the earlier fix reasserted hooks only after a
+    non-empty template diff — a workspace whose template content is already
+    current (`nothing_to_do`) but whose hooks were stripped or never
+    installed by some OTHER means (a corrupted settings.json, a workspace
+    that predates hook installation) stayed broken forever, because
+    re-running the advertised repair command exited via the early
+    `nothing_to_do` return and never reached the reassertion at all.
+    """
+    _setenv(monkeypatch, tmp_path)
+    ws = tmp_path / "ws"
+    ws.mkdir(parents=True)
+
+    base = _make_zip({"a.md": b"a1\n"})
+    from cli.lib.initial_workspace import save_template_baseline
+
+    save_template_baseline(ws, base)
+    _w(ws / "a.md", b"a1\n")
+    # No .claude/settings.json at all yet — as if hooks were never installed.
+    assert not (ws / ".claude" / "settings.json").exists()
+
+    status = {
+        "configured": True,
+        "synced": True,
+        "template_source": "https://github.com/acme/t",
+        "template_sha": "s",
+        "files": ["a.md"],
+    }
+    # Same zip as the baseline — the template itself has nothing to update.
+    _wire(monkeypatch, _build_api_get(status, base), _stub_api_post())
+
+    result = runner.invoke(update_workspace_app, ["--workspace", str(ws), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "already matches" in _clean(result.output)
+
+    settings = json.loads((ws / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    allow = settings.get("permissions", {}).get("allow", [])
+    assert "Bash(agnes:*)" in allow and "Bash(agnes *)" in allow
+    hooks = settings.get("hooks", {})
+    assert hooks.get("SessionStart") and hooks.get("SessionEnd")
+
+
 def test_command_prompt_no_aborts(tmp_path, monkeypatch):
     import typer
 

@@ -250,6 +250,12 @@ def test_sync_template_bad_first_clone_leaves_no_clone(clean_env, tmp_path):
     disk — `is_configured()` only checks the URL, so a lingering invalid
     clone would still be served by every `_iwt_snapshot()`-based reader
     (`build_zip`, the chat/kai sandbox) even though no sync ever succeeded.
+
+    `target` itself pre-existing (empty, no `.git`) is fine and not what
+    this guards — `clean_env` pre-creates it, and every `_iwt_snapshot()`
+    consumer keys off the `workspace/` subdirectory's presence, not the
+    bare directory's. What must never appear is a `.git` (a half-clone) or
+    a `workspace/` subdir (unvalidated content a reader could serve).
     """
     from src.initial_workspace import TemplateValidationError, get_initial_workspace_dir, sync_template
 
@@ -265,14 +271,20 @@ def test_sync_template_bad_first_clone_leaves_no_clone(clean_env, tmp_path):
     with pytest.raises(TemplateValidationError):
         sync_template(url=_file_url(bare), branch="main")
 
-    assert not get_initial_workspace_dir().exists()
+    target = get_initial_workspace_dir()
+    assert not (target / ".git").exists()
+    assert not (target / "workspace").exists()
 
 
 def test_sync_template_bad_resync_restores_previous_good_commit(clean_env, fake_remote):
-    """A rejected RE-sync must roll the working tree back to the commit it
-    was serving before this attempt, so `build_zip` / the sandbox keep
+    """A rejected RE-sync must leave the working tree exactly where it was
+    serving from before this attempt, so `build_zip` / the sandbox keep
     serving the last-good content instead of the half-validated new one —
-    matching the unchanged `last_commit_sha` the admin still sees.
+    matching the unchanged `last_commit_sha` the admin still sees. (The
+    candidate commit is validated in a throwaway staging dir BEFORE the
+    live working tree is ever touched — see
+    `test_sync_template_rejected_resync_never_mutates_live_working_tree`
+    for the white-box version of this same guarantee.)
     """
     from src.initial_workspace import TemplateValidationError, build_zip, sync_template
 
@@ -289,12 +301,107 @@ def test_sync_template_bad_resync_restores_previous_good_commit(clean_env, fake_
         sync_template(url=fake_remote["url"], branch="main")
 
     target = clean_env / "initial-workspace"
-    # Working tree is back at the last-good commit, not the rejected one.
+    # Working tree is still at the last-good commit, not the rejected one.
     assert _git("rev-parse", "HEAD", cwd=target) == good["commit_sha"]
     assert not (target / "workspace" / ".claude" / "init-complete").exists()
     # Every consumer that reads straight off disk keeps working.
     assert (target / "workspace" / "CLAUDE.md").read_text(encoding="utf-8") == "# Custom Workspace\n\nInternal rules.\n"
     build_zip()  # must not raise
+
+
+def test_sync_template_rejected_resync_never_mutates_live_working_tree(clean_env, fake_remote, monkeypatch):
+    """White-box companion to the test above: a rejected re-sync must not
+    even TRANSIENTLY move the live working tree to the candidate commit.
+
+    `_sync_lock` only serializes concurrent `sync_template` callers — a
+    reader like `build_zip`/`_iwt_snapshot()` takes no lock at all and reads
+    straight off `target`'s disk state at any moment. An implementation that
+    `reset --hard`s onto the candidate commit and only rolls back AFTER
+    validation fails would have a real (if narrow) window where such a
+    reader observes the rejected commit — asserting on the END state alone
+    (as the test above does) cannot tell "never moved" from "moved, then
+    successfully reverted". This asserts on the git commands actually
+    issued: `reset` must not be among them when the sync is rejected.
+    """
+    import src.initial_workspace as iw
+    from src.initial_workspace import TemplateValidationError
+
+    sync_template = iw.sync_template
+    sync_template(url=fake_remote["url"], branch="main")
+
+    work = fake_remote["work"]
+    (work / "workspace" / ".claude" / "init-complete").write_text("naughty", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "add reserved path", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    calls: list[list[str]] = []
+    orig_run_git = iw._run_git
+
+    def spy(args, *a, **kw):
+        calls.append(list(args))
+        return orig_run_git(args, *a, **kw)
+
+    monkeypatch.setattr(iw, "_run_git", spy)
+
+    with pytest.raises(TemplateValidationError):
+        sync_template(url=fake_remote["url"], branch="main")
+
+    subcommands = [c[0] for c in calls if c]
+    assert "fetch" in subcommands  # the candidate WAS fetched (into the object db)...
+    assert "reset" not in subcommands  # ...but the working tree was never reset onto it
+
+
+def test_sync_template_repoints_to_new_url_and_fetches_it(clean_env, fake_remote, tmp_path):
+    """The normal, SUCCESSFUL case of registering a different repo: this is
+    not the failure guarded against below — `_scrub_credentialed_remote`
+    repoints `origin` and the very next fetch correctly picks up the new
+    repo's content.
+    """
+    from src.initial_workspace import sync_template
+
+    first = sync_template(url=fake_remote["url"], branch="main")
+
+    work2 = tmp_path / "src-work-2"
+    work2.mkdir()
+    _git("init", "-b", "main", cwd=work2)
+    (work2 / "workspace").mkdir()
+    (work2 / "workspace" / "CLAUDE.md").write_text("# Second Repo\n", encoding="utf-8")
+    _git("add", ".", cwd=work2)
+    _git("commit", "-m", "second repo", cwd=work2)
+    bare2 = tmp_path / "remote2.git"
+    _git("clone", "--bare", str(work2), str(bare2))
+
+    second = sync_template(url=_file_url(bare2), branch="main")
+    assert second["commit_sha"] != first["commit_sha"]
+    target = clean_env / "initial-workspace"
+    assert (target / "workspace" / "CLAUDE.md").read_text(encoding="utf-8") == "# Second Repo\n"
+
+
+def test_sync_template_refuses_fetch_when_origin_scrub_silently_failed(clean_env, fake_remote, monkeypatch):
+    """`_scrub_credentialed_remote`'s `remote set-url` is best-effort — its own
+    docstring lists a stale `.git/config.lock`, a read-only config, or a
+    missing `origin` as ways it can silently no-op. If that happens, a plain
+    `git fetch origin <ref>` would pull from whatever origin IS configured —
+    not necessarily the `url` this call was asked to sync — and the result
+    would be reported under the NEW url's metadata while actually being
+    (or re-affirming) old content from a different repo. `sync_template`
+    must refuse rather than proceed once repointing didn't provably land.
+    """
+    from src.initial_workspace import sync_template
+
+    sync_template(url=fake_remote["url"], branch="main")  # establishes the .git checkout, origin = fake_remote
+
+    import src.initial_workspace as iw
+
+    monkeypatch.setattr(iw, "_scrub_credentialed_remote", lambda target, url: None)  # simulate a silent no-op
+
+    with pytest.raises(RuntimeError, match="origin is"):
+        sync_template(url="https://example.invalid/other/repo.git", branch="main")
+
+    # Refused before ever touching the working tree — still the first repo's content.
+    target = clean_env / "initial-workspace"
+    assert (target / "workspace" / "CLAUDE.md").read_text(encoding="utf-8") == "# Custom Workspace\n\nInternal rules.\n"
 
 
 def test_build_zip_excludes_root_files_and_git(clean_env, fake_remote):
