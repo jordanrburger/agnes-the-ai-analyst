@@ -2557,7 +2557,7 @@
          Jinja condition: the view is a client-side, persisted choice, so the
          server can't know which one to render. #}
       <div class="fbar-select" id="lib-sortwrap" hidden>
-        <select id="lib-sort" aria-label="Sort library" class="ds-dropdown-native">
+        <select id="lib-sort" aria-label="Sort {{ (destination.label | lower) if destination else 'library' }}" class="ds-dropdown-native">
           <option value="added_desc">Recently added</option>
           <option value="added_asc">Oldest first</option>
           <option value="name_asc">Name A–Z</option>
@@ -2574,7 +2574,7 @@
            `dropdown` macro for the pattern. #}
         {{ ds.dropdown(
           id='lib-sort-dd', target='lib-sort',
-          aria_label='Sort library', selected='added_desc',
+          aria_label='Sort ' ~ ((destination.label | lower) if destination else 'library'), selected='added_desc',
           options=[
             {'value': 'added_desc', 'label': 'Recently added'},
             {'value': 'added_asc', 'label': 'Oldest first'},
@@ -2590,6 +2590,9 @@
   
       {# Table ⇄ grid toggle. Default is table; the choice persists in
          localStorage. Same shared control as My Stack. #}
+      {# Nothing to switch between on an empty page — a live toggle that does
+         nothing reads as broken. #}
+      {% if library_items %}
       <div class="fbar-view" role="group" aria-label="View">
         <button type="button" class="fbar-view__btn is-active" data-view="table" aria-label="Table view" aria-pressed="true" title="Table view">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
@@ -2598,6 +2601,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg>
         </button>
       </div>
+      {% endif %}{# /library_items — view toggle #}
   
       {# Every "add something" path lives behind ONE primary button + chevron, so
          the page carries a single call to action however many kinds the Library
@@ -2672,11 +2676,13 @@
                /admin/mcp-sources materializes discovered tools into the table
                registry or exposes them as passthrough lookups, which is data. If
                that reading wins later, this row moves and nothing else does. #}
+            {% endif %}{# /source #}
+            {% if _add is none or "tools" in _add %}
             <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
               <span>Connect a tool server<small>Tools an agent can call{% if data_apps_enabled() %}, and any apps it lists{% endif %}</small></span>
             </a>
-            {% endif %}{# /source #}
+            {% endif %}{# /tools #}
             {# A data package is the unit governed data reaches analysts through,
                so authoring one is an instance decision. Opens the same shared
                drawer /admin/data-packages does. Ordered after "Connect a

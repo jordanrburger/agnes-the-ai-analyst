@@ -59,7 +59,7 @@ class Destination:
     tabs: tuple[str, ...] = ()
     tab_labels: dict[str, str] = field(default_factory=dict)
     #: Which "+ Add" menu groups this page offers — `source` (connect a data
-    #: source / tool server, admin), `package` (new data package, admin),
+    #: source, admin), `tools` (connect a tool server, admin), `package` (new data package, admin),
     #: `apps` (publish external apps, admin), `build` (skill / plugin / agent
     #: template), `upload` (a private file), `agent` (build an agent). Empty
     #: means no "+ Add" button at all; unnarrowed /library shows every group.

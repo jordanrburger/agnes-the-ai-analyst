@@ -2656,7 +2656,9 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     if section == "memory_domain":
         return RedirectResponse(url="/memory", status_code=302)
     if section in ("skill", "plugin", "agent"):
-        return RedirectResponse(url=f"/marketplace?section={section}", status_code=302)
+        # Marketplace groups these by section on its own; the Library-era
+        # parameter would only ride along unread.
+        return RedirectResponse(url="/marketplace", status_code=302)
     if (qp.get("scope") or "") == "available":
         return RedirectResponse(url="/marketplace", status_code=302)
     return None

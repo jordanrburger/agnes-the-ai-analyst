@@ -1152,8 +1152,11 @@
     // flashes the table on its way to the grid.
     if (viewCfg && viewCfg.storageKey) {
       try {
-        if (localStorage.getItem(viewCfg.storageKey) === 'grid') currentView = 'grid';
-      } catch (e) { /* private mode — table default */ }
+        // Either stored value wins over the page default — a reader who chose
+        // the table on a grid-default page must get the table back on reload.
+        var storedView = localStorage.getItem(viewCfg.storageKey);
+        if (storedView === 'grid' || storedView === 'table') currentView = storedView;
+      } catch (e) { /* private mode — page default */ }
     }
 
     // Re-read the row set from the DOM, then re-apply. A page that MUTATES its

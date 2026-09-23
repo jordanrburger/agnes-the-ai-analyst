@@ -191,9 +191,9 @@ class TestRedirectsOn:
             "/library?section=data_package": "/data-packages",
             "/library?section=recipe": "/data-packages#recipes",
             "/library?section=memory_domain": "/memory",
-            "/library?section=skill": "/marketplace?section=skill",
-            "/library?section=plugin": "/marketplace?section=plugin",
-            "/library?section=agent": "/marketplace?section=agent",
+            "/library?section=skill": "/marketplace",
+            "/library?section=plugin": "/marketplace",
+            "/library?section=agent": "/marketplace",
             "/library?scope=available": "/marketplace",
         }
         for src, dest in cases.items():
