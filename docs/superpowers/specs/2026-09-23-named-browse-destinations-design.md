@@ -1,7 +1,13 @@
 # Named browse destinations — study and proposed shape
 
-**Status:** study complete, plan proposed, awaiting sign-off. No product code
-written yet.
+**Status:** built on `feat/named-browse-destinations` (2026-09-23). Decisions in
+§3.2–§3.6 were signed off as written. Deviations found while building: the
+Library's "+ Add" menu had no marketplace/shared-data links to redirect, so
+`add_menu` instead scopes which create entries each page offers (and the button
+says what it does: "+ Build", "+ New"); the Definitions strip renders only on
+Data packages and the unswitched Library; `GET /me/activity` carries a real
+audit action (`usage.leaderboard_view`) because the leaderboard is other
+people's data; the "Your activity" strip is not switch-gated (self-scoped).
 
 **Problem.** Wave 0 (2026-08, PR #1336 and the 2026-08-12 Library merge)
 folded Marketplace, Data Packages, Memory, Data apps and My Stack into one
