@@ -13,6 +13,7 @@ from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_credentials import AgentCredential
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -138,6 +139,7 @@ __all__ = [
     "Agent",
     "AgentArtifact",
     "AgentExecutionProfile",
+    "AgentCredential",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",

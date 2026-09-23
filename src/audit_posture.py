@@ -376,6 +376,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
+    # -- app.api.agent_credentials ---------------------------------------------
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.set",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.delete",
     # -- app.api.authoring_suggestions -----------------------------------------
     "POST /api/admin/authoring-suggestions/{sid}/approve": "authoring_suggestion.approved",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "authoring_suggestion.dynamic",
@@ -1122,6 +1125,8 @@ READ_POSTURE: dict[str, str] = {
     # The owner's (or an admin's governance) read of one agent's execution
     # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
     "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
+    # -- app.api.agent_credentials -- (secret metadata: a real action, never exempt)
+    "GET /api/v1/agents/{agent_id}/credentials": "agent.credential.read",
     # -- app.api.attachments --
     "GET /api/attachments/{source}/{attachment_id}/download": "attachment.download",
     # -- app.api.authoring_suggestions --

@@ -5357,6 +5357,27 @@ Mirrored by `agnes agent profile show <slug> [--json]` and `agnes agent profile 
 
 - /api/v1/agents/{agent_id}/execution-profile
 
+### `/api/v1/agents/{agent_id}/credentials` — agent credential vault
+
+Credentials an agent holds in its own right, so an unattended run acts under the agent's identity rather than its owner's (autonomous coding agents design §A). **Postgres-only** — on the DuckDB app-state backend every route answers `501 {"error": "requires_postgres_backend"}`. **Human-witnessed only:** every route refuses an agent-session or co-session token, a view-as session, and any token carrying a `chat_session_id` claim (the identity a sandbox's brokered calls run under) with `403`; there is no MCP tool. Values are write-only — never returned, logged, or audited.
+
+`GET /api/v1/agents/{agent_id}/credentials` — owner or admin (session token or user PAT); a grantee `404`s like any stranger. `200 {data: [{kind, ref, label, config, created_at, created_by, updated_at, updated_by}]}`. `label` is the MCP source's name for an `mcp_source` binding, the host for a `git` one. Audit `agent.credential.read`.
+
+`PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, interactive session token. Body `{value, config?}` → `204` (store or rotate). `kind`:
+- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`.
+- `git` — `ref` is a git host alias (`github.com`; anything else `422 unknown_git_host`); `config` must be `{"allowed_repos": ["owner/repo", "owner/*", …]}`, non-empty (`422 invalid_config`).
+
+Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too_long` (16 KiB), `409 vault_key_not_configured` (set `AGNES_VAULT_KEY`), `403 agent_not_owned` for an admin on someone else's agent. Audit `agent.credential.set` with `{kind, ref}`.
+
+`DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, session token. `204`, or `404 credential_not_found`. Audit `agent.credential.delete`. Deleting the agent removes all of its credentials.
+
+**What changes at the forward.** When a passthrough MCP call (`POST /api/mcp/passthrough/tools/{tool_id}/call`, or a tool call over the Streamable MCP transport behind `/api/kai/mcp`) runs for an agent — a scoped agent's session token, or the owner token a passthrough agent's sandbox runs under — and that agent holds an `mcp_source` credential for the tool's source, the upstream receives the **agent's** credential, whatever the source's `scope`; a `per_user` source counts as connected. Without one, the owner's/shared credential is used exactly as before. The `mcp.passthrough_call` audit row carries `credential: "agent"|"user"|"shared"|"env"|"none"` (never the value). A stored value is bound to its own row: ciphertext copied onto another agent's or another source's row reads as no credential.
+
+CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set <slug> --mcp-source <id> [--value …]` (value read from stdin or a hidden prompt when omitted), `agnes agent credential set <slug> --git-host github.com --allow-repo org/repo …`, `agnes agent credential remove <slug> (--mcp-source <id> | --git-host <host>) [--yes]`. No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_CREDENTIALS_REASON`.
+
+- /api/v1/agents/{agent_id}/credentials
+- /api/v1/agents/{agent_id}/credentials/{kind}/{ref}
+
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
 `POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.

@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
@@ -42,6 +42,7 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     caller_authority,
     connection_scope_ids,
+    credential_agent_id,
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_source_url_runtime_policy,
@@ -50,7 +51,7 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, exc_summary
+from connectors.mcp.client import call_tool_async, credential_origin, exc_summary
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -186,6 +187,7 @@ async def list_passthrough_tools(
 async def invoke_passthrough_tool(
     tool_id: str,
     body: InvokeRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
 ) -> InvokeResponse:
     """Forward a tool call to the upstream MCP source and return its content.
@@ -287,21 +289,28 @@ async def invoke_passthrough_tool(
     # can't drift: an identified caller on a per_user source must have their own
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
+    # The agent this forward runs for, if any — an AgentPrincipal's own, or
+    # the session's agent behind a passthrough agent's plain owner JWT
+    # (``chat_session_id`` claim). One helper shared with the Streamable MCP
+    # transport so both seams agree on whose credential rides.
+    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
     try:
-        enforce_per_user_credential(source, authority.user_id)
+        enforce_per_user_credential(source, authority.user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
         # Thread the caller's user_id through so sources with
         # ``scope='per_user'`` resolve the analyst's own credential. An agent
-        # forwards under its OWNER's credential — it holds none of its own,
-        # and the connection it is using is one the owner authorized above.
+        # that holds its OWN credential for this source (``agent_credentials``)
+        # forwards under that one, regardless of scope; otherwise it forwards
+        # under its OWNER's, over a connection the owner authorized above.
         result = await call_tool_async(
             source,
             tool["original_name"],
             arguments=body.arguments,
             caller_user_id=authority.user_id,
+            caller_agent_id=agent_id,
         )
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
@@ -329,6 +338,12 @@ async def invoke_passthrough_tool(
         user_id=authority.user_id,
         action="mcp.passthrough_call",
         resource=f"mcp_source:{tool['source_id']}",
-        params={"tool_id": tool_id, "is_error": result.is_error},
+        params={
+            "tool_id": tool_id,
+            "is_error": result.is_error,
+            # Which credential rode — agent|user|shared|env|none, never the value.
+            "credential": credential_origin(source, caller_user_id=authority.user_id, caller_agent_id=agent_id),
+            **({"agent_id": agent_id} if agent_id else {}),
+        },
     )
     return InvokeResponse(is_error=result.is_error, text=redacted_text, data=redacted_data)

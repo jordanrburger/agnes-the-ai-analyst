@@ -697,6 +697,7 @@ from app.api.agent_tool_approvals import router as agent_tool_approvals_router  
 from app.api.agent_triggers import public_router as agent_triggers_public_router  # noqa: E402
 from app.api.agent_triggers import router as agent_triggers_router  # noqa: E402
 from app.api.agent_execution_profile import router as agent_execution_profile_router  # noqa: E402
+from app.api.agent_credentials import router as agent_credentials_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -3295,6 +3296,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)
     app.include_router(agent_execution_profile_router)
+    app.include_router(agent_credentials_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)

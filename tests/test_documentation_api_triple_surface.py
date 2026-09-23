@@ -668,6 +668,13 @@ _AGENT_TOKENS_REASON = (
     "an agent must never be able to mint its own (or another agent's) PAT "
     "through a tool call."
 )
+_AGENT_CREDENTIALS_REASON = (
+    "agent credential vault (autonomous coding agents design §A) — reachable "
+    "via `agnes agent credential list|set|remove`. No MCP analogue by design: "
+    "credential provisioning stays human-witnessed. An agent must never be "
+    "able to store, rotate, remove or enumerate its own (or another agent's) "
+    "credentials through a tool call — the same posture as _AGENT_TOKENS_REASON."
+)
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
@@ -1418,6 +1425,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}": _AGENT_DETAIL_REASON,
     "/api/v1/agents/{agent_id}/scope": _AGENT_SCOPE_REASON,
     "/api/v1/agents/{agent_id}/tokens": _AGENT_TOKENS_REASON,
+    "/api/v1/agents/{agent_id}/credentials": _AGENT_CREDENTIALS_REASON,
+    "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": _AGENT_CREDENTIALS_REASON,
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,

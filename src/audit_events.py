@@ -389,6 +389,21 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_user_secret.read": AuditEvent(
         "mcp_user_secret.read", "read", "An analyst read their own per-user MCP source credential status."
     ),
+    "agent.credential.set": AuditEvent(
+        "agent.credential.set",
+        "mutation",
+        "An agent owner stored or rotated a credential the agent holds in its own right (binding named, value never).",
+    ),
+    "agent.credential.delete": AuditEvent(
+        "agent.credential.delete",
+        "mutation",
+        "An agent owner removed one of the agent's own credentials.",
+    ),
+    "agent.credential.read": AuditEvent(
+        "agent.credential.read",
+        "read",
+        "An agent's credential bindings were listed (metadata only — values are never returned).",
+    ),
     "datasource.secret.set": AuditEvent(
         "datasource.secret.set", "mutation", "A server-wide datasource vault secret was set/rotated."
     ),

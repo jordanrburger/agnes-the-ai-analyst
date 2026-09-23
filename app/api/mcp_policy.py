@@ -31,6 +31,7 @@ mutating → rate-limit → forward → redact response.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from collections import deque
@@ -39,6 +40,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.instance_config import get_public_url
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Mutating gate
@@ -162,6 +165,60 @@ def caller_authority(caller: Any) -> CallerAuthority:
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
+    """The agent whose OWN credentials (``agent_credentials``) a forward made
+    by ``caller`` should use, or ``None`` — the one helper every forward path
+    (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
+    resolves through, so they cannot disagree about whose credential rides.
+
+    Two shapes reach a forward on an agent's behalf:
+
+    - an ``AgentPrincipal`` (a scope-limited agent's live session token): its
+      ``agent_id``;
+    - a plain owner JWT carrying a ``chat_session_id`` claim — what the broker
+      (``app.api.broker._mint_identity_jwt``) and the kai MCP bridge mint for
+      a PASSTHROUGH agent (all four modes ``'all'``, session user == owner),
+      whose authority equals its owner's and so needs no restricted
+      principal. The agent is the session's ``chat_sessions.agent_id``, and
+      only when that agent is live and ``caller`` is its owner — the claim is
+      server-minted, and the owner check keeps a session of someone else's
+      agent from lending that agent's credential.
+
+    A co-session principal, a co-session row, a session with no agent, a
+    deleted agent or any lookup failure → ``None``: the forward then uses the
+    pre-existing credential chain, unchanged.
+    """
+    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+
+    if caller is None:
+        return None
+    if isinstance(caller, AgentPrincipal):
+        return caller.agent_id or None
+    if isinstance(caller, PRINCIPAL_TYPES):
+        return None
+    user_id = caller.get("id") if isinstance(caller, dict) else caller
+    if not user_id or not chat_session_id:
+        return None
+    try:
+        from src.repositories import agents_repo, chat_session_repo
+
+        session = chat_session_repo().get_session(chat_session_id)
+        if session is None or getattr(session, "is_co_session", False):
+            return None
+        agent_id = getattr(session, "agent_id", None)
+        if not agent_id:
+            return None
+        agent = agents_repo().get_by_id(agent_id)
+        if not agent or agent.get("deleted_at") is not None:
+            return None
+        if str(agent.get("owner_user_id")) != str(user_id):
+            return None
+        return str(agent_id)
+    except Exception:
+        logger.warning("credential_agent_id: session %s lookup failed", chat_session_id, exc_info=True)
+        return None
 
 
 def connection_scope_ids(authority: CallerAuthority) -> Optional[frozenset]:
@@ -373,7 +430,11 @@ def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
     return not _oauth_credential_missing(source_id, caller_user_id)
 
 
-def enforce_per_user_credential(source: Dict[str, Any], caller_user_id: Optional[str]) -> None:
+def enforce_per_user_credential(
+    source: Dict[str, Any],
+    caller_user_id: Optional[str],
+    agent_id: Optional[str] = None,
+) -> None:
     """Fail closed when a ``per_user`` source lacks the caller's own credential.
 
     For a ``scope='per_user'`` source an identified caller (admin included —
@@ -394,13 +455,26 @@ def enforce_per_user_credential(source: Dict[str, Any], caller_user_id: Optional
     closures so the pre-forward guard can't drift. No-op for shared sources and
     for the caller-less (materialize) path, which legitimately rides the shared
     vault. Raises ``PerUserCredentialMissing``.
+
+    ``agent_id`` (see :func:`credential_agent_id`): when the forward runs for
+    an agent that holds its OWN credential for this source
+    (``agent_credentials``), that credential satisfies the gate — it is what
+    ``connectors.mcp.client`` will forward. Never for an ``oauth`` source: the
+    client resolves those only through the caller's OAuth token, so an agent
+    credential there would pass the gate and then not be sent.
     """
     if (source.get("scope") or "shared").lower() != "per_user":
         return
     if not caller_user_id:
         # Caller-less materialize path — shared vault is the intended source.
         return
-    if (source.get("auth_method") or "").lower() == "oauth":
+    is_oauth = (source.get("auth_method") or "").lower() == "oauth"
+    if agent_id and not is_oauth:
+        from src.agent_credentials import agent_mcp_credential
+
+        if agent_mcp_credential(agent_id, source.get("id")):
+            return
+    if is_oauth:
         if _oauth_credential_missing(source["id"], caller_user_id):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],

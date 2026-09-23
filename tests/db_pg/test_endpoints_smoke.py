@@ -4416,6 +4416,14 @@ KNOWN_UNTESTED = {
     # not duplicated in this smoke sweep.
     "GET /api/v1/agents/{agent_id}/execution-profile",
     "PUT /api/v1/agents/{agent_id}/execution-profile",
+    # Agent credential vault (0145_agent_credentials, PG-only). Owner/admin/
+    # grantee/sandbox-token matrix, validation, audit rows without values,
+    # the forward riding the agent's token, and the DuckDB typed 501 are all
+    # covered against both backends by tests/db_pg/test_agent_credentials_api.py;
+    # not duplicated in this parameter-free smoke sweep.
+    "GET /api/v1/agents/{agent_id}/credentials",
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
     # Agent memory write (V1b) — session-scoped "remember" tool write path.
     # Behaviour covered by tests/test_agent_memory_write_api.py; not
     # duplicated in this PG smoke sweep.

@@ -14,7 +14,7 @@ PG-ONLY (A3 PG-first ratchet): no ``src/db.py`` ladder step, no DuckDB
 sibling. ``SCHEMA_VERSION`` does not move.
 
 Revision ID: 0146_agent_tool_approvals
-Revises: 0144_session_saved_views
+Revises: 0145_agent_credentials
 Create Date: 2026-09-23
 """
 
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0146_agent_tool_approvals"
-down_revision: str | None = "0144_session_saved_views"
+down_revision: str | None = "0145_agent_credentials"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

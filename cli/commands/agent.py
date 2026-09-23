@@ -80,6 +80,9 @@ from cli.commands.agent_profile import profile_app  # noqa: E402
 
 agent_app.add_typer(profile_app, name="profile")
 
+credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right (owner-facing)")
+agent_app.add_typer(credential_app, name="credential")
+
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server
 # doesn't validate the value, it just filters; kept here for `--help` text
@@ -997,6 +1000,127 @@ def memory_delete(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo(f"Deleted memory {memory_id}")
+
+
+# ---------------------------------------------------------------------------
+# credential — the agent credential vault (§A of
+# docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+# `GET/PUT/DELETE /api/v1/agents/{id}/credentials[/{kind}/{ref}]`. The value
+# travels in the request body only, is read from stdin (or a hidden prompt)
+# unless `--value` is given, and is never echoed or returned. Writes need an
+# interactive session token — the server refuses every PAT.
+# ---------------------------------------------------------------------------
+
+
+def _credential_target(mcp_source: Optional[str], git_host: Optional[str]) -> tuple[str, str]:
+    """``(kind, ref)`` from the two mutually exclusive target flags; exits 2
+    unless exactly one is given."""
+    if bool(mcp_source) == bool(git_host):
+        typer.echo("Give exactly one of --mcp-source <id> or --git-host <host>.", err=True)
+        raise typer.Exit(2)
+    if mcp_source:
+        return "mcp_source", mcp_source
+    return "git", git_host  # type: ignore[return-value]
+
+
+def _read_secret_value() -> str:
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Credential value", hide_input=True, default="", show_default=False)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@credential_app.command("list")
+def credential_list(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the credentials an agent holds — bindings only, never values."""
+    row = _resolve_agent(slug)
+    resp = api_get(f"/api/v1/agents/{row['id']}/credentials")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json().get("data", [])
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo(
+            f"Agent '{slug}' holds no credentials of its own — it forwards under yours. "
+            f"Add one with: agnes agent credential set {slug} --mcp-source <id>"
+        )
+        return
+    typer.echo(f"Credentials: {len(rows)}")
+    for r in rows:
+        line = f"  {r.get('kind'):<11} {r.get('ref')}"
+        if r.get("label") and r.get("label") != r.get("ref"):
+            line += f" ({r.get('label')})"
+        repos = (r.get("config") or {}).get("allowed_repos")
+        if repos:
+            line += f"  repos: {', '.join(repos)}"
+        line += f"  updated {r.get('updated_at')}"
+        typer.echo(line)
+
+
+@credential_app.command("set")
+def credential_set(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    allow_repo: Optional[list[str]] = typer.Option(
+        None, "--allow-repo", help="owner/repo or owner/* the git credential may reach (repeatable)"
+    ),
+    value: Optional[str] = typer.Option(
+        None,
+        "--value",
+        help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
+    ),
+):
+    """Store or rotate a credential the agent uses instead of yours.
+
+    MCP source: the agent's passthrough calls to that source forward this
+    credential. Git host: used by the git broker, limited to --allow-repo.
+    """
+    kind, ref = _credential_target(mcp_source, git_host)
+    repos = list(allow_repo or [])
+    if kind == "git" and not repos:
+        typer.echo("A git credential needs at least one --allow-repo owner/repo (or owner/*).", err=True)
+        raise typer.Exit(2)
+    if kind == "mcp_source" and repos:
+        typer.echo("--allow-repo applies to --git-host credentials only.", err=True)
+        raise typer.Exit(2)
+    if value is None:
+        value = _read_secret_value()
+    if not value:
+        typer.echo("set: credential value is empty — refusing.", err=True)
+        raise typer.Exit(2)
+    row = _resolve_agent(slug)
+    body: dict = {"value": value}
+    if kind == "git":
+        body["config"] = {"allowed_repos": repos}
+    resp = api_put(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}", json=body)
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Stored agent '{slug}' credential for {kind} {ref}.")
+
+
+@credential_app.command("remove")
+def credential_remove(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+):
+    """Remove one of the agent's credentials; its calls fall back to yours."""
+    kind, ref = _credential_target(mcp_source, git_host)
+    row = _resolve_agent(slug)
+    if not yes and not typer.confirm(f"Remove agent '{slug}' credential for {kind} {ref}?"):
+        raise typer.Abort()
+    resp = api_delete(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Removed agent '{slug}' credential for {kind} {ref}.")
 
 
 # ---------------------------------------------------------------------------
