@@ -745,7 +745,10 @@
 
     var viewCfg = cfg.view || null;
     var viewBtns = viewCfg ? qsa(viewCfg.buttons) : [];
-    var currentView = 'table';
+    // 'table' unless the page opts a destination into cards by default
+    // (viewCfg.defaultView === 'grid') — a STORED preference below still
+    // overrides either default, same as it always did.
+    var currentView = (viewCfg && viewCfg.defaultView === 'grid') ? 'grid' : 'table';
 
     function renderGrid() {
       if (!viewCfg.card) return;
