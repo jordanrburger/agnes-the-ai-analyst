@@ -53,6 +53,27 @@ def test_the_refit_button_is_gated_on_the_servers_fit_answer(client, tokens):
     )
 
 
+def test_a_failed_refit_request_replaces_the_progress_note(client, tokens):
+    """A rejected fetch reaches neither response branch, only `finally`.
+
+    Without a `catch` the note stays on 'Requesting a refit…' indefinitely —
+    the api process restarts under the click, the button comes back, and the
+    page still claims the request is in flight (Devin review PR #2746). Shape
+    guard, in the same grep style as the others: there is no JS runner here.
+    """
+    from pathlib import Path
+
+    template = Path("app/web/templates/admin_session_analysis.html").read_text()
+    refit = template[template.index("async function refitNow()") :]
+    handler = refit[: refit.index("\n  }")]
+
+    assert "} catch (err) {" in handler, "a rejected fetch must be handled, not only `finally`"
+    assert "Requesting a refit" in handler
+    assert "Could not reach the server" in handler, (
+        "the catch must REPLACE the progress note, not merely swallow the rejection"
+    )
+
+
 def test_no_new_nav_entry_is_required(client, tokens):
     """The section lives on an existing page, so nav reachability is unchanged."""
     from app.web.admin_nav import ADMIN_NAV_SECTIONS

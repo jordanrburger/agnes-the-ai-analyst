@@ -1331,6 +1331,13 @@
       $('tp-note').textContent = (body.status === 'enqueued')
         ? 'Refit queued — reload in a bit to see the new run.'
         : (body.reason || 'Refit skipped.');
+    } catch (err) {
+      // A rejected fetch (the api process restarting under the click, a
+      // dropped connection) reaches neither branch above, and without this
+      // the note stays on 'Requesting a refit…' forever — the one reading an
+      // operator must not be given is "still working on it" (Devin review
+      // PR #2746).
+      $('tp-note').textContent = 'Could not reach the server — the refit was not requested.';
     } finally {
       // Back to whatever the server last said, not unconditionally enabled:
       // re-enabling a button the gate has refused just invites a second

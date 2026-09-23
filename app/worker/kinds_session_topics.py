@@ -353,6 +353,24 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
 
 def _assign_pending(topics: Any, run: dict[str, Any]) -> int:
     """Place every row whose embedding is newer than its assignment."""
+    # Captured BEFORE the reads below, for the reason `run_fit` captures its
+    # own `now` before `load_for_version` — the same invariant, on the
+    # incremental path, which this function was missing (Devin review PR
+    # #2746). A concurrent re-embed between reading a vector here and
+    # stamping its assignment would otherwise write an `assigned_at` LATER
+    # than the fresh `embedded_at`, and `rows_needing_assignment`'s
+    # `assigned_at < embedded_at` repair predicate reads a later stamp as
+    # "already caught up" — so the row keeps the topic its OLD vector earned,
+    # permanently. Capturing first can only make the stamp look earlier than
+    # a concurrent write, never later, so the predicate stays sound.
+    #
+    # The scheduler enqueues `session-topics-assign` under a fixed
+    # idempotency key, so two ticks cannot normally overlap — but a lease
+    # that expires mid-run (this job embeds up to `max_embed_per_run` texts)
+    # lets a second worker claim a requeued copy while the first is still
+    # going, and correctness here should not rest on that not happening.
+    now = datetime.now(UTC)
+
     existing = topics.topics_for(run["id"])
     centroids = [t["centroid"] for t in existing]
     topic_ids = [t["topic_id"] for t in existing]
@@ -363,7 +381,6 @@ def _assign_pending(topics: Any, run: dict[str, Any]) -> int:
     if not pending:
         return 0
 
-    now = datetime.now(UTC)
     rows = []
     for row in pending:
         index, distance = nearest_centroid(row["embedding"], centroids)

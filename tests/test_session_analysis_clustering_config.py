@@ -129,6 +129,29 @@ def test_a_non_finite_int_knob_defaults_instead_of_raising(monkeypatch, raw):
     assert get_session_analysis_clustering_config()["target_topic_size"] == 200
 
 
+def test_the_rich_image_verifies_scikit_learn_not_just_the_model():
+    """The `[embeddings]` extra ships TWO packages; the image must prove both.
+
+    `.github/workflows/image-rich.yml` exists because "a rich image whose
+    extras silently failed to install is worse than no rich image" — but its
+    check asserted only `retrieval_mode() == 'hybrid'` (sentence-transformers)
+    and docling. scikit-learn rides the same extra behind a SEPARATE probe, so
+    a partial install is a real, distinguishable state: every
+    `session-topics-fit` job would skip while that assertion still passed and
+    the image looked healthy (Devin review PR #2746). This pins the assertion
+    to the dependency this feature added.
+    """
+    from pathlib import Path
+
+    workflow = Path(".github/workflows/image-rich.yml").read_text()
+
+    assert "clustering_available" in workflow, (
+        "the rich image must probe scikit-learn, not just the embedding model — "
+        "they install together but fail apart"
+    )
+    assert "assert clustering," in workflow, "probing without asserting proves nothing"
+
+
 def test_yaml_path_enables_without_any_env_var(monkeypatch):
     """Pins the nested-key traversal. A dotted key path would make this fail
     while every env-var-driven test above still passed."""

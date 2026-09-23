@@ -766,3 +766,63 @@ def test_fit_survives_a_model_that_never_loaded(monkeypatch, pg_app, clustering_
     result = worker.run_fit({})
 
     assert result["status"] == "ok", "a fit over stored vectors must survive an unloadable model"
+
+
+def test_an_assignment_is_stamped_before_its_vector_is_read(
+    pg_app, clustering_on, fake_embedder, seed_facets, monkeypatch
+):
+    """`assigned_at` must never postdate the read it was computed from.
+
+    `rows_needing_assignment` repairs a re-embedded row by `assigned_at <
+    embedded_at`. If the stamp is captured AFTER the vectors are read, a
+    concurrent re-embed lands in between and the repair predicate reads the
+    resulting later stamp as "already caught up" — so the row keeps the topic
+    its OLD vector earned, permanently and invisibly (Devin review PR #2746).
+    `run_fit` already captured its `now` first, with a comment explaining
+    exactly this; the incremental path did not.
+
+    Asserted as the ordering itself rather than by racing two jobs: the spy
+    records when the vector read happened, and the stamp must predate it.
+    """
+    from sqlalchemy import text as sa_text
+
+    from src.db_pg import get_engine
+    from src.repositories import session_topics_repo
+
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    repo = session_topics_repo()
+    run_id = repo.active_run()["id"]
+
+    read_at: dict[str, datetime] = {}
+    real = type(repo).rows_needing_assignment
+
+    def spy(self, rid, version):
+        rows = real(self, rid, version)
+        read_at["at"] = datetime.now(UTC)
+        return rows
+
+    monkeypatch.setattr(type(repo), "rows_needing_assignment", spy)
+
+    # A third conversation arrives, so this tick has something to assign.
+    _facet(pg_app, "chat", "t3", "gamma")
+    worker.run_assign({})
+
+    assert "at" in read_at, "the incremental path must have run"
+    with get_engine().connect() as conn:
+        assigned_at = conn.execute(
+            sa_text(
+                "SELECT assigned_at FROM session_topic_assignments "
+                "WHERE run_id=:r AND source='chat' AND thread_id='t3'"
+            ),
+            {"r": run_id},
+        ).scalar_one()
+    if assigned_at.tzinfo is None:
+        assigned_at = assigned_at.replace(tzinfo=UTC)
+
+    assert assigned_at < read_at["at"], (
+        "the assignment stamp must predate the vector read, or a concurrent re-embed "
+        "in between can never be repaired"
+    )
