@@ -10,6 +10,7 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -139,6 +140,8 @@ __all__ = [
     "AgentSchedule",
     "AgentScope",
     "AgentScopeSnapshot",
+    "AgentTrigger",
+    "AgentTriggerDelivery",
     "AgentWebhook",
     "AuditLog",
     "BqMetadataCache",

@@ -1149,6 +1149,25 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+def get_agent_inbound_triggers_enabled() -> bool:
+    """Whether the public inbound-trigger endpoint
+    (``POST /api/v1/triggers/{trigger_id}/fire``) answers at all.
+
+    OFF by default: it is an endpoint that acts without a session credential
+    — admission is only the trigger's own HMAC signature — so an operator
+    opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
+    for that. While off the fire route answers ``404`` for every id, exactly
+    like an unknown trigger. The owner-facing management routes stay
+    available so triggers can be prepared before the switch is flipped.
+
+    Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
+    ``agents.inbound_triggers.enabled`` YAML > False.
+    """
+    return feature_enabled(
+        "agents", "inbound_triggers", "enabled", env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", default=False
+    )
+
+
 _GENERIC_INSTANCE_NAME = "AI Harness"
 
 

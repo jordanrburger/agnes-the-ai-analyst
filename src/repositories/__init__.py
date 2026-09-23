@@ -198,6 +198,8 @@ __all__ = [
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
+    # Inbound agent triggers (0147_agent_triggers) — Postgres-only
+    "agent_triggers_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -728,6 +730,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # swallows that error — recording a run must never break the run.
     "agent_runs": {
         PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
+    },
+    # Inbound agent triggers + their deliveries (0147_agent_triggers) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_triggers": {
+        PG: ("src.repositories.agent_triggers_pg", "AgentTriggersPgRepository"),
     },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
@@ -1323,6 +1330,12 @@ def agent_schedules_repo() -> Any:
 # propagate to the 501 handler, write paths swallow it.
 def agent_runs_repo() -> Any:
     return _build("agent_runs")
+
+
+# Inbound agent triggers (0147_agent_triggers) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_triggers_repo() -> Any:
+    return _build("agent_triggers")
 
 
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises

@@ -64,6 +64,11 @@ memory_app = typer.Typer(help="Manage an agent's private memory notebook (owner-
 agent_app.add_typer(memory_app, name="memory")
 schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
 agent_app.add_typer(schedule_app, name="schedule")
+# Inbound webhook triggers live in their own module (one sub-typer per
+# concern keeps this file from growing a section per feature).
+from cli.commands.agent_trigger import trigger_app  # noqa: E402
+
+agent_app.add_typer(trigger_app, name="trigger")
 
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server

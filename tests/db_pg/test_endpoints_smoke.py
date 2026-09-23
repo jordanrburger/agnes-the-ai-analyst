@@ -4389,6 +4389,18 @@ KNOWN_UNTESTED = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
     "POST /api/v1/agents/run-due",
+    # Inbound agent triggers (0147, PG-only) — owner CRUD + the public signed
+    # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
+    # dispatch are covered on Postgres by tests/db_pg/test_agent_triggers_pg.py
+    # and the DuckDB typed-501 by tests/test_agent_triggers_duckdb.py; not
+    # duplicated in this smoke sweep.
+    "GET /api/v1/agents/{slug}/triggers",
+    "POST /api/v1/agents/{slug}/triggers",
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}",
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}",
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret",
+    "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries",
+    "POST /api/v1/triggers/{trigger_id}/fire",
     # Agent memory admin (V1b) — owner-scoped list/approve-or-edit/reject of
     # an agent's candidate memories. Behaviour covered by
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke

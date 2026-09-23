@@ -693,6 +693,8 @@ from app.api.agent_delegation import router as agent_delegation_router  # noqa: 
 from app.api.agent_webhooks import router as agent_webhooks_router  # noqa: E402
 from app.api.agent_memory import router as agent_memory_router  # noqa: E402
 from app.api.agent_schedules import router as agent_schedules_router  # noqa: E402
+from app.api.agent_triggers import public_router as agent_triggers_public_router  # noqa: E402
+from app.api.agent_triggers import router as agent_triggers_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -3286,6 +3288,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_triggers_router)
+    app.include_router(agent_triggers_public_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)
@@ -3987,6 +3991,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (see app/api/sharepoint_webhooks.py). It can never
         # answer 401/403.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's own HMAC signature and gated by
+        # agents.inbound_triggers.enabled (404 when off), never a session/PAT
+        # (see app/api/agent_triggers.py). It can never answer 403.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

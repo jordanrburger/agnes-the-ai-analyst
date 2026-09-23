@@ -711,6 +711,17 @@ _AGENT_WEBHOOKS_REASON = (
     "registration — this is a standing-config exemption, not a landed-later "
     "gap."
 )
+_AGENT_TRIGGERS_REASON = (
+    "inbound agent triggers (autonomous-coding-agents design §C, "
+    "docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md) — "
+    "owner-scoped standing-config CRUD, reachable via `agnes agent trigger "
+    "list/create/delete/rotate/deliveries`. No MCP analogue by design: the "
+    "routes mint and return a signing secret exactly once and arm a public, "
+    "session-less entry point that starts UNATTENDED runs on the owner's "
+    "behalf — a human-witnessed action, the same self-service-authority-"
+    "widening class as _AGENT_SCHEDULES_REASON below."
+)
+
 _AGENT_SCHEDULES_REASON = (
     "scheduled agent runs (agent-schedules design, "
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
@@ -1410,6 +1421,19 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": _AGENT_TRIGGERS_REASON,
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "public inbound agent-trigger receiver — system-to-system, admitted by the "
+        "delivery's HMAC signature under the trigger's own secret, never a "
+        "session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /api/slack/events "
+        "(CONTRIBUTING.md's standing 'health checks, webhooks, OAuth callbacks, "
+        "and internal/SSE routes' exemption). No analyst CLI/MCP analogue — the "
+        "external sender is the only caller."
+    ),
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,

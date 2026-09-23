@@ -2511,3 +2511,28 @@ studio:
 #       since a renewal sweep that never runs costs the subscriptions
 #       themselves. An unparseable value falls back to the default rather
 #       than disabling the sweep.
+
+# ---------------------------------------------------------------------------
+# Agents — inbound webhook triggers
+# ---------------------------------------------------------------------------
+# An agent owner can create a TRIGGER (`agnes agent trigger create`, or
+# POST /api/v1/agents/{slug}/triggers) that lets an external system — a code
+# host, a ticket tracker, a script — start one unattended run of the agent by
+# POSTing a signed webhook to /api/v1/triggers/{trigger_id}/fire. The run
+# executes as the agent's OWNER.
+#
+# The fire endpoint answers WITHOUT a session credential: its only admission
+# control is the HMAC signature under the trigger's own secret (verifiers:
+# agnes, github, linear), plus a per-trigger hourly rate limit and delivery
+# dedupe. That is why it is off by default and needs an explicit opt-in here
+# (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
+# answers 404; owners can still create and manage triggers.
+#
+# Requirements when on: the Postgres app-state backend (the tables are
+# Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),
+# and AGNES_BASE_URL naming the public origin so the returned fire_url is
+# reachable by the sender. Setup guide: docs/agents.md -> "Inbound triggers".
+#
+# agents:
+#   inbound_triggers:
+#     enabled: false

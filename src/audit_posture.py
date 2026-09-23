@@ -339,6 +339,19 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
     "POST /api/v1/agents/run-due": "agent_schedules.run_due.tick",
     "POST /api/v1/agents/{slug}/schedules": "agent_schedules.create",
+    # -- app.api.agent_triggers ------------------------------------------------
+    # The handlers write their own log_safe rows (with the agent id the
+    # middleware cannot derive); the declared action is what those rows use.
+    "POST /api/v1/agents/{slug}/triggers": "agent_trigger.create",
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.update",
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.delete",
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": "agent_trigger.rotate_secret",
+    # Public, unauthenticated (an external system is the caller) — carries no
+    # user identity, so AuditFallbackMiddleware never fires for it; the
+    # entire audit signal is the handler's own log_safe(user_id=None, ...)
+    # rows (agent_trigger.fire / agent_trigger.rejected), exactly like
+    # "POST /api/webhooks/sharepoint/{connection_id}" above.
+    "POST /api/v1/triggers/{trigger_id}/fire": "agent_trigger.fire",
     # -- app.api.agent_sessions ------------------------------------------------
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
@@ -1087,6 +1100,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
+    # -- app.api.agent_triggers --
+    # The owner's own trigger config (never the secret) and its delivery
+    # history (ids + statuses, never payloads).
+    "GET /api/v1/agents/{slug}/triggers": "exempt:self",
+    "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
