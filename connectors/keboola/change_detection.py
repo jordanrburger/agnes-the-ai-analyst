@@ -250,14 +250,42 @@ def local_data_present(extract_dir: Path, table_name: str) -> bool:
     return partition_dir.is_dir() and any(partition_dir.glob("*.parquet"))
 
 
-def extraction_fingerprint(row: dict) -> str:
-    """Hash of the row's extraction-shaping fields (:data:`FINGERPRINT_FIELDS`).
+def extraction_fingerprint(row: dict, connection_identity: str | None = None) -> str:
+    """Hash of the row's extraction-shaping fields (:data:`FINGERPRINT_FIELDS`)
+    plus, when given, the identity of the connection the data came THROUGH.
     Stable across dict ordering and value types; ``None`` and a missing key
     hash the same, so an upgrade that adds a column does not invalidate
-    every table."""
-    payload = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
+    every table.
+
+    ``connection_identity`` matters because the row only names a connection
+    (``connection_id``, or the instance default when null); the stack URL and
+    project behind that name can be repointed without the row changing, and
+    the parquet on disk would then be another project's data. See
+    :func:`resolve_connection_identity`.
+    """
+    payload: dict[str, Any] = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
+    if connection_identity:
+        payload["__connection__"] = connection_identity
     text = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def resolve_connection_identity(verify_token: Callable[[], dict], stack_url: str) -> str | None:
+    """A non-secret identity for the credential a group of rows is extracted
+    with: the normalised stack URL plus the project the token belongs to
+    (``GET /tokens/verify`` → ``owner.id``). ``None`` when the project cannot
+    be established — the caller must then neither skip nor record, since a
+    fingerprint that does not pin the project proves nothing about whose
+    data is on disk. Never raises."""
+    try:
+        info = verify_token() or {}
+        owner_id = (info.get("owner") or {}).get("id")
+    except Exception as exc:  # noqa: BLE001 — fail open: no identity, no skip
+        logger.warning("keboola change detection: token verify failed (%s) — extracting every due table", exc)
+        return None
+    if owner_id is None:
+        return None
+    return f"{(stack_url or '').strip().rstrip('/').lower()}|project:{owner_id}"
 
 
 def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
@@ -278,26 +306,42 @@ def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in tables.items() if isinstance(v, str)}
 
 
-def write_extraction_fingerprints(extract_dir: Path, rows: Iterable[dict]) -> None:
+def write_extraction_fingerprints(
+    extract_dir: Path,
+    rows: Iterable[dict],
+    connection_identity: str | None = None,
+) -> None:
     """Record the current fingerprint of every row in ``rows`` — the tables
-    an extraction just produced — merging into what earlier runs recorded.
-    Atomic (temp file + rename) so a crash mid-write leaves the previous
-    file, never a truncated one. Never raises: a failure here only means
-    the next sweep re-extracts these tables."""
+    an extraction just produced through the connection ``connection_identity``
+    names — merging into what earlier runs recorded. The read-merge-write
+    runs under an advisory ``flock`` (``change_detection.lock``) so two
+    processes recording at once (a cadence sweep and a registration-time
+    rebuild) cannot drop each other's entries, and the file itself is
+    replaced atomically so a crash mid-write leaves the previous file, never
+    a truncated one. Never raises: a failure here only means the next sweep
+    re-extracts these tables."""
+    rows = list(rows)
     if not rows:
         return
     path = extract_dir / FINGERPRINT_FILE
     try:
-        merged = read_extraction_fingerprints(extract_dir)
-        for row in rows:
-            name = row.get("name")
-            if name:
-                merged[str(name)] = extraction_fingerprint(row)
+        import fcntl
+
         extract_dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"version": 1, "tables": merged}, fh, sort_keys=True, indent=1)
-        os.replace(tmp, path)
+        with open(extract_dir / "change_detection.lock", "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                merged = read_extraction_fingerprints(extract_dir)
+                for row in rows:
+                    name = row.get("name")
+                    if name:
+                        merged[str(name)] = extraction_fingerprint(row, connection_identity)
+                fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump({"version": 1, "tables": merged}, fh, sort_keys=True, indent=1)
+                os.replace(tmp, path)
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
     except Exception as exc:  # noqa: BLE001 — fail open
         logger.warning("keboola change detection: cannot write %s (%s) — next sweep re-extracts", path, exc)
 
@@ -309,6 +353,7 @@ def select_unchanged(
     failed_names: set[str] | frozenset[str] = frozenset(),
     data_present: Callable[[str], bool] | None = None,
     fingerprints: dict[str, str] | None = None,
+    connection_identity: str | None = None,
 ) -> list[dict]:
     """The subset of ``rows`` that may be skipped, each as a skip record
     ``{"table", "row_id", "reason", "table_id", "upstream_changed_at",
@@ -335,7 +380,7 @@ def select_unchanged(
             continue
         if data_present is not None and not data_present(name):
             continue
-        if fingerprints is not None and fingerprints.get(name) != extraction_fingerprint(row):
+        if fingerprints is not None and fingerprints.get(name) != extraction_fingerprint(row, connection_identity):
             continue
         table_id = keboola_table_id(row)
         if table_id is None:

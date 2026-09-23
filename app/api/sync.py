@@ -1275,6 +1275,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             local_data_present,
             read_extracted_at,
             read_extraction_fingerprints,
+            resolve_connection_identity,
             select_unchanged,
         )
         from connectors.keboola.extract_init import group_keboola_rows_by_connection
@@ -1306,6 +1307,13 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
                 # only means nothing in the group can be proven unchanged.
                 continue
             client = KeboolaStorageClient(url=url, token=token)
+            # Which stack + project this credential reaches TODAY. The row
+            # only names a connection; if that connection was repointed, the
+            # recorded fingerprint (bound to the old identity) will not
+            # match and the table is re-extracted. No identity → no skip.
+            identity = resolve_connection_identity(client.verify_token, url)
+            if identity is None:
+                continue
             upstream = fetch_upstream_change_times(client.list_tables, [tc["bucket"] for tc in group])
             skipped.extend(
                 select_unchanged(
@@ -1315,6 +1323,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
                     failed_names,
                     data_present=lambda name: local_data_present(extract_dir, name),
                     fingerprints=fingerprints,
+                    connection_identity=identity,
                 )
             )
     except Exception:
@@ -1349,9 +1358,24 @@ def _record_keboola_extraction_fingerprints(table_configs: list, synced_table_na
     if not rows:
         return
     try:
-        from connectors.keboola.change_detection import write_extraction_fingerprints
+        from connectors.keboola.change_detection import resolve_connection_identity, write_extraction_fingerprints
+        from connectors.keboola.extract_init import group_keboola_rows_by_connection
+        from connectors.keboola.storage_api import KeboolaStorageClient
 
-        write_extraction_fingerprints(Path(_get_data_dir()) / "extracts" / "keboola", rows)
+        extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
+        # Bind each record to the SAME connection identity the skip check
+        # resolves (stack + project behind the credential), so a repointed
+        # connection invalidates it. A group whose identity cannot be
+        # established records nothing and is simply re-extracted next tick.
+        for conn_id, group in group_keboola_rows_by_connection(rows).items():
+            try:
+                url, token = _resolve_keboola_credentials(conn_id)
+            except _KeboolaCredentialError:
+                continue
+            identity = resolve_connection_identity(KeboolaStorageClient(url=url, token=token).verify_token, url)
+            if identity is None:
+                continue
+            write_extraction_fingerprints(extract_dir, group, connection_identity=identity)
     except Exception:
         logger.exception("keboola change detection: recording extraction fingerprints failed")
 

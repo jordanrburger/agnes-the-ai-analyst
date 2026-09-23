@@ -95,8 +95,16 @@ partition knobs while Storage stands still, and `table_registry` has no
 `updated_at` to say so. Every successful extraction therefore records a
 fingerprint of those fields per table in `extracts/keboola/change_detection.json`
 (`FINGERPRINT_FIELDS`, `write_extraction_fingerprints`), and a row is skipped
-only while its current fingerprint matches the recorded one. The first sweep
-after an upgrade has no record and extracts everything once.
+only while its current fingerprint matches the recorded one. The fingerprint
+also binds the *connection identity* — the normalised stack URL plus the
+project the token belongs to (`GET /tokens/verify` → `owner.id`,
+`resolve_connection_identity`) — because the row only names a connection and
+the stack or project behind that name can be repointed without the row
+changing; when the identity cannot be established, nothing is skipped and
+nothing is recorded. The first sweep after an upgrade has no record and
+extracts everything once. Records are written under an advisory `flock`
+(`change_detection.lock`) so a cadence sweep and a registration-time rebuild
+cannot drop each other's entries.
 
 The effect is that a short schedule (`every 5m`) costs a listing, not a
 download, and a table is fresh within one interval of the flow that loads

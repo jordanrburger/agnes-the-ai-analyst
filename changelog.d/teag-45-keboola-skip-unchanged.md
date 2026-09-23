@@ -12,8 +12,9 @@
   within one interval of the flow that loads it instead of the operator guessing
   when the flow finishes. A table is skipped only while its parquet was
   produced by the row's current settings (an extraction-input fingerprint is
-  recorded per table, so editing `where_filters` or the strategy re-extracts
-  even when Storage stood still) and the upstream stamp is older than the
+  recorded per table and bound to the connection's stack + project, so editing
+  `where_filters` or the strategy — or repointing the connection to another
+  project — re-extracts even when Storage stood still) and the upstream stamp is older than the
   extraction by a 60 s safety margin. Every doubt (no extract yet, alias
   table, listing failed, last sync errored) resolves to extracting, and `POST /api/sync/trigger`
   with `tables=[...]` always extracts. Switch `keboola_skip_unchanged`

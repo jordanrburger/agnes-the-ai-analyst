@@ -388,11 +388,17 @@ function renderRunSummary(job) {
 async function reportJobOutcome() {
   if (!lastJobId) return;
   const jobId = lastJobId;
-  lastJobId = null;
   try {
     const r = await fetch("/api/jobs/" + encodeURIComponent(jobId), { credentials: "include" });
-    if (!r.ok) return;
+    if (!r.ok) { lastJobId = null; return; }
     const job = (await r.json()).job || {};
+    // The lock badge is not the job: on a role-split deployment the API's
+    // trigger hold lapses while the worker is still extracting, so a job
+    // fetched here can still be queued/running. Keep following it until it
+    // is terminal, and only then report — clearing the id on a non-terminal
+    // answer meant the run's tally was never shown.
+    if (job.status === "queued" || job.status === "running") return;
+    lastJobId = null;
     renderRunSummary(job);
     if (job.status === "failed" || job.error) {
       const banner = document.getElementById("sync-job-error");
@@ -417,15 +423,19 @@ async function checkStatus() {
     const label = document.getElementById("status-label");
     const finished = wasSyncing && !data.locked;
     wasSyncing = !!data.locked;
-    badge.className = "sync-status-badge " + (wasSyncing ? "running" : "idle");
-    label.textContent = wasSyncing ? "Syncing…" : "Idle";
     if (wasSyncing || finished || !registryLoaded) await loadRegistry();
-    if (finished) await reportJobOutcome();
+    // Follow the job this page started until it is terminal — not only on
+    // the lock's falling edge. On a role-split deployment the API's lock
+    // lapses while the worker still extracts, so the job is what says done.
+    if (!data.locked && (finished || lastJobId)) await reportJobOutcome();
+    const syncing = wasSyncing || !!lastJobId;
+    badge.className = "sync-status-badge " + (syncing ? "running" : "idle");
+    label.textContent = syncing ? "Syncing…" : "Idle";
   } catch (_) {
   } finally {
     statusPending = false;
     // Schedule only after all work settles, including a slow registry read.
-    pollTimer = setTimeout(checkStatus, wasSyncing ? 3000 : 5000);
+    pollTimer = setTimeout(checkStatus, (wasSyncing || lastJobId) ? 3000 : 5000);
   }
 }
 

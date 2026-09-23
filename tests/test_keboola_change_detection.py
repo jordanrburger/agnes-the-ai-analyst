@@ -94,6 +94,29 @@ class TestSelectUnchanged:
         edited = {**_row(), "description": "new text", "sync_schedule": "every 5m", "things_to_know": "x"}
         assert cd.extraction_fingerprint(edited) == base
 
+    def test_the_connection_identity_is_part_of_the_fingerprint(self):
+        """Devin BUG on #2758 round 2: the row names a connection; the stack
+        or project behind that name can be repointed without the row
+        changing, and the parquet on disk is then another project's data."""
+        a = cd.extraction_fingerprint(_row(), "https://stack.example|project:1")
+        b = cd.extraction_fingerprint(_row(), "https://stack.example|project:2")
+        assert a != b
+        assert a != cd.extraction_fingerprint(_row())
+
+    def test_resolve_connection_identity_is_stack_plus_project(self):
+        ident = cd.resolve_connection_identity(lambda: {"owner": {"id": 77}}, "https://Stack.Example/ ")
+        assert ident == "https://stack.example|project:77"
+
+    @pytest.mark.parametrize("verify", [dict, lambda: {"owner": {}}, lambda: None])
+    def test_no_project_means_no_identity(self, verify):
+        assert cd.resolve_connection_identity(verify, "https://stack.example") is None
+
+    def test_a_failing_verify_means_no_identity_not_an_exception(self):
+        def boom():
+            raise RuntimeError("401")
+
+        assert cd.resolve_connection_identity(boom, "https://stack.example") is None
+
     def test_a_missing_key_and_a_null_hash_the_same(self):
         """An upgrade that adds a registry column must not invalidate every
         table's record."""
@@ -305,6 +328,16 @@ class _FakeStorageClient:
         type(self).calls.append(bucket_id)
         return list(type(self).listing)
 
+    # The project the fake credential reaches; a test repoints it to prove
+    # the recorded fingerprint stops matching.
+    project_id: ClassVar[int] = 4242
+
+    def verify_token(self):
+        return {"owner": {"id": type(self).project_id, "name": "fake"}}
+
+
+_IDENTITY = "https://example.invalid|project:4242"
+
 
 def _listing(**last_import_by_table: datetime) -> list[dict]:
     return [
@@ -339,7 +372,7 @@ def harness(tmp_path, monkeypatch):
     _write_extract(data_dir / "extracts" / "keboola" / "extract.duckdb", {n: T0 for n in _SURFACE})
     # What an earlier sweep would have recorded: every table extracted with
     # the registry row exactly as it stands now.
-    cd.write_extraction_fingerprints(data_dir / "extracts" / "keboola", registry_rows)
+    cd.write_extraction_fingerprints(data_dir / "extracts" / "keboola", registry_rows, connection_identity=_IDENTITY)
     (data_dir / "extracts" / "keboola" / "data").mkdir()
     for name in _SURFACE:
         (data_dir / "extracts" / "keboola" / "data" / f"{name}.parquet").write_bytes(b"")
@@ -349,6 +382,7 @@ def harness(tmp_path, monkeypatch):
 
     _FakeStorageClient.listing = []
     _FakeStorageClient.calls = []
+    _FakeStorageClient.project_id = 4242
     monkeypatch.setattr("connectors.keboola.storage_api.KeboolaStorageClient", _FakeStorageClient)
 
     invocations: list[dict] = []
@@ -499,7 +533,9 @@ def test_an_edited_filter_re_extracts_even_when_storage_stood_still(harness, tmp
     assert harness[0]["tables"] == ["kbc_orders"]
     assert sorted(s["table"] for s in sink["skipped_unchanged"]) == ["kbc_customers", "kbc_invoices"]
     recorded = cd.read_extraction_fingerprints(tmp_path / "data" / "extracts" / "keboola")
-    assert recorded["kbc_orders"] == cd.extraction_fingerprint(edited_row), "the run must record what it extracted with"
+    assert recorded["kbc_orders"] == cd.extraction_fingerprint(edited_row, _IDENTITY), (
+        "the run must record what it extracted with, bound to the connection it extracted through"
+    )
 
     # Second sweep, still nothing new upstream: now the record matches → skipped.
     harness.clear()
@@ -508,6 +544,33 @@ def test_an_edited_filter_re_extracts_even_when_storage_stood_still(harness, tmp
     sync_module._run_sync(tables=None, result_sink=sink2)
     assert harness == []
     assert len(sink2["skipped_unchanged"]) == 3
+
+
+def test_a_repointed_connection_re_extracts_everything(harness):
+    """Same rows, same Storage stamps, but the credential now reaches another
+    project: the recorded fingerprints were bound to project 4242, so nothing
+    may be skipped — the parquet on disk is the OLD project's data."""
+    _FakeStorageClient.project_id = 9999
+    _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=EARLIER, kbc_invoices=EARLIER)
+    sink: dict = {}
+
+    sync_module._run_sync(tables=None, result_sink=sink)
+
+    assert len(harness) == 1
+    assert sorted(harness[0]["tables"]) == sorted(_SURFACE)
+    assert sink["skipped_unchanged"] == []
+
+
+def test_no_project_identity_means_nothing_is_skipped_or_recorded(harness, tmp_path, monkeypatch):
+    monkeypatch.setattr(_FakeStorageClient, "verify_token", lambda self: {})
+    extract_dir = tmp_path / "data" / "extracts" / "keboola"
+    (extract_dir / cd.FINGERPRINT_FILE).unlink()
+    _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=EARLIER, kbc_invoices=EARLIER)
+
+    sync_module._run_sync(tables=None)
+
+    assert len(harness) == 1, "no identity → fail open → extract"
+    assert cd.read_extraction_fingerprints(extract_dir) == {}, "a record not bound to a project proves nothing"
 
 
 def test_a_failed_table_keeps_its_old_fingerprint(harness, tmp_path):
