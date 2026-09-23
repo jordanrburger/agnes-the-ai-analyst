@@ -99,8 +99,18 @@ are the unit of curation and user-facing discovery.
 | `query_mode` | enum | `remote`, `local`, `materialized` |
 | `sync_strategy` | string | For local/materialized tables |
 | `primary_key` | string or string[] | Accepts a bare string (coerced to `[string]`) or a list for composite keys |
-| `sync_schedule` | string | cron expression |
+| `sync_schedule` | string | Refresh behaviour for a synced (local/materialized) table. Three shapes: `on_change` — check the source for changes on every sync cycle, download only when the table actually changed upstream (Keboola only today); `manual` — never on the automatic sweep, only an explicit `Sync now` / `POST /api/sync/trigger` / (Keboola) a flow trigger; or a schedule expression (`every 6h`, `daily 03:00`, `cron 0 */4 * * *`) — downloaded whenever due, whether or not it changed. Empty/omitted is the legacy default: extracted on every sweep. See `GET /api/admin/registry`'s `refresh_mode` below for how a given value classifies. |
 | `profile_after_sync` | bool | |
+
+> **`refresh_mode` (read-only, `GET /api/admin/registry` / `GET /api/catalog/tables` / `GET /api/v2/catalog`).**
+> The classification of a row's `sync_schedule`: `on_change`, `manual`, `scheduled` (a schedule
+> expression), or `always` (empty — every sweep, legacy default). For a Keboola table, three more
+> read-only fields ride alongside it: `downloaded_at` (when the parquet on disk was last pulled,
+> from the extract's `_meta.extracted_at`), `upstream_changed_at` and `last_checked_at` (what the
+> change-detection sidecar last saw in Keboola Storage and when it last looked), and
+> `last_check_outcome` (`"skipped"` / `"extracted"` / `null`). All four are `null` for a non-Keboola
+> row, or for a Keboola row nothing has synced or checked yet. The admin dashboard (`/admin/sync`)
+> renders them as the Refresh / Upstream changed / Downloaded / Last checked columns.
 
 > **`source_table` standard: BARE table name, `bucket` = dataset.**
 > The server resolves the physical path as `{server-config default project}.{bucket}.{source_table}`,

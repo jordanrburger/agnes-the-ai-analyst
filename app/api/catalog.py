@@ -31,6 +31,16 @@ class CatalogTableItem(BaseModel):
     query_mode: str = "local"
     last_sync: str | None = None
     last_sync_status: str | None = None
+    # TEAG-45 Part 1c — the per-table refresh behaviour (`on_change` /
+    # `manual` / `scheduled` / `always`, from `src.scheduler.
+    # classify_schedule`) and, for Keboola, the freshness stamps the
+    # change-detection sidecar records. Mirrors `GET /api/admin/registry`'s
+    # fields of the same name (`app.api.admin._read_registry`) so REST, the
+    # CLI (`agnes catalog`) and MCP never disagree on what "fresh" means for
+    # a table (command-UX sync-map). `None` for a non-Keboola row.
+    refresh_mode: str | None = None
+    downloaded_at: str | None = None
+    upstream_changed_at: str | None = None
 
 
 class CatalogTablesResponse(BaseModel):
@@ -151,6 +161,21 @@ def list_catalog_tables(
     except Exception:
         logger.exception("Failed to read sync_state for catalog tables")
 
+    # TEAG-45 Part 1c: same per-table refresh-mode + Keboola freshness
+    # signals as `GET /api/admin/registry`, read once for the whole catalog
+    # rather than once per row — see `app.api.admin._keboola_change_
+    # detection_status` for the sidecar/extract shapes it tolerates.
+    from src.scheduler import classify_schedule
+
+    kb_sidecar: dict[str, dict[str, Any]] = {}
+    kb_downloaded_at: dict[str, Any] = {}
+    try:
+        from app.api.admin import _keboola_change_detection_status
+
+        kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    except Exception:
+        logger.exception("Failed to read Keboola freshness signals for catalog tables")
+
     tables = []
     for t in all_tables:
         # #2606: same id-then-name join as `_read_registry`, through the
@@ -159,6 +184,9 @@ def list_catalog_tables(
         # no longer reported as this table's sync status.
         state = sync_state_row_for_registry_row(t, state_by_key)
         ls = state.get("last_sync") if state else None
+        name = t.get("name")
+        sc = kb_sidecar.get(name) if name else None
+        downloaded_at = kb_downloaded_at.get(name) if name else None
         tables.append(
             {
                 "id": t["id"],
@@ -169,6 +197,9 @@ def list_catalog_tables(
                 "query_mode": t.get("query_mode", "local"),
                 "last_sync": ls.isoformat() if hasattr(ls, "isoformat") else ls,
                 "last_sync_status": (state.get("status") if state else None) or "pending",
+                "refresh_mode": classify_schedule(t.get("sync_schedule")),
+                "downloaded_at": downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at,
+                "upstream_changed_at": sc.get("upstream_changed_at") if sc else None,
             }
         )
     return {"tables": tables, "count": len(tables)}

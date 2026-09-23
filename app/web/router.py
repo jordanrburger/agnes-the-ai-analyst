@@ -8531,6 +8531,12 @@ async def admin_tables(
         semantic_draft_pending_count=_draft_badge[0],
         semantic_draft_pending_overflow=_draft_badge[1],
         studio_enabled=get_studio_enabled(),
+        # TEAG-45 Part 1c — the cadence sweep's own interval, so the "When
+        # the data changes in Keboola" refresh-mode hint can say how often
+        # Agnes actually checks Keboola Storage rather than a made-up
+        # number. Display only — the scheduler reads the same env var
+        # itself; see `services/scheduler/__main__.py`.
+        sync_cycle_minutes=max(1, int(os.environ.get("SCHEDULER_DATA_REFRESH_INTERVAL", 15 * 60)) // 60),
     )
     return templates.TemplateResponse(request, "admin_tables.html", ctx)
 

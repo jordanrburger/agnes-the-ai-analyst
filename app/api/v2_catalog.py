@@ -365,6 +365,26 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
         rows = repo.list_all()
         _table_rows_cache.set(_TABLE_ROWS_KEY, rows)
 
+    # TEAG-45 Part 1c — `refresh_mode` (generic) + Keboola freshness stamps
+    # (`downloaded_at` / `upstream_changed_at`), the same fields
+    # `GET /api/admin/registry` and `GET /api/catalog/tables` carry, so
+    # `agnes catalog` and the MCP catalog tool never disagree with the
+    # admin dashboard on what "fresh" means for a table (command-UX
+    # sync-map). Read fresh per request, like the admin endpoint — cheap
+    # (one JSON file + one DuckDB `_meta` read) and freshness data is
+    # exactly what must not sit behind this module's 300s registry-row
+    # cache.
+    from src.scheduler import classify_schedule
+
+    kb_sidecar: dict[str, dict[str, Any]] = {}
+    kb_downloaded_at: dict[str, Any] = {}
+    try:
+        from app.api.admin import _keboola_change_detection_status
+
+        kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    except Exception:
+        logger.exception("Failed to read Keboola freshness signals for v2 catalog")
+
     # One DB read for all remote-row metadata. Indexed by table_id so the
     # per-row loop below stays O(N).
     bq_cache_index: dict[str, dict[str, Any]] = {r["table_id"]: r for r in bq_metadata_cache_repo().list_all()}
@@ -407,6 +427,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
         # precedent as the row-count badge (an unfiltered COUNT is
         # accepted; column-shaped CONTENT is not).
         policy_restricted = bool(r.get("access_policy_sql")) and allowed is not None
+        _downloaded_at = kb_downloaded_at.get(r.get("name"))
         visible.append(
             {
                 "id": r["id"],
@@ -437,6 +458,9 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
                 "clustered_by": [] if policy_restricted else (hint.get("clustered_by") or []),
                 "entity_type": hint.get("entity_type"),
                 "metadata_freshness": hint.get("metadata_freshness"),
+                "refresh_mode": classify_schedule(r.get("sync_schedule")),
+                "downloaded_at": _downloaded_at.isoformat() if hasattr(_downloaded_at, "isoformat") else _downloaded_at,
+                "upstream_changed_at": (kb_sidecar.get(r.get("name")) or {}).get("upstream_changed_at"),
             }
         )
 

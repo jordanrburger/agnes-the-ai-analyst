@@ -63,10 +63,19 @@ def catalog(
     # snapshot create` rather than `agnes query --remote` on a view.
     # For non-remote rows (local / materialized) entity_type is NULL upstream
     # and we render a dash — those modes don't have an analogous distinction.
-    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'ENTITY':18s}  NAME")
+    # REFRESH shows the per-table refresh mode (TEAG-45 Part 1c) — `on_change`
+    # / `manual` / `scheduled` / `always` from `src.scheduler.classify_
+    # schedule`, the same field `/admin/sync`'s Refresh column and
+    # `GET /api/admin/registry` carry, so a CLI answer never disagrees with
+    # the dashboard about how fresh a table's data is.
+    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'REFRESH':10s}  {'ENTITY':18s}  NAME")
     for t in data.get("tables", []):
         entity = t.get("entity_type") or "-"
-        typer.echo(f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  {entity:18s}  {t.get('name', '')}")
+        refresh_mode = t.get("refresh_mode") or "-"
+        typer.echo(
+            f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('name', '')}"
+        )
 
 
 def _list_metrics(as_json: bool, category: Optional[str] = None) -> None:

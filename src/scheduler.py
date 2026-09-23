@@ -504,6 +504,24 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
     return False
 
 
+def classify_schedule(schedule: Optional[str]) -> str:
+    """Refresh mode a table_registry.sync_schedule string expresses.
+
+    'on_change' — check Keboola Storage on every sync cycle, download only
+    when the table changed upstream; 'manual' — never on the cadence sweep;
+    'always' — empty/None, extracted on every sweep (legacy default);
+    'scheduled' — every/daily/cron, extracted whenever due, unconditionally.
+    """
+    s = (schedule or "").strip().lower()
+    if not s:
+        return "always"
+    if s == "on_change":
+        return "on_change"
+    if s == "manual":
+        return "manual"
+    return "scheduled"
+
+
 def next_due_at(
     schedule: Optional[str],
     last_sync_iso: Optional[str],
