@@ -44,7 +44,7 @@ _ROW_SELECT = """
 """
 
 
-def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> None:
+def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]], *, strict: bool = False) -> None:
     """Take a removed file's bytes off disk, inside the directory it lives in.
 
     ``files`` is ``(table, name)``: an inbound file is named by the tracker's
@@ -55,10 +55,12 @@ def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> Non
     ``ATTACHMENT_ID_RE`` here, where it is appended to a directory, as every
     other reader of these files does.
 
-    **Best effort, and loud.** The rows are already committed as removed, so
-    every serve route answers 404 whatever happens here; a failed unlink
-    leaves bytes nothing will serve, and the next push repeats the removal
-    and tries again.
+    **Best effort, and loud**, for a tombstone: the rows are committed as
+    removed, so every serve route answers 404 whatever happens here, and the
+    next push names the id again and retries (``_apply_removals`` returns
+    every removed row it names, not only the new ones). ``strict`` re-raises
+    instead, for a caller with no later event to retry on — the uploader's
+    own delete, which rolls back and lets the uploader try again.
     """
     if not files:
         return
@@ -71,6 +73,8 @@ def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> Non
         try:
             (directory[table](issue_id) / name).unlink(missing_ok=True)
         except OSError:
+            if strict:
+                raise
             logger.warning(
                 "removed file %s on %s could not be unlinked; the next push retries", name, issue_id, exc_info=True
             )
@@ -710,8 +714,7 @@ class IssueReportsPgRepository:
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
-            files = self._apply_removals(conn, issue_id, removed_attachments)
-            outcome["attachments_removed"] = len(files)
+            outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
@@ -839,15 +842,17 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> list[tuple[str, str]]:
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
         """Tombstone every file support removed, on THIS report only.
 
-        Returns the rows newly removed, as ``(table, file name)`` to unlink.
-        Guarded on ``removed_at IS NULL``, so a repeat is a no-op that writes
-        nothing: the sender re-sends a ticket's whole removal history on every
-        push, and the first removal's time is the one kept. The cost accepted
-        is that a crash between the commit and the unlink leaves bytes on disk
-        for good — never served, since the row says removed.
+        Returns how many rows were newly removed, and EVERY removed row the
+        ids name as ``(table, file name)`` to unlink. The stamp is guarded on
+        ``removed_at IS NULL``, so a repeat writes nothing and the first
+        removal's time is the one kept. The unlink list is not, on purpose:
+        the sender re-sends a ticket's whole removal history on every push,
+        and that repeat is what retries an unlink that failed, or never ran
+        because the process died after the commit. Its cost is one ``stat``
+        per file already gone.
 
         **Both tables**, because a tracker id can name a file support sent in
         (``issue_comment_attachments``) or one the reporter sent out
@@ -857,23 +862,30 @@ class IssueReportsPgRepository:
         file, and must not lose it to this push.
         """
         if not external_ids:
-            return []
+            return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
+        removed = 0
         files: list[tuple[str, str]] = []
         for table, name_col in (
             ("issue_comment_attachments", "external_attachment_id"),
             ("issue_comment_uploads", "id"),
         ):
-            names = conn.execute(
+            removed += conn.execute(
                 sa.text(
                     f"UPDATE {table} SET removed_at = current_timestamp "
-                    "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NULL "
-                    f"RETURNING {name_col}"
+                    "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NULL"
+                ),
+                params,
+            ).rowcount
+            names = conn.execute(
+                sa.text(
+                    f"SELECT DISTINCT {name_col} FROM {table} "
+                    "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NOT NULL"
                 ),
                 params,
             ).scalars()
             files.extend((table, str(n)) for n in names)
-        return files
+        return removed, files
 
     def list_pending_attachments(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """Files named by a synced comment whose bytes are not here yet.
@@ -1390,8 +1402,10 @@ class IssueReportsPgRepository:
         kept, like a tombstone's, so the comment's announced file count still
         adds up for the sender's deferral (``count_uploads`` counts it).
 
-        The bytes are unlinked after the commit, by the same helper the
-        tombstone uses.
+        **The bytes are unlinked inside the transaction**, unlike a tombstone's:
+        no later event names this file again, so a failed unlink must undo the
+        delete (``OSError`` propagates, the row stays live) and let the
+        uploader retry, rather than leave bytes behind for good.
         """
         with self._engine.begin() as conn:
             removed = conn.execute(
@@ -1405,8 +1419,8 @@ class IssueReportsPgRepository:
                 ),
                 {"issue_id": issue_id, "upload_id": upload_id},
             ).rowcount
-        if removed:
-            unlink_removed_files(issue_id, [("issue_comment_uploads", upload_id)])
+            if removed:
+                unlink_removed_files(issue_id, [("issue_comment_uploads", upload_id)], strict=True)
         return bool(removed)
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:

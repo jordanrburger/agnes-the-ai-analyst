@@ -3267,7 +3267,7 @@ listing it. `204` on success; `409 already_sent` once the file may have
 reached the support tracker (it holds an id, or a send was attempted and its
 answer lost), with a hint to ask support to remove it there (which reaches
 this instance as a tombstone, below); `409 upload_in_flight` while the file
-is being sent; `404` for anything that is not the caller's own live upload.
+is being sent; `503 delete_failed` when the bytes could not be removed (nothing changed; retry); `404` for anything that is not the caller's own live upload.
 `DELETE` is outside what a cross-origin form can send, which is the same
 CSRF reasoning as the upload's fixed content type.
 

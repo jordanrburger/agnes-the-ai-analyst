@@ -312,6 +312,22 @@ class TestAnInboundFileIsTombstoned:
         [still] = _rows("issue_comment_attachments", issue_id=row["id"])
         assert still["removed_at"] == held["removed_at"], "the first removal's time is kept"
 
+    def test_bytes_a_failed_unlink_left_behind_go_on_the_next_push(self, state_backend, seeded_app_both):
+        """The row is stamped once; the unlink is retried by every repeat, so
+        a filesystem blip (or a crash after the commit) heals on the next
+        push instead of leaving the bytes for good."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _inbound(c, tok)
+        _remove(c, row["id"], ["26793"])
+        leftover = _attachment_path(row["id"], "26793")
+        leftover.write_bytes(PNG)  # as if that unlink had failed
+
+        again = _remove(c, row["id"], ["26793"], updated_at="2026-09-10T14:00:00+00:00")
+
+        assert again.json()["attachments_removed"] == 0
+        assert not leftover.exists()
+
     def test_a_stale_snapshot_still_removes(self, state_backend, seeded_app_both):
         """A removal is monotonic: the tracker never un-deletes an id, so
         there is no ordering to protect. Fencing it behind
@@ -561,6 +577,31 @@ class TestWhatTheUploaderMayNotDelete:
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row, _cm, _up = _outbound(c, tok)
         assert _delete(c, tok, row["id"], upload_id).status_code == 404
+
+    def test_a_failed_unlink_undoes_the_delete(self, state_backend, seeded_app_both, no_send, monkeypatch):
+        """No later event names this file again, so the delete must not
+        commit with the bytes still there: it rolls back and says so."""
+        _pg_only(state_backend)
+        from pathlib import Path
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok)
+        target = _upload_path(row["id"], up["id"])
+        real_unlink = Path.unlink
+
+        def _refuse(self, *a, **kw):
+            if self == target:
+                raise PermissionError("read-only for this test")
+            return real_unlink(self, *a, **kw)
+
+        monkeypatch.setattr(Path, "unlink", _refuse)
+        r = _delete(c, tok, row["id"], up["id"])
+        monkeypatch.setattr(Path, "unlink", real_unlink)
+
+        assert r.status_code == 503 and r.json()["detail"]["error"] == "delete_failed", r.text
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["removed_at"] is None and target.is_file()
+        assert _delete(c, tok, row["id"], up["id"]).status_code == 204, "the retry succeeds"
 
     def test_a_second_delete_is_not_found(self, state_backend, seeded_app_both, no_send):
         _pg_only(state_backend)

@@ -1153,7 +1153,16 @@ async def delete_comment_upload(
     ):
         raise _err(404, "issue_not_found", "no such upload on this issue")
 
-    if not repo.remove_local_upload(row["id"], upload_id):
+    try:
+        removed = repo.remove_local_upload(row["id"], upload_id)
+    except OSError:
+        # The unlink failed, so the delete was rolled back and nothing
+        # changed: a typed answer the page can show, rather than a bare 500.
+        logger.warning(
+            "upload %s on %s could not be unlinked; the delete was undone", upload_id, row["id"], exc_info=True
+        )
+        raise _err(503, "delete_failed", "the file could not be deleted right now", "try again in a moment") from None
+    if not removed:
         # The guarded UPDATE decided; this read only says why.
         fresh = repo.get_upload(row["id"], upload_id)
         if not fresh or fresh.get("removed_at"):
