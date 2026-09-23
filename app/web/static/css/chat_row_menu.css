@@ -88,7 +88,7 @@
    component as `.detail-menu__panel` — so it gets the same entrance there
    (and only there: the default theme's menus don't animate). Transform-only,
    so the JS placement above is unaffected. */
-html[data-theme="paper"] .chat-rowmenu:not([hidden]) {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .chat-rowmenu:not([hidden]) {
   animation: chat-rowmenu-in var(--ds-motion-fast, 0.16s) var(--ds-ease-enter, ease) both;
 }
 @keyframes chat-rowmenu-in {
@@ -102,7 +102,7 @@ html[data-theme="paper"] .chat-rowmenu:not([hidden]) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme="paper"] .chat-rowmenu:not([hidden]) {
+  html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .chat-rowmenu:not([hidden]) {
     animation: none;
   }
 }

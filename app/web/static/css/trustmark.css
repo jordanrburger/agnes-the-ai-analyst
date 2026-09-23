@@ -55,7 +55,7 @@
    20px total for a 13px glyph. Every pixel here is taken from the title, which
    ellipsizes beside it (`flex: none`), so the padding is as thin as it can be
    and still read as a container. */
-html[data-theme="paper"] .ds-trust {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust {
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -69,7 +69,7 @@ html[data-theme="paper"] .ds-trust {
   background: color-mix(in srgb, currentColor 8%, transparent);
   transition: background-color .12s ease, color .12s ease;
 }
-html[data-theme="paper"] .ds-trust svg { width: 13px; height: 13px; display: block; }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust svg { width: 13px; height: 13px; display: block; }
 
 /* ── The three levels ──
    Hue carries the ladder; FILL STRENGTH carries frequency. Community is the
@@ -79,15 +79,15 @@ html[data-theme="paper"] .ds-trust svg { width: 13px; height: 13px; display: blo
    axis was designed to avoid, re-entering through styling instead of logic.
    Verified is the rare, EARNED claim people actually scan for, so it gets the
    strongest fill and a hairline to sit it forward. */
-html[data-theme="paper"] .ds-trust--community {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--community {
   color: var(--ds-text-muted);
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
-html[data-theme="paper"] .ds-trust--org {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--org {
   color: var(--ds-text-secondary);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-html[data-theme="paper"] .ds-trust--verified {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--verified {
   color: var(--ds-accent-success-ink);
   background: color-mix(in srgb, currentColor 14%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
@@ -95,15 +95,15 @@ html[data-theme="paper"] .ds-trust--verified {
 
 /* Each darkens with its row/card so none looks inert while the name lights up.
    Scoped to the hosts that have a hover state; a hero marker does not move. */
-html[data-theme="paper"] .lib-row:hover .ds-trust--community,
-html[data-theme="paper"] .fbar-card:hover .ds-trust--community { color: var(--ds-text-secondary); }
-html[data-theme="paper"] .lib-row:hover .ds-trust--org,
-html[data-theme="paper"] .fbar-card:hover .ds-trust--org { color: var(--ds-text-primary); }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .lib-row:hover .ds-trust--community,
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .fbar-card:hover .ds-trust--community { color: var(--ds-text-secondary); }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .lib-row:hover .ds-trust--org,
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .fbar-card:hover .ds-trust--org { color: var(--ds-text-primary); }
 
 /* ── Label form: glyph + word, for detail heroes ──
    Sized off the badge vocabulary it sits beside (the resource-type badge), so a
    hero reads as one row of chips rather than a chip plus something else. */
-html[data-theme="paper"] .ds-trust--label {
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--label {
   width: auto;
   height: auto;
   grid-auto-flow: column;
@@ -125,10 +125,10 @@ html[data-theme="paper"] .ds-trust--label {
      word, which is the strongest signal available. */
   box-shadow: none;
 }
-html[data-theme="paper"] .ds-trust--label svg { width: 13px; height: 13px; }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--label svg { width: 13px; height: 13px; }
 /* The word is the accessible name's visible twin; the glyph stays decorative. */
-html[data-theme="paper"] .ds-trust__word { line-height: 1; }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust__word { line-height: 1; }
 
 /* A labelled marker is a statement, not a control — hovering it should not
    suggest otherwise, but the tooltip still adds the full sentence. */
-html[data-theme="paper"] .ds-trust--label { cursor: help; }
+html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .ds-trust--label { cursor: help; }
