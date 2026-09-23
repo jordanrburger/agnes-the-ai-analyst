@@ -517,6 +517,27 @@ def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
     assert len(cache.values) == 1
 
 
+def test_a_data_settings_change_retires_every_viewers_cached_result(svc, repos, live, runner, cache):
+    """Switching data off and back to viewer mode, with the manifest
+    unchanged, must not hand a reader their pre-change rows: the settings
+    write bumps ``share_generation``, which invalidates the data tokens, and
+    the viewer cache has to follow it or the new token reads old results."""
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+    repos["pub"].set_data_settings(pub["id"], data_mode="none")
+    repos["pub"].set_data_settings(pub["id"], data_mode="viewer")
+    current = repos["pub"].get(pub["id"])
+    assert current["share_generation"] > pub["share_generation"]
+
+    assert live.snapshot(current, "revenue", viewer=VIEWER) is None
+    assert live.can_refresh(current, VIEWER) is True
+    ran = len(runner.calls)
+    out = live.refresh_viewer(current, viewer=VIEWER)
+    assert out["refreshed"] is True and len(runner.calls) > ran
+
+
 def test_a_viewer_inside_the_cadence_gets_the_cached_result_back(svc, repos, live, runner):
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)

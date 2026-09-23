@@ -60,3 +60,6 @@
 - **Artifacts:** opening the review page for a version that does not exist, or a proposal the reader may not see, now answers `404` and is no longer counted as a read.
 - **Artifacts live data:** a sharing change and a change to an artifact's live-data, visibility or audience settings made at the same moment can no longer both pass and together open a shared-data artifact to a group its backing account may not serve — every change of reach is now checked and saved one at a time per artifact.
 - **Query timeouts:** a query deadline that expires just as its query finishes can no longer interrupt a different query that starts next on the same shared connection.
+- **Artifacts live data:** an artifact whose data settings do not allow remote tables can no longer query a remote warehouse through a table's display name or a direct warehouse path (`bq.…`, a full backtick BigQuery path, `dbx.…`, `sf.…`, `kbc.…`) — the setting is checked at publish and on every run.
+- **Artifacts live data:** after a change to an artifact's data settings, readers in per-viewer mode no longer see results cached before the change.
+- **Artifacts:** a download that fails to start is no longer counted as a read or reported to readership webhooks.

@@ -177,28 +177,23 @@ def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manife
     upside.
 
     ``catalog`` is the table registry — a repository (anything with
-    ``list_all()``) or a plain list of rows. Rows are read for ``id`` and
-    ``query_mode`` only; resolution uses the query route's own reference test
-    so "does this statement touch that table" is decided identically here and
-    at execution.
+    ``list_all()``) or a plain list of rows. Remote rows are matched the way
+    the query path matches them — registry id, display name, registered
+    physical path, per engine — so "would this statement run on a remote
+    engine" is decided identically here and at execution (see
+    :func:`_remote_reference`).
     """
     manifest, findings = _shape(raw, collect=True)
     if findings:
         raise InvalidQueries(findings)
 
-    from app.api.query import _sql_reference_test
-
-    remote_ids = _remote_table_ids(catalog)
+    remote_rows = _remote_rows(catalog) if not remote_allowed else []
     for index, query in enumerate(manifest.queries):
         error = _sql_error(query.sql)
-        if error is None and remote_ids and not remote_allowed:
-            references = _sql_reference_test(query.sql.strip().lower())
-            named = sorted(tid for tid in remote_ids if references(tid.lower()))
-            if named:
-                error = (
-                    f"{named[0]} is a remote table; turn on 'allow remote tables' in the "
-                    "artifact's data settings to query it"
-                )
+        if error is None and not remote_allowed:
+            remote = _remote_reference(query.sql, remote_rows)
+            if remote is not None:
+                error = f"{remote}; turn on 'allow remote tables' in the artifact's data settings to query it"
         if error is not None:
             findings.append({"index": index, "name": query.name, "error": error})
     if findings:
@@ -299,12 +294,62 @@ def _sql_error(sql: str) -> str | None:
     return None
 
 
-def _remote_table_ids(catalog: Any) -> set[str]:
+def _remote_rows(catalog: Any) -> list[dict[str, Any]]:
     rows = catalog.list_all() if hasattr(catalog, "list_all") else (catalog or [])
-    ids: set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if str(row.get("query_mode") or "").lower() == "remote" and row.get("id"):
-            ids.add(str(row["id"]))
-    return ids
+    return [row for row in rows if isinstance(row, dict) and str(row.get("query_mode") or "").lower() == "remote"]
+
+
+def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None:
+    """Why this statement would execute on a remote engine, or ``None``.
+
+    Built from the query path's own detectors, not a look-alike, so the
+    opt-out covers every syntax ``run_catalog_query`` would send to a
+    warehouse:
+
+    - a remote row's registry id (the route's reference test);
+    - a remote row's display name or registered physical path, per engine
+      (``src.remote_engines`` — what decides which engine runs a statement);
+    - ANY direct warehouse path — ``bq.``/``dbx.`` (every registered engine's
+      prefix), the ``sf.``/``kbc.`` attached catalogs, and a full backtick
+      BigQuery path — registered or not. The query path registry-gates these
+      rather than refusing them, so a registered one runs remotely; refusing
+      the shape outright here fails closed without a second copy of that
+      gate, and an unregistered one would be refused at execution anyway.
+
+    Matching is textual, so a name inside a literal over-matches: refusing a
+    statement the author can rewrite beats running one on a warehouse the
+    artifact opted out of.
+    """
+    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _sql_reference_test
+    from src.remote_engines import (
+        mask_backticks,
+        qualified_path_re,
+        referenced_remote_rows_among,
+        registered_engines,
+    )
+
+    stripped = sql.strip()
+    lowered = stripped.lower()
+    references = _sql_reference_test(lowered)
+    named = sorted(str(r["id"]) for r in remote_rows if r.get("id") and references(str(r["id"]).lower()))
+    if named:
+        return f"{named[0]} is a remote table"
+
+    engines = {spec.source_type: spec for spec in registered_engines()}
+    for source_type, hits in referenced_remote_rows_among(stripped, lowered, remote_rows).items():
+        names = sorted(str(h.get("name") or h.get("id")) for h in hits if h.get("name") or h.get("id"))
+        label = engines[source_type].label if source_type in engines else source_type
+        if names:
+            return f"{names[0]} is a remote {label} table"
+        return f"this query addresses {label} directly"
+
+    masked = mask_backticks(stripped)
+    direct = [qualified_path_re(spec.path_prefix) for spec in engines.values()] + [SF_PATH, KBC_PATH]
+    for pattern in direct:
+        match = pattern.search(masked)
+        if match:
+            return f"{match.group(0).strip()} is a direct warehouse path, which runs remotely"
+    match = _BACKTICK_FULL_PATH.search(stripped)
+    if match:
+        return f"{match.group(0)} is a direct BigQuery path, which runs remotely"
+    return None

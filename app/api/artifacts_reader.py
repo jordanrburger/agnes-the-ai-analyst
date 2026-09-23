@@ -1308,9 +1308,12 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
     if number is None:
         raise NotFound("this publication has no live version")
     if download:
-        # The redirect IS the delivery here; the object store serves it.
+        # The redirect IS the delivery here; the object store serves it. The
+        # read is recorded only once the presign succeeded, so a failed one
+        # is neither counted nor announced to the readership webhook.
+        location = svc.presign_download(ctx.publication_id, number)
         _record_read(ctx, number, source="raw")
-        response = RedirectResponse(svc.presign_download(ctx.publication_id, number), status_code=302)
+        response = RedirectResponse(location, status_code=302)
         apply_chrome_headers(response)
         return response
     return _document_response(_open_document(ctx, number, source="raw"), request=request)

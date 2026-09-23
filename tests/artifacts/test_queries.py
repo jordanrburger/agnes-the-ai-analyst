@@ -186,6 +186,60 @@ def test_an_empty_catalog_refuses_nothing_for_remoteness():
     assert _validate([_q(sql="SELECT * FROM web_sessions")], catalog=[]).names == ["revenue"]
 
 
+#: A catalog whose remote rows carry what the query path matches on: the
+#: display name (which may differ from the id) and the physical path.
+WAREHOUSE_CATALOG = [
+    {"id": "orders", "name": "orders", "query_mode": "local", "source_type": "keboola"},
+    {
+        "id": "bq_sales_orders",
+        "name": "sales_orders",
+        "query_mode": "remote",
+        "source_type": "bigquery",
+        "bucket": "sales",
+        "source_table": "orders",
+    },
+    {
+        "id": "dbx_events",
+        "name": "events",
+        "query_mode": "remote",
+        "source_type": "databricks",
+        "bucket": "main.web",
+        "source_table": "events",
+    },
+]
+
+REMOTE_STATEMENTS = [
+    pytest.param("SELECT COUNT(*) FROM bq_sales_orders", id="registry-id"),
+    pytest.param("SELECT COUNT(*) FROM sales_orders", id="display-name"),
+    pytest.param("SELECT COUNT(*) FROM bq.sales.orders", id="bq-path"),
+    pytest.param('SELECT COUNT(*) FROM "bq"."sales"."orders"', id="bq-quoted-path"),
+    pytest.param("SELECT COUNT(*) FROM `my-project.sales.orders`", id="bq-backtick-path"),
+    pytest.param('SELECT COUNT(*) FROM dbx."main.web"."events"', id="databricks-path"),
+    pytest.param("SELECT COUNT(*) FROM events", id="databricks-name"),
+    pytest.param("SELECT COUNT(*) FROM bq.sales.unregistered", id="unregistered-bq-path"),
+    pytest.param('SELECT COUNT(*) FROM kbc."in.c-main"."orders"', id="keboola-attach-path"),
+    pytest.param('SELECT COUNT(*) FROM sf."public"."orders"', id="snowflake-attach-path"),
+]
+
+
+@pytest.mark.parametrize("sql", REMOTE_STATEMENTS)
+def test_every_remote_execution_path_honours_the_opt_out(sql):
+    """Eleventh review: the opt-out scanned for remote registry IDS only,
+    while the query path also runs registered physical warehouse paths
+    (``bq."ds"."t"``, a full backtick path, ``dbx.…``) and display names on
+    the remote engine — so an artifact that said "no remote tables" could
+    still start warehouse jobs on every reader's visit."""
+    findings = _findings([_q(sql=sql)], catalog=WAREHOUSE_CATALOG)
+    assert "allow remote tables" in findings[0]["error"]
+
+    allowed = _validate([_q(sql=sql)], remote_allowed=True, catalog=WAREHOUSE_CATALOG)
+    assert allowed.names == ["revenue"]
+
+
+def test_a_local_table_sharing_a_remote_rows_source_table_is_not_refused():
+    assert _validate([_q(sql="SELECT * FROM orders")], catalog=WAREHOUSE_CATALOG).names == ["revenue"]
+
+
 # -- the hash ------------------------------------------------------------
 
 

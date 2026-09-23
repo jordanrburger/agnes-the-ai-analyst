@@ -380,7 +380,17 @@ def referenced_remote_rows(sql: str, sql_lower: str) -> Dict[str, List[dict]]:
     except Exception:  # pragma: no cover - registry outage surfaces upstream
         logger.warning("remote-engine detection: registry read failed", exc_info=True)
         return {}
+    return referenced_remote_rows_among(sql, sql_lower, all_rows)
 
+
+def referenced_remote_rows_among(sql: str, sql_lower: str, all_rows: List[dict]) -> Dict[str, List[dict]]:
+    """:func:`referenced_remote_rows` over registry rows the caller already holds.
+
+    Split out so a caller validating a statement ahead of execution (the
+    artifacts manifest validator) asks the SAME question the query path asks,
+    against the catalog it was handed, instead of a look-alike scan that can
+    drift from what actually runs remotely.
+    """
     by_source: Dict[str, List[dict]] = {}
     for r in all_rows:
         if (r.get("query_mode") or "") != "remote":

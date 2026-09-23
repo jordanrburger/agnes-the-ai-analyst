@@ -297,6 +297,7 @@ def test_the_six_publication_assets_exist_and_are_the_static_allowlist():
         "agnes-artifact.js",
         "gate.js",
         "embed-gate.js",
+        "embed-diff.js",
         "review-helper.js",
         "review.js",
         "review.css",

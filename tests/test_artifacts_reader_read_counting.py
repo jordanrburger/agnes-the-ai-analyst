@@ -82,3 +82,24 @@ def test_the_primed_stream_still_closes_the_store_iterator(reader_client, reader
     assert response.status_code == 200
     assert "Hello world" in response.text
     assert reader_state["service"].closed == ["pub_1/v1"]
+
+
+def test_a_download_redirect_records_one_read(reader_client, reads):
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
+    assert response.status_code == 302
+    assert [(r["version_number"], r["source"]) for r in reads] == [(1, "raw")]
+
+
+def test_a_failed_download_presign_is_not_a_read(reader_client, reader_state, reads, monkeypatch):
+    """Eleventh review: ``/raw?download=1`` recorded the read before asking
+    the store for a presigned URL, so a failed presign still counted (and
+    fired the readership webhook) while the reader got no redirect."""
+    from src.artifacts.errors import NotFound
+
+    def _no_object(publication_id, number=None, *, kind="raw"):
+        raise NotFound("the stored document is missing from the object store")
+
+    monkeypatch.setattr(reader_state["service"], "presign_download", _no_object)
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
+    assert response.status_code == 404
+    assert reads == []

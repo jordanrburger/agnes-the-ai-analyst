@@ -736,8 +736,15 @@ class LiveDataService:
         return viewer.get("id") or viewer.get("email")
 
     def _viewer_cache_key(self, publication: dict, viewer: dict) -> str:
+        # ``share_generation`` and the mode are part of the key because a
+        # data-settings write bumps the generation to retire every data
+        # token minted before it; a cache keyed on the manifest alone would
+        # hand the reader's NEW token their pre-change rows. A fresh key per
+        # generation retires them too, with no delete to forget.
         manifest = self.manifest(publication)
-        return f"artdata:{publication['id']}:{self._viewer_id(viewer)}:{manifest.hash}"
+        generation = int(publication.get("share_generation") or 0)
+        mode = publication.get("data_mode") or "none"
+        return f"artdata:{publication['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
 
     def _viewer_cached(self, publication: dict, viewer: dict | None) -> dict | None:
         if not viewer:
