@@ -1500,6 +1500,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /_debug/error-surfaces": "exempt:noise",
     "GET /_debug/throw/exc": "exempt:noise",
     "GET /_debug/throw/http/{code:int}": "exempt:noise",
+    # A plain alias to GET /me/activity (design doc 2026-09-23, named browse
+    # destinations) — same posture as that route, since it is nothing but a
+    # redirect to it.
+    "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
@@ -1579,6 +1583,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
+    # Data packages — its own named destination when `named_browse_
+    # destinations` is on, folded into the Library (302) when it is off.
+    # Same posture as `GET /library` either way: the same rows, narrowed.
+    "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /first-time-setup": "exempt:ui_support",
@@ -1636,6 +1644,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
+    # Memory — its own named destination when `named_browse_destinations` is
+    # on, folded into the Library (302) when it is off; unconditionally
+    # replaces /corporate-memory's own redirect target when on. Same posture
+    # as /library either way.
+    "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
