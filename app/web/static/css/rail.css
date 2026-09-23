@@ -1143,6 +1143,23 @@ html[data-ui-layout="rail"] .rail-admin {
     flex-shrink: 0;
 }
 
+/* `.rail-flat` — the named-destinations layout (`named_browse_destinations`,
+   app/switches.py). The conversation list is not rendered, so nothing grows
+   between the two nav zones any more: the browse destinations follow the Chats
+   row directly, behind the one divider a non-technical reader needs to see
+   "chat" end and "places" begin, and Admin takes over the `margin-top: auto`
+   that pins the tail of the column to the foot. The topbar block below resets
+   both (a bar has no vertical slack to pin to and no room for a rule), so the
+   flat class is inert there. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom {
+    margin-top: 8px;
+    border-top: 1px solid var(--ds-border);
+    padding-top: 8px;
+}
+html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
+    margin-top: auto;
+}
+
 
 /* Footer — the profile row alone (onboarding moved up to a card above the
    bottom nav, "How {brand} works" up to an icon beside the wordmark). Outside
@@ -2841,9 +2858,14 @@ html[data-ui-layout="rail"] .rail-overflow {
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-bottom {
         order: 2;
+        /* `.rail-flat` draws a divider above this zone in the column; a bar
+           has no "above". */
+        border-top: 0;
+        margin-top: 0;
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
         order: 3;
+        margin-top: 0;
         margin: 0;
         padding: 0;
         border: 0;

@@ -396,3 +396,67 @@ class TestSectionsAreActuallyNarrowed:
         # The strip itself carries both tabs as real links with counts.
         assert 'href="/marketplace?tab=verified"' in verified_text
         assert 'href="/marketplace?tab=community"' in verified_text
+
+
+def _enable_chat(seeded_app, monkeypatch) -> None:
+    """Chat enabled AND an explicit grant — the rail gates its whole chat zone
+    on `has_explicit_grant`, which admin god-mode does not short-circuit (same
+    recipe as tests/test_ui_layout_theme.py::TestRailChatsDestination)."""
+    from types import SimpleNamespace
+
+    from app.auth import access
+
+    monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+    seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
+
+
+class TestFlatRailLayout:
+    """`named_browse_destinations` also flattens the rail: no conversation
+    list in the column, Chats is an ordinary row (not the collapsed-only
+    stand-in), one divider, then the destinations directly beneath.
+
+    The off state must be byte-for-byte today's rail: the list renders, the
+    Chats row folds away when the rail is expanded, no `rail-flat` class.
+    """
+
+    @pytest.mark.usefixtures("_named_on")
+    @pytest.mark.parametrize("nav_style", [None, "topbar"])
+    def test_on_drops_the_list_and_flattens(self, seeded_app, monkeypatch, nav_style):
+        if nav_style:
+            monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
+        _enable_chat(seeded_app, monkeypatch)
+        resp = _get(seeded_app, "/marketplace")
+        assert resp.status_code == 200, resp.text
+        rail = _rail(resp.text)
+        nav_open = rail.split(">", 1)[0]
+        assert "rail-flat" in nav_open, nav_open
+        assert 'class="rail-history"' not in rail
+        assert 'id="rail-history"' not in rail
+        assert 'class="rail-history-all"' not in rail
+        chats = _row(rail, "nav-chats")
+        assert chats is not None
+        assert "rail-i--collapsed-only" not in chats, chats
+        # Order: New chat, then Chats, then the first destination.
+        positions = [rail.index('href="/chat"'), rail.index('id="nav-chats"'), rail.index('id="nav-marketplace"')]
+        assert positions == sorted(positions), positions
+
+    @pytest.mark.usefixtures("_named_on")
+    def test_on_divider_and_bottom_pinning_are_styled(self):
+        from pathlib import Path
+
+        css = Path("app/web/static/css/rail.css").read_text()
+        flat_bottom = css.split('.rail.rail-flat .rail-nav-bottom {', 1)[1].split("}", 1)[0]
+        assert "border-top: 1px solid var(--ds-border)" in flat_bottom
+        flat_admin = css.split('.rail.rail-flat .rail-admin {', 1)[1].split("}", 1)[0]
+        assert "margin-top: auto" in flat_admin
+
+    def test_off_keeps_the_list_and_the_folding_chats_row(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        _enable_chat(seeded_app, monkeypatch)
+        resp = _get(seeded_app, "/library")
+        rail = _rail(resp.text)
+        assert "rail-flat" not in rail.split(">", 1)[0]
+        assert 'class="rail-history"' in rail
+        assert 'class="rail-history-all"' in rail
+        chats = _row(rail, "nav-chats")
+        assert chats is not None and "rail-i--collapsed-only" in chats

@@ -54,6 +54,15 @@
        that did NOT carry over when the rail was first built; it is back
        (above Zone 1), because with no second chrome there was nothing else
        searching across tables, knowledge and documents.
+   A FOURTH presentation, `.rail-flat`, rides the `named_browse_destinations`
+   switch (app/switches.py, default off): search · New chat · Chats · one
+   divider · the browse destinations directly beneath · Admin and the foot
+   pinned to the bottom. No conversation list in the column (the `.rail-history`
+   region is not rendered), and the Chats row is an ordinary row rather than
+   the collapsed-only stand-in. Same DOM, same zones, one class on this <nav>
+   plus a `{% if %}` around the list — the topbar keeps its own placement
+   (the flat rules are scoped `:not(.rail-topbar)` in rail.css).
+
    Styles live in app/web/static/css/rail.css (.rail-* prefix),
    activated by html[data-ui-layout="rail"]. #}
 {% import "macros/_agnes_orb.html" as agnes_orb %}
@@ -141,7 +150,7 @@
    throwaway prototype: an unscoped `.rail.rail-topbar > *` rule turns the
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
-<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}" aria-label="Primary"
+<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
      data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
     <script>
       (function () {
@@ -450,7 +459,13 @@
            `.on` on /chats and nowhere else: /chat's pre-conversation state
            belongs to New chat above, and an open conversation is marked in the
            list below. #}
-        <a class="rail-i rail-i--collapsed-only {% if _path.startswith('/chats') %}on{% endif %}"
+        {# Under `named_browse_destinations` the conversation list below is not
+           rendered (see the `.rail-flat` note in the header comment), so this
+           row is no longer a stand-in for it: it is THE way to the chat list,
+           an ordinary row at every width. `rail-i--collapsed-only` — the
+           fold-away-when-expanded behaviour — is therefore the off-state's
+           alone. #}
+        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
            id="nav-chats" href="/chats">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Chats</span>
@@ -546,6 +561,15 @@
            is the user putting a section away; the cap on Recent is ours, and the
            Chats row above is where it is honest about it — a destination that
            navigates, never a "Show more" that expands in place. #}
+    {# `.rail-flat` (named_browse_destinations on): the conversation list does
+       not live in the rail at all. The people this layout serves asked for a
+       rail of named places, and two scrolling lists of conversation titles
+       between New chat and Marketplace were what made it read as "messy". The
+       Chats row above is the one door to the list, which /chats renders in
+       full. Every script that draws into `#chat-list` / `#pinned-chat-list`
+       already null-guards its absence (chat.js, rail_history.js) — the region
+       was already conditional on `can_chat`. #}
+    {% if not named_browse_destinations %}
     <section class="rail-history" id="rail-history">
         <div class="rail-history-body" id="rail-history-body">
             {# Pinned — hidden until there is something in it (see above). No
@@ -615,6 +639,7 @@
             <a class="rail-history-all" href="/chats">View all chats</a>
         </div>
     </section>
+    {% endif %}{# /not named_browse_destinations — the list itself #}
     {% endif %}{# /can_chat — end of zone 1 #}
 
     {# ── Zone 2 (bottom): browse destinations, then Admin behind a divider ──

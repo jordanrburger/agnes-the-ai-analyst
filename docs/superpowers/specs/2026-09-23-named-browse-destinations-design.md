@@ -237,6 +237,16 @@ Take Agnes to your tools, Profile — unchanged, already present).
 Switch off: today's rail, byte-for-byte (New chat · Chats · Library · Agents ·
 Admin), `rail_library_bands` still honoured.
 
+**Flat rail (added after review, 2026-09-23).** With the switch on the rail is
+also flat: search · New chat · Chats (a plain row to `/chats`) · one divider ·
+the six destinations directly beneath · Admin and "Take Agnes to your tools"
+pinned to the bottom. The Pinned/Recent conversation list does not render in
+the rail — two scrolling lists of titles between New chat and Marketplace were
+what made the column read as messy to a non-technical reader; the Chats page
+holds the list. One class on the same `<nav>` (`rail-flat`) plus a `{% if %}`
+around the list region; the topbar presentation resets the flat rules and is
+unchanged. Off state untouched.
+
 ### 3.2 Marketplace — `/marketplace`
 
 Sections: `skill`, `plugin`, `agent` (agent templates). Two tabs:
