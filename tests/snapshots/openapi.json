@@ -13516,6 +13516,19 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SummariesSettingsBody": {
+        "properties": {
+          "llm_enabled": {
+            "title": "Llm Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "llm_enabled"
+        ],
+        "title": "SummariesSettingsBody",
+        "type": "object"
+      },
       "SummaryUpdate": {
         "description": "``PATCH .../versions/{n}/summary`` \u2014 only the fields sent change;\n``summary: null`` (or empty) clears it, ``keywords: []`` clears those.",
         "properties": {
@@ -13533,6 +13546,18 @@
               }
             ],
             "title": "Keywords"
+          },
+          "suggestion_token": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion Token"
           },
           "summary": {
             "anyOf": [
@@ -21974,6 +21999,130 @@
         "summary": "Trigger Publications Gc",
         "tags": [
           "admin",
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/summaries": {
+      "get": {
+        "description": "The automatic-summary switch and the model it would use \u2014 provider,\nmodel name and (for an OpenAI-compatible server) its host; never a key.",
+        "operationId": "get_summaries_settings_api_admin_artifacts_summaries_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Summaries Settings Api Admin Artifacts Summaries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Summaries Settings",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`\nin the writable overlay). Live: the publish path and the job read the\nswitch per call. ``409 field_locked_by_deployment`` when an env var pins it.",
+        "operationId": "put_summaries_settings_api_admin_artifacts_summaries_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummariesSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Summaries Settings Api Admin Artifacts Summaries Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Summaries Settings",
+        "tags": [
           "artifacts"
         ]
       }
@@ -48921,6 +49070,73 @@
           }
         },
         "summary": "Set Version Summary",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/versions/{number}/summary/suggest": {
+      "post": {
+        "description": "Ask the server-side model for a summary + keywords \u2014 returned, NOT saved.\n\nSame permission as editing the summary (the version's author or a\nmanager), and independent of ``artifacts.summaries.llm_enabled`` (that\nswitch governs what Agnes does unasked). The answer carries a\n``suggestion_token``; saving the text unchanged through ``PATCH\n.../summary`` with that token stores it as ``summary_source='llm'``.\n\n``409 llm_not_configured`` when the instance has no server-side model,\n``502 llm_failed`` when the provider errors or runs past the budget\n(``artifacts.summaries.suggest_timeout_seconds``), ``429 rate_limited``\npast ``artifacts.summaries.suggest_per_minute``. A plain ``def``: the\nmodel call blocks, so FastAPI runs it in the thread pool.",
+        "operationId": "suggest_version_summary_api_artifacts__publication_id__versions__number__summary_suggest_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Suggest Version Summary Api Artifacts  Publication Id  Versions  Number  Summary Suggest Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suggest Version Summary",
         "tags": [
           "artifacts"
         ]

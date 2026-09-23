@@ -714,6 +714,7 @@ class TestToolRegistration:
             "artifact_feedback_get",
             "artifact_feedback_resolve",
             "artifact_set_summary",
+            "artifact_suggest_summary",
             "artifact_versions",
             "artifact_diff",
             "artifact_comments",

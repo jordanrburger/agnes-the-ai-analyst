@@ -279,7 +279,7 @@ class FakePublicationsRepo:
             return None
         if "summary" in fields:
             v["summary"] = fields["summary"]
-            v["summary_source"] = "author" if fields["summary"] else None
+            v["summary_source"] = (fields.get("summary_source") or "author") if fields["summary"] else None
         if "keywords" in fields:
             v["keywords"] = fields["keywords"]
         return dict(v)

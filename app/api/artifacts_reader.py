@@ -1098,6 +1098,7 @@ def context() -> Response:
                 "artifact_feedback_get",
                 "artifact_feedback_resolve",
                 "artifact_set_summary",
+                "artifact_suggest_summary",
             ],
             "cli": "agnes artifact ... (every command takes an artifact id, a share id or the reader link)",
             "skill": "artifact-publisher",

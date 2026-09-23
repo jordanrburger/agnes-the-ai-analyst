@@ -356,6 +356,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{publication_id}/versions/{number}/promote": ("artifact promote", "artifact_promote"),
     # Wave 3: edit one version's summary + keywords after publishing.
     "/api/artifacts/{publication_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
+    # On demand: the server-side model's suggestion, returned without saving.
+    "/api/artifacts/{publication_id}/versions/{number}/summary/suggest": (
+        "artifact summary",
+        "artifact_suggest_summary",
+    ),
     "/api/artifacts/{publication_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
     "/api/artifacts/{publication_id}/comments": ("artifact comments", "artifact_comments"),
     # Live data (wave 2 Task 4, spec §2.1/§2.3/§6). REST landed in Task 4;
@@ -1369,6 +1374,17 @@ _EXEMPT: dict[str, str] = {
         "standing exemptions caution against, not a convenience"
     ),
     "/api/auth/keboola/projects": _KEBOOLA_LOGIN_PROJECTS_REASON,
+    "/api/admin/artifacts/summaries": (
+        "one instance-config switch (`artifacts.summaries.llm_enabled`) and "
+        "the read-only name of the configured model, on the "
+        "/admin/server-config page's own panel — instance configuration, "
+        "which, like the grandfathered GET/POST /api/admin/server-config it "
+        "sits beside, is neither an analyst CLI task nor an agent affordance "
+        "(an agent flipping which documents get sent to the model is the "
+        "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
+        "against). The on-demand suggestion itself is triple-surface: "
+        "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "
         "projection behind `agnes admin config export`/`apply` (Track D3), "

@@ -54,6 +54,7 @@ def test_artifact_tools_registered():
         "artifact_list",
         "artifact_tag",
         "artifact_set_summary",
+        "artifact_suggest_summary",
         "artifact_versions",
         "artifact_diff",
         "artifact_comments",
@@ -852,6 +853,41 @@ class TestArtifactSummaryTools:
         assert mock_get.call_args[0][0].endswith("/api/artifacts/p1")
         assert mock_patch.call_args[0][0].endswith("/api/artifacts/p1/versions/4/summary")
         assert mock_patch.call_args[1]["json"] == {"summary": None}
+
+    def test_suggest_summary_returns_the_suggestion_without_saving(self):
+        mod = _import_mod()
+        suggestion = {"summary": "S.", "keywords": ["k"], "suggestion_token": "tok"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(suggestion))
+            mock_patch = AsyncMock()
+            MC.return_value.__aenter__.return_value.post = mock_post
+            MC.return_value.__aenter__.return_value.patch = mock_patch
+            result = _run(mod.artifact_suggest_summary("p1", number=2))
+
+        assert result == suggestion
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/p1/versions/2/summary/suggest")
+        mock_patch.assert_not_called()
+
+    def test_suggest_summary_apply_saves_it_with_the_token(self):
+        mod = _import_mod()
+        suggestion = {"summary": "S.", "keywords": ["k"], "suggestion_token": "tok"}
+        saved = {"number": 4, "summary": "S.", "summary_source": "llm"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=_mock_resp({"id": "p1", "head_version": 4})
+            )
+            MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=_mock_resp(suggestion))
+            mock_patch = AsyncMock(return_value=_mock_resp(saved))
+            MC.return_value.__aenter__.return_value.patch = mock_patch
+            result = _run(mod.artifact_suggest_summary("p1", apply=True))
+
+        assert result == saved
+        assert mock_patch.call_args[0][0].endswith("/api/artifacts/p1/versions/4/summary")
+        assert mock_patch.call_args[1]["json"] == {"summary": "S.", "keywords": ["k"], "suggestion_token": "tok"}
 
     def test_list_forwards_keyword(self):
         mod = _import_mod()

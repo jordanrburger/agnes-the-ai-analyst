@@ -129,3 +129,108 @@ def test_patch_summary_fails_clean_on_duckdb(state_backend, seeded_app_both):
     r = c.patch("/api/artifacts/pub_x/versions/1/summary", json={"summary": "x"}, headers=me)
     assert r.status_code == 501
     assert r.json()["error"] == "requires_postgres_backend"
+
+
+# -- POST .../summary/suggest ----------------------------------------------------
+
+
+class _FakeExtractor:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        from src.observability.llm_context import current_llm_context
+
+        ctx = current_llm_context()
+        self.calls.append({"purpose": ctx.purpose, "user_id": ctx.user_id, "timeout_s": timeout_s})
+        return {"summary": "Revenue by region for the board.", "keywords": ["Revenue", "board"]}
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()  # the per-user window starts empty
+    fake = _FakeExtractor()
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    return fake
+
+
+def _suggest_url(pub, number=1) -> str:
+    return f"/api/artifacts/{pub['id']}/versions/{number}/summary/suggest"
+
+
+def test_suggest_returns_without_saving_and_the_unchanged_save_is_llm(state_backend, seeded_app_both, fake_llm):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Q3")
+
+    r = c.post(_suggest_url(pub), headers=me)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["summary"] == "Revenue by region for the board." and body["keywords"] == ["revenue", "board"]
+    assert c.get(f"/api/artifacts/{pub['id']}/versions/1", headers=me).json()["summary"] is None
+    call = fake_llm.calls[0]
+    assert call["purpose"] == "artifact_summary_suggest" and call["user_id"] and call["timeout_s"] == 60.0
+
+    saved = c.patch(
+        f"/api/artifacts/{pub['id']}/versions/1/summary",
+        json={"summary": body["summary"], "keywords": body["keywords"], "suggestion_token": body["suggestion_token"]},
+        headers=me,
+    ).json()
+    assert saved["summary_source"] == "llm"
+    edited = c.patch(
+        f"/api/artifacts/{pub['id']}/versions/1/summary",
+        json={"summary": "My own words.", "suggestion_token": body["suggestion_token"]},
+        headers=me,
+    ).json()
+    assert edited["summary_source"] == "author"
+
+
+def test_suggest_has_the_edit_permission(state_backend, seeded_app_both, fake_llm):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    shared = _create(c, me, "Shared", instance_audience="everyone", visibility="instance")
+    private = _create(c, me, "Private")
+
+    r = c.post(_suggest_url(shared), headers=other)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "insufficient_level"
+    assert c.post(_suggest_url(private), headers=other).status_code == 404
+    assert c.post(_suggest_url(shared, number=9), headers=me).status_code == 404
+    assert fake_llm.calls == []
+
+
+def test_suggest_without_a_model_is_409_llm_not_configured(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+
+    def _none():
+        raise ValueError("LLM not configured")
+
+    monkeypatch.setattr("src.artifacts.summaries._extractor", _none)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Q3")
+    r = c.post(_suggest_url(pub), headers=me)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "llm_not_configured"
+
+
+def test_suggest_is_rate_limited_per_user(state_backend, seeded_app_both, fake_llm, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.api.artifacts as artifacts_api
+
+    real = artifacts_api.publications_config
+    monkeypatch.setattr(artifacts_api, "publications_config", lambda: {**real(), "summaries_suggest_per_minute": 1})
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Q3")
+    assert c.post(_suggest_url(pub), headers=me).status_code == 200
+    r = c.post(_suggest_url(pub), headers=me)
+    assert r.status_code == 429 and r.json()["detail"]["error"] == "rate_limited"
+    assert len(fake_llm.calls) == 1
+
+
+def test_suggest_fails_clean_on_duckdb(state_backend, seeded_app_both):
+    if state_backend != "duckdb":
+        pytest.skip("the DuckDB fail-clean contract")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.post("/api/artifacts/pub_x/versions/1/summary/suggest", headers=me)
+    assert r.status_code == 501

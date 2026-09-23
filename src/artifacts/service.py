@@ -595,20 +595,16 @@ class PublicationsService:
         self.notify_changed(publication_id, "version" if state == "live" else "proposal")
         return written
 
-    def set_version_summary(self, *, actor: Any, publication_id: str, number: int, **fields: Any) -> dict:
-        """Edit one version's ``summary`` and/or ``keywords`` after publishing.
+    def require_summary_editor(self, *, actor: Any, publication_id: str, number: int) -> dict:
+        """The version, if ``actor`` may edit its summary — else raise.
 
-        Allowed for a manager (owner, ``manage`` level, admin) and for the
-        version's own author — the same two people who could have written it
-        at publish time. Only the keys passed change; an explicit ``None``/
-        empty summary clears it. A summary is metadata, not content, so a
-        ``final`` artifact still takes one.
+        A manager (owner, ``manage`` level, admin) or the version's own
+        author: the same two people who could have written it at publish
+        time. Shared by the edit and by the on-demand AI suggestion, so the
+        two can never disagree about who may ask.
         """
         from app.artifacts.access import at_least
 
-        unknown = set(fields) - {"summary", "keywords"}
-        if unknown:
-            raise InvalidContent(f"not a summary field: {sorted(unknown)}")
         publication = self._require(publication_id)
         version = self._require_version(publication_id, number, servable=True)
         is_author = bool(version.get("author_user_id")) and version.get("author_user_id") == self._user_id(
@@ -619,9 +615,34 @@ class PublicationsService:
                 "only the version's author or a manager can edit its summary",
                 hint="ask the owner for the manage level",
             )
+        return version
+
+    def set_version_summary(self, *, actor: Any, publication_id: str, number: int, **fields: Any) -> dict:
+        """Edit one version's ``summary`` and/or ``keywords`` after publishing.
+
+        Allowed for the people :meth:`require_summary_editor` names. Only the
+        keys passed change; an explicit ``None``/empty summary clears it. A
+        summary is metadata, not content, so a ``final`` artifact still takes
+        one.
+
+        ``suggestion_token`` (from ``POST .../summary/suggest``) marks the
+        saved text as the model's (``summary_source='llm'``) — but only when
+        the text is EXACTLY the suggestion it was issued for; an edited
+        suggestion is the author's (:func:`src.artifacts.summaries.
+        suggestion_matches`).
+        """
+        from src.artifacts.summaries import suggestion_matches
+
+        unknown = set(fields) - {"summary", "keywords", "suggestion_token"}
+        if unknown:
+            raise InvalidContent(f"not a summary field: {sorted(unknown)}")
+        token = fields.pop("suggestion_token", None)
+        self.require_summary_editor(actor=actor, publication_id=publication_id, number=number)
         patch: dict[str, Any] = {}
         if "summary" in fields:
             patch["summary"] = normalize_summary(fields["summary"])
+            if suggestion_matches(token, publication_id, number, patch["summary"]):
+                patch["summary_source"] = "llm"
         if "keywords" in fields:
             patch["keywords"] = normalize_keywords(fields["keywords"]) or []
         updated = self.repo.set_version_summary(publication_id, number, **patch)

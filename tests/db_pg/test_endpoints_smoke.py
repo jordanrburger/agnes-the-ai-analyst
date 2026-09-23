@@ -4704,6 +4704,10 @@ KNOWN_UNTESTED = {
     # Wave 3 version summary edit: PG-only; access rules, errors and the
     # DuckDB 501 are covered by tests/db_pg/test_artifact_summaries_api_pg.py.
     "PATCH /api/artifacts/{publication_id}/versions/{number}/summary",
+    # On-demand AI suggestion: needs a created artifact and a (faked) model;
+    # permissions, 409/429, ledger labels and the DuckDB 501 are covered by
+    # tests/db_pg/test_artifact_summaries_api_pg.py.
+    "POST /api/artifacts/{publication_id}/versions/{number}/summary/suggest",
     "GET /api/artifacts/{publication_id}/diff/{spec}",
     # Compare modal's one-time embed codes: needs a created artifact and a
     # configured reader host; covered by tests/test_artifacts_embed_codes.py
@@ -4720,6 +4724,10 @@ KNOWN_UNTESTED = {
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership",
+    # Automatic-summaries switch: instance config, backend-independent;
+    # covered by tests/test_artifacts_summaries_admin.py.
+    "GET /api/admin/artifacts/summaries",
+    "PUT /api/admin/artifacts/summaries",
     "GET /api/design-systems",
     "POST /api/design-systems",
     "GET /api/design-systems/{ref}",
