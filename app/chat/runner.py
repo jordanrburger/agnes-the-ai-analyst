@@ -554,6 +554,17 @@ def _args_preview(tool_input: dict) -> str:
 _PLAN_MAX_CHARS = 32_000
 
 
+#: What the model is told when an `ExitPlanMode` call carries no plan text.
+#: Shared by both providers for the same reason `plan_too_long_message` is:
+#: the plan IS the approval's subject, so neither may draw a card without
+#: one — an empty card asks the user to approve a plan they were not shown.
+PLAN_MISSING_MESSAGE = (
+    "No plan text reached the approval gate, so there is nothing the user could be "
+    "shown to approve. Write your plan to the plan file as plan mode instructed, "
+    "then call ExitPlanMode again."
+)
+
+
 def plan_too_long_message(length: int) -> str:
     """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
 
@@ -1161,12 +1172,7 @@ class ApprovalGate:
             # when there is no plan file — but never guess here: a card
             # with nothing on it asks the user to approve a plan they were
             # not shown.
-            return _hook_output(
-                "deny",
-                "No plan text reached the approval gate, so there is nothing the user could be "
-                "shown to approve. Write your plan to the plan file as plan mode instructed, "
-                "then call ExitPlanMode again.",
-            )
+            return _hook_output("deny", PLAN_MISSING_MESSAGE)
         if len(plan) > _PLAN_MAX_CHARS:
             # Truncating for the card while allowing the call in full is
             # not "informed approval" — it is the user agreeing to the part
