@@ -94,6 +94,6 @@ jobs:
             web/gates/output/diffs
             web/gates/output/report
             web/gates/output/test-results
-            web/gates/output/uvicorn.log
+            web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7

@@ -42,18 +42,28 @@ AGNES_GATES_PORT=8100 web/gates/serve.sh start
 AGNES_GATES_BASE_URL=$(AGNES_GATES_PORT=8100 web/gates/serve.sh url) pnpm --dir web gates
 ```
 
-`start` refuses a port something is already listening on, and its pidfile
-and log name that port (`output/uvicorn-<port>.{pid,log}`). Both matter for
-the same reason the gates exist. Starting anyway would leave uvicorn dead on
+`start` refuses a port something is already listening on, and its pidfile,
+log and data directory all name that port
+(`output/uvicorn-<port>.{pid,log}`, `output/data-<port>`; override the last
+with `AGNES_GATES_DATA_DIR`). All of it matters for the same reason the
+gates exist. Starting anyway would leave uvicorn dead on
 the bind while the readiness probe was answered by the **other** server —
 someone's own instance, with their data, their switches and their session —
 and the gates would screenshot and axe-audit that and report green about a
 server this script never configured. A shared pidfile is the mirror image:
 the second session reads the first one's live pid, is told "already
-running", and measures a port with nothing on it. Readiness therefore checks
-that the recorded pid is alive *before* it believes a healthy answer, and a
-server that exits during startup fails the command immediately with the tail
-of its own log rather than after 90 s of polling.
+running", and measures a port with nothing on it — and a shared data
+directory is worse still, since `start` *deletes* it to get an empty state
+and would take the running server's database with it.
+
+Readiness therefore checks that the recorded pid is alive *before* it
+believes a healthy answer, and a server that exits during startup fails the
+command immediately with the tail of its own log rather than after 90 s of
+polling (`AGNES_GATES_READY_TIMEOUT` shortens that wait). The inverse case
+is handled at the other end: a server that never becomes healthy is killed
+rather than left behind, because a live pid that answers nothing is exactly
+what a later `start` would adopt — so that short-circuit now checks health
+too, and refuses instead of handing the gates a wedged server.
 
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright

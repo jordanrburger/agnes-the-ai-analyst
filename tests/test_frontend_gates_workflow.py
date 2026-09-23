@@ -20,12 +20,15 @@ Design constraints:
 
 from __future__ import annotations
 
+import re
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
 import yaml
 
-WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "frontend-gates.yml"
+REPO = Path(__file__).resolve().parent.parent
+WORKFLOW = REPO / ".github" / "workflows" / "frontend-gates.yml"
 
 
 @pytest.fixture(scope="module")
@@ -64,4 +67,27 @@ def test_gates_workflow_cancels_only_pull_request_runs(workflow) -> None:
         f"frontend-gates.yml cancels in-progress runs unconditionally (cancel-in-progress: {cancel!r}). "
         "A cancelled merge-queue run is a failed required check and the queue drops the PR. "
         "Scope it: cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+    )
+
+
+def test_failure_artifact_collects_the_log_serve_sh_actually_writes(workflow) -> None:
+    """The server log is the one artifact a red CI run cannot be diagnosed without.
+
+    It is also the one that silently stops being uploaded: the workflow names a path and
+    `serve.sh` names another, and nothing fails when they drift apart — the upload step
+    is `if-no-files-found: ignore`, by design, since the other three paths are optional.
+    """
+    serve = (REPO / "web" / "gates" / "serve.sh").read_text(encoding="utf-8")
+    log = re.search(r'^LOG="\$OUT/(?P<name>.+)"$', serve, re.MULTILINE)
+    assert log, "serve.sh no longer defines LOG relative to $OUT; update this guard with it"
+    written = log.group("name").replace("$PORT", "8000")
+
+    upload = next(
+        step for job in workflow["jobs"].values() for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact")
+    )
+    paths = [line.strip() for line in upload["with"]["path"].splitlines() if line.strip()]
+    assert any(fnmatch(f"web/gates/output/{written}", p) for p in paths), (
+        f"the gates upload {paths} but serve.sh writes web/gates/output/{written} — "
+        "a failed run would ship no server log"
     )
