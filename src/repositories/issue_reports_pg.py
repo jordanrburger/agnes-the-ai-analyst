@@ -1145,31 +1145,54 @@ class IssueReportsPgRepository:
         transactions instead; a delivery that dies without releasing it is
         reclaimable once ``_DELIVERY_LEASE_SECONDS`` have passed.
         """
-        with self._engine.begin() as conn:
-            won = (
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE issue_comments
-                           SET delivery_claimed_until = current_timestamp + make_interval(secs => :lease)
-                         WHERE id = :id
-                           AND (delivery_claimed_until IS NULL OR delivery_claimed_until <= current_timestamp)
-                        RETURNING id
-                        """
-                    ),
-                    {"id": comment_id, "lease": self._DELIVERY_LEASE_SECONDS},
-                ).first()
-                is not None
-            )
-        try:
+        with self._row_lease(
+            "issue_comments", "delivery_claimed_until", comment_id, self._DELIVERY_LEASE_SECONDS
+        ) as won:
             yield won
-        finally:
-            if won:
-                with self._engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE issue_comments SET delivery_claimed_until = NULL WHERE id = :id"),
-                        {"id": comment_id},
-                    )
+
+    @contextmanager
+    def _row_lease(
+        self, table: str, column: str, row_id: str, seconds: int, *, release_on_error: bool = True
+    ) -> Iterator[bool]:
+        """A lease stamped into one row: taken, held and released in short
+        transactions, so no pooled connection waits on the work it guards.
+
+        **Released only if it is still ours.** The lease written is read back
+        and the release matches on it: a holder that outlived its lease must
+        not clear the lease of whoever reclaimed the row after it. ``table``
+        and ``column`` are this module's own literals, never caller data.
+        """
+        with self._engine.begin() as conn:
+            mine = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE {table}
+                       SET {column} = current_timestamp + make_interval(secs => :lease)
+                     WHERE id = :id
+                       AND ({column} IS NULL OR {column} <= current_timestamp)
+                    RETURNING {column}
+                    """
+                ),
+                {"id": row_id, "lease": seconds},
+            ).scalar()
+
+        def _release() -> None:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(f"UPDATE {table} SET {column} = NULL WHERE id = :id AND {column} = :mine"),
+                    {"id": row_id, "mine": mine},
+                )
+
+        if mine is None:
+            yield False
+            return
+        try:
+            yield True
+        except BaseException:
+            if release_on_error:
+                _release()
+            raise
+        _release()
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.

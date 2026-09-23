@@ -848,6 +848,35 @@ class TestOneDeliveryAtATime:
             assert won is True, "an expired lease — a crashed delivery — is reclaimable"
         assert _comment_row(cid)["delivery_claimed_until"] is None
 
+    def test_a_holder_that_outlived_its_lease_does_not_clear_its_successors(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A delivery can outlast ``delivery_claimed_until``; by then another
+        may have reclaimed the row. When the first one finishes, its release
+        must leave the successor's lease standing — clearing it would let a
+        third delivery start while the second is still sending, and the same
+        comment would go twice."""
+        _pg_only(state_backend)
+        _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        cid = _comment(c, tok, row["id"], expect=0)["id"]
+        from src.db_pg import get_engine
+
+        successor = datetime.now(UTC) + timedelta(minutes=5)
+        with _repo().claim_comment_delivery(cid) as first:
+            assert first is True
+            # The first holder's lease lapses and a second delivery reclaims it.
+            with get_engine().begin() as conn:
+                conn.execute(
+                    sa.text("UPDATE issue_comments SET delivery_claimed_until = :t WHERE id = :id"),
+                    {"t": successor, "id": cid},
+                )
+        # The first holder has released; the successor's lease must survive it.
+        assert _comment_row(cid)["delivery_claimed_until"] == successor
+        with _repo().claim_comment_delivery(cid) as third:
+            assert third is False, "a third delivery must not start while the successor holds it"
+
     def test_a_comment_being_delivered_elsewhere_is_left_to_that_delivery(
         self, state_backend, seeded_app_both, configured, monkeypatch
     ):
