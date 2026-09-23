@@ -145,7 +145,8 @@
   function create(o) {
     var st = {
       fetching: false, fetched: false, err: null,
-      apps: [], chosen: {}, skipped: 0,
+      apps: [], chosen: {}, skipped: 0, columns: [],
+      map: {}, mapDraft: {}, savingMap: false,
     };
     var repaint = o.onChange || function () {};
 
@@ -164,7 +165,10 @@
        perform. What is true is that the catalogue is a snapshot, and reading
        again is what updates it — which is what the panel says. */
     function fetchApps() {
-      if (st.fetching || !o.sourceId || !o.toolId) return;
+      /* A read and a mapping save exclude each other. A read started while the
+         PUT is on its way would show the OLD mapping's list under a fresh save,
+         and a save landing mid-read had its "read again" swallowed right here. */
+      if (st.fetching || st.savingMap || !o.sourceId || !o.toolId) return;
       st.fetching = true; st.err = null;
       repaint();
       var mode = { mode: 'materialize', schedule: 'daily 03:00' };
@@ -176,6 +180,12 @@
         })
         .then(function (res) {
           st.skipped = (res && res.linked_projection && res.linked_projection.skipped) || 0;
+          /* The columns the tool emitted, carried out with the count: a
+             skipped row is a column-naming problem, and the admin cannot
+             fix a naming problem without seeing the names. */
+          st.columns = (res && res.linked_projection && res.linked_projection.columns) || [];
+          st.map = (res && res.linked_projection && res.linked_projection.projection_map) || {};
+          st.mapDraft = Object.assign({}, st.map);
           /* `/materialize` answers 200 with an `errors[]` body when the run
              itself failed — an upstream validation error, a missing argument.
              Without this the list below simply comes back empty and the panel
@@ -218,6 +228,88 @@
         .then(function () { st.fetching = false; repaint(); });
     }
 
+    /* ── Which columns carry what ──────────────────────────────────────
+       #1373 gave the projection a per-tool `projection_map` and the retired
+       wizard a step to set it after a fetch. The panel that replaced the
+       wizard carried the map through the API and dropped the step, so the
+       only way to name a column became a hand-written PUT — while the note
+       above ("the columns did not match") pointed at a fix the page could
+       not perform. The columns come back with every read, so the choice is
+       made where its effect is seen: save, then read again.
+
+       `null` is how the panel says "back to the guesses". The endpoint turns
+       an empty object into the same thing, but null states the intent. */
+    var MAP_FIELDS = [
+      { key: 'id', label: 'App id', note: 'what the app is keyed by' },
+      { key: 'url', label: 'URL', note: 'where it opens' },
+      { key: 'name', label: 'Name', note: 'what it is called' },
+      { key: 'description', label: 'Description', note: 'optional' },
+    ];
+    function mapDraftOrNull() {
+      var out = {};
+      Object.keys(st.mapDraft).forEach(function (k) { if (st.mapDraft[k]) out[k] = st.mapDraft[k]; });
+      return Object.keys(out).length ? out : null;
+    }
+    function saveMap() {
+      if (st.savingMap || st.fetching || !o.toolId) return;
+      st.savingMap = true; st.err = null;
+      repaint();
+      sendJson(TOOLS_API + '/' + encodeURIComponent(o.toolId) + '/projection-map',
+               { projection_map: mapDraftOrNull() }, 'PUT')
+        .then(function () { st.savingMap = false; fetchApps(); })
+        .catch(function (e) {
+          st.savingMap = false;
+          st.err = 'Could not save the column mapping: ' + ((e && e.message) || 'unknown error');
+          repaint();
+        });
+    }
+    function mappingHtml() {
+      /* An escape hatch, not a step (ac47eff79): "the mapping fields appear ONLY
+         when the fetch reports rows the aliases could not read — the one case
+         they exist for". A read that linked everything, with nothing stored, has
+         nothing to map, and four selects after every successful read is a step
+         nobody asked for.
+
+         But "skipped rows" alone is stateless, and the builder this rule comes
+         from was not: it latched the controls open on the first skipped read. A
+         mapping that reads clean has to stay reachable too — one that is wrong
+         but links SOME rows (an id pointed at a column that is not an id) or one
+         that is stale for a field whose emptiness is not "skipped" (a mapped
+         name naming a missing column yields an empty name, not a skipped row)
+         could otherwise be neither seen nor undone. So: skipped rows, or a
+         stored mapping. Clearing it and reading clean puts the controls away. */
+      var hasMap = Object.keys(st.map).length > 0;
+      if (!st.fetched || !st.columns.length || !(st.skipped || hasMap)) return '';
+      var selects = MAP_FIELDS.map(function (f) {
+        var cur = st.mapDraft[f.key] || '';
+        /* A stored column the tool no longer emits has no <option> to select, so
+           the browser would draw the first one — "auto" — while Save re-sent the
+           stale name: a clean slate shown over the very mapping keeping every row
+           skipped. Show it, and say what is wrong with it. */
+        var stale = cur && st.columns.indexOf(cur) < 0;
+        return '<label class="ag-field"><span>' + esc(f.label) + ' <em>— ' + esc(f.note) + '</em></span>' +
+          '<select data-la-map="' + esc(f.key) + '" aria-label="Column that carries the app ' + esc(f.key) + '">' +
+            '<option value=""' + (cur ? '' : ' selected') + '>auto — let Agnes guess</option>' +
+            (stale ? '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' — not emitted by this tool</option>' : '') +
+            st.columns.map(function (c) {
+              return '<option value="' + esc(c) + '"' + (c === cur ? ' selected' : '') + '>' + esc(c) + '</option>';
+            }).join('') +
+          '</select></label>';
+      }).join('');
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Which columns carry what</p>' +
+          '<p class="ag-slot-body">Agnes guesses which of the columns this tool emits hold an app\'s id, URL ' +
+            'and name. Name them here when the guess is wrong; the list above is read again with your choice.</p>' +
+        '</div>' + selects +
+        /* Grants are keyed by the app's slug and the slug is derived from its id, so
+           moving the id to another column is not a relabel: it hides every catalogued
+           row with its grants and creates new rows with none. */
+        '<div class="ag-note">Pointing the app id at a different column re-keys the apps: the rows already ' +
+          'catalogued are hidden together with their grants, and the new ones need granting again.</div>' +
+        '<button type="button" class="ag-addrow" data-la-map-save' + (st.savingMap || st.fetching ? ' disabled' : '') + '>' +
+          (st.savingMap ? 'Saving…' : 'Save the mapping and read again') + '</button>';
+    }
+
     /* One grant per (app × group). A 409 is the end state it asked for, and a
        real failure is RETURNED rather than thrown: "shared with Finance" and
        "shared with nobody" look identical on the next page, so the caller has
@@ -249,13 +341,13 @@
 
     function summary() {
       if (!st.fetched) return 'not read yet';
-      if (!st.apps.length) return 'none listed';
+      if (!st.apps.length) return st.skipped ? st.skipped + ' listed, none readable' : 'none listed';
       return chosen().length + ' of ' + st.apps.length;
     }
 
     function html() {
       var fetchBtn = '<button type="button" class="ag-addrow" data-la-read' +
-        (st.fetching || !o.sourceId ? ' disabled' : '') + '>' +
+        (st.fetching || st.savingMap || !o.sourceId ? ' disabled' : '') + '>' +
         (st.fetching ? 'Reading…' : (st.fetched ? 'Read again' : '+ Read the app list')) + '</button>';
       /* Said, not offered: there is no refresh switch because there is no
          refresher. Reading again is the whole update mechanism. */
@@ -307,6 +399,26 @@
           '</div>' + chooser + refresh + fetchBtn;
       }
       if (!st.apps.length) {
+        /* Skipped rows are the one thing this branch must not hide. The count
+           exists so that "0 new, 0 updated" over N dropped rows sends the
+           reader at the columns rather than upstream (#1373) — and with EVERY
+           row dropped there is no row list for the note to hang under, so
+           the live case (a project with one running app, read through a
+           lister that names its id column its own way) rendered as an empty
+           upstream. Say what was listed, what could not be read, and which
+           columns were on offer to map instead. */
+        if (st.skipped) {
+          var n = st.skipped;
+          var cols = st.columns.length
+            ? ' Columns offered: ' + st.columns.map(function (c) { return '<code>' + esc(c) + '</code>'; }).join(', ') + '.'
+            : '';
+          return '<div class="ag-slot">' +
+              '<p class="ag-slot-head">The server listed ' + n + ' app' + (n > 1 ? 's' : '') +
+                ', but none could be read.</p>' +
+              '<p class="ag-slot-body">' + n + ' row' + (n > 1 ? 's' : '') + ' could not be read — the columns ' +
+                'did not match what Agnes expects of an app (an id and a URL).' + cols + '</p>' +
+            '</div>' + chooser + refresh + fetchBtn + mappingHtml();
+        }
         return '<div class="ag-slot">' +
             '<p class="ag-slot-head">The server listed no apps.</p>' +
             '<p class="ag-slot-body">It answered, and the list was empty.</p>' +
@@ -325,7 +437,7 @@
         ? '<div class="ag-note ag-note--warn">' + st.skipped + ' row' + (st.skipped > 1 ? 's' : '') +
           ' could not be read — the columns did not match what Agnes expects of an app.</div>'
         : '';
-      return '<div class="ag-rows">' + rows + '</div>' + skipped + chooser + refresh + fetchBtn;
+      return '<div class="ag-rows">' + rows + '</div>' + skipped + chooser + refresh + fetchBtn + mappingHtml();
     }
 
     /* One click handler for the whole panel. Returns true when it acted, so a
@@ -333,6 +445,7 @@
     function handle(t) {
       if (!t || !t.hasAttribute) return false;
       if (t.hasAttribute('data-la-read')) { fetchApps(); return true; }
+      if (t.hasAttribute('data-la-map-save')) { saveMap(); return true; }
 
       if (t.hasAttribute('data-la-app')) {
         var id = t.getAttribute('data-la-app');
@@ -347,14 +460,21 @@
        `input` listener here the way it routes clicks — the panel still owns
        what the change MEANS, which is the rule both hosts are held to. */
     function handleInput(t) {
-      if (!t || !t.hasAttribute || !t.hasAttribute('data-la-lister')) return false;
+      if (!t || !t.hasAttribute) return false;
+      if (t.hasAttribute('data-la-map')) {
+        var field = t.getAttribute('data-la-map');
+        if (t.value) st.mapDraft[field] = t.value; else delete st.mapDraft[field];
+        return true;
+      }
+      if (!t.hasAttribute('data-la-lister')) return false;
       var tid = t.value;
       if (tid && tid !== o.toolId) {
         /* Re-pointing at another lister drops what was read, for the same
            reason `setSource` does: a list read through one tool, shown under
            another tool's name, is the bug that would replace this one. */
         o.toolId = tid;
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0;
+        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.columns = [];
+        st.map = {}; st.mapDraft = {};
         repaint();
       }
       return true;
@@ -374,7 +494,8 @@
         o.sourceId = sourceId || null;
         o.toolId = toolId || null;
         o.candidates = candidates || [];
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0;
+        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.columns = [];
+        st.map = {}; st.mapDraft = {};
       },
       sourceId: function () { return o.sourceId; },
       /* Read-only view of the panel's progress, for a host that renders
@@ -384,11 +505,12 @@
          array — and those need different things said about them. A fresh
          object each call: the internals stay the panel's. */
       state: function () {
-        return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, err: st.err };
+        return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, skipped: st.skipped, err: st.err };
       },
     };
   }
 
-  window.LinkedAppsPanel = { create: create, listerCandidates: listerCandidates, SELECTOR: '[data-la-read],[data-la-app]',
-    INPUT_SELECTOR: '[data-la-lister]' };
+  window.LinkedAppsPanel = { create: create, listerCandidates: listerCandidates,
+    SELECTOR: '[data-la-read],[data-la-app],[data-la-map-save]',
+    INPUT_SELECTOR: '[data-la-lister],[data-la-map]' };
 })(window);

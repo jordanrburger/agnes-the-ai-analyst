@@ -1161,7 +1161,22 @@ the built-in guesses. It is separate from `PUT …/mcp-tools/{tool_id}` because
 the choice is only makeable *after* a fetch has shown what the tool emits, and
 because clearing has to be expressible. A named column is authoritative even
 when its value is empty — falling back to a guess would make the mapping look
-applied while a different column supplied the value.
+applied while a different column supplied the value. The Publish apps panel
+(the MCP builder's apps section and `/admin/linked-apps`) offers the same
+choice whenever a read skipped rows the guesses could not read, or while a
+mapping is stored — one select per field over the columns the tool emitted,
+`auto` keeping the guess — and reads the list again on save, so a hand-written
+`PUT` is never required. It is an escape hatch, not a step: with no skipped
+rows and no stored mapping there are no controls. A stored column the tool no
+longer emits is shown as such rather than as `auto`. Moving the app id to
+another column re-keys the apps: grants are keyed by slug and the slug is
+derived from the id, so the old rows are hidden with their grants and the new
+ones need granting again. The guesses themselves cover the Keboola MCP
+server's own column names (`configuration_id`, then `data_app_id`, for the id;
+`deployment_url` for the URL), and when a lister carries no name column the
+Keboola adapter derives one from the app's hosted URL
+(`https://<slug>-<data_app_id>.hub.<stack>`, the shape seen on live projects).
+That name is lossy: lowercase, punctuation gone.
 
 `POST …/mcp-sources/{source_id}/grants` grants a group **every** tool registered
 under one source, and `DELETE …/grants/{group_id}` revokes the set. Per-tool
