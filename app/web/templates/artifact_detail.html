@@ -227,6 +227,8 @@
   }
   .pd-compare__gate[hidden] { display: none; }
   .pd-compare__sidenote { margin: 10px 0 0; }
+  .pd-compare__sidenote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+  .pd-compare__sync { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
   .pd-diff { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: auto; font-family: var(--ds-font-mono); font-size: 12.5px; line-height: 1.55; }
   .pd-diff + .pd-diff, .pd-compare__kind + .pd-diff { margin-top: 0; }
   .pd-diff__row { display: grid; grid-template-columns: 44px 44px 18px minmax(0, 1fr); }
@@ -1060,7 +1062,7 @@
         </div>
         <p class="pd-note pd-compare__sidenote">
           <label class="pd-compare__sync"><input type="checkbox" id="pd-compare-scroll-sync" checked> Scroll both versions together</label>
-          · A read-only preview: live data and the reader menu load only when a version is opened on its own.</p>
+          <span>A read-only preview: live data and the reader menu load only when a version is opened on its own.</span></p>
         {% else %}
         {{ detail.empty('No artifacts host is configured, so the versions cannot be rendered here.', icon='file') }}
         {% endif %}
