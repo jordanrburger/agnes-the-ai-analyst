@@ -113,6 +113,60 @@ class UsageRepository:
         ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
+        """Per-user activity aggregate over ``usage_session_summary`` for
+        ``started_at >= since``, grouped by ``user_id`` (legacy rows with no
+        ``user_id`` are excluded — same rule as ``list_sessions_for_user_self``).
+
+        Powers two surfaces on ``/me/activity``: the caller's own "Your
+        activity" strip (``user_id`` narrows to a single row, cheaper than
+        scanning every user) and, behind the ``activity_leaderboard`` switch,
+        the cross-user community leaderboard (``user_id=None`` returns every
+        active user). Sibling of ``summary_top_users`` / ``summary_dau``,
+        which answer a similar "who is active" question over
+        ``usage_events`` instead of session summaries.
+
+        ``tools_used`` sums each session's own ``distinct_tools`` count (tool
+        variety observed *within that one session*) across every session in
+        the window — an approximation of "how many different tools you
+        reached for", not a true period-wide distinct count re-derived from
+        tool-name events: a person who reaches for the same tool across many
+        sessions is counted every time, so this trends with breadth of
+        activity rather than a strict unique-tool tally.
+        """
+        where = ["user_id IS NOT NULL", "started_at >= ?"]
+        params: list = [since]
+        if user_id is not None:
+            where.append("user_id = ?")
+            params.append(user_id)
+        rows = self.conn.execute(
+            f"""
+            SELECT
+                user_id,
+                COUNT(DISTINCT CAST(started_at AS DATE)) AS active_days,
+                COUNT(*) AS sessions,
+                COALESCE(SUM(user_messages), 0) AS prompts,
+                SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
+                COALESCE(SUM(distinct_tools), 0) AS tools_used
+            FROM usage_session_summary
+            WHERE {" AND ".join(where)}
+            GROUP BY user_id
+            ORDER BY active_days DESC, sessions DESC
+            """,
+            params,
+        ).fetchall()
+        return [
+            {
+                "user_id": r[0],
+                "active_days": int(r[1] or 0),
+                "sessions": int(r[2] or 0),
+                "prompts": int(r[3] or 0),
+                "prompted_sessions": int(r[4] or 0),
+                "tools_used": int(r[5] or 0),
+            }
+            for r in rows
+        ]
+
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
