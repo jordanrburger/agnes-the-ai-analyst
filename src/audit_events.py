@@ -195,6 +195,11 @@ CATALOG: dict[str, AuditEvent] = {
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
     ),
+    "session_topics_refit": AuditEvent(
+        "session_topics_refit",
+        "mutation",
+        "An admin enqueued a session-analysis topic refit from /admin/session-analysis.",
+    ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
     "run_corporate_memory": AuditEvent(
