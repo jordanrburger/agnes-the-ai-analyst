@@ -58,11 +58,16 @@ class Destination:
     #: Capabilities segmented control. Empty means no tab strip at all.
     tabs: tuple[str, ...] = ()
     tab_labels: dict[str, str] = field(default_factory=dict)
-    #: Which "+ Add" menu entries apply to this destination — documentation
-    #: of intent for a future narrowing; the current menu is one unified list
-    #: with no marketplace-link/shared-data-link entries to redirect (see the
-    #: design doc §3.5), so this is not yet wired to hide anything.
+    #: Which "+ Add" menu groups this page offers — `source` (connect a data
+    #: source / tool server, admin), `package` (new data package, admin),
+    #: `apps` (publish external apps, admin), `build` (skill / plugin / agent
+    #: template), `upload` (a private file), `agent` (build an agent). Empty
+    #: means no "+ Add" button at all; unnarrowed /library shows every group.
     add_menu: tuple[str, ...] = ()
+    #: Whether the Definitions strip (metrics + glossary) renders on this
+    #: page. Data semantics belong to the data destination, not to skills or
+    #: memory; unnarrowed /library keeps it regardless.
+    show_definitions: bool = False
     default_view: str = "table"
 
 
@@ -82,6 +87,7 @@ MARKETPLACE = Destination(
     empty_actions=({"href": "/skills", "label": "Build your own"},),
     tabs=("verified", "community"),
     tab_labels={"verified": "Verified", "community": "Community"},
+    add_menu=("build",),
     default_view="grid",
 )
 
@@ -98,6 +104,8 @@ DATA_PACKAGES = Destination(
     lede="Governed data you can query, and ready-made analyses on it.",
     empty_title="No data packages yet",
     empty_body="Governed tables and the recipes that run on them reach you through a grant — an admin shares one with a group you're in.",
+    add_menu=("source", "package"),
+    show_definitions=True,
     default_view="grid",
 )
 
@@ -134,6 +142,7 @@ LIBRARY_NARROW = Destination(
     library_tab="knowledge",
     h1="Library",
     lede="Files you upload, outputs your agents generate, and hosted apps running next to your data.",
+    add_menu=("upload", "apps"),
     default_view="grid",
 )
 

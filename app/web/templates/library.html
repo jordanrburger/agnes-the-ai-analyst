@@ -2296,7 +2296,11 @@
    sitting among rows whose whole point is that you chose them, reads as a
    member of a set it is not in. Stated up here as a page-level truth, it needs
    no stack control and no filter to make sense of. #}
-{% if library_definitions %}
+{# A named destination shows the Definitions strip only when it is the data
+   destination — metrics and glossary terms are about governed data, not about
+   skills or memory (`show_definitions` in app/web/browse_destinations.py).
+   Unnarrowed /library keeps it, as before. #}
+{% if library_definitions and (destination is none or destination.show_definitions) %}
 {{ definitions_strip(library_definitions) }}
 {% endif %}
 
@@ -2397,7 +2401,7 @@
          field with no landmark of its own is unreachable by landmark navigation. #}
       <div class="fbar__search" role="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
-        <input type="search" id="lib-search" placeholder="Search library…" autocomplete="off" aria-label="Search library">
+        <input type="search" id="lib-search" placeholder="Search {{ (destination.label | lower) if destination else 'library' }}…" autocomplete="off" aria-label="Search {{ (destination.label | lower) if destination else 'library' }}">
       </div>
   
       {# Filter menu — CATEGORIES, each revealing its options in a secondary
@@ -2606,6 +2610,15 @@
          the /store/new upload wizard because a plugin is a zip bundle rather
          than a markdown body; the builder absorbs that difference internally,
          so the menu no longer has to. #}
+      {# Per destination, the menu offers only what lands on THIS page
+         (`add_menu` in app/web/browse_destinations.py): building a skill on the
+         Data packages page would drop the result somewhere the reader is not.
+         Unnarrowed /library (`destination` is none) keeps the whole menu. A
+         destination with nothing to add (Memory) has no button at all. #}
+      {% set _add = destination.add_menu if destination is not none else none %}
+      {% set _ws_any = _add is none or (_add | select("in", ("source", "package", "apps", "build")) | list) %}
+      {% set _me_any = _add is none or (_add | select("in", ("upload", "agent")) | list) %}
+      {% if _add is none or _add %}
       <div class="lib-new">
         <button type="button" class="cc-btn cc-btn--primary lib-new__btn" id="lib-new-btn"
                 aria-haspopup="true" aria-expanded="false">
@@ -2636,13 +2649,14 @@
            plugin, an agent template or a data package reaches other people, while
            an uploaded file is private until it is shared. #}
         <div class="lib-new__group">
-            <div class="lib-new__cap">Create for the workspace</div>
+            {% if _ws_any %}<div class="lib-new__cap">Create for the workspace</div>{% endif %}
             {% if user.is_admin %}
             {# The two "connect" doors come first: New data package and Publish
                external apps both depend on one of these existing already (on a
                fresh instance New data package's table picker is empty until a
                source is connected), so the input a builder needs precedes the
                delivery built from it. #}
+            {% if _add is none or "source" in _add %}
             <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
               <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
@@ -2656,26 +2670,30 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
               <span>Connect a tool server<small>Tools an agent can call{% if data_apps_enabled() %}, and any apps it lists{% endif %}</small></span>
             </a>
+            {% endif %}{# /source #}
             {# A data package is the unit governed data reaches analysts through,
                so authoring one is an instance decision. Opens the same shared
                drawer /admin/data-packages does. Ordered after "Connect a
                source" / "Connect a tool server" — a package depends on having
                something connected first. #}
+            {% if _add is none or "package" in _add %}
             <button type="button" class="lib-new__item" role="menuitem" data-new-package>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/></svg>
               <span>New data package<small>Governed tables analysts can query</small></span>
             </button>
+            {% endif %}{# /package #}
             {# Two doors to the same room ON PURPOSE, because they are two
                errands: publishing apps while you connect the server that lists
                them is the MCP builder's last section, and publishing from a
                server connected weeks ago starts here. Both drive one panel. #}
-            {% if data_apps_enabled() %}
+            {% if data_apps_enabled() and (_add is none or "apps" in _add) %}
             <a class="lib-new__item" href="/admin/linked-apps" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18" /></svg>
               <span>Publish external apps<small>Apps a connected server lists, cataloged here</small></span>
             </a>
             {% endif %}{# data apps off → the flow cannot complete, so it is not offered #}
             {% endif %}
+            {% if _add is none or "build" in _add %}
             <a class="lib-new__item" href="/skills?type=skill" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.2l5.9-.9z" stroke-linejoin="round"/></svg>
               <span>Build a skill<small>A recipe an agent loads on demand</small></span>
@@ -2696,19 +2714,22 @@
               <span>Build an agent template<small>A role others build their own agent from</small></span>
             </a>
             {% endif %}
-            <div class="lib-new__sep"></div>
-            <div class="lib-new__cap">Just for you</div>
+            {% endif %}{# /build #}
+            {% if _ws_any and _me_any %}<div class="lib-new__sep"></div>{% endif %}
+            {% if _me_any %}<div class="lib-new__cap">Just for you</div>{% endif %}
+            {% if _add is none or "upload" in _add %}
             <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
               <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
             </button>
+            {% endif %}{# /upload #}
             {# The agent a user configures for themselves — same blast-radius tier
                as an uploaded file: personal until shared. `?new=1` lands the
                /agents page straight in the builder on a fresh agent (TCRD-281).
                Same `can_agent_profiles` gate as the topnav dropdown, rail row
                and how_it_works.html: with it off, /agents redirects home, so
                the door must not be advertised. #}
-            {% if can_agent_profiles %}
+            {% if can_agent_profiles and (_add is none or "agent" in _add) %}
             <a class="lib-new__item" href="/agents?new=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
               <span>Build an agent<small>An assistant configured for your own use</small></span>
@@ -2718,6 +2739,7 @@
   
         </div>
       </div>
+      {% endif %}{# /_add #}
     </div>
       </div>
 
