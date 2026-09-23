@@ -525,16 +525,18 @@ function renderJourneyPanel() {
       // HIDES the card. It does NOT write milestones.
       //
       // It used to PUT all six steps `true`, which made skipping and finishing
-      // literally the same record: `user_journey_state` is the instrument every
-      // adoption figure is read from (/admin/adoption among them), so a funnel
-      // built on it counted giving up as success and nobody could tell the two
-      // apart afterwards. A checklist you dismissed is not a checklist you
-      // completed, and the data has to be able to say so.
+      // literally the same record. `user_journey_state` is the product's own
+      // account of what each person has actually done — the journey API, the
+      // rail's first paint and the connect page all read it back — so a
+      // dismissal written as six completions could never be told apart from
+      // the real thing afterwards, by the product or by anyone measuring it.
+      // A checklist you dismissed is not a checklist you completed, and the
+      // data has to be able to say so.
       //
-      // Dismissal is therefore a per-browser display preference, exactly as the
-      // admin setup chain's own "Skip setup" already works — same shelf, same
-      // key shape, same honest failure direction (storage unavailable means the
-      // card comes back, never that progress is invented).
+      // Dismissal is therefore a per-browser display preference: a
+      // localStorage flag, failing in the honest direction (storage
+      // unavailable means the card comes back, never that progress is
+      // invented).
       try {
         localStorage.setItem(SKIP_KEY, "1");
       } catch (e) {

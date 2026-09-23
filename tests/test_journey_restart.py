@@ -38,12 +38,12 @@ def test_skip_writes_no_flags_at_all():
     """Inverted, deliberately — this guard used to require the opposite.
 
     "Skip" wrote every milestone `true`, which made a dismissal and a completion
-    the same record in `user_journey_state`. That table is the instrument every
-    adoption figure is read from (/admin/adoption among them), so a funnel built
-    on it counted giving up as success, and afterwards nobody could tell the two
-    apart. The button now hides the card and leaves the record alone; the
-    dismissal is a per-browser preference, the same shelf and shape the admin
-    setup chain's own "Skip setup" has always used.
+    the same record in `user_journey_state`. That table is the product's own
+    account of what each person has done — the journey API, the rail's first
+    paint and the connect page read it back — so once written, giving up and
+    finishing could never be told apart, by the product or by anyone measuring
+    it. The button now hides the card and leaves the record alone; the
+    dismissal is a per-browser preference.
     """
     js = _js()
     handler = js.split('const finishAllBtn = el.querySelector("[data-journey-finish-all]");', 1)[1].split(

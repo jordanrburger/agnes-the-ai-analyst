@@ -11,11 +11,10 @@
   `›` chevron. It opens on hover as well as click, so the nested items are
   demonstrated rather than advertised, and its menu opens beside the row at both
   rail widths.
-- **Your setup progress is an ordinary row that expands in place.** It was a
-  two-line tinted card whose checklist floated above the column, covering your
-  conversations; it is now a single-line row on the same ladder as Library and
-  Agents, and the steps open beneath it inside the sidebar. The conversation
-  list gives up the space, so the account block never moves.
+- **Your setup progress is an ordinary row.** It was a two-line tinted card
+  whose checklist floated above the column, covering your conversations; it is
+  now a single-line row on the same ladder as Library and Agents, and its
+  checklist opens beside the sidebar, the same way the Help menu does.
 - **Your setup progress sits directly above the account block**, with the other
   thing in the column that is about you, instead of against Admin.
 - **Sidebar navigation is grouped instead of flat.** The rail now reads as three
@@ -24,11 +23,9 @@
   away — Library · Agents · Take Agnes to your tools, then Admin, then help and
   your account. "Take Agnes to your tools" moved out of the foot and in with the
   other destinations it belongs to.
-- **Support has one home: a `?` button in the bottom-left corner.** It opens a
-  menu upward with "Report a problem" and "My reports", then — behind a divider
-  — "How Agnes works", "What's new", "Start over onboarding" and "Show setup
-  checklist". Press `?` from anywhere to open it (suppressed while you are
-  typing).
+- **Support has one home: the Help row.** Its menu holds "Report a problem" and
+  "My reports", then — behind a divider — "How Agnes works", "News" and "Start
+  over onboarding".
 - **"Report a problem" appears once.** It used to be both a rail row and an
   account-menu item, two doors onto the same dialog.
 - **The account menu is account and identity only** — Profile, Change password,
@@ -45,9 +42,8 @@
   values.
 
 - **Restarting onboarding no longer stacks two cards.** "Start over onboarding"
-  and "Show setup checklist" each closed the account menu by name — the menu
-  they no longer live in — so the checklist opened on top of the still-open `?`
-  menu instead of replacing it.
+  closed the account menu by name — the menu it no longer lives in — so the
+  checklist opened on top of the still-open Help menu instead of replacing it.
 
 - **The collapsed rail can reach your conversations again.** The Chats icon in
   the 56px strip now opens the recent-chats list as a flyout beside the rail —

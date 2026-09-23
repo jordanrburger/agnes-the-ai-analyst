@@ -7,9 +7,7 @@
   retired milestones are still recorded, just no longer counted.
 - **Skipping onboarding no longer records it as completed.** "Skip" wrote every
   milestone as done, so a dismissal and a real completion were the same record
-  in the table every adoption figure is read from. It hides the card now and
-  leaves your progress alone — the same way the admin setup checklist has always
-  worked.
+  of what you had done. It hides the card now and leaves your progress alone.
 - **"Ask your first question" now ticks wherever you ask it.** The milestone was
   written only by the web chat, so a question asked from Slack, the CLI, MCP or
   the agent API left the checklist telling you to ask your first question

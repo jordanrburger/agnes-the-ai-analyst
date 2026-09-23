@@ -3633,12 +3633,14 @@ html[data-ui-layout="rail"] .rail-overflow {
         top: calc(100% + 8px);
     }
 
-    /* The Help row — between the onboarding slot and the profile, the same
-       neighbours it has in the column. Its zone rule (border-top, the extra
-       top padding) marks off the foot's last group in a column; in a row of
+    /* The Help row — ahead of the onboarding slot (`.rail-setup` at the
+       flex default, `.rail-getstarted` at 8) and the profile (11), so the
+       bar reads Help · your setup · you, left to right, in the order the
+       column reads top to bottom. Its zone rule (border-top, the extra top
+       padding) marks off the foot's last group in a column; in a row of
        icons it would draw a line above one item, so both go. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
-        order: 9;
+        order: -1;
         flex: 0 0 auto;
         margin: 0;
         padding: 0;
@@ -4042,20 +4044,21 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
    needs anyway, to beat `.app-user-menu-item`'s own `display: block` in
    style-custom.css. */
 /* ── The analyst card, dismissed ──────────────────────────────────────────
-   Mirrors the admin chain's own dismissal directly below, and for the reason
-   that pattern was right in the first place: "I do not want to see this" is a
-   display preference, not a claim about what the caller has done.
+   "I do not want to see this" is a display preference, not a claim about what
+   the caller has done, so it is a per-browser flag rather than a write to the
+   journey record.
 
    This card used to be dismissed by writing all six milestones `true`, which
    made a dismissal indistinguishable from a completion in
-   `user_journey_state` — the table every adoption figure is read from. The flag
-   moved here so the data can tell the difference.
+   `user_journey_state` — the record the journey API and the rail's first paint
+   read back as what the caller has done. The flag moved here so the record can
+   tell the difference.
 
-   Per browser, like the chain's, and failing toward SHOWING the card if
-   storage throws: a checklist that reappears is a smaller harm than progress
-   that was never made. `js/chat_onboarding.js` owns the write; the inline
-   script in `_app_rail.html` stamps it before first paint so a dismissed card
-   never flashes. */
+   Failing toward SHOWING the card if storage throws: a checklist that
+   reappears is a smaller harm than progress that was never made.
+   `js/chat_onboarding.js` owns the write; the inline script in
+   `_app_rail.html` stamps it before first paint so a dismissed card never
+   flashes. */
 html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {
     display: none;
 }
