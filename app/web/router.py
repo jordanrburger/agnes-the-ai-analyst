@@ -6887,6 +6887,12 @@ async def view_as_enter(
         params={"target_user_id": str(target["id"])},
         result="success",
     )
+    # The artifacts reader host keeps its own session and cannot see this
+    # mode start; tell it, so a reader session this admin already holds is
+    # re-issued (as the viewed-as person) instead of answering as the admin.
+    from app.artifacts.reader_auth import note_view_as_change
+
+    note_view_as_change(str(user["id"]))
 
     destination = safe_internal_path(next, "/")
     response = RedirectResponse(url=destination, status_code=303)
@@ -6956,6 +6962,13 @@ async def view_as_exit(
             params={"target_user_id": ticket.target_user_id},
             result="success",
         )
+    if ticket is not None:
+        # Same as on entry: the reader-host session minted during the mode
+        # must not outlive it. Only a validly signed ticket reaches here, and
+        # the only effect is a fresh sign-in on the reader host.
+        from app.artifacts.reader_auth import note_view_as_change
+
+        note_view_as_change(ticket.viewer_user_id)
 
     # Back to where the admin STARTED, not to the page they happened to stop
     # on: they left the Access page to answer a question about one person, so

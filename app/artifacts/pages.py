@@ -565,7 +565,110 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
     )
 
 
-def reader_menu_script_tag(share_id: str, *, readership_enabled: bool = False) -> str:
+#: What a browser is told for each status an error page can carry. The
+#: reader host never names WHY a link does not open (a missing artifact and
+#: one not shared with this person read the same), so the copy is per status.
+_ERROR_COPY: dict[int, tuple[str, str, str]] = {
+    404: (
+        "not found",
+        "Nothing to read here",
+        (
+            "This link does not open an artifact for you. It may have been deleted or moved "
+            "to the trash, or it is not shared with the account you are signed in with."
+        ),
+    ),
+    403: (
+        "not allowed",
+        "This is not open to you",
+        "You can read this artifact, but not do what was just asked of it.",
+    ),
+}
+
+
+def error_page(status_code: int, message: str = "", *, signed_in: bool = False) -> str:
+    """The reader host's own error page for a browser navigation.
+
+    A browser that opened a link used to get the raw ``{"error": ...}`` JSON,
+    or — for an error raised outside the reader routes — the MAIN origin's
+    error page, whose stylesheets and scripts do not exist on this host and
+    rendered as unstyled text. ``message`` is the raise site's own sentence,
+    shown under the general copy; it never names more than the JSON did.
+    """
+    rule, heading, text = _ERROR_COPY.get(
+        status_code, ("error", "Something went wrong", "This request could not be completed.")
+    )
+    detail = f'<p class="hint">{html.escape(message)}</p>' if message else ""
+    sign_out = (
+        '<p class="hint">Reading as a different person than you expected? '
+        '<a href="/_signout">Sign out of this reader host</a> and open the link again.</p>'
+        if signed_in
+        else ""
+    )
+    return _page(
+        heading,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">{html.escape(rule)}</div>
+<div class="card">
+<h1>{html.escape(heading)}</h1>
+<p>{html.escape(text)}</p>
+{detail}
+{sign_out}
+</div>
+</div>""",
+    )
+
+
+def sign_out_page(*, csrf_token: str, next_path: str, signed_in: bool, done: bool = False) -> str:
+    """Confirm, then report, signing this browser out of the reader host.
+
+    The reader host keeps its own session (``pub_session``), separate from the
+    main origin's. Signing out here ends only that one; the next instance-only
+    link signs in again through the main origin, and a public link reads as
+    an anonymous visitor.
+    """
+    back = (
+        f'<a class="btn btn-wide" href="{html.escape(next_path, quote=True)}">Back to the document</a>'
+        if next_path
+        else ""
+    )
+    if done or not signed_in:
+        return _page(
+            "Signed out",
+            _CONTROLS_CSS + _UNLOCK_CSS,
+            f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>You are signed out here</h1>
+<p>This browser holds no reader session on this host. A public link now reads as an
+anonymous visitor; a link shared with members asks you to sign in again.</p>
+{back}
+</div>
+</div>""",
+        )
+    return _page(
+        "Sign out of the reader host",
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>Sign out of the reader host?</h1>
+<p>This ends your reader session on this host only. Your Agnes session on the main
+site is not affected.</p>
+<form method="post" action="/_signout">
+<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
+<input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">
+<button type="submit" class="btn btn-primary btn-wide">Sign out</button>
+</form>
+{back}
+</div>
+</div>""",
+    )
+
+
+def reader_menu_script_tag(
+    share_id: str, *, readership_enabled: bool = False, signed_in: bool = False, view_as: bool = False
+) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
     Deliberately a ``<script src>`` and not markup: the stored object is never
@@ -577,11 +680,17 @@ def reader_menu_script_tag(share_id: str, *, readership_enabled: bool = False) -
     ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
     "Reads are recorded" in the About row — the page never silently records
     a read without saying so somewhere a reader can find it.
+
+    ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
+    session this is and offer to end it (``/_signout``). Neither names the
+    person: the document around this tag is the author's.
     """
     return (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
+        f' data-signed-in="{"1" if signed_in else "0"}"'
+        f' data-view-as="{"1" if view_as else "0"}"'
         "></script>"
     )
 
@@ -806,6 +915,7 @@ def review_page(
     comments_open: bool,
     signed_in: bool,
     base_url: str = "",
+    closed_note: str = "Comments are closed for you on this artifact.",
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -819,6 +929,9 @@ def review_page(
     ``signed_in`` only chooses which banner shows; the server
     has already decided what the caller may do, and ``review.js`` learns the
     truth from the API's own answers rather than from these flags.
+    ``comments_open`` decides only the FIRST paint: with it off, the
+    passage hint and the composers start hidden and ``closed_note`` shows in
+    their place, so a reader who may not comment is never invited to.
     """
     safe_id = html.escape(share_id, quote=True)
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
@@ -843,6 +956,7 @@ def review_page(
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>
 <h2>comment</h2>
+<p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>
 <label for="rv-comment">Your comment</label>
@@ -854,7 +968,7 @@ def review_page(
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
 </div>
-<p class="rv-hint" id="rv-hint">Select any text in the document to comment
+<p class="rv-hint" id="rv-hint"{"" if comments_open else " hidden"}>Select any text in the document to comment
 on a passage, or write a comment on the whole document below. Passage
 comments stay attached to the version they were made on, so one made on an
 older version may no longer match this text.</p>
@@ -869,8 +983,6 @@ older version may no longer match this text.</p>
 </div>
 <h2>threads</h2>
 <div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
-<p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>
-Commenting is not open to you here.</p>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
 <ul class="rv-threads" id="rv-threads"></ul>

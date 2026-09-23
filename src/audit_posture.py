@@ -899,6 +899,10 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
+    # Signing out of the reader host ends a session the handoff started, so
+    # it carries the matching auth action (written by the handler, only when
+    # there was a session to end).
+    "POST /_pub/_signout": "artifact.viewer_session.end",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",
@@ -1858,6 +1862,8 @@ READ_POSTURE: dict[str, str] = {
     # handler writes that row itself (with the host, never the code or the
     # nonce).
     "GET /_pub/_handoff": "artifact.viewer_session",
+    # The sign-out confirmation page: a form, nothing read.
+    "GET /_pub/_signout": "exempt:ui_support",
     # -- app.web.router (artifacts handoff, main origin) ----------------
     # Step 2 of the handoff only MINTS a 60-second code. The row worth having
     # is written where the outcome is known -- at redemption on the host,

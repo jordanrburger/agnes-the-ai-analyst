@@ -392,6 +392,8 @@
       canComment = !!(data && data.may_comment);
       canModerate = !!(data && data.may_moderate);
       show($("rv-doc-composer"), canComment);
+      show($("rv-hint"), canComment);
+      if (!canComment) { closeComposer(); }
       renderThreads();
       sendAnchors();
     }, function (err) {
@@ -500,7 +502,10 @@
     if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
-      if (picked) { openComposer(picked); }
+      /* A reader who may not comment gets no composer at all: opening one
+         and refusing only on "Comment" asked for text that could never be
+         sent. The "closed" note in its place says why. */
+      if (picked && canComment) { openComposer(picked); }
       return;
     }
     if (data.type === "pub-open" && typeof data.tid === "string") { focusThread(data.tid); }

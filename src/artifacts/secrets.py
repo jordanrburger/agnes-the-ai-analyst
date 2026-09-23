@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import hashlib
 import secrets as _secrets
+import time
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -119,19 +121,47 @@ def verify_secret(hashed: str, value: str) -> bool:
 VIEW_AS_CLAIM = "view_as"
 
 
+#: The admin whose view-as a :data:`VIEW_AS_CLAIM` session was minted under.
+VIEW_AS_VIEWER_CLAIM = "view_as_viewer"
+
+#: When the session was minted, in MILLISECONDS. ``iat`` has one-second
+#: resolution, too coarse to order a session against a view-as change made
+#: in the same second (``app.artifacts.reader_auth.session_is_stale``).
+ISSUED_MS_CLAIM = "iat_ms"
+
+
+@dataclass(frozen=True)
+class ViewerSession:
+    """What a valid viewer cookie attests."""
+
+    user_id: str
+    view_as: bool
+    #: The admin who was viewing as ``user_id``; ``None`` on an ordinary
+    #: session (and on a view-as cookie minted before the claim existed).
+    viewer_user_id: str | None
+    issued_ms: int
+
+
 def mint_viewer_cookie(
-    user_id: str, host: str, ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS, *, view_as: bool = False
+    user_id: str,
+    host: str,
+    ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS,
+    *,
+    view_as: bool = False,
+    viewer_user_id: str | None = None,
 ) -> str:
     """Prove "this browser is ``user_id``" to the reader host, for ``ttl_s``.
 
     Bound to ``host`` through :data:`HOST_CLAIM`: a cookie minted for one
     instance's artifacts host is not accepted by another's, even with a
     shared signing key. ``view_as`` makes it a read-only session (see
-    :data:`VIEW_AS_CLAIM`).
+    :data:`VIEW_AS_CLAIM`); ``viewer_user_id`` names the admin behind it.
     """
-    claims: dict[str, Any] = {HOST_CLAIM: host}
+    claims: dict[str, Any] = {HOST_CLAIM: host, ISSUED_MS_CLAIM: int(time.time() * 1000)}
     if view_as:
         claims[VIEW_AS_CLAIM] = True
+        if viewer_user_id:
+            claims[VIEW_AS_VIEWER_CLAIM] = str(viewer_user_id)
     return create_access_token(
         user_id,
         "",
@@ -141,15 +171,31 @@ def mint_viewer_cookie(
     )
 
 
-def read_viewer_session(value: str, host: str) -> tuple[str, bool] | None:
-    """``(user_id, is_view_as)`` for a valid viewer cookie, or ``None``."""
+def read_viewer_claims(value: str, host: str) -> ViewerSession | None:
+    """The full :class:`ViewerSession` of a valid viewer cookie, or ``None``."""
     payload = _payload(value, VIEWER_TOKEN_TYPE)
     if payload is None or payload.get(HOST_CLAIM) != host:
         return None
     subject = payload.get("sub")
     if not subject:
         return None
-    return str(subject), bool(payload.get(VIEW_AS_CLAIM))
+    try:
+        issued_ms = int(payload.get(ISSUED_MS_CLAIM) or int(payload.get("iat") or 0) * 1000)
+    except (TypeError, ValueError):
+        issued_ms = 0
+    viewer = payload.get(VIEW_AS_VIEWER_CLAIM)
+    return ViewerSession(
+        user_id=str(subject),
+        view_as=bool(payload.get(VIEW_AS_CLAIM)),
+        viewer_user_id=str(viewer) if viewer else None,
+        issued_ms=issued_ms,
+    )
+
+
+def read_viewer_session(value: str, host: str) -> tuple[str, bool] | None:
+    """``(user_id, is_view_as)`` for a valid viewer cookie, or ``None``."""
+    session = read_viewer_claims(value, host)
+    return (session.user_id, session.view_as) if session else None
 
 
 def read_viewer_cookie(value: str, host: str) -> str | None:

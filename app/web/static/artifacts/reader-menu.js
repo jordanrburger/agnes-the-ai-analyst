@@ -183,6 +183,8 @@
   if (!script) { return; }
   var share = String(script.getAttribute("data-share") || "");
   var readershipOn = script.getAttribute("data-readership") === "1";
+  var signedIn = script.getAttribute("data-signed-in") === "1";
+  var viewAs = script.getAttribute("data-view-as") === "1";
   if (!share) { return; }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
@@ -353,6 +355,21 @@
     link("/llms.txt", "About artifacts"),
     aboutNote
   );
+
+  /* This host keeps its own sign-in, apart from the main site's. Say so, and
+     offer the way out: without it a browser that was ever signed in here
+     (or signed in while an admin was viewing as someone) cannot read a
+     public link as an anonymous visitor again. */
+  if (signedIn) {
+    item(
+      link("/_signout?next=" + encodeURIComponent(base), "Sign out of the reader host"),
+      viewAs
+        ? "You are reading as the person an admin is viewing as, read-only. " +
+          "Signing out here ends this reader session only."
+        : "You are signed in on this reader host. Signing out ends this " +
+          "reader session only, not your Agnes session."
+    );
+  }
 
   var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the artifact's settings.");
   panel.appendChild(foot);

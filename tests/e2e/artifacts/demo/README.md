@@ -95,16 +95,23 @@ window per person:
    (`https://hub.localhost/p/...`). The reader host sends you through the
    sign-in handoff on the main origin, which answers as the viewed-as person,
    so the reader host signs you in as them, read-only, until view-as ends.
-3. To switch person, close the private window and start a new one.
+3. To switch person, exit view-as (banner) and view as the next person; the
+   next reader link signs in again as them. Starting, switching or ending
+   view-as makes every reader-host session of that admin stale, so the reader
+   host never keeps answering as the previous person.
 
 The reader-host session view-as produces is read-only, like view-as itself:
 reads, live data and a viewer-mode refresh work, while comments and
 a refresh of a shared dashboard answer `403 view_as_read_only`. It expires
 with the view-as ticket (30 minutes). Make those writes as yourself (the admin).
 
-**Anonymous:** a fresh private window opening the reader link directly (no
-view-as). A public artifact reads; an instance-only one sends you to sign in,
-which in dev mode lands as the admin.
+**Anonymous:** open the reader link with no reader-host session. Private
+windows of one browser share their cookies until the LAST one is closed, so a
+session from an earlier test may still be there: open the reader menu (the
+`?` button) and choose **Sign out of the reader host** (or go to
+`https://hub.localhost/_signout`). A public artifact then reads as an
+anonymous visitor; an instance-only one sends you to sign in, which in dev
+mode lands as the admin.
 
 **From a script:** `demo_common.mint_user_pat("bob@example.com")` mints a
 7-day PAT for a demo user through the app's own PAT code, via `docker compose

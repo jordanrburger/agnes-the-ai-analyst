@@ -88,7 +88,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.auth.rate_limit import limiter
-from src.artifacts.errors import NotFound, ArtifactError
+from src.artifacts.errors import ArtifactError, NotFound
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -242,11 +242,31 @@ class _ReaderRoute(APIRoute):
                 apply_chrome_headers(response)
                 return response
             except ArtifactError as exc:
+                if request.method == "GET" and _challenge_format(request, document=document) == "html":
+                    # A person who followed a link gets a page, not the JSON
+                    # body (``{"error":"not_found",...}``) a script expects.
+                    return reader_error_response(request, exc.status, exc.message)
                 response = JSONResponse(exc.as_dict(), status_code=exc.status)
                 apply_chrome_headers(response)
                 return response
 
         return handler
+
+
+def reader_error_response(request: Request, status_code: int, message: str = "") -> Response:
+    """The reader host's HTML error page, with the host's own headers.
+
+    Also used by the app-wide HTTP-exception handler for any error raised on
+    this host outside a reader route (``app/main.py``): the main origin's
+    error page links stylesheets and scripts this host does not serve.
+    """
+    response = HTMLResponse(
+        pages.error_page(status_code, message, signed_in=bool(request.cookies.get(VIEWER_COOKIE))),
+        status_code=status_code,
+    )
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    return response
 
 
 router = APIRouter(prefix=INTERNAL_PREFIX, include_in_schema=False, route_class=_ReaderRoute)
@@ -442,7 +462,22 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
+    _allow_own_form_origin(response)
     return response
+
+
+def _allow_own_form_origin(response: Response) -> None:
+    """Let this page's own form POST carry its ``Origin``.
+
+    The chrome headers set ``Referrer-Policy: no-referrer``, and under that
+    policy a browser sends ``Origin: null`` on a form submission — even a
+    same-origin one (Fetch, "serializing a request origin"). The reader
+    host refuses every ``Origin: null`` write (``OriginRefused``, spec §8.1),
+    so the unlock form was refused on every real browser: the reader got the
+    403 page with no styles instead of the document. ``same-origin`` sends
+    the origin (and a referrer) to this host only, never to another site.
+    """
+    response.headers["referrer-policy"] = "same-origin"
 
 
 def _embed_gate_response(request: Request, share_id: str, reason: str) -> Response:
@@ -1222,7 +1257,13 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     response = RedirectResponse(f"/p/{share_id}", status_code=302)
     response.set_cookie(
         VIEWER_COOKIE,
-        mint_viewer_cookie(user_id, _host(), ttl_s, view_as=bool(view_as)),
+        mint_viewer_cookie(
+            user_id,
+            _host(),
+            ttl_s,
+            view_as=bool(view_as),
+            viewer_user_id=str(view_as.get("viewer_user_id") or "") if view_as else None,
+        ),
         max_age=ttl_s,
         httponly=True,
         secure=request.url.scheme == "https",
@@ -1237,6 +1278,80 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         resource=f"artifact:{share_id}",
         params={"host": _host(), "view_as": bool(view_as)},
     )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# sign-out (the reader host's own session only)
+# ---------------------------------------------------------------------------
+
+#: Where a sign-out may return to: a document on this host, nothing else.
+_SIGN_OUT_NEXT_RE = re.compile(r"^/p/[A-Za-z0-9_-]{1,64}(/review)?$")
+
+
+def _sign_out_next(value: str) -> str:
+    return value if _SIGN_OUT_NEXT_RE.fullmatch(value or "") else ""
+
+
+def _signed_in_here(request: Request) -> bool:
+    from src.artifacts.secrets import read_viewer_claims
+
+    return read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host()) is not None
+
+
+@router.get("/_signout", dependencies=[Depends(_require_host_scope)])
+def sign_out_confirm(request: Request, next: str = "") -> Response:
+    """Confirm signing this browser out of the reader host.
+
+    A page with a POST form rather than a GET that signs out: the reader host
+    never changes state on a GET (security playbook), and a link in an
+    author's document could otherwise sign a reader out on sight. The menu's
+    "Sign out of the reader host" row links here.
+    """
+    token = mint_csrf(request)
+    response = HTMLResponse(
+        pages.sign_out_page(csrf_token=token, next_path=_sign_out_next(next), signed_in=_signed_in_here(request))
+    )
+    set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    _allow_own_form_origin(response)
+    return response
+
+
+@router.post("/_signout", dependencies=[Depends(_require_host_scope)])
+def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form("")) -> Response:
+    """End this browser's reader-host session (``pub_session``).
+
+    Only this host's cookie: the main origin's session is not reachable from
+    here, by design. Useful in production (a shared computer, switching
+    accounts) and the way to read a public link as an anonymous visitor on a
+    local ``LOCAL_DEV_MODE`` stack, where the main origin signs every
+    browser in as the dev admin and any earlier handoff left that session
+    here. CSRF-gated like the unlock form; ``Origin: null`` refused like
+    every reader-host write.
+    """
+    from src.artifacts.secrets import read_viewer_claims
+
+    if (request.headers.get("origin") or "").strip().lower() == "null":
+        return reader_error_response(request, 403, "This sign-out did not come from this site.")
+    if not csrf_ok(request, csrf_token):
+        return reader_error_response(request, 403, "This sign-out form expired. Open it again.")
+    session = read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host())
+    response = HTMLResponse(
+        pages.sign_out_page(csrf_token="", next_path=_sign_out_next(next), signed_in=False, done=True)
+    )
+    response.delete_cookie(VIEWER_COOKIE, path="/", secure=request.url.scheme == "https", httponly=True)
+    response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    if session is not None:
+        log_safe(
+            user_id=session.user_id,
+            action="artifact.viewer_session.end",
+            resource=f"host:{_host()}",
+            params={"host": _host(), "view_as": session.view_as},
+        )
     return response
 
 
@@ -1262,7 +1377,12 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
-    tag = pages.reader_menu_script_tag(str(pub["share_id"]), readership_enabled=bool(pub.get("readership_enabled")))
+    tag = pages.reader_menu_script_tag(
+        str(pub["share_id"]),
+        readership_enabled=bool(pub.get("readership_enabled")),
+        signed_in=ctx.actor is not None,
+        view_as=ctx.read_only,
+    )
     return ("\n" + tag).encode("utf-8")
 
 
@@ -1833,8 +1953,6 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     reaches a locked document from here needs the token in hand when the
     unlock panel appears — the unlock page is not the only issuer.
     """
-    from app.artifacts.access import may_comment
-
     number = v if v is not None else ctx.artifact.get("head_version")
     if number is not None:
         # Same visibility gate as the frame, the version page and the
@@ -1848,9 +1966,16 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             ctx.share_id,
             str(ctx.artifact["title"]),
             version=v if v is not None else ctx.artifact.get("head_version"),
-            comments_open=ctx.actor is not None and may_comment(ctx.level, ctx.artifact),
+            comments_open=_may_comment_now(ctx),
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
+            closed_note=(
+                "You are viewing as another person, read-only: comments are closed."
+                if ctx.read_only
+                else "Comments are closed for you on this artifact."
+                if ctx.actor is not None
+                else "Sign in to this Agnes instance to comment."
+            ),
         )
     )
     set_csrf_cookie(response, request, token)
@@ -1861,6 +1986,26 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
 # ---------------------------------------------------------------------------
 # comments (same service methods as the main API)
 # ---------------------------------------------------------------------------
+
+
+def _may_comment_now(ctx: ReaderContext) -> bool:
+    """Whether this reader may write a comment right now.
+
+    The service's own rule (``list_comments``' ``may_comment``: a signed-in
+    reader, :func:`app.artifacts.access.may_comment`, and an artifact that is
+    not Final or in the trash) plus the reader host's one addition: a view-as
+    reader session is read-only, so its comments would be refused anyway.
+    The review page's first paint and the ``/comments`` answer ``review.js``
+    reads both come from here, so they cannot disagree.
+    """
+    from app.artifacts.access import may_comment
+
+    return (
+        ctx.actor is not None
+        and not ctx.read_only
+        and may_comment(ctx.level, ctx.artifact)
+        and ctx.artifact.get("status") not in ("final", "trashed")
+    )
 
 
 def _visible_threads(ctx: ReaderContext) -> list[dict]:
@@ -1884,7 +2029,7 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "comments_visible": bool(ctx.artifact.get("comments_visible", True)),
             "scope": out["scope"],
             "counts": out["counts"],
-            "may_comment": out["may_comment"],
+            "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
             "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id")),
         }

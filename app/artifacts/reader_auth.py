@@ -65,7 +65,7 @@ from src.artifacts.secrets import (
     password_active,
     read_data_token,
     read_unlock_cookie,
-    read_viewer_session,
+    read_viewer_claims,
 )
 
 #: The viewer cookie the handoff mints. Host-only (no ``Domain=``), so it
@@ -218,6 +218,8 @@ class _Credentials:
     level: str | None = None
     user: Any = field(default=None, repr=False)
     read_only: bool = False
+    #: The browser holds a reader session that a view-as change made stale.
+    stale: bool = False
 
 
 def view_as_read_only_error() -> Exception:
@@ -270,27 +272,90 @@ def _artifacts_host() -> str:
     return (artifacts_config().get("host") or "").strip().lower().rstrip(".")
 
 
+#: Coordination key prefix for "when did this admin last start or end a
+#: view-as" (milliseconds). See :func:`note_view_as_change`.
+_VIEW_AS_EPOCH_PREFIX = "artifacts:view-as-epoch:"
+
+
+def note_view_as_change(viewer_user_id: str) -> None:
+    """Record that ``viewer_user_id`` just started or ended an admin view-as.
+
+    The reader host cannot see the main origin's cookies — that is the whole
+    point of its separate session — so it cannot tell on its own that the
+    browser holding a ``pub_session`` has since entered or left view-as. It
+    used to keep answering as whoever the session named: an admin who had
+    opened any artifact before viewing as Bob kept reading as themselves
+    (Bob "saw" an artifact he has no access to), and a view-as session kept
+    reading as the PREVIOUS person after switching. This timestamp, in the
+    shared coordination backend both origins already use for the handoff,
+    makes every reader session this admin holds — their own, or one minted
+    under a view-as of theirs — older than the change, and an older session
+    is sent through the handoff again, which answers for the CURRENT mode.
+
+    Best effort: a coordination outage must not stop view-as itself. Kept
+    for the longest a viewer session can live, after which no session that
+    predates it can exist.
+    """
+    import time as _time
+
+    try:
+        from app.coordination.factory import coordination
+        from src.artifacts.secrets import DEFAULT_COOKIE_TTL_SECONDS
+
+        coordination().kv_set(
+            _VIEW_AS_EPOCH_PREFIX + str(viewer_user_id),
+            str(int(_time.time() * 1000)),
+            ttl_s=DEFAULT_COOKIE_TTL_SECONDS,
+        )
+    except Exception:  # see the docstring: never break view-as
+        import logging
+
+        logging.getLogger(__name__).warning("could not record a view-as change for the reader host", exc_info=True)
+
+
+def _view_as_epoch_ms(viewer_user_id: str) -> int:
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_VIEW_AS_EPOCH_PREFIX + str(viewer_user_id))
+        return int(raw) if raw else 0
+    except Exception:  # noqa: BLE001 — unknown reads as "no change recorded"
+        return 0
+
+
+def session_is_stale(session: Any) -> bool:
+    """Whether a view-as change happened after this viewer session was minted.
+
+    The admin to ask about is the one behind the session: the viewer of a
+    view-as session, or the subject of an ordinary one (only an admin can
+    have a recorded change, so for everyone else this is one cache miss).
+    """
+    admin_id = session.viewer_user_id if session.view_as else session.user_id
+    if not admin_id:
+        return False
+    return _view_as_epoch_ms(admin_id) >= int(session.issued_ms or 0)
+
+
+def _current_session(request: Request, host: str) -> Any:
+    """The valid ``pub_session`` claims, or ``None`` (no cookie, a bad one)."""
+    token = request.cookies.get(VIEWER_COOKIE)
+    return read_viewer_claims(token, host) if token else None
+
+
 def _viewer_user(request: Request, host: str) -> Any:
-    """The user the ``pub_session`` cookie attests, or ``None``.
+    """The user the ``pub_session`` cookie attests, if it is still current.
 
     Note what is NOT consulted: ``request.cookies["access_token"]``. See the
     module docstring — this is the single most important line in the file.
+    A session a view-as change made stale (:func:`session_is_stale`) attests
+    nobody: :func:`_credentials` sends that browser through the handoff.
     """
-    token = request.cookies.get(VIEWER_COOKIE)
-    if not token:
-        return None
-    session = read_viewer_session(token, host)
-    if not session:
+    session = _current_session(request, host)
+    if session is None or session_is_stale(session):
         return None
     from src.repositories import users_repo
 
-    return users_repo().get_by_id(session[0])
-
-
-def _viewer_is_view_as(request: Request, host: str) -> bool:
-    """Whether the ``pub_session`` cookie was minted during admin view-as."""
-    session = read_viewer_session(request.cookies.get(VIEWER_COOKIE) or "", host)
-    return bool(session and session[1])
+    return users_repo().get_by_id(session.user_id)
 
 
 def _pat_user(request: Request) -> Any:
@@ -309,8 +374,9 @@ def _pat_user(request: Request) -> Any:
 
 def _credentials(request: Request, artifact: dict) -> _Credentials:
     host = _artifacts_host()
+    session = _current_session(request, host)
     user = _viewer_user(request, host)
-    read_only = user is not None and _viewer_is_view_as(request, host)
+    read_only = user is not None and bool(session and session.view_as)
     if user is None:
         user = _pat_user(request)
     if user is not None:
@@ -323,7 +389,7 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
 
         return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
 
-    return _Credentials()
+    return _Credentials(stale=session is not None and session_is_stale(session))
 
 
 def _password_satisfied(request: Request, artifact: dict) -> bool:
@@ -383,6 +449,19 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
             nonce=nonce,
             location=_handoff_location(str(artifact["share_id"]), nonce),
         )
+    if credentials.stale and credentials.actor is None:
+        # A browser that WAS signed in here, under a view-as state that has
+        # since changed, is signed in again rather than silently read as
+        # anonymous: on a public link that would show the wrong person's
+        # view as surely as the stale session would. Without a main-origin
+        # URL there is nowhere to send it, and the public read stands.
+        nonce = _secrets.token_urlsafe(32)
+        try:
+            location = _handoff_location(str(artifact["share_id"]), nonce)
+        except HandoffUnavailable:
+            location = ""
+        if location:
+            raise HandoffRequired(share_id=str(artifact["share_id"]), nonce=nonce, location=location)
 
     # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
@@ -678,8 +757,10 @@ __all__ = [
     "csrf_ok",
     "mint_csrf",
     "mint_data_token",
+    "note_view_as_change",
     "reader_level",
     "resolve_reader_context",
+    "session_is_stale",
     "set_csrf_cookie",
     "unlock_cookie_name",
     "verify_data_token",

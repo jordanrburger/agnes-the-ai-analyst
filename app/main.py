@@ -3936,6 +3936,15 @@ def create_app() -> FastAPI:
         """
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
 
+        if request.scope.get("agnes_artifacts_host") and _wants_html(request):
+            # The artifacts reader host serves none of the main origin's
+            # `/static`, has no `/login`, and must not show main-origin chrome:
+            # `error.html` there rendered as an unstyled page (the unlock
+            # form's refusal was the one readers hit). Its own page instead.
+            from app.api.artifacts_reader import reader_error_response
+
+            return reader_error_response(request, exc.status_code)
+
         if exc.status_code == 401 and request.method == "GET" and not path_is_api:
             # A request that arrived on a data-app subdomain cannot be sent to a
             # RELATIVE `/login`: `DataAppSubdomainMiddleware` rewrites EVERY path

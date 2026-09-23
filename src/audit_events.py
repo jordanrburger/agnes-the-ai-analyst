@@ -1796,6 +1796,11 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A one-time handoff code was redeemed on the artifacts host.",
     ),
+    "artifact.viewer_session.end": AuditEvent(
+        "artifact.viewer_session.end",
+        "auth",
+        "A browser signed out of its session on the artifacts host.",
+    ),
     "artifact.embed_code.create": AuditEvent(
         "artifact.embed_code.create",
         "auth",
