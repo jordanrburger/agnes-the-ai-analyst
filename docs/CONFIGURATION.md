@@ -313,6 +313,17 @@ surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
 
+### Agent execution policy
+
+Operator bounds on per-agent execution profiles (sandbox template, egress
+hosts, max turns, tool timeout, per-run USD budget). An owner's
+`PUT /api/v1/agents/{agent_id}/execution-profile` is refused `422` above a
+ceiling or outside an allowlist. See [`agents.md`](agents.md).
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD) | `get_agent_execution_config()` |
+
 ### Session analysis (conversation facet extraction)
 
 See [`session-analysis.md`](session-analysis.md) for the full reference —

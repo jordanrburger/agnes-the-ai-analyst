@@ -73,6 +73,10 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
+    # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
+    "agent_execution_profiles": ["agent_id"],
+    "agent_tool_approvals": ["agent_id", "grant_key"],
+    "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
     "sync_state": ["table_id"],
