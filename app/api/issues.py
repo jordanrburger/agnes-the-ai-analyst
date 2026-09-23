@@ -1159,9 +1159,12 @@ async def delete_comment_upload(
         raise _err(404, "issue_not_found", "no such upload on this issue")
     try:
         if upload.get("removed_at"):
+            # A retry: the row is already removed, so only the unlink is left,
+            # and the rest of a successful delete (audit, re-send) follows.
             repo.finish_local_removal(row["id"], upload_id)
-            return Response(status_code=204)
-        removed = repo.remove_local_upload(row["id"], upload_id)
+            removed = True
+        else:
+            removed = repo.remove_local_upload(row["id"], upload_id)
     except OSError:
         # The row is removed (nothing serves or sends it); only the bytes are
         # left, and the same delete again is the retry.

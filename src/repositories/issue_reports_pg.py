@@ -864,6 +864,22 @@ class IssueReportsPgRepository:
         if not external_ids:
             return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
+        # Remembered on the report, for an upload whose tracker id is not
+        # recorded yet (`mark_upload_external`). A union, and written only
+        # when it grows, so a repeat writes nothing here either.
+        conn.execute(
+            sa.text(
+                """
+                UPDATE issue_reports
+                   SET removed_attachment_ids = ARRAY(
+                           SELECT DISTINCT unnest(COALESCE(removed_attachment_ids, '{}') || CAST(:ids AS text[]))
+                       )
+                 WHERE id = :issue
+                   AND NOT (CAST(:ids AS text[]) <@ COALESCE(removed_attachment_ids, '{}'))
+                """
+            ),
+            params,
+        )
         removed = 0
         files: list[tuple[str, str]] = []
         for table, name_col in (
@@ -1276,14 +1292,32 @@ class IssueReportsPgRepository:
         it then would undo the unlink's re-arm and have the re-filed comment
         name an attachment the new ticket does not hold. Returns whether the
         id was recorded; a refused write leaves the file queued.
+
+        **An id support has already removed is tombstoned as it is recorded.**
+        The removal can arrive while this file's request is still in flight,
+        when the row has no id for it to match; the report remembers every
+        removed id (``removed_attachment_ids``) so the same statement that
+        records the id applies it, and the bytes come off after.
         """
-        return self._ticket_guarded_update(
+        recorded = self._ticket_guarded_update(
             "issue_comment_uploads",
             upload_id,
-            "external_attachment_id = :ext, attempts = 0",
+            "external_attachment_id = :ext, attempts = 0, "
+            "removed_at = COALESCE(removed_at, CASE WHEN EXISTS ("
+            "SELECT 1 FROM issue_reports r WHERE r.id = issue_comment_uploads.issue_id "
+            "AND CAST(:ext AS text) = ANY(r.removed_attachment_ids)) THEN current_timestamp END)",
             {"ext": external_attachment_id},
             issue_key,
         )
+        if recorded:
+            with self._engine.connect() as conn:
+                issue_id = conn.execute(
+                    sa.text("SELECT issue_id FROM issue_comment_uploads WHERE id = :id AND removed_at IS NOT NULL"),
+                    {"id": upload_id},
+                ).scalar()
+            if issue_id is not None:
+                unlink_removed_files(str(issue_id), [("issue_comment_uploads", upload_id)])
+        return recorded
 
     #: How long one delivery's claim lasts. It must outlive the longest
     #: delivery — five files and the comment, each against a 30 s timeout, is

@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -218,6 +218,11 @@ class IssueReport(Base):
     #: `support_sender._SCREENSHOT_GIVE_UP_SECONDS` so a capture that never
     #: arrives costs a delay, never the report.
     screenshot_expected: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    #: Every tracker attachment id support removed from this ticket, as the
+    #: pushes named them: a union, never replaced. Read when an upload records
+    #: its tracker id, so a removal that arrived first still applies.
+    #: Migration ``0143``.
+    removed_attachment_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),

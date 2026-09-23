@@ -421,6 +421,33 @@ class TestASentUploadIsTombstoned:
         assert listed["id"] == up["id"] and listed["filename"] == "console.png"
         assert listed["removed"] is True and listed["deletable"] is False
 
+    def test_a_removal_that_arrives_before_the_id_is_recorded_still_applies(self, state_backend, seeded_app_both):
+        """The file reached the tracker and support removed it while this
+        instance was still waiting for the upload's answer: the push matched
+        nothing then, and recording the id must apply it."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok)
+        assert _remove(c, row["id"], ["26880"]).json()["attachments_removed"] == 0
+
+        assert _repo().mark_upload_external(up["id"], external_attachment_id="26880") is True
+
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["removed_at"] is not None and held["external_attachment_id"] == "26880"
+        assert not _upload_path(row["id"], up["id"]).exists()
+        assert c.get(f"/api/issues/{row['id']}/uploads/{up['id']}", headers=_auth(tok)).status_code == 404
+
+    def test_the_remembered_ids_only_grow(self, state_backend, seeded_app_both):
+        """A stale push carries a subset of the history; it must not make the
+        report forget a newer removal."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        _remove(c, row["id"], ["1", "2"], updated_at="2026-09-10T14:00:00+00:00")
+        _remove(c, row["id"], ["1"], updated_at=T1)
+        [report] = _rows("issue_reports", id=row["id"])
+        assert sorted(report["removed_attachment_ids"]) == ["1", "2"]
+
     def test_an_unsent_upload_is_out_of_a_tombstones_reach(self, state_backend, seeded_app_both):
         """A tombstone names a TRACKER id, and a file the tracker never got
         has none."""
@@ -607,8 +634,14 @@ class TestWhatTheUploaderMayNotDelete:
         assert held["removed_at"] is not None and target.is_file()
         assert c.get(f"/api/issues/{row['id']}/uploads/{up['id']}", headers=_auth(tok)).status_code == 404
 
+        no_send.clear()
         assert _delete(c, tok, row["id"], up["id"]).status_code == 204, "the retry finishes it"
         assert not target.exists()
+        assert no_send == [up["comment_id"]], "and does what a first delete does"
+        # The handler's own row (the failed attempt got the middleware's).
+        assert [
+            r for r in _rows("audit_log", action="issue.comment_upload_delete") if (r["params"] or {}).get("upload_id")
+        ]
         assert _delete(c, tok, row["id"], up["id"]).status_code == 404
 
     def test_a_second_delete_is_not_found(self, state_backend, seeded_app_both, no_send):
