@@ -55,30 +55,68 @@ a second, host-routed router answers `/p/{share_id}` and friends on
   `AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY` through the module's existing
   `runtime_secret_env` mechanism — no bespoke wiring, no manual `gcloud
   secrets` step.
+- On every VM that resolves a reader host, the startup script writes the
+  rest of the configuration into `/opt/agnes/.env` — so a Terraform-managed
+  instance needs **no `instance.yaml` edit**:
+  `AGNES_ARTIFACTS_ENABLED=true`, `AGNES_ARTIFACTS_HOST`, and the
+  `AGNES_ARTIFACTS_OBJECT_STORE_*` settings (bucket, the GCS S3-interop
+  endpoint, `region: auto`, the two `*_KEY_ENV` names above, and a
+  **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
+  one bucket never share object keys).
+
+Which VM gets a reader host: the module-wide `artifacts_host` applies to
+the **prod VM only** (a module call's variables reach every VM, and two VMs
+cannot both answer one hostname). A dev VM opts in with its own
+`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
+value. Plan fails when Artifacts is enabled with no host anywhere, when two
+VMs resolve the same host, or when a VM's host equals its `domain` /
+`domain_alias`.
 
 ```hcl
 module "customer" {
   # ...
   artifacts_enabled = true
-  artifacts_host     = "hub.agnes.example.com"
+  artifacts_host    = "hub.agnes.example.com"      # prod
+  dev_instances = [{
+    name           = "agnes-dev"
+    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+  }]
 }
 ```
 
-`artifacts_host` is echoed back through the `artifacts_host` output —
-copy it into `config/instance.yaml`'s `artifacts.host` below. The module
-does **not** manage DNS for any hostname (not even the primary `domain`);
-DNS is operator-managed the same way the main domain already is.
+The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The module does **not** manage DNS for any hostname (not even the primary
+`domain`); DNS is operator-managed the same way the main domain already is.
+
+The startup script is `ignore_changes` on an existing VM, so turning this on
+for a running instance takes a `terraform apply -replace=
+'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
+or the same `.env` lines added by hand.
 
 ### 2. DNS and TLS
 
-Point `artifacts.host` (e.g. `hub.agnes.example.com`) at the instance —
+Point the reader host (e.g. `hub.agnes.example.com`) at the instance —
 either its own A/CNAME record, or a subdomain already covered by an existing
 wildcard, whichever the instance's DNS is already set up with. It must be a
 **dedicated hostname**, never the same host as the main app: the sandboxed
 reader posture (§8 of the design doc) and the host-only session/unlock
 cookies both depend on there being no shared origin with the main app.
-TLS must cover it — Caddy's `tls_mode=caddy` ACME issuance or your own
-terminating proxy, same as the primary domain.
+
+The bundled `Caddyfile` serves it from its own site block, enabled by
+`AGNES_ARTIFACTS_HOST` in `.env` (the caddy service reads it; unset or empty,
+the block sits on an inert loopback address). That block gets its own
+ordinary Let's Encrypt certificate on first start — DNS must already resolve
+to the VM and `:80` must be reachable for the HTTP-01 challenge — proxies to
+the same app container, and deliberately sets none of the main site's
+framing or content headers: the app owns the reader host's header posture
+(`app/artifacts/headers.py`). **Setting only `artifacts.host` in
+`instance.yaml` is not enough on the bundled proxy** — Caddy does not read
+`instance.yaml`, so put the host in `.env` as `AGNES_ARTIFACTS_HOST` (it
+overrides the yaml value for the app too, so the two cannot disagree).
+A corporate-PKI deployment (certs on disk, no public ACME) or your own
+terminating proxy must cover the reader host with its own certificate
+instead. The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) has no
+reader-host block yet.
 
 ### 3. Bucket (any S3-compatible endpoint)
 
@@ -87,7 +125,7 @@ GCS works through its S3-interop endpoint:
 ```yaml
 artifacts:
   object_store:
-    bucket: my-agnes-artifacts        # from the `artifacts_bucket_name` Terraform output
+    bucket: my-agnes-artifacts        # Terraform-managed VMs get all of this via .env instead
     prefix: agnes/artifacts
     endpoint_url: https://storage.googleapis.com
     region: auto

@@ -457,8 +457,21 @@ resource "google_storage_bucket" "artifacts" {
 
   lifecycle {
     precondition {
-      condition     = var.artifacts_host != ""
-      error_message = "artifacts_host must be set when artifacts_enabled = true — the reader host has no same-origin fallback."
+      condition     = length(local.artifacts_hosts_in_use) > 0
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+    }
+    precondition {
+      condition     = length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
+    }
+    precondition {
+      condition = alltrue([
+        for inst in local.all_instances : !contains(
+          compact([inst.domain, try(inst.domain_alias, "")]),
+          local.artifacts_host_by_vm[inst.name],
+        )
+      ])
+      error_message = "an instance's artifacts_host equals its domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting."
     }
   }
 
@@ -582,6 +595,20 @@ locals {
     (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
   } : {}
   runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
+
+  # The reader host each VM serves, "" = Artifacts off on that VM. A VM's own
+  # `artifacts_host` wins; the module-wide `var.artifacts_host` applies to the
+  # PROD VM only — module variables reach every VM of the call, and two VMs
+  # claiming one hostname means one of them serves a name DNS never sends it
+  # (and loops on its certificate). A dev VM gets Artifacts by naming its own.
+  artifacts_host_by_vm = {
+    for inst in local.all_instances : inst.name => (
+      !var.artifacts_enabled ? "" :
+      try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
+      inst.name == var.prod_instance.name ? var.artifacts_host : ""
+    )
+  }
+  artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
 }
 
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
@@ -978,9 +1005,13 @@ resource "google_compute_instance" "vm" {
     # home_route / studio_enabled are likewise NOT forwarded as separate
     # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
-    data_apps_enabled             = each.value.data_apps_enabled
-    data_apps_subdomain_base      = each.value.data_apps_subdomain_base
-    data_apps_runtime_image       = var.data_apps_runtime_image
+    data_apps_enabled        = each.value.data_apps_enabled
+    data_apps_subdomain_base = each.value.data_apps_subdomain_base
+    data_apps_runtime_image  = var.data_apps_runtime_image
+    # Artifacts: "" host renders no .env lines (feature off on this VM).
+    artifacts_host                = local.artifacts_host_by_vm[each.value.name]
+    artifacts_bucket              = try(google_storage_bucket.artifacts[0].name, "")
+    artifacts_prefix              = "agnes/artifacts/${each.value.name}"
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
     alert_webhook_url             = var.alert_webhook_url
