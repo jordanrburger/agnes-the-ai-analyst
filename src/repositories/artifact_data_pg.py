@@ -204,26 +204,6 @@ class ArtifactDataPgRepository:
         with self._engine.connect() as own:
             return int(own.execute(sql, {"pid": publication_id}).scalar() or 0)
 
-    def prune_except(self, conn: Connection, publication_id: str, keep: list[str]) -> list[str]:
-        """Drop snapshot rows for queries the current manifest no longer has.
-
-        Runs inside the fenced refresh commit. The removed rows' objects are
-        then unreferenced, so the reconcile pass deletes them like any other
-        superseded data object; the keys are returned for logging only.
-        """
-        rows = (
-            conn.execute(
-                sa.text(
-                    "DELETE FROM artifact_data_snapshots "
-                    "WHERE publication_id = :pid AND NOT (query_name = ANY(:keep)) RETURNING object_key"
-                ),
-                {"pid": publication_id, "keep": list(keep)},
-            )
-            .scalars()
-            .all()
-        )
-        return [key for key in rows if key]
-
     def delete_for(self, publication_id: str) -> list[str]:
         """Drop every snapshot row for an artifact, returning its object keys.
 

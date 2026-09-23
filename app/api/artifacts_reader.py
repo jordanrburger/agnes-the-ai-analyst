@@ -793,6 +793,7 @@ Routes, all relative to {base}/p/<share_id>:
   /versions              JSON version list; ?format=html for a page
   /diff/<a>..<b>         diff between two versions; ?format=unified|json|html|visual
   /comments              JSON comment threads; POST to open one
+  /feedback              JSON feedback you sent (all of it for the owner); POST to send one
   /review                the review page: select text, leave a comment
   /export/markdown       the document as Markdown
   /unlock                POST a password for a protected artifact
@@ -813,6 +814,33 @@ X-Publication-Guest: <invitation_id>.<secret>; never put either in a URL.
 Comments: read GET /comments; open a thread with POST /comments and reply
 with POST /comments/<thread_id>/replies (a guest may resolve or delete only
 their own threads).
+
+Feedback — the loop between assistants. The owner iterates the document
+with their assistant and publishes versions; everyone else sends FEEDBACK:
+one consolidated Markdown contribution about one version (not a version, not
+an anchored comment). If you were handed this link to review it:
+
+  1. read the document as Markdown: GET /export/markdown (and /meta for the
+     head version number);
+  2. discuss it with your human — the feedback is theirs, you draft it;
+  3. send ONE consolidated feedback: POST /feedback with a JSON body
+     {{"body": "<markdown>", "title": "<optional, <=200 chars>", "version": <n>}}
+     (body up to 200 KB; version defaults to the head). Authenticate as a
+     signed-in reader (`Authorization: Bearer <personal access token>`) or as
+     an invited guest (X-Publication-Guest). Sending is open to whoever may
+     comment on the artifact, and is refused once it is "final";
+  4. GET /feedback shows what you sent and its status: open, addressed (in
+     vN — the version that incorporated it) or dismissed.
+
+Only the owner (or a manager) publishes versions. The owner's assistant is
+notified by a `feedback` webhook, lists the open feedback
+(GET /api/artifacts/<id>/feedback?status=open on the main origin), writes the
+next version, then marks each one addressed in it
+(PATCH /api/artifacts/<id>/feedback/<feedback_id>
+{{"status": "addressed", "addressed_in_version": <n>}}). The `agnes artifact
+feedback …` CLI and the `artifact_feedback_*` MCP tools do the same and accept
+this link wherever they take an artifact id. The built-in
+`artifact-collaboration` skill walks both sides.
 
 Guest proposals: an invited guest may POST /versions (same body as the main
 API, including `base_version` and an optional `queries` set). A proposal is
@@ -929,6 +957,51 @@ def context() -> Response:
             "skill": "artifact-live-data",
         },
         "help": [{"href": route, "title": title} for route, title in pages.HELP_DOCUMENTS],
+        "feedback": {
+            "description": (
+                "Artifacts are the exchange point between assistants. The owner publishes versions; "
+                "a reader (or an invited guest) sends FEEDBACK -- one consolidated Markdown contribution "
+                "about one version, not a version and not an anchored comment. The owner is notified by "
+                "a `feedback` webhook, incorporates open feedback into a new version and marks each one "
+                "addressed in that version. Only the owner or a manager publishes versions."
+            ),
+            "reviewer_steps": [
+                "GET /p/{share_id}/export/markdown -- read the document as Markdown",
+                "discuss it with your human; the feedback is theirs, you draft it",
+                "POST /p/{share_id}/feedback {body, title?, version?} -- send ONE consolidated feedback",
+                "GET /p/{share_id}/feedback -- what you sent, and whether it was addressed (in vN) or dismissed",
+            ],
+            "owner_steps": [
+                "GET /api/artifacts/{id}/feedback?status=open -- the open feedback (all of it, owner/manager)",
+                "POST /api/artifacts/{id}/versions -- publish the version that incorporates it",
+                (
+                    "PATCH /api/artifacts/{id}/feedback/{feedback_id} "
+                    '{"status": "addressed", "addressed_in_version": n} -- or "dismissed" with a note'
+                ),
+            ],
+            "endpoints": ["GET /p/{share_id}/feedback", "POST /p/{share_id}/feedback"],
+            "authentication": [
+                "Authorization: Bearer <personal access token> (a signed-in reader)",
+                "X-Publication-Guest: <invitation_id>.<secret> (an invited guest)",
+            ],
+            "who_may_send": (
+                "whoever may comment: the artifact's comments setting applies, a manager always may, "
+                "an invited guest with an open invitation may; refused once the artifact is final or trashed"
+            ),
+            "visibility": "the owner and managers see every feedback; anyone else sees only their own",
+            "limits": {
+                "max_body_bytes": 200 * 1024,
+                "max_title_chars": 200,
+                "rate": "shares max_comments_per_hour",
+            },
+            "statuses": ["open", "addressed", "dismissed"],
+            "webhook_event": "feedback",
+            "link_resolution": (
+                "GET /api/artifacts/by-share/{share_id} (main origin) returns the artifact id for a reader "
+                "link; the CLI and MCP tools accept the link itself wherever they take an artifact id"
+            ),
+            "skill": "artifact-collaboration",
+        },
         "guest_proposals": {
             "description": (
                 "A guest invitation with may_propose=true (the default) may submit a "
@@ -961,6 +1034,11 @@ def context() -> Response:
                     "PATCH /api/artifacts/{id}/versions/{n}/summary (edit a version's summary and keywords)",
                     "GET /api/artifacts/{id}/comments",
                     "POST /api/artifacts/{id}/comments",
+                    "GET /api/artifacts/{id}/feedback",
+                    "POST /api/artifacts/{id}/feedback (send one Markdown feedback)",
+                    "GET /api/artifacts/{id}/feedback/{feedback_id}",
+                    "PATCH /api/artifacts/{id}/feedback/{feedback_id} (owner: addressed / dismissed)",
+                    "GET /api/artifacts/by-share/{share_id} (reader link -> artifact id)",
                     "GET /api/artifacts/design-systems",
                 ],
             },
@@ -976,12 +1054,18 @@ def context() -> Response:
                 "artifact_comments",
                 "artifact_comment",
                 "artifact_share",
+                "artifact_feedback_send",
+                "artifact_feedback_list",
+                "artifact_feedback_get",
+                "artifact_feedback_resolve",
                 "artifact_set_summary",
             ],
-            "cli": "agnes artifact ...",
+            "cli": "agnes artifact ... (every command takes an artifact id, a share id or the reader link)",
             "skill": "artifact-publisher",
+            "skills": ["artifact-publisher", "artifact-collaboration", "artifact-live-data"],
             "operating_rules": [
                 "read /meta, /versions and /comments (or the equivalent MCP tools) before writing anything",
+                "reviewing someone else's artifact? send ONE consolidated feedback, not a version",
                 "always send `markdown_source` alongside HTML content",
                 "always send a one-to-two sentence `summary` and a few `keywords` when publishing a version "
                 "-- they are what the artifacts list shows and searches",
@@ -1495,11 +1579,7 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
     level = reader_level(user, publication)
     if level is None:
         return None
-    if (
-        password_active(publication)
-        and not at_least(level, "manage")
-        and not _password_satisfied(request, publication)
-    ):
+    if password_active(publication) and not at_least(level, "manage") and not _password_satisfied(request, publication):
         return None
     return ReaderContext(
         publication=publication,
@@ -1970,6 +2050,93 @@ def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
     _service().delete_thread(actor_or_guest=ctx.service_actor, publication_id=ctx.publication_id, thread_id=thread_id)
     _audit_comment(ctx, "publication.comment.delete", thread_id)
     response = Response(status_code=204)
+    apply_chrome_headers(response)
+    return response
+
+
+# ---------------------------------------------------------------------------
+# feedback (wave 3): one long Markdown contribution to one version
+# ---------------------------------------------------------------------------
+
+
+def _feedback_payload(row: dict, ctx: ReaderContext) -> dict:
+    """A feedback row as a link holder may see it: the author's frozen
+    display name, never a raw user or invitation id."""
+    actor = ctx.service_actor
+    mine = (
+        row.get("author_guest_id") == actor.get("guest_id")
+        if actor.get("guest_id")
+        else bool(actor.get("id")) and row.get("author_user_id") == actor.get("id")
+    )
+    return {
+        "id": row["id"],
+        "version_number": row["version_number"],
+        "title": row.get("title"),
+        "body_markdown": row.get("body_markdown") or "",
+        "status": row["status"],
+        "addressed_in_version": row.get("addressed_in_version"),
+        "status_note": row.get("status_note"),
+        "author_name": row.get("author_label") or "a reader",
+        "mine": bool(mine),
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+@router.get("/p/{share_id}/feedback", dependencies=[Depends(_require_host_scope)])
+def list_feedback(status: str | None = None, ctx: ReaderContext = _READ) -> Response:
+    """The caller's own feedback — or all of it for an owner/manager — plus
+    whether sending is open to them. An anonymous link holder gets an empty
+    list and ``may_submit: false``: there is no one to attribute feedback to."""
+    from app.artifacts.access import may_comment
+
+    out = _service().list_feedback(actor_or_guest=ctx.service_actor, publication_id=ctx.publication_id, status=status)
+    identified = bool(ctx.actor or ctx.guest)
+    response = JSONResponse(
+        {
+            "share_id": ctx.share_id,
+            "status": ctx.publication["status"],
+            "head_version": ctx.publication.get("head_version"),
+            "scope": out["scope"],
+            "may_submit": identified
+            and may_comment(ctx.level, ctx.publication, is_guest=ctx.is_guest)
+            and ctx.publication["status"] not in ("final", "trashed"),
+            "counts": out.get("counts"),
+            "feedback": [_feedback_payload(row, ctx) for row in out["data"]],
+        }
+    )
+    apply_chrome_headers(response)
+    return response
+
+
+@router.post("/p/{share_id}/feedback", dependencies=[Depends(_require_host_scope)])
+async def submit_feedback(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Send ONE Markdown feedback: ``{"body", "title"?, "version"?}`` (the
+    head when ``version`` is omitted). Open to whoever may comment — a
+    signed-in reader (bearer token or viewer session) or a guest with an open
+    invitation (``X-Publication-Guest``). Versions stay owner/manager-only."""
+    _require_comment_gate(ctx)
+    body = await _json_body(request)
+    version = body.get("version")
+    row = _service().submit_feedback(
+        actor_or_guest=ctx.service_actor,
+        publication_id=ctx.publication_id,
+        body=body.get("body") if isinstance(body.get("body"), str) else "",
+        title=body.get("title") if isinstance(body.get("title"), str) else None,
+        version_number=int(version) if isinstance(version, int) and not isinstance(version, bool) else None,
+    )
+    log_safe(
+        user_id=(ctx.actor or {}).get("id"),
+        action="artifact.feedback.submit",
+        resource=f"publication:{ctx.share_id}",
+        params={
+            "feedback": row["id"],
+            "version": row["version_number"],
+            "guest": ctx.is_guest,
+            "surface": "reader_host",
+        },
+    )
+    response = JSONResponse(_feedback_payload(row, ctx), status_code=201)
     apply_chrome_headers(response)
     return response
 

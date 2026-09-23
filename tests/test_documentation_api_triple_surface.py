@@ -380,6 +380,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{publication_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{publication_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
+    # Wave 3 feedback: the collection path is send + list (CLI `feedback send`/
+    # `feedback list`, MCP `artifact_feedback_send`/`_list`); the item path is
+    # show + resolve (`feedback show`/`resolve`, `artifact_feedback_get`/`_resolve`).
+    "/api/artifacts/{publication_id}/feedback": ("artifact feedback send", "artifact_feedback_send"),
+    "/api/artifacts/{publication_id}/feedback/{feedback_id}": ("artifact feedback resolve", "artifact_feedback_resolve"),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
@@ -2573,6 +2578,11 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}": (
         "agnes artifact webhook remove (Task 7 CLI); no MCP tool for removing a webhook — "
         "artifact_webhook_add (the collection path, already in _COHORT) is the MCP-visible write"
+    ),
+    "/api/artifacts/by-share/{share_id}": (
+        "link resolution, not a feature of its own: every `agnes artifact ...` command and every "
+        "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
+        "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
     ),
     "/api/artifacts/tags": (
         "agnes artifact tags (CLI); no separate MCP tool — an agent sees the caller's tags on every "

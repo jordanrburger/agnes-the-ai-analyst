@@ -677,6 +677,50 @@ def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
 
 
 # ---------------------------------------------------------------------------
+# Wave 3 — Feedback panel
+# ---------------------------------------------------------------------------
+def test_feedback_panel_for_a_manager(web_client, owner_headers, fake_service):
+    """Every reader gets the Feedback panel; the manager's copy knows it may
+    resolve (``data-can-manage``) and which versions are live to address in.
+    Bodies are rendered by issue_markdown.js (createElement only), loaded
+    before publications.js."""
+    pub = _make_pub(fake_service, "Positioning")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-feedback"' in text and 'data-can-manage="true"' in text
+    assert 'data-live-versions="1"' in text
+    assert 'id="pd-feedback-list"' in text and 'id="pd-feedback-status"' in text
+    assert 'id="pd-feedback-send"' in text and 'id="pd-feedback-body"' in text
+    assert text.index("js/issue_markdown.js") < text.index("js/publications.js")
+    # The webhook vocabulary grew a `feedback` kind.
+    assert 'value="feedback"' in text
+
+
+def test_feedback_panel_for_a_reader_offers_the_send_box(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Positioning for readers")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-feedback"' in text and 'data-can-manage="false"' in text
+    # Hidden until the API says `may_submit` — the page does not guess.
+    assert 'id="pd-feedback-send" hidden' in text
+    assert "Only the owner publishes new versions" in text
+
+
+def test_feedback_send_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Frozen")
+    fake_service.repo.update_settings(pub["id"], status="final")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-feedback-list"' in text
+    assert 'id="pd-feedback-send"' not in text
+
+
+def test_feedback_panel_js_never_uses_innerhtml():
+    """The panel renders another person's text: author fields via
+    textContent, the Markdown body via AgnesIssueMarkdown (createElement)."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function feedbackPanel()") :]
+    assert "innerHTML" not in panel
+    assert "AgnesIssueMarkdown" in panel
 # "Who sees what" card + passwords protect public links only (PO, 2026-09-23)
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("theme", ["paper", "dark"])

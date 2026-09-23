@@ -8,7 +8,8 @@
  *   - /artifacts/design-systems — "New design system" modal
  *   - /artifacts/{id}              — every detail-page action: the compare
  *                                    modal, data panel, access analytics,
- *                                    webhooks (incl. Send test)
+ *                                    webhooks (incl. Send test),
+ *                                    feedback (send / mark addressed)
  *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
@@ -1197,6 +1198,200 @@
       });
 
       loadWebhooks();
+    })();
+
+    // ── Feedback (wave 3) ────────────────────────────────────────────────
+    // One card per feedback. Every piece of author text goes in through
+    // textContent, and the Markdown body through AgnesIssueMarkdown, which
+    // builds nodes with createElement (never innerHTML) — feedback is
+    // another person's text, the same threat as a synced support comment.
+    (function feedbackPanel() {
+      const wrap = $("pd-feedback");
+      if (!wrap) return;
+      const list = $("pd-feedback-list");
+      const errEl = $("pd-feedback-err");
+      const statusSel = $("pd-feedback-status");
+      const countsEl = $("pd-feedback-counts");
+      const sendBox = $("pd-feedback-send");
+      const submitBtn = $("pd-feedback-submit");
+      const canManage = wrap.dataset.canManage === "true";
+      const liveVersions = (wrap.dataset.liveVersions || "").split(",").filter(Boolean)
+        .map(function (n) { return parseInt(n, 10); }).sort(function (a, b) { return b - a; });
+
+      function statusBadge(row) {
+        if (row.status === "addressed") {
+          return el("span", "badge badge--success", "addressed in v" + row.addressed_in_version);
+        }
+        if (row.status === "dismissed") return el("span", "badge", "dismissed");
+        return el("span", "badge badge--info", "open");
+      }
+
+      function renderMarkdown(target, text) {
+        const md = window.AgnesIssueMarkdown;
+        target.replaceChildren();
+        if (md && md.render) target.appendChild(md.render(text || ""));
+        else target.appendChild(el("pre", "pd-mono", text || ""));
+      }
+
+      async function setStatus(row, payload, successMsg) {
+        clearErr(errEl);
+        try {
+          const res = await patchJSON(base + "/feedback/" + encodeURIComponent(row.id), payload);
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not update the feedback")); return; }
+          toast("success", successMsg);
+          await load();
+        } catch (e) {
+          showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
+        }
+      }
+
+      function actionsFor(row) {
+        const bar = el("div", "pd-feedback__actions");
+        if (canManage && row.status === "open") {
+          if (liveVersions.length) {
+            const sel = document.createElement("select");
+            sel.setAttribute("aria-label", "Version that addressed it");
+            liveVersions.forEach(function (n) {
+              const opt = document.createElement("option");
+              opt.value = String(n);
+              opt.textContent = "v" + n;
+              sel.appendChild(opt);
+            });
+            const selWrap = el("span", "fbar-select");
+            selWrap.appendChild(sel);
+            const addressBtn = el("button", "btn btn-secondary btn-sm", "Mark addressed in");
+            addressBtn.type = "button";
+            addressBtn.addEventListener("click", function () {
+              setStatus(row, { status: "addressed", addressed_in_version: parseInt(sel.value, 10) },
+                "Marked addressed in v" + sel.value);
+            });
+            bar.appendChild(addressBtn);
+            bar.appendChild(selWrap);
+          }
+          const dismissBtn = el("button", "btn btn-secondary btn-sm", "Dismiss");
+          dismissBtn.type = "button";
+          dismissBtn.addEventListener("click", async function () {
+            const ok = await window.confirmModal({
+              title: "Dismiss this feedback?",
+              message: "It stays in the list as dismissed; the sender can see that.",
+              confirmText: "Dismiss",
+            });
+            if (ok) setStatus(row, { status: "dismissed" }, "Feedback dismissed");
+          });
+          bar.appendChild(dismissBtn);
+        } else if (canManage) {
+          const reopenBtn = el("button", "btn btn-secondary btn-sm", "Reopen");
+          reopenBtn.type = "button";
+          reopenBtn.addEventListener("click", function () { setStatus(row, { status: "open" }, "Feedback reopened"); });
+          bar.appendChild(reopenBtn);
+        } else if (row.mine && row.status === "open") {
+          const withdrawBtn = el("button", "btn btn-secondary btn-sm", "Withdraw");
+          withdrawBtn.type = "button";
+          withdrawBtn.addEventListener("click", async function () {
+            const ok = await window.confirmModal({
+              title: "Withdraw your feedback?",
+              message: "The owner will see it as withdrawn.",
+              confirmText: "Withdraw",
+            });
+            if (ok) setStatus(row, { status: "dismissed" }, "Feedback withdrawn");
+          });
+          bar.appendChild(withdrawBtn);
+        }
+        return bar;
+      }
+
+      function card(row) {
+        const li = el("li", "pd-feedback__item");
+        li.dataset.feedbackId = row.id;
+        const head = el("div", "pd-feedback__head");
+        const firstLine = String(row.body_markdown || "").trim().split("\n")[0] || "";
+        head.appendChild(el("span", "pd-feedback__title", row.title || firstLine.replace(/^#+\s*/, "").slice(0, 120) || "Feedback"));
+        head.appendChild(statusBadge(row));
+        const meta = el("span", "pd-feedback__meta", (row.author_label || "a reader") + " · on v" + row.version_number + " · ");
+        meta.appendChild(timeEl(row.created_at));
+        head.appendChild(meta);
+        li.appendChild(head);
+
+        const lines = String(row.body_markdown || "").trim().split("\n").filter(function (l) { return l.trim(); });
+        li.appendChild(el("p", "pd-feedback__preview", lines.slice(0, 3).join(" ").slice(0, 280)));
+        if (row.status_note) li.appendChild(el("p", "pd-feedback__note", "Note: " + row.status_note));
+
+        const body = el("div", "pd-feedback__body");
+        body.hidden = true;
+        const toggle = el("button", "btn btn-secondary btn-sm", "Show full feedback");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.addEventListener("click", function () {
+          const open = body.hidden;
+          if (open && !body.childNodes.length) renderMarkdown(body, row.body_markdown);
+          body.hidden = !open;
+          toggle.textContent = open ? "Hide" : "Show full feedback";
+          toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+        const bar = actionsFor(row);
+        bar.insertBefore(toggle, bar.firstChild);
+        li.appendChild(bar);
+        li.appendChild(body);
+        return li;
+      }
+
+      async function load() {
+        clearErr(errEl);
+        const status = statusSel ? statusSel.value : "open";
+        const url = base + "/feedback" + (status ? "?status=" + encodeURIComponent(status) : "");
+        try {
+          const res = await fetch(url, { credentials: "same-origin" });
+          if (!res.ok) {
+            list.replaceChildren(el("li", "pd-note", await errorMessage(res, "Could not load feedback")));
+            return;
+          }
+          const body = await res.json();
+          const rows = body.data || [];
+          if (sendBox) sendBox.hidden = !body.may_submit;
+          if (countsEl) {
+            const c = body.counts;
+            countsEl.textContent = c ? (c.open + " open · " + c.addressed + " addressed · " + c.dismissed + " dismissed") : "";
+          }
+          list.replaceChildren();
+          if (!rows.length) {
+            const empty = status === "open" ? "No open feedback." : "No feedback here.";
+            list.appendChild(el("li", "pd-note", body.scope === "own" ? empty + " You see only feedback you sent." : empty));
+            return;
+          }
+          rows.forEach(function (row) { list.appendChild(card(row)); });
+        } catch (e) {
+          list.replaceChildren(el("li", "pd-note", "Could not load feedback: " + (e && e.message ? e.message : e)));
+        }
+      }
+
+      if (statusSel) statusSel.addEventListener("change", load);
+
+      if (submitBtn) submitBtn.addEventListener("click", async function () {
+        clearErr(errEl);
+        const bodyEl = $("pd-feedback-body");
+        const titleEl = $("pd-feedback-title");
+        const text = bodyEl ? bodyEl.value : "";
+        if (!text.trim()) { showErr(errEl, "Write the feedback first."); return; }
+        const payload = { body: text };
+        const title = titleEl ? titleEl.value.trim() : "";
+        if (title) payload.title = title;
+        setBusy(submitBtn, true, "Sending…");
+        try {
+          const res = await postJSON(base + "/feedback", payload);
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not send the feedback")); return; }
+          if (bodyEl) bodyEl.value = "";
+          if (titleEl) titleEl.value = "";
+          toast("success", "Feedback sent to the owner");
+          if (statusSel) statusSel.value = "open";
+          await load();
+        } catch (e) {
+          showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
+        } finally {
+          setBusy(submitBtn, false, "Send feedback");
+        }
+      });
+
+      load();
     })();
   })();
 })();

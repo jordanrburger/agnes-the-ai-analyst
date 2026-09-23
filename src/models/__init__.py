@@ -89,6 +89,7 @@ from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
 from src.models.publications import (
     ArtifactDataSnapshot,
+    ArtifactFeedback,
     ArtifactRead,
     ArtifactUserTag,
     ArtifactWebhook,
@@ -227,6 +228,7 @@ __all__ = [
     "PendingCode",
     "PersonalAccessToken",
     "ArtifactDataSnapshot",
+    "ArtifactFeedback",
     "ArtifactRead",
     "ArtifactUserTag",
     "ArtifactWebhook",

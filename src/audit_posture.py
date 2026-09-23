@@ -840,6 +840,10 @@ POSTURE: dict[str, str] = {
     # Personal tags: the caller's private labels on an artifact they can
     # read. Tag values are the caller's content and never enter params.
     "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
+    # Wave 3 feedback: one Markdown contribution per submit; the route writes
+    # the row itself (feedback id, version, size -- never the body).
+    "POST /api/artifacts/{publication_id}/feedback": "artifact.feedback.submit",
+    "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}": "artifact.feedback.status",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{publication_id}/versions/{number}/summary": "artifact.version.summary.update",
@@ -884,6 +888,7 @@ POSTURE: dict[str, str] = {
     # the same reason as the comment mutations above — a guest has no user
     # id for the fallback middleware to attribute the row to.
     "POST /_pub/p/{share_id}/versions": "publication.version.submit",
+    "POST /_pub/p/{share_id}/feedback": "artifact.feedback.submit",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous
@@ -1777,6 +1782,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
     "GET /api/artifacts/{publication_id}/diff/{spec}": "publication.read",
     "GET /api/artifacts/{publication_id}/comments": "publication.read",
+    # Wave 3 feedback: reading feedback on an artifact the caller can read,
+    # and turning a reader link's share id into the API id (same read gate).
+    "GET /api/artifacts/{publication_id}/feedback": "publication.read",
+    "GET /api/artifacts/{publication_id}/feedback/{feedback_id}": "publication.read",
+    "GET /api/artifacts/by-share/{share_id}": "publication.read",
     "GET /api/artifacts/{publication_id}/invitations": "publication.read",
     # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
     # this is specifically the readership panel, not the document.
@@ -1822,6 +1832,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",
+    "GET /_pub/p/{share_id}/feedback": "exempt:noise",
     "GET /_pub/p/{share_id}/guest": "exempt:noise",
     # Live data (wave 2). A signed-in reader pulling an artifact's catalog
     # rows IS a data read with a named identity, so it gets the real read
@@ -2353,6 +2364,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
+    "artifact_feedback_send": "artifact.feedback.submit",
+    "artifact_feedback_list": "publication.read",
+    "artifact_feedback_get": "publication.read",
+    "artifact_feedback_resolve": "artifact.feedback.status",
     "artifact_set_summary": "artifact.version.summary.update",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
