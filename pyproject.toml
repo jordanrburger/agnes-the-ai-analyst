@@ -269,6 +269,13 @@ embeddings = [
     # HEAVY — pulls torch — so opt-in only; imported lazily in
     # src/ingest/embeddings.py. Without it, retrieval runs lexical-only.
     "sentence-transformers>=3.0",
+    # KMeans for session-analysis topic clustering (src/session_analysis/
+    # fit.py), imported lazily behind the same availability probe as the
+    # model. Declared rather than relied on transitively: sentence-
+    # transformers already pulls scikit-learn + scipy, so this adds a
+    # dependency EDGE and no new package to uv.lock — but depending on
+    # another project's dependency list not changing is not a policy.
+    "scikit-learn>=1.5",
 ]
 session-analysis = [
     # Language detection for conversation facets (src/session_analysis/

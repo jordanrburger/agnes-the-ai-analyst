@@ -28,7 +28,7 @@
 - Schema: `facts` → `nodes`, plus `fact_aliases`, `fact_alias_sources`,
   `fact_collection_membership`, `fact_collection_type_counts`,
   `fact_collection_stats` and `facts_ingest_runs` (migration
-  `0146_graph_vocabulary_rename`). Every renamed table keeps an
+  `0148_graph_vocabulary_rename`). Every renamed table keeps an
   auto-updatable compatibility view under its old name so a rolling recreate
   never serves against a schema the outgoing image cannot read; the views are
   dropped a release later.

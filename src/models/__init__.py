@@ -100,6 +100,12 @@ from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.session_saved_views import SessionSavedView
+from src.models.session_topics import (
+    SessionFacetEmbedding,
+    SessionTopic,
+    SessionTopicAssignment,
+    SessionTopicRun,
+)
 from src.models.share_requests import ShareRequest
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -221,8 +227,12 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
-    "SessionSavedView",
+    "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionSavedView",
+    "SessionTopic",
+    "SessionTopicAssignment",
+    "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
     "SharepointConnectionState",

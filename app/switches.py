@@ -344,6 +344,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_clustering",
+        config_keys=("session_analysis", "clustering", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Leaf-topic clustering over the facets above (the Topics section of "
+            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
+            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
+            "calls of its own. Needs `session_analysis` on as well."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
