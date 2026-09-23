@@ -14,8 +14,8 @@ keeps failing yields its slot instead of heading the window for ever.
 PG-ONLY (A3 PG-first ratchet): an index on a Postgres-only table, so Alembic
 only and no ``src/db.py`` ladder step.
 
-Revision ID: 0138_comment_uploads_pending
-Revises: 0137_issue_comment_uploads
+Revision ID: 0139_comment_uploads_pending
+Revises: 0138_session_annotations
 Create Date: 2026-09-23
 """
 
@@ -26,8 +26,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0138_comment_uploads_pending"
-down_revision: str | Sequence[str] | None = "0137_issue_comment_uploads"
+revision: str = "0139_comment_uploads_pending"
+down_revision: str | Sequence[str] | None = "0138_session_annotations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

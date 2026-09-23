@@ -468,7 +468,7 @@ class IssueCommentUpload(Base):
     )
 
     __table_args__ = (
-        # The send queue (migration 0138, beside its reader
+        # The send queue (migration 0139, beside its reader
         # `list_pending_uploads`). Partial, so it holds only the files still
         # on their way: a row leaves for good once the tracker has it or it
         # is stamped.
