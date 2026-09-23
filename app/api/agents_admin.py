@@ -45,6 +45,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_credentials_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
@@ -990,6 +991,19 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     except RequiresPostgresBackend:
         logger.info(
             "agent.delete cascade: agent_runs is Postgres-only; nothing to delete for agent %s",
+            agent_id,
+        )
+
+    # The agent's own credentials (agent credential vault, 0145). The FK's
+    # ON DELETE CASCADE only fires on a hard delete, and agents are soft-
+    # deleted — so without this a deleted agent's tokens would sit encrypted
+    # at rest forever. Same Postgres-only tolerance as agent_runs above, and
+    # for the same reason a real failure propagates.
+    try:
+        agent_credentials_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        logger.info(
+            "agent.delete cascade: agent_credentials is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
 

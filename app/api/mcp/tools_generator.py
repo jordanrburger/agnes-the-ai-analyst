@@ -53,6 +53,7 @@ async def _forward_with_gates(
     arguments: Dict[str, Any],
     caller_user_id: Optional[str],
     tool_id: Optional[str],
+    caller_agent_id: Optional[str] = None,
 ) -> str:
     """Gate, forward, and redact a single passthrough call — the transport-side
     twin of ``app/api/mcp_passthrough.invoke_passthrough_tool``.
@@ -128,13 +129,22 @@ async def _forward_with_gates(
         # per_user source without the caller's own credential fails closed with
         # an actionable message rather than an opaque upstream auth error.
         try:
-            enforce_per_user_credential(source, caller_user_id)
+            enforce_per_user_credential(source, caller_user_id, agent_id=caller_agent_id)
         except PerUserCredentialMissing as exc:
             raise RuntimeError(str(exc)) from exc
         pii = fresh.get("pii_fields")
         pii_fields = pii if isinstance(pii, list) else None
 
-    result = await call_tool_async(source, original_name, arguments=arguments, caller_user_id=caller_user_id)
+    # ``caller_agent_id`` (resolved by the transport through
+    # ``app.api.mcp_policy.credential_agent_id``): an agent holding its own
+    # credential for this source forwards under it rather than its owner's.
+    result = await call_tool_async(
+        source,
+        original_name,
+        arguments=arguments,
+        caller_user_id=caller_user_id,
+        caller_agent_id=caller_agent_id,
+    )
     if result.is_error:
         raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")
     if pii_fields:
@@ -151,6 +161,7 @@ def _make_passthrough_callable(
     input_schema: Optional[Dict[str, Any]],
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     tool_id: Optional[str] = None,
+    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[..., Any]:
     """Build an async callable forwarding to the upstream MCP tool.
 
@@ -190,6 +201,7 @@ def _make_passthrough_callable(
                 arguments=kwargs,
                 caller_user_id=caller_user_id,
                 tool_id=tool_id,
+                caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
             )
 
         _passthrough.__name__ = original_name
@@ -235,6 +247,7 @@ def _make_passthrough_callable(
             arguments=args,
             caller_user_id=caller_user_id,
             tool_id=tool_id,
+            caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
         )
 
     namespace: Dict[str, Any] = {"__forward": _forward}
@@ -270,6 +283,7 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
 def register_passthrough_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
+    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> List[str]:
     """Register every enabled passthrough tool from ``tool_registry`` on ``mcp_instance``.
 
@@ -284,6 +298,11 @@ def register_passthrough_tools(
     see ``caller_user_id=None`` (the caller-less materialize signal) and resolve
     to the shared credential for every authenticated caller. Omit it only where
     no caller exists.
+
+    ``caller_agent_fn`` resolves the agent (if any) the current call runs for,
+    so an agent holding its own ``agent_credentials`` row for a source forwards
+    under it. Only the Streamable-HTTP transport passes one (it is what
+    ``/api/kai/mcp`` bridges into); omitted, forwards behave exactly as before.
 
     Returns the list of exposed tool names that were registered (useful for
     logging and tests).
@@ -302,7 +321,12 @@ def register_passthrough_tools(
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
         fn = _make_passthrough_callable(
-            source, tool["original_name"], input_schema, caller_id_fn, tool_id=tool["tool_id"]
+            source,
+            tool["original_name"],
+            input_schema,
+            caller_id_fn,
+            tool_id=tool["tool_id"],
+            caller_agent_fn=caller_agent_fn,
         )
         description = tool.get("description") or f"Passthrough to {source['name']}.{tool['original_name']}"
 

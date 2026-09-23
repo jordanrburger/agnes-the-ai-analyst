@@ -1613,9 +1613,7 @@ class TestAdminSessionsSmoke:
     def test_sessions_saved_views_list(self, seeded_app_both):
         """PG answers with the caller's views; the frozen DuckDB backend
         refuses with a typed 501 rather than a crash."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/sessions/views", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 501), r.text
         if r.status_code == 501:
             assert r.json()["error"] == "requires_postgres_backend"
@@ -2772,9 +2770,7 @@ class TestIssueReportsSmoke:
         """
         s = seeded_app_both
         if s["backend"] != "pg":
-            _assert_issue_501(
-                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
-            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s)))
             return
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
@@ -2792,9 +2788,7 @@ class TestIssueReportsSmoke:
         octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
         if s["backend"] != "pg":
             _assert_issue_501(
-                s["client"].post(
-                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
-                )
+                s["client"].post("/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet)
             )
             _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
             _assert_issue_501(s["client"].delete("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
@@ -4396,6 +4390,14 @@ KNOWN_UNTESTED = {
     "GET /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
+    # Agent credential vault (0145_agent_credentials, PG-only). Owner/admin/
+    # grantee/sandbox-token matrix, validation, audit rows without values,
+    # the forward riding the agent's token, and the DuckDB typed 501 are all
+    # covered against both backends by tests/db_pg/test_agent_credentials_api.py;
+    # not duplicated in this parameter-free smoke sweep.
+    "GET /api/v1/agents/{agent_id}/credentials",
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
     # Agent memory write (V1b) — session-scoped "remember" tool write path.
     # Behaviour covered by tests/test_agent_memory_write_api.py; not
     # duplicated in this PG smoke sweep.
@@ -4905,9 +4907,7 @@ class TestAgentPromptBindingSmoke:
         from src.repositories import agents_repo
 
         agent_id = str(_uuid.uuid4())
-        agents_repo().create(
-            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
-        )
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke")
         return agent_id
 
     @staticmethod
@@ -4924,9 +4924,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_get_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].get(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4944,9 +4942,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_delete_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].delete(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].delete(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4961,9 +4957,7 @@ class TestAgentPromptBindingSmoke:
         """On DuckDB this must 501 rather than answer 200 with every agent in
         editor mode — a card full of Bind buttons for a feature that cannot
         work is worse than one that says why it is unavailable."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"

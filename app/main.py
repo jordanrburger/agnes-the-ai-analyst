@@ -693,6 +693,7 @@ from app.api.agent_delegation import router as agent_delegation_router  # noqa: 
 from app.api.agent_webhooks import router as agent_webhooks_router  # noqa: E402
 from app.api.agent_memory import router as agent_memory_router  # noqa: E402
 from app.api.agent_schedules import router as agent_schedules_router  # noqa: E402
+from app.api.agent_credentials import router as agent_credentials_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -3286,6 +3287,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_credentials_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)

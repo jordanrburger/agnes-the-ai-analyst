@@ -234,6 +234,8 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    # Credentials an agent holds in its own right (0145_agent_credentials) — Postgres-only
+    "agent_credentials_repo",
 ]
 
 
@@ -854,6 +856,13 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
     },
+    # Credentials an agent holds in its own right (0145_agent_credentials) —
+    # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
+    # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
+    # the management routes answer the typed 501.
+    "agent_credentials": {
+        PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
+    },
 }
 
 
@@ -1445,3 +1454,9 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+# Credentials an agent holds in its own right (0145_agent_credentials) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_credentials_repo() -> Any:
+    return _build("agent_credentials")

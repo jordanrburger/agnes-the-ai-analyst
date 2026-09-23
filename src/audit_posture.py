@@ -360,6 +360,9 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    # -- app.api.agent_credentials ---------------------------------------------
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.set",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.delete",
     # -- app.api.authoring_suggestions -----------------------------------------
     "POST /api/admin/authoring-suggestions/{sid}/approve": "authoring_suggestion.approved",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "authoring_suggestion.dynamic",
@@ -1097,6 +1100,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
+    # -- app.api.agent_credentials -- (secret metadata: a real action, never exempt)
+    "GET /api/v1/agents/{agent_id}/credentials": "agent.credential.read",
     # -- app.api.attachments --
     "GET /api/attachments/{source}/{attachment_id}/download": "attachment.download",
     # -- app.api.authoring_suggestions --
