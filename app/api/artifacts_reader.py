@@ -1053,6 +1053,8 @@ def context() -> Response:
                 "artifact_diff",
                 "artifact_comments",
                 "artifact_comment",
+                "artifact_comment_reply",
+                "artifact_comment_resolve",
                 "artifact_share",
                 "artifact_feedback_send",
                 "artifact_feedback_list",

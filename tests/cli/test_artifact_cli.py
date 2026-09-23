@@ -531,8 +531,8 @@ def test_admin_artifacts_audience_clear(runner, api):
     assert api.calls[-1][2]["json"] == {"group_ids": None}
 
 
-def test_admin_artifacts_audience_requires_one_of_groups_or_clear(runner, api):
-    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1"])
+def test_admin_artifacts_audience_refuses_groups_and_clear_together(runner, api):
+    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1", "--groups", "g1", "--clear"])
     assert result.exit_code == 2
 
 
@@ -866,3 +866,159 @@ def test_list_forwards_keyword_and_prints_the_summary_line(runner, api):
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["params"]["keyword"] == "ops"
     assert "How to restart the stack." in result.output
+
+
+# ---------------------------------------------------------------------------
+# wave 3 item 3: every Artifacts UI action in the CLI
+# ---------------------------------------------------------------------------
+
+
+def test_settings_patches_only_the_flags_given(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
+    result = runner.invoke(
+        app,
+        [
+            "artifact",
+            "settings",
+            "p1",
+            "--status",
+            "final",
+            "--accept-versions",
+            "off",
+            "--comments",
+            "shared",
+            "--no-reader-menu",
+            "--readership",
+            "--audience",
+            "shared",
+            "--title",
+            "Q3",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {
+        "title": "Q3",
+        "status": "final",
+        "instance_audience": "shared",
+        "accept_versions_mode": "off",
+        "comments_mode": "shared",
+        "reader_menu": False,
+        "readership_enabled": True,
+    }
+
+
+def test_settings_visibility_goes_through_its_own_route_first(runner, api):
+    api.route("PUT", "/api/artifacts/p1/visibility", httpx.Response(200, json={"id": "p1", "visibility": "public"}))
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "draft"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--visibility", "public", "--status", "draft"])
+    assert result.exit_code == 0, result.output
+    methods = [c[0] for c in api.calls if c[1].startswith("/api/artifacts/p1")]
+    assert methods == ["PUT", "PATCH"]
+
+
+def test_settings_without_flags_shows_the_current_settings(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1",
+        httpx.Response(
+            200,
+            json={
+                "id": "p1",
+                "status": "draft",
+                "visibility": "instance",
+                "instance_audience": "everyone",
+                "accept_versions_mode": "anyone",
+                "comments_mode": "shared",
+                "reader_menu": True,
+                "readership_enabled": False,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "accept_versions_mode=anyone" in result.output
+    assert not [c for c in api.calls if c[0] in ("PATCH", "PUT")]
+
+
+def test_settings_rejects_an_unknown_status(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "published"])
+    assert result.exit_code == 2
+
+
+def test_links_prints_every_reader_url(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1",
+        httpx.Response(
+            200,
+            json={
+                "id": "p1",
+                "url": "https://pub.example.com/p/S1",
+                "raw_url": "https://pub.example.com/p/S1/raw",
+                "review_url": "https://pub.example.com/p/S1/review",
+                "meta_url": "https://pub.example.com/p/S1/meta",
+                "versions_url": "https://pub.example.com/p/S1/versions",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "links", "p1"])
+    assert result.exit_code == 0, result.output
+    for fragment in ("/p/S1\n", "/p/S1/raw", "/p/S1/review", "/p/S1/export/markdown", "/api/artifacts/p1"):
+        assert fragment in result.output
+    as_json = runner.invoke(app, ["artifact", "links", "p1", "--json"])
+    assert json.loads(as_json.output)["export_markdown"] == "https://pub.example.com/p/S1/export/markdown"
+
+
+def test_share_without_flags_shows_the_current_sharing(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/publication/p1",
+        httpx.Response(200, json={"visibility": "shared", "group_ids": ["g1", "g2"], "levels": {"g2": "manage"}}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "g1" in result.output and "read" in result.output
+    assert "g2" in result.output and "manage" in result.output
+    assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+def test_list_live_filter(runner, api):
+    api.route("GET", "/api/artifacts", httpx.Response(200, json={"data": [], "total": 0}))
+    result = runner.invoke(app, ["artifact", "list", "--live"])
+    assert result.exit_code == 0, result.output
+    params = next(c for c in api.calls if c[1] == "/api/artifacts")[2]["params"]
+    assert params["has_live_data"] is True
+
+
+def test_design_system_create_empty(runner, api):
+    api.route("POST", "/api/design-systems", httpx.Response(201, json={"id": "ds_1", "slug": "acme"}))
+    result = runner.invoke(
+        app, ["design-system", "create", "--slug", "acme", "--name", "Acme", "--description", "Brand"]
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"slug": "acme", "name": "Acme", "description": "Brand"}
+    assert "ds_1" in result.output
+
+
+def test_design_system_import_examples(runner, api):
+    api.route(
+        "POST",
+        "/api/admin/design-systems/import-examples",
+        httpx.Response(200, json={"imported": ["executive-report"], "skipped": ["tech-docs"]}),
+    )
+    result = runner.invoke(app, ["design-system", "import-examples"])
+    assert result.exit_code == 0, result.output
+    assert "executive-report" in result.output and "tech-docs" in result.output
+
+
+def test_admin_audience_without_flags_reads(runner, api):
+    api.route(
+        "GET",
+        "/api/admin/service-accounts/sa1/artifact-audience",
+        httpx.Response(200, json={"service_account_id": "sa1", "group_ids": ["g1"]}),
+    )
+    result = runner.invoke(app, ["admin", "artifacts", "audience", "sa1"])
+    assert result.exit_code == 0, result.output
+    assert "g1" in result.output
+    assert not [c for c in api.calls if c[0] == "PUT"]

@@ -874,6 +874,34 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_get",
     "admin_artifacts_gc",
     "admin_artifacts_audience",
+    # UI parity (wave 3, item 3): every Artifacts web-UI action on MCP too.
+    "artifact_settings",
+    "artifact_share_get",
+    "artifact_unshare",
+    "artifact_password",
+    "artifact_rotate_link",
+    "artifact_trash",
+    "artifact_restore",
+    "artifact_purge",
+    "artifact_version_delete",
+    "artifact_pin_head",
+    "artifact_comment_reply",
+    "artifact_comment_resolve",
+    "artifact_comment_delete",
+    "artifact_invitation_list",
+    "artifact_invitation_create",
+    "artifact_invitation_update",
+    "artifact_invitation_revoke",
+    "artifact_webhook_list",
+    "artifact_webhook_remove",
+    "artifact_tag_list",
+    "design_system_create",
+    "design_system_version_add",
+    "design_system_fork",
+    "design_system_delete",
+    "design_system_import_examples",
+    "admin_artifacts_usage",
+    "admin_artifacts_transfer",
     # Deprecated aliases of the twelve `artifact_*`/`admin_artifacts_gc`
     # names above — same handlers, kept registered so an existing agent
     # calling the old `publication_*` name is not broken by the rename.
@@ -6885,6 +6913,8 @@ def register_foundation_tools(
         tag: str | None = None,
         offset: int = 0,
         keyword: str | None = None,
+        sort: Literal["updated", "created", "opens", "title"] = "updated",
+        has_live_data: bool | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -6905,6 +6935,11 @@ def register_foundation_tools(
                     against the returned ``total``.
             keyword: Only artifacts whose current version carries this
                     keyword.
+            sort:   ``"updated"`` (default, newest change first),
+                    ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
+            has_live_data: ``True`` for only artifacts that carry live-data
+                    queries (the list page's "Live data" filter), ``False``
+                    for only those without. Omit for both.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
@@ -6927,6 +6962,10 @@ def register_foundation_tools(
             params["tag"] = tag
         if keyword:
             params["keyword"] = keyword
+        if sort != "updated":
+            params["sort"] = sort
+        if has_live_data is not None:
+            params["has_live_data"] = has_live_data
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -7025,7 +7064,7 @@ def register_foundation_tools(
 
     # "versions" is not in _TITLE_VERBS — "list" is.
     @tool(read_only=True, title="List Artifact Versions")
-    async def artifact_versions(publication_id: str) -> dict:
+    async def artifact_versions(publication_id: str, number: int | None = None) -> dict:
         """List a artifact's versions — read before proposing or promoting.
 
         Each row carries ``number``, ``state`` (``"live"`` | ``"proposed"``),
@@ -7036,13 +7075,17 @@ def register_foundation_tools(
 
         Args:
             publication_id: The artifact's id, share id, or reader link.
+            number:         Read just this one version's row instead of the
+                             list (``GET .../versions/{number}``).
 
-        Returns ``{"data": [...], "head_version"}``. Mirrors
-        ``GET /api/artifacts/{id}/versions`` and ``agnes artifact versions``.
+        Returns ``{"data": [...], "head_version"}`` (or the one version row
+        when ``number`` is given). Mirrors ``GET /api/artifacts/{id}/versions``
+        and ``agnes artifact versions`` / ``agnes artifact show --version N``.
         """
         publication_id = await _artifact_id(publication_id)
+        path = f"/versions/{number}" if number is not None else "/versions"
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{publication_id}/versions", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{publication_id}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7616,11 +7659,12 @@ def register_foundation_tools(
     async def admin_artifacts_audience(
         service_account_id: str, group_ids: list[str] | None = None, clear: bool = False
     ) -> dict:
-        """Set (or clear) the groups a service account may serve artifact live data to — admin only.
+        """Read, set or clear the groups a service account may serve artifact live data to — admin only.
 
         This is the guard behind ``artifact_data_settings``'s ``"shared"``
         mode: an artifact backed by this account cannot be shared beyond
-        these groups (spec §2.1). Pass ``clear=True`` to remove the account's
+        these groups (spec §2.1). Pass only ``service_account_id`` to READ
+        the current audience. Pass ``clear=True`` to remove the account's
         authority to back any ``"shared"`` artifact at all; otherwise pass
         ``group_ids`` (an empty list is a real, narrower value — "may serve
         no group").
@@ -7631,10 +7675,19 @@ def register_foundation_tools(
             clear:               Remove the audience entirely instead of setting it.
 
         Returns ``{"service_account_id", "group_ids"}`` (``group_ids`` is
-        ``null`` after a clear). Mirrors
-        ``PUT /api/admin/service-accounts/{id}/artifact-audience`` and
+        ``null`` when none is set or after a clear). Mirrors
+        ``GET``/``PUT /api/admin/service-accounts/{id}/artifact-audience`` and
         ``agnes admin artifacts audience``.
         """
+        if group_ids is None and not clear:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(
+                    f"{base_url}/api/admin/service-accounts/{service_account_id}/artifact-audience",
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(r)
+                return r.json()
         payload = {"group_ids": None if clear else (group_ids or [])}
         async with httpx.AsyncClient() as c:
             r = await c.put(
@@ -7645,6 +7698,542 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    # -----------------------------------------------------------------
+    # UI parity (wave 3, item 3) — every action the Artifacts web UI
+    # offers is reachable here too. Each tool is a thin self-call of the
+    # one REST route the UI's own button calls, so the server stays the
+    # single source of truth for levels (owner / manage / admin) and the
+    # route's own audit row is what records the change.
+    # -----------------------------------------------------------------
+    async def _artifact_call(method: str, path: str, *, json: dict | None = None) -> dict:
+        """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
+        async with httpx.AsyncClient() as c:
+            kwargs: dict[str, Any] = {"headers": headers_fn(), "timeout": 30}
+            if json is not None:
+                kwargs["json"] = json
+            r = await getattr(c, method)(f"{base_url}{path}", **kwargs)
+            _raise_for_status_with_detail(r)
+            if r.status_code == 204:
+                return {"ok": True}
+            body = r.json()
+            return body if isinstance(body, dict) else {"data": body}
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Settings")
+    async def artifact_settings(
+        publication_id: str,
+        title: str | None = None,
+        status: Literal["draft", "final"] | None = None,
+        visibility: Literal["instance", "public"] | None = None,
+        instance_audience: Literal["everyone", "shared"] | None = None,
+        accept_versions_mode: Literal["off", "anyone", "shared"] | None = None,
+        comments_mode: Literal["anyone", "shared", "off"] | None = None,
+        reader_menu: bool | None = None,
+        readership_enabled: bool | None = None,
+    ) -> dict:
+        """Change an artifact's settings — the detail page's Settings section; owner or manager.
+
+        Only the fields you pass change; with none, this just reads the
+        artifact (``artifact_get``). ``visibility`` is owner-only and is its
+        own route (``PUT .../visibility``), applied first — exactly what the
+        page's single Save does. Setting ``status="final"`` freezes the
+        document: no more versions or comments until it is set back to
+        ``"draft"``. Ask the user before making a document public or final.
+
+        Args:
+            publication_id:       The artifact's id, share id, or reader link.
+            title:                A new title.
+            status:               ``"draft"`` | ``"final"``.
+            visibility:           ``"instance"`` (signed-in users, per sharing) |
+                                   ``"public"`` (anyone with the link). Owner only.
+            instance_audience:    For ``"instance"`` visibility: ``"everyone"``
+                                   signed in, or only the ``"shared"`` groups.
+            accept_versions_mode: Who may propose versions: ``"off"`` |
+                                   ``"anyone"`` | ``"shared"`` (contributors).
+            comments_mode:        Who may comment: ``"anyone"`` | ``"shared"`` | ``"off"``.
+            reader_menu:          Show the reader-host menu on the page.
+            readership_enabled:   Record who opens the artifact (``artifact_reads``).
+
+        Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
+        (+ ``PUT .../visibility``) and ``agnes artifact settings``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        fields: dict[str, Any] = {
+            k: v
+            for k, v in {
+                "title": title,
+                "status": status,
+                "instance_audience": instance_audience,
+                "accept_versions_mode": accept_versions_mode,
+                "comments_mode": comments_mode,
+                "reader_menu": reader_menu,
+                "readership_enabled": readership_enabled,
+            }.items()
+            if v is not None
+        }
+        result: dict | None = None
+        if visibility is not None:
+            result = await _artifact_call(
+                "put", f"/api/artifacts/{publication_id}/visibility", json={"visibility": visibility}
+            )
+        if fields:
+            result = await _artifact_call("patch", f"/api/artifacts/{publication_id}", json=fields)
+        if result is None:
+            result = await _artifact_call("get", f"/api/artifacts/{publication_id}")
+        return result
+
+    @tool(read_only=True, title="Get Artifact Sharing")
+    async def artifact_share_get(publication_id: str) -> dict:
+        """Show which groups an artifact is shared with, and at what level — owner or Admin only.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+        "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
+        "available_groups"}`` — a group absent from ``levels`` reads.
+        Mirrors ``GET /api/sharing/publication/{id}`` and ``agnes artifact share``
+        (no flags).
+        """
+        publication_id = await _artifact_id(publication_id)
+        state = await _artifact_call("get", f"/api/sharing/publication/{publication_id}")
+        available = await _fetch_share_groups()
+        return {**_share_state_dict(state, available), "levels": dict(state.get("levels") or {})}
+
+    @tool(read_only=False, idempotent=True, title="Remove Artifact Sharing")
+    async def artifact_unshare(publication_id: str, group_id: str) -> dict:
+        """Stop sharing an artifact with one group — owner or Admin only.
+
+        Removes the group and any contribute/manage level it held; every
+        other grant stays. The counterpart of ``artifact_share``.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            group_id:       A group id or name (case-insensitive), or ``"everyone"``.
+
+        Returns the new sharing state. Mirrors ``PUT /api/sharing/publication/{id}``
+        and ``agnes artifact share --remove``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        resolved = group_id
+        if group_id != "everyone":
+            available = await _fetch_share_groups()
+            resolved = _resolve_share_group_ids([group_id], available)[0]
+        state = await _artifact_call("get", f"/api/sharing/publication/{publication_id}")
+        group_ids = [g for g in (state.get("group_ids") or []) if g != resolved]
+        levels = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
+        return await _artifact_call(
+            "put", f"/api/sharing/publication/{publication_id}", json={"group_ids": group_ids, "levels": levels}
+        )
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Password")
+    async def artifact_password(publication_id: str, password: str | None = None, clear: bool = False) -> dict:
+        """Set or clear the password on an artifact's public link — owner only.
+
+        A password protects a PUBLIC link only (a signed-in-only artifact
+        answers ``409 password_requires_public_link``); ``clear=True`` works
+        on any artifact. Never invent a password: use the one the user gave
+        you, and do not repeat it back in chat.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            password:       The new password. Mutually exclusive with ``clear``.
+            clear:          Remove the password instead.
+
+        Returns the artifact row (``has_password``, ``password_active``) —
+        never the password. Mirrors ``PUT``/``DELETE /api/artifacts/{id}/password``
+        and ``agnes artifact password [--clear]``.
+        """
+        if (password is None) == (not clear):
+            raise ValueError("pass exactly one of `password` or `clear=True`")
+        publication_id = await _artifact_id(publication_id)
+        if clear:
+            return await _artifact_call("delete", f"/api/artifacts/{publication_id}/password")
+        return await _artifact_call("put", f"/api/artifacts/{publication_id}/password", json={"password": password})
+
+    @tool(read_only=False, destructive=True, title="Update Artifact Link (Rotate)")
+    async def artifact_rotate_link(publication_id: str) -> dict:
+        """Burn an artifact's share link and mint a new one — owner only.
+
+        Everyone holding the old link loses it (it answers 404 from now on);
+        hand out the returned ``url`` instead. Ask the user first.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns the artifact with its new ``share_id`` and ``url``. Mirrors
+        ``POST /api/artifacts/{id}/rotate-link`` and ``agnes artifact rotate-link``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("post", f"/api/artifacts/{publication_id}/rotate-link")
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact (Move to Trash)")
+    async def artifact_trash(publication_id: str) -> dict:
+        """Move an artifact to the trash — owner or manager. Recoverable with ``artifact_restore``.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/artifacts/{id}`` and
+        ``agnes artifact trash``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}")
+
+    @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
+    async def artifact_restore(publication_id: str) -> dict:
+        """Take an artifact back out of the trash — owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns the restored artifact. Mirrors ``POST /api/artifacts/{id}/restore``
+        and ``agnes artifact restore``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("post", f"/api/artifacts/{publication_id}/restore")
+
+    @tool(read_only=False, destructive=True, title="Delete Artifact Permanently (Purge)")
+    async def artifact_purge(publication_id: str, confirm: bool = False) -> dict:
+        """Permanently delete an artifact and every version — owner only. IRREVERSIBLE.
+
+        Only after the user explicitly asked for a permanent delete; the
+        reversible choice is ``artifact_trash``. Refused without
+        ``confirm=True``.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            confirm:        Must be ``True`` — the user confirmed the permanent delete.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/artifacts/{id}/purge``
+        and ``agnes artifact purge --yes``.
+        """
+        if not confirm:
+            raise ValueError("purging is irreversible — pass confirm=True once the user has confirmed")
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/purge")
+
+    @tool(read_only=False, destructive=True, title="Delete Artifact Version")
+    async def artifact_version_delete(publication_id: str, number: int) -> dict:
+        """Reject or withdraw a proposed version, or delete a live one.
+
+        On a PROPOSED version this is the page's "Reject" (a manager) or the
+        author withdrawing their own proposal. On a LIVE version it is
+        "Delete" (a manager; the head cannot be deleted while it is served).
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            number:         The version number (from ``artifact_versions``).
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/versions/{number}`` and ``agnes artifact reject``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/versions/{number}")
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Head Version")
+    async def artifact_pin_head(publication_id: str, version: int | None = None) -> dict:
+        """Pin which live version the link serves, or go back to the latest — owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            version:        The live version to pin. Omit to un-pin (serve
+                             the latest live version again).
+
+        Returns the artifact with its ``head_version``. Mirrors
+        ``PUT /api/artifacts/{id}/head`` and ``agnes artifact head N|latest``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        body: dict[str, Any] = {"mode": "latest"} if version is None else {"mode": "pinned", "number": version}
+        return await _artifact_call("put", f"/api/artifacts/{publication_id}/head", json=body)
+
+    @tool(read_only=False, title="Add Artifact Comment Reply")
+    async def artifact_comment_reply(publication_id: str, thread_id: str, body: str) -> dict:
+        """Reply to an existing inline comment thread.
+
+        Read the thread first (``artifact_comments``). Refused once the
+        artifact is ``status == "final"``.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            thread_id:      The thread's ``id`` (from ``artifact_comments``).
+            body:           The reply text (max 10000 characters).
+
+        Returns the created reply. Mirrors
+        ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
+        ``agnes artifact comment --thread <id> --body``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call(
+            "post", f"/api/artifacts/{publication_id}/comments/{thread_id}/replies", json={"body": body}
+        )
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Comment Resolved")
+    async def artifact_comment_resolve(publication_id: str, thread_id: str, reopen: bool = False) -> dict:
+        """Resolve an inline comment thread, or reopen a resolved one.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            thread_id:      The thread's ``id``.
+            reopen:         Reopen instead of resolving.
+
+        Returns the updated thread. Mirrors
+        ``POST /api/artifacts/{id}/comments/{thread_id}/resolve`` and
+        ``agnes artifact resolve [--reopen]``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call(
+            "post", f"/api/artifacts/{publication_id}/comments/{thread_id}/resolve", json={"resolved": not reopen}
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
+    async def artifact_comment_delete(publication_id: str, thread_id: str) -> dict:
+        """Delete an inline comment thread and its replies — its author or a manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            thread_id:      The thread's ``id``.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/comments/{thread_id}`` and
+        ``agnes artifact comment --thread <id> --delete``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/comments/{thread_id}")
+
+    @tool(read_only=True, title="List Artifact Guest Invitations")
+    async def artifact_invitation_list(publication_id: str) -> dict:
+        """List an artifact's guest invitations — owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "name", "may_propose", "revoked_at",
+        "expires_at", ...}]}`` — never the invitation secret. Mirrors
+        ``GET /api/artifacts/{id}/invitations`` and ``agnes artifact invitations``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("get", f"/api/artifacts/{publication_id}/invitations")
+
+    @tool(read_only=False, title="Create Artifact Guest Invitation")
+    async def artifact_invitation_create(publication_id: str, name: str, may_propose: bool = True) -> dict:
+        """Invite a named guest (no Agnes account) to read and comment — owner or manager.
+
+        The returned ``guest_url`` is the guest's credential: give it only to the
+        user who asked for it, to pass on. It is shown once.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            name:           The guest's display name (max 120 characters).
+            may_propose:    Whether the guest may also propose versions.
+
+        Returns the invitation including its one-time ``guest_url`` (the
+        secret rides its ``#`` fragment). Mirrors
+        ``POST /api/artifacts/{id}/invitations`` and ``agnes artifact invite``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call(
+            "post", f"/api/artifacts/{publication_id}/invitations", json={"name": name, "may_propose": may_propose}
+        )
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Guest Invitation")
+    async def artifact_invitation_update(publication_id: str, invitation_id: str, may_propose: bool) -> dict:
+        """Allow or stop a guest proposing versions — owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            invitation_id:  The invitation's id (from ``artifact_invitation_list``).
+            may_propose:    Whether this guest may propose versions.
+
+        Returns the updated invitation. Mirrors
+        ``PATCH /api/artifacts/{id}/invitations/{invitation_id}`` and
+        ``agnes artifact invitation-update``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call(
+            "patch",
+            f"/api/artifacts/{publication_id}/invitations/{invitation_id}",
+            json={"may_propose": may_propose},
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Guest Invitation (Revoke)")
+    async def artifact_invitation_revoke(publication_id: str, invitation_id: str) -> dict:
+        """Revoke a guest invitation — its link stops working at once. Owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            invitation_id:  The invitation's id.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/invitations/{invitation_id}`` and
+        ``agnes artifact revoke-invite``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/invitations/{invitation_id}")
+
+    @tool(read_only=True, title="List Artifact Webhooks")
+    async def artifact_webhook_list(publication_id: str) -> dict:
+        """List an artifact's change webhooks — owner or manager. Never includes a signing secret.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "url", "events", "enabled",
+        "failure_count", ...}]}``. Mirrors ``GET /api/artifacts/{id}/webhooks``
+        and ``agnes artifact webhook list``.
+        """
+        from src.artifacts.service import public_webhook
+
+        publication_id = await _artifact_id(publication_id)
+        body = await _artifact_call("get", f"/api/artifacts/{publication_id}/webhooks")
+        return {**body, "data": [public_webhook(w) for w in body.get("data") or []]}
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def artifact_webhook_remove(publication_id: str, webhook_id: str) -> dict:
+        """Remove one of an artifact's change webhooks — owner or manager.
+
+        Args:
+            publication_id: The artifact's id, share id, or reader link.
+            webhook_id:     The webhook's id (from ``artifact_webhook_list``).
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/webhooks/{webhook_id}`` and
+        ``agnes artifact webhook remove``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/webhooks/{webhook_id}")
+
+    @tool(read_only=True, title="List My Artifact Tags")
+    async def artifact_tag_list() -> dict:
+        """List YOUR private artifact tags with how many artifacts carry each — the list page's tag sidebar.
+
+        Filter by one with ``artifact_list(tag=...)``; change them with
+        ``artifact_tag``.
+
+        Returns ``{"data": [{"tag", "count"}, ...]}``. Mirrors
+        ``GET /api/artifacts/tags`` and ``agnes artifact tags``.
+        """
+        return await _artifact_call("get", "/api/artifacts/tags")
+
+    @tool(read_only=False)
+    async def design_system_create(
+        slug: str, name: str, description: str | None = None, bundle: dict | None = None
+    ) -> dict:
+        """Create a design system you own — optionally with its first bundle version.
+
+        Without ``bundle`` it is empty (nothing renders against it until a
+        version exists — add one with ``design_system_version_add``). With
+        ``bundle`` it is created and the bundle becomes version 1, like
+        ``agnes design-system register``.
+
+        Args:
+            slug:        Lower-case letters, digits and hyphens (2-40 characters).
+            name:        Display name (max 200 characters).
+            description: Optional description (max 2000 characters).
+            bundle:      Optional DTCG token/component bundle document.
+
+        Returns the created design system (plus ``version`` when a bundle
+        was sent). Mirrors ``POST /api/design-systems`` and
+        ``agnes design-system create`` / ``register``.
+        """
+        meta: dict[str, Any] = {"slug": slug, "name": name}
+        if description is not None:
+            meta["description"] = description
+        created = await _artifact_call("post", "/api/design-systems", json=meta)
+        if bundle is None:
+            return created
+        version = await _artifact_call("post", f"/api/design-systems/{created['id']}/versions", json={"bundle": bundle})
+        return {**created, "version": version}
+
+    @tool(read_only=False, title="Add Design System Version")
+    async def design_system_version_add(ref: str, bundle: dict) -> dict:
+        """Push a new bundle version onto a design system you own (or as Admin).
+
+        Args:
+            ref:    The design system's slug or ``ds_...`` id.
+            bundle: The DTCG token/component bundle document.
+
+        Returns the new version (``number``, ``bundle_bytes``, ``warnings``).
+        Mirrors ``POST /api/design-systems/{ref}/versions`` and
+        ``agnes design-system version``.
+        """
+        return await _artifact_call("post", f"/api/design-systems/{ref}/versions", json={"bundle": bundle})
+
+    @tool(read_only=False, title="Create Design System Fork")
+    async def design_system_fork(ref: str, slug: str, name: str, description: str | None = None) -> dict:
+        """Copy a design system's current bundle into a new one you own.
+
+        Args:
+            ref:         The source design system's slug or id.
+            slug:        The new system's slug.
+            name:        The new system's name.
+            description: Optional description.
+
+        Returns the new design system (``forked_from`` names the source).
+        Mirrors ``POST /api/design-systems/{ref}/fork`` and ``agnes design-system fork``.
+        """
+        body: dict[str, Any] = {"slug": slug, "name": name}
+        if description is not None:
+            body["description"] = description
+        return await _artifact_call("post", f"/api/design-systems/{ref}/fork", json=body)
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def design_system_delete(ref: str, version: int | None = None) -> dict:
+        """Delete a design system you own (or as Admin), or just one of its versions.
+
+        Artifacts already published against it keep rendering with the
+        bundle they pinned. Ask the user first.
+
+        Args:
+            ref:     The design system's slug or id.
+            version: Delete only this bundle version instead of the whole system.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/design-systems/{ref}``
+        (``.../versions/{n}``) and ``agnes design-system delete [--version]``.
+        """
+        path = f"/api/design-systems/{ref}" + (f"/versions/{version}" if version is not None else "")
+        return await _artifact_call("delete", path)
+
+    @tool(read_only=False, idempotent=True, title="Add Starter Design Systems")
+    async def design_system_import_examples() -> dict:
+        """Install the starter design systems Agnes ships with — admin only.
+
+        Idempotent by slug: a starter that already exists is skipped and
+        never overwritten.
+
+        Returns ``{"imported": [slug, ...], "skipped": [slug, ...]}``. Mirrors
+        ``POST /api/admin/design-systems/import-examples`` and
+        ``agnes design-system import-examples``.
+        """
+        return await _artifact_call("post", "/api/admin/design-systems/import-examples")
+
+    @tool(read_only=True, title="Get Artifacts Storage Usage")
+    async def admin_artifacts_usage() -> dict:
+        """Stored bytes and version counts per owner and for the instance — admin only.
+
+        Returns ``{"instance": {...}, "owners": [...], "bucket"}``. Mirrors
+        ``GET /api/admin/artifacts/usage`` and ``agnes admin artifacts usage``.
+        """
+        return await _artifact_call("get", "/api/admin/artifacts/usage")
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Owner (Transfer)")
+    async def admin_artifacts_transfer(publication_id: str, new_owner_user_id: str) -> dict:
+        """Transfer an artifact to another user — admin only.
+
+        Args:
+            publication_id:    The artifact's id, share id, or reader link.
+            new_owner_user_id: The new owner's user id.
+
+        Returns the updated artifact. Mirrors
+        ``POST /api/admin/artifacts/{id}/transfer-ownership`` and
+        ``agnes admin artifacts transfer --to``.
+        """
+        publication_id = await _artifact_id(publication_id)
+        return await _artifact_call(
+            "post",
+            f"/api/admin/artifacts/{publication_id}/transfer-ownership",
+            json={"new_owner_user_id": new_owner_user_id},
+        )
 
     # -----------------------------------------------------------------
     # Deprecated aliases of the `artifact_*`/`admin_artifacts_gc` tools

@@ -967,3 +967,326 @@ class TestArtifactFeedbackTools:
             _run(mod.artifact_versions(LINK))
 
         assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/versions")
+
+
+# ── wave 3 item 3: every Artifacts UI action on MCP ─────────────────────────
+#
+# One row per new tool (or new argument on an existing one): the call, the
+# HTTP verb it must use, the route it must reach and the body it must send.
+# `REF` is a detail-page URL, which names the id itself, so no by-share
+# lookup is interleaved with the tool's own call.
+
+REF = "https://agnes.example.com/artifacts/P1"
+
+_NEW_TOOLS = (
+    "artifact_settings",
+    "artifact_share_get",
+    "artifact_unshare",
+    "artifact_password",
+    "artifact_rotate_link",
+    "artifact_trash",
+    "artifact_restore",
+    "artifact_purge",
+    "artifact_version_delete",
+    "artifact_pin_head",
+    "artifact_comment_reply",
+    "artifact_comment_resolve",
+    "artifact_comment_delete",
+    "artifact_invitation_list",
+    "artifact_invitation_create",
+    "artifact_invitation_update",
+    "artifact_invitation_revoke",
+    "artifact_webhook_list",
+    "artifact_webhook_remove",
+    "artifact_tag_list",
+    "design_system_create",
+    "design_system_version_add",
+    "design_system_fork",
+    "design_system_delete",
+    "design_system_import_examples",
+    "admin_artifacts_usage",
+    "admin_artifacts_transfer",
+)
+
+
+def test_ui_parity_tools_registered():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    missing = [name for name in _NEW_TOOLS if name not in FOUNDATION_TOOL_NAMES]
+    assert not missing, missing
+
+
+def _call(fn_name: str, *args, responses: dict[str, Any] | None = None, **kwargs):
+    """Run one tool with every httpx verb mocked; return (result, client)."""
+    mod = _import_mod()
+    responses = responses or {}
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        client = MC.return_value.__aenter__.return_value
+        for verb in ("get", "post", "put", "patch", "delete"):
+            value = responses.get(verb, {"ok": True})
+            if isinstance(value, list) and value and isinstance(value[0], (dict, list)) and verb in responses:
+                setattr(client, verb, AsyncMock(side_effect=[_mock_resp(v) for v in value]))
+            else:
+                setattr(client, verb, AsyncMock(return_value=_mock_resp(value)))
+        result = _run(getattr(mod, fn_name)(*args, **kwargs))
+    return result, client
+
+
+_ROUTE_CASES = [
+    # (tool, args, kwargs, verb, url suffix, json body or None to skip)
+    (
+        "artifact_settings",
+        (REF,),
+        {"status": "final", "reader_menu": False},
+        "patch",
+        "/api/artifacts/P1",
+        {"status": "final", "reader_menu": False},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
+        {
+            "accept_versions_mode": "anyone",
+            "comments_mode": "off",
+            "instance_audience": "shared",
+            "readership_enabled": True,
+            "title": "T",
+        },
+        "patch",
+        "/api/artifacts/P1",
+        {
+            "accept_versions_mode": "anyone",
+            "comments_mode": "off",
+            "instance_audience": "shared",
+            "readership_enabled": True,
+            "title": "T",
+        },
+    ),
+    ("artifact_password", (REF,), {"password": "s3cret"}, "put", "/api/artifacts/P1/password", {"password": "s3cret"}),
+    ("artifact_rotate_link", (REF,), {}, "post", "/api/artifacts/P1/rotate-link", None),
+    ("artifact_restore", (REF,), {}, "post", "/api/artifacts/P1/restore", None),
+    ("artifact_pin_head", (REF,), {"version": 3}, "put", "/api/artifacts/P1/head", {"mode": "pinned", "number": 3}),
+    ("artifact_pin_head", (REF,), {}, "put", "/api/artifacts/P1/head", {"mode": "latest"}),
+    (
+        "artifact_comment_reply",
+        (REF, "th1", "Agreed."),
+        {},
+        "post",
+        "/api/artifacts/P1/comments/th1/replies",
+        {"body": "Agreed."},
+    ),
+    (
+        "artifact_comment_resolve",
+        (REF, "th1"),
+        {},
+        "post",
+        "/api/artifacts/P1/comments/th1/resolve",
+        {"resolved": True},
+    ),
+    (
+        "artifact_comment_resolve",
+        (REF, "th1"),
+        {"reopen": True},
+        "post",
+        "/api/artifacts/P1/comments/th1/resolve",
+        {"resolved": False},
+    ),
+    ("artifact_invitation_list", (REF,), {}, "get", "/api/artifacts/P1/invitations", None),
+    (
+        "artifact_invitation_create",
+        (REF, "Jana"),
+        {"may_propose": False},
+        "post",
+        "/api/artifacts/P1/invitations",
+        {"name": "Jana", "may_propose": False},
+    ),
+    (
+        "artifact_invitation_update",
+        (REF, "inv1", True),
+        {},
+        "patch",
+        "/api/artifacts/P1/invitations/inv1",
+        {"may_propose": True},
+    ),
+    ("artifact_webhook_list", (REF,), {}, "get", "/api/artifacts/P1/webhooks", None),
+    ("artifact_tag_list", (), {}, "get", "/api/artifacts/tags", None),
+    (
+        "design_system_create",
+        ("acme", "Acme"),
+        {"description": "Brand"},
+        "post",
+        "/api/design-systems",
+        {"slug": "acme", "name": "Acme", "description": "Brand"},
+    ),
+    (
+        "design_system_version_add",
+        ("acme", {"tokens": {}}),
+        {},
+        "post",
+        "/api/design-systems/acme/versions",
+        {"bundle": {"tokens": {}}},
+    ),
+    (
+        "design_system_fork",
+        ("acme", "acme-dark", "Acme dark"),
+        {},
+        "post",
+        "/api/design-systems/acme/fork",
+        {"slug": "acme-dark", "name": "Acme dark"},
+    ),
+    ("design_system_import_examples", (), {}, "post", "/api/admin/design-systems/import-examples", None),
+    ("admin_artifacts_usage", (), {}, "get", "/api/admin/artifacts/usage", None),
+    (
+        "admin_artifacts_transfer",
+        ("P1", "u-2"),
+        {},
+        "post",
+        "/api/admin/artifacts/P1/transfer-ownership",
+        {"new_owner_user_id": "u-2"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("tool", "args", "kwargs", "verb", "suffix", "body"), _ROUTE_CASES)
+def test_ui_parity_tool_reaches_its_route(tool, args, kwargs, verb, suffix, body):
+    _result, client = _call(tool, *args, **kwargs)
+    mock = getattr(client, verb)
+    assert mock.called, f"{tool} never issued {verb.upper()}"
+    assert mock.call_args[0][0].endswith(suffix), mock.call_args[0][0]
+    if body is not None:
+        assert mock.call_args[1]["json"] == body
+
+
+_DELETE_CASES = [
+    ("artifact_password", (REF,), {"clear": True}, "/api/artifacts/P1/password"),
+    ("artifact_trash", (REF,), {}, "/api/artifacts/P1"),
+    ("artifact_purge", (REF,), {"confirm": True}, "/api/artifacts/P1/purge"),
+    ("artifact_version_delete", (REF, 4), {}, "/api/artifacts/P1/versions/4"),
+    ("artifact_comment_delete", (REF, "th1"), {}, "/api/artifacts/P1/comments/th1"),
+    ("artifact_invitation_revoke", (REF, "inv1"), {}, "/api/artifacts/P1/invitations/inv1"),
+    ("artifact_webhook_remove", (REF, "wh1"), {}, "/api/artifacts/P1/webhooks/wh1"),
+    ("design_system_delete", ("acme",), {}, "/api/design-systems/acme"),
+    ("design_system_delete", ("acme",), {"version": 2}, "/api/design-systems/acme/versions/2"),
+]
+
+
+@pytest.mark.parametrize(("tool", "args", "kwargs", "suffix"), _DELETE_CASES)
+def test_ui_parity_delete_tools(tool, args, kwargs, suffix):
+    mod = _import_mod()
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        client = MC.return_value.__aenter__.return_value
+        client.delete = AsyncMock(return_value=_mock_resp(None, status=204))
+        result = _run(getattr(mod, tool)(*args, **kwargs))
+    assert client.delete.call_args[0][0].endswith(suffix)
+    assert isinstance(result, dict) and result.get("ok") is True
+
+
+def test_purge_refuses_without_confirm():
+    mod = _import_mod()
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        client = MC.return_value.__aenter__.return_value
+        client.delete = AsyncMock()
+        with pytest.raises(ValueError, match="confirm"):
+            _run(mod.artifact_purge(REF))
+    client.delete.assert_not_called()
+
+
+def test_password_needs_exactly_one_of_password_or_clear():
+    mod = _import_mod()
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient"):
+        tv.get.return_value = "tok"
+        with pytest.raises(ValueError):
+            _run(mod.artifact_password(REF))
+        with pytest.raises(ValueError):
+            _run(mod.artifact_password(REF, password="x", clear=True))
+
+
+def test_password_never_echoes_the_password_back():
+    result, _client = _call("artifact_password", REF, password="s3cret", responses={"put": {"id": "P1"}})
+    assert "s3cret" not in repr(result)
+
+
+def test_settings_puts_visibility_first_then_patches_the_rest():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        visibility="public",
+        status="draft",
+        responses={"put": {"visibility": "public"}, "patch": {"id": "P1", "status": "draft"}},
+    )
+    assert client.put.call_args[0][0].endswith("/api/artifacts/P1/visibility")
+    assert client.put.call_args[1]["json"] == {"visibility": "public"}
+    assert client.patch.call_args[1]["json"] == {"status": "draft"}
+    assert result == {"id": "P1", "status": "draft"}
+
+
+def test_settings_with_only_visibility_does_not_patch():
+    result, client = _call("artifact_settings", REF, visibility="instance", responses={"put": {"id": "P1"}})
+    assert client.put.called and not client.patch.called
+    assert result == {"id": "P1"}
+
+
+def test_settings_without_changes_reads_the_artifact():
+    result, client = _call("artifact_settings", REF, responses={"get": {"id": "P1", "status": "draft"}})
+    assert client.get.call_args[0][0].endswith("/api/artifacts/P1")
+    assert not client.patch.called and not client.put.called
+    assert result["status"] == "draft"
+
+
+def test_share_get_resolves_group_names():
+    state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
+    groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]
+    result, client = _call("artifact_share_get", REF, responses={"get": [state, groups]})
+    assert client.get.call_args_list[0][0][0].endswith("/api/sharing/publication/P1")
+    assert result["groups"] == [{"id": "g1", "name": "Finance"}]
+    assert result["levels"] == {"g1": "manage"}
+
+
+def test_unshare_drops_the_group_and_its_level():
+    state = {"group_ids": ["g1", "g2"], "levels": {"g1": "manage", "g2": "contribute"}}
+    groups = [{"id": "g1", "name": "Finance"}, {"id": "g2", "name": "Sales"}]
+    _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [groups, state]})
+    assert client.put.call_args[0][0].endswith("/api/sharing/publication/P1")
+    assert client.put.call_args[1]["json"] == {"group_ids": ["g2"], "levels": {"g2": "contribute"}}
+
+
+def test_versions_with_number_reads_one_version():
+    _result, client = _call("artifact_versions", REF, number=2, responses={"get": {"number": 2}})
+    assert client.get.call_args[0][0].endswith("/api/artifacts/P1/versions/2")
+
+
+def test_list_passes_sort_and_live_filter():
+    _result, client = _call("artifact_list", sort="opens", has_live_data=True, responses={"get": {"data": []}})
+    params = client.get.call_args[1]["params"]
+    assert params["sort"] == "opens" and params["has_live_data"] is True
+
+
+def test_audience_without_groups_or_clear_reads():
+    result, client = _call(
+        "admin_artifacts_audience", "sa1", responses={"get": {"service_account_id": "sa1", "group_ids": ["g1"]}}
+    )
+    assert client.get.call_args[0][0].endswith("/api/admin/service-accounts/sa1/artifact-audience")
+    assert not client.put.called
+    assert result["group_ids"] == ["g1"]
+
+
+def test_audience_empty_list_still_sets_no_group():
+    _result, client = _call("admin_artifacts_audience", "sa1", group_ids=[], responses={"put": {"group_ids": []}})
+    assert client.put.call_args[1]["json"] == {"group_ids": []}
+
+
+def test_design_system_create_with_bundle_pushes_version_one():
+    _result, client = _call(
+        "design_system_create",
+        "acme",
+        "Acme",
+        bundle={"tokens": {}},
+        responses={"post": [{"id": "ds_1", "slug": "acme"}, {"number": 1, "warnings": []}]},
+    )
+    urls = [c[0][0] for c in client.post.call_args_list]
+    assert urls[0].endswith("/api/design-systems")
+    assert urls[1].endswith("/api/design-systems/ds_1/versions")
+    assert client.post.call_args_list[1][1]["json"] == {"bundle": {"tokens": {}}}
