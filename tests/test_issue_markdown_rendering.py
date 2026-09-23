@@ -915,9 +915,26 @@ def _render_comment(comment: dict) -> dict:
         + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
         + _object_source("COMMENT_FACETS")
         + _object_source("UNKNOWN_FACET")
+        # `INLINE_MEDIA_TYPES` and the two upload functions are pulled in
+        # because `renderComment` calls `renderUploads` — a card is its words
+        # AND the files attached to them. The strip's own behaviour is
+        # covered in tests/test_issue_comment_uploads_js.py; here it is a
+        # dependency, and leaving it out would fail every test in this file
+        # with a ReferenceError rather than an assertion.
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
         + "".join(
             _function_source(name)
-            for name in ("relTime", "el", "renderMarkdownInto", "badge", "commentFacet", "renderComment")
+            for name in (
+                "relTime",
+                "el",
+                "renderMarkdownInto",
+                "badge",
+                "commentFacet",
+                "uploadUrl",
+                "uploadNode",
+                "renderUploads",
+                "renderComment",
+            )
         )
         + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
         + json.dumps(comment)

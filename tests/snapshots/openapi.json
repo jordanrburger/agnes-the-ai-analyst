@@ -2256,6 +2256,13 @@
       },
       "CommentCreate": {
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "body": {
             "maxLength": 8000,
             "title": "Body",
@@ -52150,6 +52157,103 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
+      "post": {
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.",
+        "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Media Type"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Comment Upload",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/screenshot": {
       "get": {
         "description": "Stream the attached screenshot back \u2014 the reporter, or any admin.",
@@ -52264,6 +52368,78 @@
           }
         },
         "summary": "Put Screenshot",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/uploads/{upload_id}": {
+      "get": {
+        "description": "Stream a file the reporter attached to one of their own comments.\n\n**A separate route segment from inbound's ``/attachments/``, and it has\nto be.** The two read different tables, and an id minted here can equal a\ntracker's id \u2014 one route trying both would authorize a file with the\nother direction's rules and serve the wrong bytes to a caller who is\ngenuinely allowed to see *a* file with that id. Staying off\n``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,\nwhich is correct: a reporter's own upload is never referenced from a\nmarkdown body.\n\nEverything below the authorization is :func:`_serve_stored_file`, the\nsame function :func:`get_comment_attachment` calls \u2014 the id\nre-validation, the containment, the inline allowlist and the headers are\none security contract and they get one copy. What is left here is the\npart that genuinely differs: which table the row comes from, and that the\nfile on disk is named by its own primary key rather than by a tracker's\nid. The media type it carries was chosen by the person who picked the\nfile rather than by a tracker \u2014 a different author, the same trust level.",
+        "operationId": "get_comment_upload_api_issues__issue_id__uploads__upload_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Comment Upload",
         "tags": [
           "issues"
         ]

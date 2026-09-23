@@ -794,6 +794,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
@@ -1658,6 +1659,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
+    "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

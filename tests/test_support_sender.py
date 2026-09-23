@@ -592,3 +592,87 @@ class TestAnInstanceThatMirrorsNothingSaysSo:
         with caplog.at_level(logging.WARNING):
             assert sender.deliver_report("iss_gone") is False
         assert self._warnings(caplog) == []
+
+
+class TestACommentWaitsForItsUploads:
+    """The deferral step 3 reads before it sends anything.
+
+    The exact shape ``_screenshot_still_coming`` already has on the report
+    path, asked of a comment — and it exists for the same irreversible loss.
+    The files ride requests the client cannot start until it holds the
+    comment's 201, and ``external_comment_id`` takes the row out of the send
+    queue for good: a send that lands in that gap reaches the tracker naming
+    pictures that are not there and never can be.
+
+    **Nothing here sends.** The sender for these files is step 3; what step 2
+    owes it is a precondition that is already true and already tested when it
+    arrives.
+    """
+
+    def _repo(self, monkeypatch, *, landed=0, filed=True, raises=False):
+        class _Repo:
+            def get(self, issue_id):
+                return {"id": issue_id, "external_key": "TEAG-1" if filed else None, "external_error": None}
+
+            def count_uploads(self, comment_id):
+                if raises:
+                    raise RuntimeError("database is unreachable")
+                return landed
+
+            def oldest_pending_comment_id(self, issue_id):
+                return None
+
+            def mark_comment_external(self, comment_id, *, external_comment_id):
+                self.marked = (comment_id, external_comment_id)
+
+        monkeypatch.setattr(sender, "_repo", lambda: _Repo())
+
+    def _aged(self, comment, *, seconds_old: float):
+        """Age the comment rather than the clock: the deadline is measured
+        from ``created_at`` and nothing else reads it."""
+        from datetime import timedelta
+
+        return {**comment, "created_at": datetime.now(UTC) - timedelta(seconds=seconds_old)}
+
+    def test_a_comment_expecting_files_that_have_not_landed_is_not_sent(self, monkeypatch):
+        self._repo(monkeypatch, landed=0)
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+        comment = self._aged(_comment(attachments_expected=2), seconds_old=5)
+        assert sender._deliver_comment(comment) is False
+        assert sent == {}, "nothing may reach the tracker while its files are still coming"
+
+    def test_it_goes_once_every_file_has_landed(self, monkeypatch):
+        self._repo(monkeypatch, landed=2)
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120389"}))
+        comment = self._aged(_comment(attachments_expected=2), seconds_old=5)
+        assert sender._deliver_comment(comment) is not False
+        assert sent, "with the files in hand there is nothing left to wait for"
+
+    def test_the_wait_is_bounded(self, monkeypatch):
+        """A tab closed mid-upload must cost the reporter their picture, not
+        their words: past the deadline the comment goes with whatever
+        landed."""
+        self._repo(monkeypatch, landed=0)
+        comment = self._aged(_comment(attachments_expected=1), seconds_old=sender._SCREENSHOT_GIVE_UP_SECONDS + 1)
+        assert sender._uploads_still_coming(comment, sender._repo()) is False
+
+    def test_a_comment_expecting_nothing_never_waits(self, monkeypatch):
+        """The default on every non-web caller — CLI, MCP, admin CLI — all of
+        which post ``{body}`` alone. A deferral here would hold back every
+        comment Agnes has ever sent."""
+        self._repo(monkeypatch, landed=0)
+        assert sender._uploads_still_coming(_comment(), sender._repo()) is False
+        assert sender._uploads_still_coming(_comment(attachments_expected=0), sender._repo()) is False
+
+    def test_an_unreadable_count_sends_rather_than_stranding_the_comment(self, monkeypatch):
+        """Same direction every other guard in this module leans: the cost of
+        sending a comment early is a missing picture, the cost of deferring
+        for ever is the reporter's words never reaching support at all."""
+        self._repo(monkeypatch, landed=0, raises=True)
+        comment = self._aged(_comment(attachments_expected=1), seconds_old=5)
+        assert sender._uploads_still_coming(comment, sender._repo()) is False
+
+    def test_an_unreadable_timestamp_does_not_hold_the_comment_hostage(self, monkeypatch):
+        self._repo(monkeypatch, landed=0)
+        comment = _comment(attachments_expected=1, created_at="not a datetime")
+        assert sender._uploads_still_coming(comment, sender._repo()) is False
