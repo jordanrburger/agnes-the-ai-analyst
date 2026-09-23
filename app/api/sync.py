@@ -1274,6 +1274,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             fetch_upstream_change_times,
             local_data_present,
             read_extracted_at,
+            read_extraction_fingerprints,
             select_unchanged,
         )
         from connectors.keboola.extract_init import group_keboola_rows_by_connection
@@ -1282,6 +1283,12 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
         extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
         extracted_at = read_extracted_at(extract_dir / "extract.duckdb")
         if not extracted_at:
+            return []
+        # What each table on disk was extracted WITH. `table_registry` has no
+        # updated_at, so this record is the only way to notice that an admin
+        # changed a filter or the strategy while Storage stood still.
+        fingerprints = read_extraction_fingerprints(extract_dir)
+        if not fingerprints:
             return []
 
         failed_names: set[str] = set()
@@ -1307,6 +1314,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
                     extracted_at,
                     failed_names,
                     data_present=lambda name: local_data_present(extract_dir, name),
+                    fingerprints=fingerprints,
                 )
             )
     except Exception:
@@ -1314,23 +1322,38 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
         return []
 
     if skipped:
-        skipped_names = {s["table"] for s in skipped}
-        # Match on the same predicate that made a row a candidate, not on the
-        # name alone — a foreign local row that happens to share a name must
-        # stay in the pass.
-        table_configs[:] = [
-            tc
-            for tc in table_configs
-            if not (
-                _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("name") in skipped_names
-            )
-        ]
+        # Remove by registry identity (`_registry_row_key`, the same key the
+        # prune-coverage check uses), never by name: `name` is not unique in
+        # storage, and a foreign row sharing one must stay in the pass.
+        skipped_keys = {str(s.get("row_id") or s["table"]) for s in skipped}
+        table_configs[:] = [tc for tc in table_configs if _registry_row_key(tc) not in skipped_keys]
         logger.info(
             "Keboola extract: %d due table(s) unchanged upstream since their last extraction — skipped: %s",
             len(skipped),
-            ", ".join(sorted(skipped_names)),
+            ", ".join(sorted(s["table"] for s in skipped)),
         )
     return skipped
+
+
+def _record_keboola_extraction_fingerprints(table_configs: list, synced_table_names: set) -> None:
+    """After the extractor ran, record what each Keboola ``local`` table it
+    produced was extracted WITH (``connectors.keboola.change_detection``), so
+    the next sweep's skip check can tell a filter or strategy edit from
+    "nothing changed". Only the rows the pass counted as synced — a failed
+    table keeps its old record and is re-extracted next tick. Never raises."""
+    rows = [
+        tc
+        for tc in table_configs
+        if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("name") in synced_table_names
+    ]
+    if not rows:
+        return
+    try:
+        from connectors.keboola.change_detection import write_extraction_fingerprints
+
+        write_extraction_fingerprints(Path(_get_data_dir()) / "extracts" / "keboola", rows)
+    except Exception:
+        logger.exception("keboola change detection: recording extraction fingerprints failed")
 
 
 def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
@@ -1748,6 +1771,8 @@ def _run_sync(
                     merge=not (_first_group and _covers_keboola_surface),
                 )
                 _first_group = False
+
+            _record_keboola_extraction_fingerprints(keboola_configs, synced_table_names)
 
         # Run custom connectors (Tier A: local mount) — only when there were
         # local-mode tables to drive the extractor. Custom connectors currently

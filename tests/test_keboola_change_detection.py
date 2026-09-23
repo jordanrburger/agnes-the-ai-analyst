@@ -52,10 +52,52 @@ class TestSelectUnchanged:
         assert skipped[0]["reason"] == cd.SKIP_REASON_UNCHANGED
         assert skipped[0]["table_id"] == "in.c-sales.orders"
 
-    def test_import_equal_to_extraction_is_skipped(self):
-        """`extracted_at` is the run's start; an import stamped at exactly
-        that instant was visible to it."""
-        assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(T0)}, {"orders": T0})
+    def test_an_import_inside_the_safety_margin_is_extracted(self):
+        """Storage stamps whole seconds from its own clock: an import that
+        landed 300 ms AFTER the snapshot can read as equal to or earlier than
+        `extracted_at`. Equal, and anything within the margin, must extract."""
+        for stamp in (T0, T0 - timedelta(seconds=1), T0 - cd.SKIP_SAFETY_MARGIN + timedelta(seconds=1)):
+            assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(stamp)}, {"orders": T0}) == []
+
+    def test_an_import_exactly_at_the_margin_is_skipped(self):
+        stamp = T0 - cd.SKIP_SAFETY_MARGIN
+        assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(stamp)}, {"orders": T0})
+
+    def test_a_changed_extraction_input_is_extracted_even_when_storage_stood_still(self):
+        """`where_filters: country = CZ` → `country = DE` with no Storage
+        import in between: the parquet on disk is CZ rows and must go."""
+        row = {**_row(), "where_filters": '[{"column": "country", "operator": "eq", "values": ["DE"]}]'}
+        recorded = cd.extraction_fingerprint(
+            {**_row(), "where_filters": '[{"column": "country", "operator": "eq", "values": ["CZ"]}]'}
+        )
+        upstream = {"in.c-sales.orders": _times(EARLIER)}
+        assert cd.select_unchanged([row], upstream, {"orders": T0}, fingerprints={"orders": recorded}) == []
+        assert cd.select_unchanged(
+            [row], upstream, {"orders": T0}, fingerprints={"orders": cd.extraction_fingerprint(row)}
+        )
+
+    def test_no_recorded_fingerprint_is_extracted(self):
+        """The first sweep after the upgrade, or a table never extracted
+        since: nothing proves what is on disk matches the row."""
+        upstream = {"in.c-sales.orders": _times(EARLIER)}
+        assert cd.select_unchanged([_row()], upstream, {"orders": T0}, fingerprints={}) == []
+
+    @pytest.mark.parametrize(
+        "field", ["bucket", "source_table", "sync_strategy", "primary_key", "connection_id", "partition_by"]
+    )
+    def test_every_shaping_field_moves_the_fingerprint(self, field):
+        base = cd.extraction_fingerprint(_row())
+        assert cd.extraction_fingerprint({**_row(), field: "changed"}) != base
+
+    def test_non_shaping_fields_do_not_move_the_fingerprint(self):
+        base = cd.extraction_fingerprint(_row())
+        edited = {**_row(), "description": "new text", "sync_schedule": "every 5m", "things_to_know": "x"}
+        assert cd.extraction_fingerprint(edited) == base
+
+    def test_a_missing_key_and_a_null_hash_the_same(self):
+        """An upgrade that adds a registry column must not invalidate every
+        table's record."""
+        assert cd.extraction_fingerprint(_row()) == cd.extraction_fingerprint({**_row(), "partition_col": None})
 
     def test_import_newer_than_extraction_is_extracted(self):
         assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(LATER)}, {"orders": T0}) == []
@@ -111,12 +153,17 @@ class TestSelectUnchanged:
         assert cd.select_unchanged([_row()], upstream, {"orders": T0}, data_present=lambda _n: False) == []
         assert cd.select_unchanged([_row()], upstream, {"orders": T0}, data_present=lambda _n: True)
 
-    def test_local_data_present_accepts_a_file_or_a_partition_dir(self, tmp_path):
+    def test_local_data_present_accepts_a_file_or_a_populated_partition_dir(self, tmp_path):
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "orders.parquet").write_bytes(b"")
         (tmp_path / "data" / "sales").mkdir()
+        (tmp_path / "data" / "sales" / "2026_09.parquet").write_bytes(b"")
+        (tmp_path / "data" / "emptied").mkdir()
         assert cd.local_data_present(tmp_path, "orders") is True
         assert cd.local_data_present(tmp_path, "sales") is True
+        assert cd.local_data_present(tmp_path, "emptied") is False, (
+            "the view reads `<dir>/*.parquet`; a bare dir is not data"
+        )
         assert cd.local_data_present(tmp_path, "missing") is False
 
     def test_bucket_prefixed_source_table_resolves_to_the_same_id(self):
@@ -201,15 +248,42 @@ class TestFetchUpstreamChangeTimes:
         assert out["in.c-a.t"].last_import == T0
         assert out["in.c-a.t"].is_alias is False
 
-    def test_a_failing_bucket_is_absent_not_fatal(self):
-        def list_tables(bucket_id):
-            if bucket_id == "in.c-bad":
-                raise RuntimeError("403")
-            return [{"id": "in.c-ok.t", "lastChangeDate": "2026-09-23T08:00:00Z"}]
+    def test_the_first_failing_bucket_ends_the_listing(self):
+        """An unreachable stack must not cost one HTTP timeout per bucket
+        before the fail-open extraction starts: stop at the first failure
+        and leave every remaining bucket unlisted (so its rows extract)."""
+        calls = []
 
-        out = cd.fetch_upstream_change_times(list_tables, ["in.c-bad", "in.c-ok"])
-        assert set(out) == {"in.c-ok.t"}
-        assert out["in.c-ok.t"].newest == T0
+        def list_tables(bucket_id):
+            calls.append(bucket_id)
+            if bucket_id == "in.c-bad":
+                raise RuntimeError("timeout")
+            return [{"id": f"{bucket_id}.t", "lastChangeDate": "2026-09-23T08:00:00Z"}]
+
+        out = cd.fetch_upstream_change_times(list_tables, ["in.c-a", "in.c-bad", "in.c-z"])
+        assert calls == ["in.c-a", "in.c-bad"], "in.c-z must not be attempted after a failure"
+        assert set(out) == {"in.c-a.t"}
+        assert out["in.c-a.t"].newest == T0
+
+
+class TestFingerprintFile:
+    def test_roundtrip_merges_and_is_atomic(self, tmp_path):
+        assert cd.read_extraction_fingerprints(tmp_path) == {}
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        cd.write_extraction_fingerprints(tmp_path, [_row("customers")])
+        recorded = cd.read_extraction_fingerprints(tmp_path)
+        assert recorded == {
+            "orders": cd.extraction_fingerprint(_row("orders")),
+            "customers": cd.extraction_fingerprint(_row("customers")),
+        }
+        assert not list(tmp_path.glob(".change_detection.*.tmp")), "temp file must be renamed away"
+
+    def test_a_corrupt_file_reads_as_nothing_recorded(self, tmp_path):
+        (tmp_path / cd.FINGERPRINT_FILE).write_text("{not json", encoding="utf-8")
+        assert cd.read_extraction_fingerprints(tmp_path) == {}
+        # …and a later write recovers rather than raising.
+        cd.write_extraction_fingerprints(tmp_path, [_row()])
+        assert set(cd.read_extraction_fingerprints(tmp_path)) == {"orders"}
 
 
 # ---- Layer 3: _run_sync end-to-end --------------------------------------------
@@ -259,9 +333,13 @@ def harness(tmp_path, monkeypatch):
         repo.register(
             id=name, name=name, source_type="keboola", query_mode="local", bucket="in.c-foo", source_table=name
         )
+    registry_rows = repo.list_all()
     _db_mod.close_system_db()
 
     _write_extract(data_dir / "extracts" / "keboola" / "extract.duckdb", {n: T0 for n in _SURFACE})
+    # What an earlier sweep would have recorded: every table extracted with
+    # the registry row exactly as it stands now.
+    cd.write_extraction_fingerprints(data_dir / "extracts" / "keboola", registry_rows)
     (data_dir / "extracts" / "keboola" / "data").mkdir()
     for name in _SURFACE:
         (data_dir / "extracts" / "keboola" / "data" / f"{name}.parquet").write_bytes(b"")
@@ -390,3 +468,79 @@ def test_a_table_whose_last_sync_errored_is_re_extracted(harness):
     assert len(harness) == 1
     assert harness[0]["tables"] == ["kbc_orders"]
     assert sorted(s["table"] for s in sink["skipped_unchanged"]) == ["kbc_customers", "kbc_invoices"]
+
+
+def test_an_edited_filter_re_extracts_even_when_storage_stood_still(harness, tmp_path):
+    """Devin BUG_0001 on #2758: an admin flips `where_filters` from CZ to DE;
+    Storage has no new import, so the timestamps alone would keep serving CZ
+    rows forever. The recorded extraction fingerprint no longer matches, so
+    the table is re-extracted — and the run records the NEW fingerprint, so
+    the sweep after that skips it again."""
+    import src.db as _db_mod
+
+    conn = _db_mod.get_system_db()
+    TableRegistryRepository(conn).register(
+        id="kbc_orders",
+        name="kbc_orders",
+        source_type="keboola",
+        query_mode="local",
+        bucket="in.c-foo",
+        source_table="kbc_orders",
+        where_filters='[{"column": "country", "operator": "eq", "values": ["DE"]}]',
+    )
+    edited_row = TableRegistryRepository(conn).get("kbc_orders")
+    _db_mod.close_system_db()
+    _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=EARLIER, kbc_invoices=EARLIER)
+    sink: dict = {}
+
+    sync_module._run_sync(tables=None, result_sink=sink)
+
+    assert len(harness) == 1
+    assert harness[0]["tables"] == ["kbc_orders"]
+    assert sorted(s["table"] for s in sink["skipped_unchanged"]) == ["kbc_customers", "kbc_invoices"]
+    recorded = cd.read_extraction_fingerprints(tmp_path / "data" / "extracts" / "keboola")
+    assert recorded["kbc_orders"] == cd.extraction_fingerprint(edited_row), "the run must record what it extracted with"
+
+    # Second sweep, still nothing new upstream: now the record matches → skipped.
+    harness.clear()
+    _write_extract(tmp_path / "data" / "extracts" / "keboola" / "extract.duckdb", {"kbc_orders": LATER})
+    sink2: dict = {}
+    sync_module._run_sync(tables=None, result_sink=sink2)
+    assert harness == []
+    assert len(sink2["skipped_unchanged"]) == 3
+
+
+def test_a_failed_table_keeps_its_old_fingerprint(harness, tmp_path):
+    """The extractor reports one table failed: its record must not be
+    refreshed, or the next sweep would trust a parquet that was never
+    rewritten."""
+    extract_dir = tmp_path / "data" / "extracts" / "keboola"
+    before = cd.read_extraction_fingerprints(extract_dir)
+    (extract_dir / cd.FINGERPRINT_FILE).write_text('{"version": 1, "tables": {}}', encoding="utf-8")
+    _FakeStorageClient.listing = _listing(kbc_orders=LATER, kbc_customers=LATER, kbc_invoices=LATER)
+
+    class _FailingPopen:
+        def __init__(self, cmd, **kwargs):
+            self.returncode = 2
+            self.pid = 999
+
+        def communicate(self, input=None, timeout=None):
+            return (
+                json.dumps(
+                    {"tables_extracted": 2, "tables_failed": 1, "errors": [{"table": "kbc_orders", "error": "boom"}]}
+                ),
+                "",
+            )
+
+    import pytest as _pytest
+
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(sync_module.subprocess, "Popen", _FailingPopen)
+    try:
+        sync_module._run_sync(tables=None)
+    finally:
+        mp.undo()
+
+    after = cd.read_extraction_fingerprints(extract_dir)
+    assert set(after) == {"kbc_customers", "kbc_invoices"}, "only the tables the pass counted as synced are recorded"
+    assert before  # sanity: the harness had seeded a full record before we cleared it

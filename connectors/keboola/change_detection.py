@@ -28,12 +28,31 @@ What the decision compares:
   extractor's ``now`` taken at the START of its run, so an import that lands
   while an extraction is in flight sorts as newer and is re-pulled next tick.
 
+* **Extraction inputs:** the registry row shapes what gets extracted —
+  ``where_filters``, strategy, source coordinates, primary key, the
+  incremental/partition knobs — and an admin can change any of them without
+  Storage moving at all. ``table_registry`` has no ``updated_at`` (``PUT``
+  keeps ``registered_at``), so each successful extraction records a
+  fingerprint of those fields (``extracts/keboola/change_detection.json``,
+  :func:`write_extraction_fingerprints`) and a row is skipped only while
+  its current fingerprint still matches the recorded one. No record — the
+  first sweep after an upgrade, or a table never extracted since — means
+  extract.
+* **Precision and skew:** Storage reports whole seconds and its clock is
+  not this host's. An import that landed 300 ms after the extraction
+  snapshot can carry a stamp *equal to or earlier than* ``extracted_at``.
+  So the comparison is not ``newest <= extracted_at`` but ``newest <=
+  extracted_at - SKIP_SAFETY_MARGIN``: an import within the last minute
+  before an extraction started costs one redundant re-extraction, never a
+  missed one.
+
 Every uncertainty resolves towards extracting: no ``_meta`` row, no
 ``extracted_at``, no bucket in the registry row, an alias table (its own
 dates do not describe its source), a listing that failed or omitted the
-table, a table whose last sync errored, or an unparsable timestamp all keep
-the row in the pass. The only way to be skipped is positive evidence that
-nothing upstream is newer than what is on disk.
+table, a table whose last sync errored, no or a mismatched fingerprint, or
+an unparsable timestamp all keep the row in the pass. The only way to be
+skipped is positive evidence that nothing upstream is newer than what is on
+disk and that what is on disk was produced by the row's current settings.
 
 The pure decision (:func:`select_unchanged`) is separate from the two I/O
 helpers (:func:`read_extracted_at`, :func:`fetch_upstream_change_times`) so
@@ -42,16 +61,49 @@ the rule can be unit-tested without a Storage stack or an extract file.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
+import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 SKIP_REASON_UNCHANGED = "unchanged_upstream"
+
+# An upstream stamp must be at least this much OLDER than `extracted_at` to
+# count as "seen by that extraction". Storage reports whole seconds, and its
+# clock is not this host's; a minute covers both with room to spare, and the
+# cost of being wrong in this direction is one redundant download.
+SKIP_SAFETY_MARGIN = timedelta(seconds=60)
+
+# The registry fields that shape WHAT an extraction produces. A change to any
+# of them must invalidate the parquet on disk even though Storage has not
+# moved; nothing else on the row (description, schedule, docs, RBAC) does.
+FINGERPRINT_FIELDS: tuple[str, ...] = (
+    "bucket",
+    "source_table",
+    "source_query",
+    "query_mode",
+    "sync_strategy",
+    "primary_key",
+    "connection_id",
+    "where_filters",
+    "incremental_window_days",
+    "max_history_days",
+    "incremental_column",
+    "partition_by",
+    "partition_col",
+    "partition_granularity",
+    "initial_load_chunk_days",
+)
+
+FINGERPRINT_FILE = "change_detection.json"
 
 
 @dataclass(frozen=True)
@@ -143,17 +195,23 @@ def fetch_upstream_change_times(
     bucket_ids: Iterable[str],
 ) -> dict[str, UpstreamChangeTimes]:
     """``table_id -> UpstreamChangeTimes`` from one Storage listing per
-    bucket. A bucket whose listing fails is logged once and simply absent,
-    so every row in it stays in the pass."""
+    bucket. The first failed listing ends the loop — an unreachable stack
+    would otherwise cost one HTTP timeout per bucket before the fail-open
+    extraction even starts — and every bucket not listed is simply absent,
+    so all its rows stay in the pass."""
     out: dict[str, UpstreamChangeTimes] = {}
-    for bucket_id in sorted(set(bucket_ids)):
+    pending = sorted(set(bucket_ids))
+    for i, bucket_id in enumerate(pending):
         try:
             listing = list(list_tables(bucket_id))
-        except Exception as exc:  # noqa: BLE001 — fail open per bucket
+        except Exception as exc:  # noqa: BLE001 — fail open for this and every remaining bucket
             logger.warning(
-                "keboola change detection: listing bucket %s failed (%s) — extracting its due tables", bucket_id, exc
+                "keboola change detection: listing bucket %s failed (%s) — extracting the due tables of %d bucket(s)",
+                bucket_id,
+                exc,
+                len(pending) - i,
             )
-            continue
+            break
         for table in listing:
             table_id = table.get("id")
             if not table_id:
@@ -181,11 +239,67 @@ def has_relative_where_filter(row: dict) -> bool:
 
 def local_data_present(extract_dir: Path, table_name: str) -> bool:
     """Is the table's data still on disk — ``data/<name>.parquet`` (single
-    file) or ``data/<name>/`` (partitioned)? A ``_meta`` row can outlive its
-    parquet (a disk clean-up, a half-restored volume), and skipping such a
-    table would preserve a view over nothing."""
+    file) or at least one ``data/<name>/*.parquet`` (partitioned; the view
+    reads that glob, so a directory emptied by a clean-up is not data)? A
+    ``_meta`` row can outlive its parquet (a disk clean-up, a half-restored
+    volume), and skipping such a table would preserve a view over nothing."""
     data_dir = extract_dir / "data"
-    return (data_dir / f"{table_name}.parquet").is_file() or (data_dir / table_name).is_dir()
+    if (data_dir / f"{table_name}.parquet").is_file():
+        return True
+    partition_dir = data_dir / table_name
+    return partition_dir.is_dir() and any(partition_dir.glob("*.parquet"))
+
+
+def extraction_fingerprint(row: dict) -> str:
+    """Hash of the row's extraction-shaping fields (:data:`FINGERPRINT_FIELDS`).
+    Stable across dict ordering and value types; ``None`` and a missing key
+    hash the same, so an upgrade that adds a column does not invalidate
+    every table."""
+    payload = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
+    text = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
+    """``table_name -> fingerprint`` recorded by earlier extractions; ``{}``
+    when the file is missing or unreadable (nothing can then be proven to
+    match, so nothing is skipped)."""
+    path = extract_dir / FINGERPRINT_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:  # noqa: BLE001 — fail open
+        logger.warning("keboola change detection: cannot read %s (%s) — extracting every due table", path, exc)
+        return {}
+    tables = raw.get("tables") if isinstance(raw, dict) else None
+    if not isinstance(tables, dict):
+        return {}
+    return {str(k): str(v) for k, v in tables.items() if isinstance(v, str)}
+
+
+def write_extraction_fingerprints(extract_dir: Path, rows: Iterable[dict]) -> None:
+    """Record the current fingerprint of every row in ``rows`` — the tables
+    an extraction just produced — merging into what earlier runs recorded.
+    Atomic (temp file + rename) so a crash mid-write leaves the previous
+    file, never a truncated one. Never raises: a failure here only means
+    the next sweep re-extracts these tables."""
+    if not rows:
+        return
+    path = extract_dir / FINGERPRINT_FILE
+    try:
+        merged = read_extraction_fingerprints(extract_dir)
+        for row in rows:
+            name = row.get("name")
+            if name:
+                merged[str(name)] = extraction_fingerprint(row)
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "tables": merged}, fh, sort_keys=True, indent=1)
+        os.replace(tmp, path)
+    except Exception as exc:  # noqa: BLE001 — fail open
+        logger.warning("keboola change detection: cannot write %s (%s) — next sweep re-extracts", path, exc)
 
 
 def select_unchanged(
@@ -194,17 +308,22 @@ def select_unchanged(
     extracted_at: dict[str, datetime],
     failed_names: set[str] | frozenset[str] = frozenset(),
     data_present: Callable[[str], bool] | None = None,
+    fingerprints: dict[str, str] | None = None,
 ) -> list[dict]:
     """The subset of ``rows`` that may be skipped, each as a skip record
-    ``{"table", "reason", "table_id", "upstream_changed_at", "extracted_at"}``.
+    ``{"table", "row_id", "reason", "table_id", "upstream_changed_at",
+    "extracted_at"}``.
 
     A row is skipped only when its Storage table is known, is not an alias,
     carries at least one timestamp, has an ``extracted_at`` on disk, its data
-    is still present (``data_present(name)``, when given), its
-    ``where_filters`` select no moving date window, and that ``extracted_at``
-    is not older than the newest upstream stamp. A row named in
-    ``failed_names`` (last sync errored) is never skipped: the parquet on
-    disk may be stale or absent regardless of what Storage says.
+    is still present (``data_present(name)``, when given), its recorded
+    extraction fingerprint equals the row's current one (when
+    ``fingerprints`` is given — a missing record never matches), its
+    ``where_filters`` select no moving date window, and the newest upstream
+    stamp is older than ``extracted_at`` by at least
+    :data:`SKIP_SAFETY_MARGIN`. A row named in ``failed_names`` (last sync
+    errored) is never skipped: the parquet on disk may be stale or absent
+    regardless of what Storage says.
     """
     skipped: list[dict] = []
     for row in rows:
@@ -216,6 +335,8 @@ def select_unchanged(
             continue
         if data_present is not None and not data_present(name):
             continue
+        if fingerprints is not None and fingerprints.get(name) != extraction_fingerprint(row):
+            continue
         table_id = keboola_table_id(row)
         if table_id is None:
             continue
@@ -223,11 +344,12 @@ def select_unchanged(
         if times is None or times.is_alias:
             continue
         newest = times.newest
-        if newest is None or newest > on_disk:
+        if newest is None or newest > on_disk - SKIP_SAFETY_MARGIN:
             continue
         skipped.append(
             {
                 "table": name,
+                "row_id": row.get("id"),
                 "reason": SKIP_REASON_UNCHANGED,
                 "table_id": table_id,
                 "upstream_changed_at": newest.isoformat(),

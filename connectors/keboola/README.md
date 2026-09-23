@@ -83,8 +83,20 @@ The comparison deliberately uses `_meta.extracted_at`, not
 `sync_state.last_sync`: the orchestrator re-stamps `last_sync` on every
 rebuild for every table still in `_meta`, so it records when the views were
 last rebuilt, not when this table's data was last pulled. `extracted_at` is
-`run()`'s `now`, taken at the start of the run, so an import that lands
-mid-extraction sorts as newer and is pulled again next tick.
+`run()`'s `now`, taken at the start of the run, and the upstream stamp must
+be older than it by `SKIP_SAFETY_MARGIN` (60 s) — Storage reports whole
+seconds from its own clock, so an import landing in the same second as the
+snapshot, or a small clock skew, costs one redundant download rather than a
+missed one.
+
+Storage moving is not the only reason to re-extract: an admin can change
+`where_filters`, the strategy, the source coordinates or the incremental /
+partition knobs while Storage stands still, and `table_registry` has no
+`updated_at` to say so. Every successful extraction therefore records a
+fingerprint of those fields per table in `extracts/keboola/change_detection.json`
+(`FINGERPRINT_FIELDS`, `write_extraction_fingerprints`), and a row is skipped
+only while its current fingerprint matches the recorded one. The first sweep
+after an upgrade has no record and extracts everything once.
 
 The effect is that a short schedule (`every 5m`) costs a listing, not a
 download, and a table is fresh within one interval of the flow that loads
