@@ -1246,16 +1246,10 @@ def test_exit_plan_mode_deny_says_stay_in_plan_mode(tmp_path):
     asyncio.run(_run())
 
 
-def test_exit_plan_mode_timeout_says_the_plan_is_waiting(tmp_path, monkeypatch):
+def test_exit_plan_mode_timeout_says_the_plan_is_waiting(tmp_path):
     """Nobody answered: the plan was NOT approved, nothing may be
     implemented, and the turn-stop latch counts it like any other
-    unanswered approval.
-
-    The floor is patched away here on purpose — this test is about the
-    copy and the latch, and honouring the real two-minute floor would make
-    it a two-minute test. The floor itself is covered below.
-    """
-    monkeypatch.setattr(runner, "_PLAN_MIN_TIMEOUT_SECONDS", 0.05)
+    unanswered approval."""
 
     async def _run():
         emitted: list[dict] = []
@@ -1816,66 +1810,6 @@ def test_what_was_vouched_for_in_advance_and_what_still_asks():
         "EndConversation",
     ):
         assert runner.classify_tool(name) is unknown, name
-
-
-def test_a_plan_gets_a_minimum_window_even_when_commands_get_less(tmp_path):
-    """A command card is a glance; a plan card is prose the user has to
-    READ before they have an opinion. A deployment that tunes
-    `chat.approval_timeout_seconds` down for commands must not silently
-    give a plan the same few seconds."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=20)
-        task = asyncio.create_task(gate.check(_plan("a plan worth reading"), None, {}))
-        req = await _wait_for_request(emitted)
-        # The countdown the clients render, the gate's own await and the
-        # `{seconds}` the model is told are all this one number.
-        assert req["timeout_seconds"] == int(runner._PLAN_MIN_TIMEOUT_SECONDS)
-        gate.resolve(req["request_id"], "deny")
-        await task
-
-        # The command class is untouched by the floor.
-        emitted.clear()
-        task2 = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        req2 = await _wait_for_request(emitted)
-        assert req2["timeout_seconds"] == 20
-        gate.resolve(req2["request_id"], "deny")
-        await task2
-
-    asyncio.run(_run())
-
-
-def test_a_generous_deployment_timeout_is_not_shortened_for_a_plan(tmp_path):
-    """`max`, never `min`: the floor raises a short window and never caps a
-    long one, so an operator who allows longer keeps it."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=600)
-        task = asyncio.create_task(gate.check(_plan("a plan"), None, {}))
-        req = await _wait_for_request(emitted)
-        assert req["timeout_seconds"] == 600
-        gate.resolve(req["request_id"], "deny")
-        await task
-
-    asyncio.run(_run())
-
-
-def test_the_matcher_margin_covers_the_longest_wait_any_class_can_ask_for():
-    """The margin over the gate's await is what stops the CLI-side matcher
-    timeout firing first and running the tool while a human is still being
-    asked. A deployment whose commands get 20s still lets a PLAN wait two
-    minutes, so a margin computed from the 20s would have the CLI abandon
-    the hook with the plan card still on screen."""
-    from claude_agent_sdk import HookMatcher
-
-    gate = runner.ApprovalGate.__new__(runner.ApprovalGate)
-    gate.timeout_seconds = 20.0
-    (matcher,) = runner._build_pretool_matchers(gate, HookMatcher)
-    assert matcher.timeout > runner._PLAN_MIN_TIMEOUT_SECONDS, (
-        "the CLI would time the hook out while a plan card was still unanswered"
-    )
 
 
 def test_approval_frames_carry_the_tool_use_id(tmp_path):

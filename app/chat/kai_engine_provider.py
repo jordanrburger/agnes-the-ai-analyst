@@ -191,11 +191,13 @@ _APPROVAL_REASON = "This tool is not marked read-only, so the engine asks before
 #: providers put the same decision in front of a user (#2693).
 _PLAN_EXIT_TOOL = "ExitPlanMode"
 
-#: Matches the native gate's cap. A plan the card cannot carry whole is
-#: better refused than shown truncated — but this provider cannot refuse a
-#: call the engine already decided to raise, so here it is only a bound on
-#: what crosses the wire.
-_PLAN_MAX_CHARS = 16_000
+#: The native gate's cap, read from it rather than copied: both providers
+#: must put the same bound on the same card, and a second literal is how the
+#: two drift apart the next time one of them changes. A plan the card cannot
+#: carry whole is better refused than shown truncated — but this provider
+#: cannot refuse a call the engine already decided to raise, so here it is
+#: only a bound on what crosses the wire.
+_PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
 
 
 def _session_key(tool_name: str, args: Any) -> str:

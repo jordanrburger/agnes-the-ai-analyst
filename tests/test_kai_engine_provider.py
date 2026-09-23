@@ -3400,6 +3400,19 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
     asyncio.run(_run())
 
 
+def test_the_engine_provider_bounds_a_plan_with_the_native_cap():
+    """Both providers draw the same plan card, so they must put the same
+    bound on it. The engine provider used to carry its own copy of the
+    number, which is exactly how the two would drift the next time one
+    changed — it is read from the native gate now, and pinned to be the
+    same value."""
+    import app.chat.kai_engine_provider as kai
+    from app.chat import runner
+
+    assert kai._PLAN_MAX_CHARS == runner._PLAN_MAX_CHARS
+    assert runner._PLAN_MAX_CHARS >= 32_000, "a real engineering plan runs well past 16k"
+
+
 def test_an_ordinary_engine_card_carries_no_plan_field():
     """`plan` is optional on the wire — a client tells a plan card from a
     command card by its presence, so it must be absent everywhere else."""

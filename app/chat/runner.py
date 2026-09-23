@@ -540,24 +540,18 @@ def _args_preview(tool_input: dict) -> str:
         return str(tool_input)
 
 
-#: The shortest approval window a PLAN may be given, whatever the
-#: deployment's `chat.approval_timeout_seconds` is.
-#:
-#: A command card is a glance — "may I run `rm -rf x`" is one line, and the
-#: reader already has an opinion. A plan card is prose they have to READ
-#: before they have one, and it is the agent asking to go and do all of it.
-#: The two do not deserve the same clock, and without this floor an
-#: operator who tuned the knob down for commands silently gave plans the
-#: same few seconds. Applied with `max`, never `min`: it only ever raises
-#: the window, so a deployment more generous than the floor keeps its own.
-_PLAN_MIN_TIMEOUT_SECONDS = 120.0
-
 #: Hard cap on the plan text put on the wire. A plan is agent-authored
 #: prose with no length contract of its own, and it crosses a WebSocket to
-#: every attached client; 16 KB is far more than any plan a human will
-#: read on a card and small enough that a runaway one cannot wedge the
-#: frame channel.
-_PLAN_MAX_CHARS = 16_000
+#: every attached client, so something has to bound a runaway one.
+#:
+#: Generous on purpose, because an over-long plan is REFUSED, not
+#: truncated (see `_check_plan_exit`): a cap set near a real plan's length
+#: turns a legitimate plan into a "shorten this and try again" round-trip.
+#: A detailed engineering plan runs well past 16k — the one for this very
+#: gate was 17k — so 32k is the floor that leaves real plans room. The wire
+#: is not the constraint: the runner's stdout is read line by line with no
+#: length limit, and `assistant_message` frames already carry more.
+_PLAN_MAX_CHARS = 32_000
 
 
 def _plan_summary(plan: str) -> str:
@@ -830,11 +824,6 @@ class _ApprovalRequest:
     #: this" — see `_check_plan_exit`.
     session_key: str
     copy: _ApprovalCopy
-    #: The shortest window this class may be answered in. `_round_trip`
-    #: takes `max(gate timeout, this)`, so it is a floor and never a cap:
-    #: a class that needs reading time gets it, without shortening a
-    #: deployment that is more generous than the floor.
-    min_timeout_seconds: float = 0.0
     #: Agent-authored plan text (the PLAN class only). Its PRESENCE is
     #: what makes a client draw a plan card instead of a command card —
     #: never the tool name, so a second tool that proposes a plan needs no
@@ -1189,7 +1178,6 @@ class ApprovalGate:
                 # a plan card is a plain one-shot allow.
                 session_key="",
                 copy=_PLAN_COPY,
-                min_timeout_seconds=_PLAN_MIN_TIMEOUT_SECONDS,
                 # Whole, not sliced: over-length was refused above, so what
                 # the card shows is what the tool will run.
                 plan=plan,
@@ -1290,18 +1278,12 @@ class ApprovalGate:
                 )
             )
             return _hook_output("allow", "approved by user for this session")
-        # ONE window for this request: the deployment's, raised to the
-        # class's floor. Used for the await, for the countdown the clients
-        # render, and for the `{seconds}` the model is told — those three
-        # disagreeing is how a card expires while the user is still reading
-        # a timer that says there is time left.
-        timeout_seconds = max(self.timeout_seconds, req.min_timeout_seconds)
         # Every outcome template sees the same fields, so a new class
         # cannot find one of them missing.
         fields = {
             "reason": req.reason,
             "prefix": f"{req.reason} — " if req.reason else "",
-            "seconds": int(timeout_seconds),
+            "seconds": int(self.timeout_seconds),
             "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
         }
         if not self._enabled:
@@ -1324,7 +1306,7 @@ class ApprovalGate:
             "tool": req.tool_name,
             "command": req.command[:2000],
             "reason": req.reason,
-            "timeout_seconds": int(timeout_seconds),
+            "timeout_seconds": int(self.timeout_seconds),
             # Present only for a plan — clients branch on the FIELD, not on
             # the tool name, so `command` stays the universal preview and an
             # older client keeps working unchanged. Written as a literal key
@@ -1362,7 +1344,7 @@ class ApprovalGate:
             self._pending.pop(request_id, None)
             raise
         try:
-            outcome = await asyncio.wait_for(fut, timeout=timeout_seconds)
+            outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
             outcome = "timeout"
         except asyncio.CancelledError:
@@ -1439,12 +1421,6 @@ def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
     the gate's own await is what stops the CLI-side matcher timeout from
     firing first; without it the CLI could time the hook out and treat it
     as non-blocking, running the tool while a human is still being asked.
-    It is measured from the LONGEST wait any class can ask for — the gate's
-    own timeout raised to the plan floor — and not from the gate's timeout
-    alone: a deployment whose commands get 20s still lets a plan wait
-    :data:`_PLAN_MIN_TIMEOUT_SECONDS`, and a margin computed from the 20s
-    would have the CLI abandon the hook while the plan card was still on
-    screen. That is the one failure mode this margin exists to prevent.
 
     Two assumptions ride on that margin and cannot be checked from here
     (they live in the CLI, not the SDK): that the value is in SECONDS, and
@@ -1466,9 +1442,8 @@ def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
     async def _gate_hook(input_data, tool_use_id, context):
         return await gate.check(input_data, tool_use_id, context)
 
-    longest_wait = max(gate.timeout_seconds, _PLAN_MIN_TIMEOUT_SECONDS)
     try:
-        return [HookMatcher(matcher=None, hooks=[_gate_hook], timeout=longest_wait + 30)]
+        return [HookMatcher(matcher=None, hooks=[_gate_hook], timeout=gate.timeout_seconds + 30)]
     except TypeError:
         gate.disable_unsupported(
             "the installed claude-agent-sdk HookMatcher takes no `timeout`, so the gate "
