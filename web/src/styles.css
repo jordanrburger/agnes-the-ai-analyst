@@ -1,0 +1,12 @@
+/* web/src/styles.css
+   The compiled design-system stylesheet. Its preflight (CSS reset) is confined
+   to `.tailwindcss-preflight`, which the shell puts ONLY on the Radix portal
+   div — the legacy chrome around #agnes-spa must keep its own base styles.
+   Brand tokens for the SPA come from <style id="agnes-spa-tokens"> emitted by
+   the shell (app/branding.py::brand_spa_tokens_css), scoped to #agnes-spa. */
+@import '@keboola/design/styles/compiled';
+
+.spa-missing {
+  padding: 1rem;
+  color: var(--ds-danger, var(--ds-text));
+}

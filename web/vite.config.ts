@@ -1,0 +1,30 @@
+import { defineConfig } from 'vitest/config'
+import react from '@vitejs/plugin-react'
+import { tanstackRouter } from '@tanstack/router-plugin/vite'
+
+// `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
+// dev-server URLs the shell emits are `<dev>/static/spa/@vite/client` etc.
+export default defineConfig({
+  plugins: [
+    tanstackRouter({
+      target: 'react',
+      autoCodeSplitting: true,
+      routesDirectory: './src/routes',
+      generatedRouteTree: './src/routeTree.gen.ts',
+    }),
+    react(),
+  ],
+  base: '/static/spa/',
+  build: {
+    manifest: true,
+    outDir: '../app/web/static/spa',
+    emptyOutDir: true,
+    rollupOptions: { input: 'src/main.tsx' },
+  },
+  server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test-setup.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
+  },
+})

@@ -22,3 +22,6 @@ dev_docs/
 infra/
 server/
 docs/ZS_PADAK_*
+web/node_modules/
+web/gates/output/
+app/web/static/spa/
