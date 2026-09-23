@@ -93,9 +93,12 @@ def test_step_pages_walk_chat_then_library():
     pages = [s["page"] for s in _steps()]
     assert pages == ["/chat", "/chat", "/library", "/library", "/library", "/library"]
     # Under the named-destinations switch the one Library card is two cards,
-    # Marketplace then Data packages, both still taught from /chat.
+    # Marketplace then Data packages, both still taught from /chat — and
+    # "add it to your agents" is taught on /marketplace, the one page where a
+    # newcomer has something to add (their Library is empty; granted data
+    # packages are already on). The rest stays on /library.
     pages_on = [s["page"] for s in _steps(named=True)]
-    assert pages_on == ["/chat", "/chat", "/chat", "/library", "/library", "/library", "/library"]
+    assert pages_on == ["/chat", "/chat", "/chat", "/marketplace", "/library", "/library", "/library"]
 
 
 def test_the_concepts_the_tour_has_to_teach_are_present():

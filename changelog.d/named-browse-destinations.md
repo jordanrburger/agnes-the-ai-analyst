@@ -45,8 +45,9 @@
 - **Welcome tour follows the redesign.** The newcomer walkthrough's cards read
   the switch: under it, the Library card (a first-time reader's Library is
   empty) gives way to a Marketplace card and a Data packages card, ringing the
-  rail rows that hold what a newcomer came for, and the Add card no longer
-  claims the Library menu builds skills — that is Marketplace's "+ Build". In both states
+  rail rows that hold what a newcomer came for; "add it to your agents" is
+  taught on Marketplace, where a newcomer actually has something to add; and
+  the Add card no longer claims the Library menu builds skills — that is Marketplace's "+ Build". In both states
   the tour now uses the product's own words — "Add to my agents", "Agents use
   it", "Take Agnes to your tools" — instead of "stack" and labels that no
   longer exist. The one-card skill-builder tour is removed: nothing linked to

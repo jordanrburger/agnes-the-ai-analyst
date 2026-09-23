@@ -407,10 +407,14 @@ Marketplace), the in-stack card uses the product's words ("Add to my agents",
 switch, the Share step also anchors on a card's editable sharing control
 (`data-card-share`) so card view no longer loses it, and the final card says
 "Take {brand} to your tools" like the rail. The one-card skill-builder tour
-was removed (nothing linked to its `?spotlight=` entry). Open: the three
-/library cards (add to agents, + Add, share) still follow, and on an empty
-Library two of them skip themselves — whether "add to your agents" should be
-taught on Data packages instead is the next question for the owner.
+was removed (nothing linked to its `?spotlight=` entry). "Add it to your
+agents" moved to `/marketplace` under the switch (owner's call, same day):
+Data packages was the other candidate, but packages an admin grants are
+already on for the reader's agents under the default stack auto-membership,
+so the page has no "Add to my agents" control for a newcomer to press —
+Marketplace has one on every verified skill and plugin. The + Add and Share
+cards stay on /library; on an empty Library the Share card skips itself, by
+design.
 Not touched here, pre-existing: a first visit to `/` lands on
 `/how-it-works#connect`, which marks the `use_anywhere` checklist step, and
 the tour auto-launches only for a reader with NO step done — so it never

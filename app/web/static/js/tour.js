@@ -112,8 +112,13 @@ export const TOURS = {
       ],
     },
     ]),
-    // Step 2: /library — "add it to your agents", the one idea that decides
-    // whether an answer can use a thing.
+    // Step 2: "add it to your agents", the one idea that decides whether an
+    // answer can use a thing. Taught on /library without the switch, and on
+    // /marketplace with it: a first-time reader's Library is empty there, and
+    // data packages an admin grants are already on for their agents (stack
+    // auto-membership is the default), so the Marketplace — verified skills
+    // and plugins, each with an "Add to my agents" control — is the one page
+    // where a newcomer can actually do what the card asks.
     //
     // Anchored on a ROW'S OWN "Add to my agents" control, with the "Agents use
     // it" filter ringed alongside it (`extraSpotlight`). Getting to that took two fixes:
@@ -135,7 +140,7 @@ export const TOURS = {
     // the one the copy asks you to click.
     {
       key: 'in-stack',
-      page: '/library',
+      page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
       // Every Library group ships collapsed, so the Add controls are all in the
       // DOM with a zero-size box; this opens the one group that has one.
@@ -150,15 +155,15 @@ export const TOURS = {
       // "Stack" left the UI and it leaves the tour with it.
       title: 'Add it to your agents and I can use it',
       desc: NAMED
-        ? 'Your Library holds what you have. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a file or collection and it joins.'
+        ? 'Anything here is ready to pick up: click "Add to my agents" on a skill or plugin and your agents can use it from your very next question. Data packages your admin granted you are already on.'
         : 'Your Library is everything available to you. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a row and it joins.',
-      points: [
-        'It counts from your very next question — no reload, no waiting.',
-        'Once something is added, the "Agents use it" filter above shows just that.',
-        // Required items are data packages; under the switch they have their
-        // own page, so the line would describe rows that are not here.
-        ...(NAMED ? [] : ['Items your admin marked required are always on and can\'t be removed.']),
-      ],
+      points: NAMED
+        ? ['Once something is added, the "Agents use it" filter above shows just that.']
+        : [
+          'It counts from your very next question — no reload, no waiting.',
+          'Once something is added, the "Agents use it" filter above shows just that.',
+          'Items your admin marked required are always on and can\'t be removed.',
+        ],
     },
     // Step 3: /library — bringing your own knowledge in. Spotlights the
     // "+ Add" button, which is the control the reader has to find and the one
