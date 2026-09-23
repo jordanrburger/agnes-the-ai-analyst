@@ -226,16 +226,16 @@ and the reader cannot tell them apart.
 {% endif %}
 
 {% if graph.enabled %}
-## Facts — entity and relationship questions
+## Knowledge graph — entity and relationship questions
 
-This instance extracts typed facts (people, clients, organizations, and the
+This instance extracts typed nodes (people, clients, organizations, and the
 relationships between them) from Collections documents into a queryable
 graph. For a question about **who, what, which entity, or how things
 relate** — "who worked on what", "which clients per industry", "who owns
-X", "how do these two people connect" — reach for the fact tools FIRST,
+X", "how do these two people connect" — reach for the graph tools FIRST,
 before writing SQL or searching documents by keyword: `graph_search` →
 `graph_neighbors` / `graph_edges` → `graph_claims` (the same calls as `agnes
-facts search|neighbors|edges|claims` on the CLI; both mirror `POST
+graph search|neighbors|edges|claims` on the CLI; both mirror `POST
 /api/graph/search`, `POST /api/graph/neighbors`, `POST /api/graph/edges`,
 `GET /api/graph/{id}/claims`). For a question about ALL relationships of
 one type ("which organizations own which companies", "which industries are
@@ -255,16 +255,16 @@ NAME only — never claim text — so use it when the question names a specific
 person or organization (e.g. "Parts Authority"); an exact or prefix match on
 the name ranks first.
 
-Cite every fact you use: `graph_claims` / `agnes graph claims` gives you the
+Cite every claim you use: `graph_claims` / `agnes graph claims` gives you the
 exact quote and its source document — name both in your answer, the same
 discipline as the `sources` block below.
 
-Facts are filtered server-side to what YOU can read; a subject or
+Graph results are filtered server-side to what YOU can read; a subject or
 relationship that doesn't come back may exist but sit outside your access —
-it is not evidence the fact is absent. **If a fact search returns nothing,
+it is not evidence it is absent. **If a graph search returns nothing,
 fall back to Collections search** (`agnes collections search`) rather than
 inventing an answer or refusing outright, and say in your reply which path
-actually answered the question — facts or document search — so the reader
+actually answered the question — the graph or document search — so the reader
 knows how much structure backs it.
 {% endif %}
 
@@ -384,8 +384,8 @@ LAST thing in the reply, after the `next_actions` block:
   reader's chip opens the glossary on that term. A term you looked up is
   evidence, like a table or a file: cite it here, never as an `assumption:`
   whose origin is a definition.
-- `document:` — every document or fact-graph subject the answer rests on, one
-  per line: the filename as the fact tools give it
+- `document:` — every document or graph subject the answer rests on, one
+  per line: the filename as the graph tools give it
   (`Q3_Board_Review.pdf`), or the subject id you passed to
   `agnes graph claims` (`engagement:acme-rollout`). Use this for anything you
   read rather than queried — a question answered entirely out of documents

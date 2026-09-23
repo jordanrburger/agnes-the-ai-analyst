@@ -109,8 +109,8 @@ LAST thing in the reply, after the `next_actions` block:
   reader's chip opens the glossary on that term. A term you looked up is
   evidence, like a table or a file: cite it here, never as an `assumption:`
   whose origin is a definition.
-- `document:` — every document or fact-graph subject the answer rests on, one
-  per line: the filename as the fact tools give it
+- `document:` — every document or graph subject the answer rests on, one
+  per line: the filename as the graph tools give it
   (`Q3_Board_Review.pdf`), or the subject id you passed to
   `agnes graph claims` (`engagement:acme-rollout`). Use this for anything you
   read rather than queried — a question answered entirely out of documents

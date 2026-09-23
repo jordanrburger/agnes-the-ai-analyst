@@ -790,7 +790,7 @@ class TestGraphSection:
     def test_rendered_section_present_when_flag_on(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Facts" in out
+        assert "## Knowledge graph" in out
         assert "graph_search" in out
         assert "graph_neighbors" in out
         assert "graph_claims" in out
