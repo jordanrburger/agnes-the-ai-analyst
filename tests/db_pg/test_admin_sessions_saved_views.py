@@ -238,3 +238,92 @@ class TestNonAdminsAndOtherBackends:
         assert listed.status_code == 501, listed.text
         assert listed.json()["error"] == "requires_postgres_backend"
         assert _save(c, token, "Nope").status_code == 501
+
+
+class TestAViewCannotStoreWhatApplyingItWouldRefuse:
+    """Review of #2690. The allowlist checked which KEYS a view may carry and
+    then, for some of them, nothing about the value. A view storing a `q`
+    longer than `/search` accepts, or a `name` that is not a string, is the
+    read-refuses-what-the-write-accepted shape again — clean on save, broken
+    on apply, or a 500 on the way in."""
+
+    def test_a_search_term_longer_than_search_accepts_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        from src.session_listing import MAX_SEARCH_TERM_LENGTH
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = _save(c, token, "Long", {"q": "x" * (MAX_SEARCH_TERM_LENGTH + 1)})
+        assert resp.status_code == 422, resp.text
+        assert str(MAX_SEARCH_TERM_LENGTH) in resp.json()["detail"]
+
+    def test_a_search_term_too_short_to_scan_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        assert _save(c, token, "Tiny", {"q": "x"}).status_code == 422
+
+    def test_a_term_at_the_limit_is_accepted(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        from src.session_listing import MAX_SEARCH_TERM_LENGTH
+
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        resp = _save(c, token, "At the limit", {"q": "x" * MAX_SEARCH_TERM_LENGTH})
+        assert resp.status_code == 200, resp.text
+
+    def test_a_non_string_name_is_refused_rather_than_500(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        # `.strip()` on a truthy non-string raises; every other field here was
+        # already type-checked.
+        for bad in (123, True, {"a": 1}, ["x"]):
+            resp = c.post(
+                "/api/admin/sessions/views",
+                headers=_h(token),
+                json={"name": bad, "query": {"window": 1440}},
+            )
+            assert resp.status_code == 422, f"name={bad!r}: {resp.status_code} {resp.text}"
+
+    def test_a_non_string_q_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        assert _save(c, token, "Numeric", {"q": 42}).status_code == 422
+
+
+class TestTheCapHoldsUnderConcurrentSaves:
+    """Review of #2690. A conditional insert alone is not enough: under READ
+    COMMITTED two saves at 99 both see 99 and both commit, leaving 101. I had
+    documented that as acceptable; it is cheaper to make it true than to
+    explain why it is not."""
+
+    def test_parallel_saves_cannot_push_past_the_cap(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            return
+        from concurrent.futures import ThreadPoolExecutor
+
+        from src.models.session_saved_views import MAX_VIEWS_PER_USER
+        from src.repositories import session_saved_views_repo
+        from src.repositories.session_saved_views_pg import SavedViewLimitReached
+
+        store = session_saved_views_repo()
+        user = "cap-race-user"
+        for i in range(MAX_VIEWS_PER_USER - 1):
+            store.upsert(user, f"seed {i}", {"window": 1440}, limit=MAX_VIEWS_PER_USER)
+
+        def save(n):
+            try:
+                store.upsert(user, f"racer {n}", {"window": 1440}, limit=MAX_VIEWS_PER_USER)
+                return True
+            except SavedViewLimitReached:
+                return False
+
+        # Two new names, one slot. Exactly one may win.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, range(2)))
+
+        assert sum(results) == 1, f"both saves took the last slot: {results}"
+        assert len(store.list_for_user(user)) == MAX_VIEWS_PER_USER
+

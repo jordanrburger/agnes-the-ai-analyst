@@ -190,3 +190,47 @@ class TestTheStoredVocabularyMatchesTheFilterItFeeds:
         from src.repositories.usage import UsageRepository
 
         assert set(SESSION_SORT_KEYS) == set(UsageRepository._SESSION_SORT_KEYS)
+
+
+class TestAControlNeverReadsAnyBesideFilteredRows:
+    """Review of #2690, twice over. Both selects could end up stating
+    something other than the filter actually in force — the window because
+    its option list is static, the facet selects because they are rebuilt
+    from a vocabulary that may not contain the applied value. In both cases
+    `sel.value = <absent>` silently becomes `''` and the control reads "Any"
+    beside rows that are still filtered."""
+
+    def test_a_window_outside_the_selector_is_added_as_an_option(self, seeded_app):
+        """A saved view created through the API, or a hand-edited link, can
+        carry a window the five-option selector does not offer."""
+        text = _page(seeded_app)
+        assert "function ensureWindowOption(minutes)" in text
+        body = _block(text, "function ensureWindowOption(minutes)")
+        assert "winSel.appendChild(o)" in body
+        # And both paths that paint the window from state go through it.
+        assert text.count("ensureWindowOption(state.window)") == 2
+
+    def test_the_custom_window_label_is_exact_not_bucketed(self, seeded_app):
+        """`winLabel` buckets — anything up to 10080 reads "last 7d" — which
+        is right for prose and wrong for a control naming its own value."""
+        text = _page(seeded_app)
+        body = _block(text, "function exactWindowLabel(minutes)")
+        assert "m / 1440" in body and "m / 60" in body
+
+    def test_an_applied_facet_value_survives_a_vocabulary_that_omits_it(self, seeded_app):
+        """The facets load after the filters are painted, and a saved view can
+        name a user with no sessions in the window."""
+        text = _page(seeded_app)
+        body = _block(text, "function fillSelect(sel, items, current, labels)")
+        assert "sel.appendChild(o)" in body
+        assert "![...sel.options].some(o => o.value === current)" in body
+        assert body.index("![...sel.options].some") < body.index("sel.value = current;"), (
+            "the missing option has to be added BEFORE the value is applied"
+        )
+
+    def test_the_declaration_order_still_holds(self, seeded_app):
+        """`ensureWindowOption` closes over `winSel`; a call placed above that
+        `const` throws before the page renders anything."""
+        text = _page(seeded_app)
+        assert text.index("const winSel") < text.index("ensureWindowOption(state.window)")
+

@@ -415,6 +415,14 @@ and shows the same rows to everybody.
 The picker only claims a view while the filters still are that view: editing
 any filter by hand, sorting, or resetting drops it back to `None`.
 
+A view stores only values the page could apply: the search term is held to
+the same length `/search` accepts, the sort to a column the listing can
+actually sort by, and the window to the range `/list` takes. Storing
+something outside those would save cleanly and fail on apply. Where a saved
+value is legal but outside a control's own option list — a custom window, or
+a user with no sessions in the window — the control gains that option rather
+than quietly reading "Any" next to filtered rows.
+
 Postgres-only (`session_saved_views`, migration `0139`, A3 ratchet); a
 DuckDB-backed instance answers the typed `501` and the page hides the
 control, the same way it hides the annotation filters.

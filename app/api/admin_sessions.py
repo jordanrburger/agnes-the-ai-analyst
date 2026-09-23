@@ -32,17 +32,19 @@ from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
     session_annotations_repo,
-    session_saved_views_repo,
     session_facets_repo,
+    session_saved_views_repo,
     usage_repo,
     users_repo,
 )
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.repositories.session_saved_views_pg import SavedViewLimitReached
-# The columns the listing can actually sort by — borrowed from the repository
-# that does the sorting rather than restated here, so a saved `sort` cannot
-# name a column the query would quietly fall back from.
-from src.repositories.usage_pg import _SESSION_SORT_KEYS as SESSION_SORT_KEYS
+from src.session_listing import (
+    MAX_SEARCH_TERM_LENGTH,
+    MIN_SEARCH_TERM_LENGTH,
+    SESSION_SORT_DIRECTIONS,
+    SESSION_SORT_KEYS,
+)
 from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
@@ -650,8 +652,8 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
 @router.get("/search")
 def search_sessions(
     q: str = Query(
-        min_length=2,
-        max_length=200,
+        min_length=MIN_SEARCH_TERM_LENGTH,
+        max_length=MAX_SEARCH_TERM_LENGTH,
         description="Text to look for. Matches the session id and filename, the "
         "analysis pipeline's own task label/summary, and — for as many of the "
         "window's transcripts as the read budget allows — the conversation itself.",
@@ -1382,13 +1384,27 @@ def _validate_view_query(query: dict) -> None:
             raise HTTPException(status_code=422, detail=f"{key} must be a string")
     if "tag" in query and len(query["tag"]) > MAX_TAG_LENGTH:
         raise HTTPException(status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters")
+    if "q" in query:
+        # `/search` bounds the term at both ends. A view carrying something
+        # outside that stores cleanly and then 422s the moment anybody
+        # applies it — the same read-refuses-what-the-write-accepted shape
+        # the tag filter had, in a different place.
+        term = query["q"]
+        if not isinstance(term, str):
+            raise HTTPException(status_code=422, detail="q must be a string")
+        if not (MIN_SEARCH_TERM_LENGTH <= len(term) <= MAX_SEARCH_TERM_LENGTH):
+            raise HTTPException(
+                status_code=422,
+                detail=f"q must be between {MIN_SEARCH_TERM_LENGTH} and "
+                f"{MAX_SEARCH_TERM_LENGTH} characters, the range /search accepts",
+            )
     if "sort" in query:
         sort = query["sort"]
         column, _, direction = str(sort).partition(":")
         # A sort the repository does not know silently falls back to
         # `started_at`, so an unchecked one gives a view a name it does not
         # keep rather than an error anybody would see.
-        if column not in SESSION_SORT_KEYS or direction not in ("asc", "desc"):
+        if column not in SESSION_SORT_KEYS or direction not in SESSION_SORT_DIRECTIONS:
             raise HTTPException(
                 status_code=422,
                 detail=f"sort must be one of {', '.join(sorted(SESSION_SORT_KEYS))} with :asc or :desc",
@@ -1429,7 +1445,13 @@ def save_view(
     the dropdown cannot tell apart would be worse than an overwrite.
     """
     store = session_saved_views_repo()
-    name = (body.get("name") or "").strip()
+    # Type first, then content: every other field here is type-checked, and
+    # `.strip()` on a truthy non-string raises — a malformed body answered
+    # 500 where it should answer 422.
+    raw_name = body.get("name")
+    if raw_name is not None and not isinstance(raw_name, str):
+        raise HTTPException(status_code=422, detail="name must be a string")
+    name = (raw_name or "").strip()
     if not name:
         raise HTTPException(status_code=422, detail="name is required")
     if len(name) > MAX_VIEW_NAME_LENGTH:

@@ -5,4 +5,6 @@
 
 ### Fixed
 
+- `/admin/sessions` filter controls now state the value actually in force when it is one their option list does not contain — a window outside the five presets, or a user or model with no sessions in the window (which a saved view or a shared link can both name). Both used to fall back to showing "Any"/the previous label beside rows that were still filtered.
+
 - A saved view carrying a `rating` filter now actually applies it. The filter was stored and restored into the page's state, but no request ever carried it, so a view named for the bad sessions listed every session instead.

@@ -67,15 +67,21 @@ class SessionSavedViewsPgRepository:
     def upsert(self, user_id: str, name: str, query: dict[str, Any], *, limit: int) -> dict[str, Any]:
         """Store this filter set under this name, replacing one of the same name.
 
-        The cap rides INSIDE the insert rather than in a count before it, so
-        the ordinary case cannot slip through a gap between two round trips.
-        It is a guardrail on how long a dropdown may get, not an invariant:
-        two genuinely concurrent saves by one user can still each see 99 under
-        READ COMMITTED and both land. One view over the line is not worth a
-        serializable transaction or a lock.
+        The cap is an invariant, not a hope. Counting first and inserting
+        second leaves a gap; so does a conditional insert on its own, because
+        under READ COMMITTED two concurrent saves at 99 both see 99 and both
+        commit. A transaction-scoped advisory lock keyed on the user
+        serializes one user's saves against each other — and only against
+        each other, so it costs nothing anybody would notice: saving a view
+        is a person clicking a button, not a hot path.
         """
         view_id = str(uuid.uuid4())
         with self._engine.begin() as conn:
+            # Held until this transaction ends. Keyed on the user, so two
+            # people saving at once never wait for each other.
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:u)::bigint)"), {"u": user_id}
+            )
             row = conn.execute(
                 sa.text(
                     "INSERT INTO session_saved_views (id, user_id, name, query) "

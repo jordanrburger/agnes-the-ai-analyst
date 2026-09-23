@@ -528,6 +528,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (label && opt) label.textContent = opt.textContent.trim();
   }
 
+  ensureWindowOption(state.window);
   setSelect(winSel, String(state.window));
   setSelect(fOutcome, state.outcome);
   setSelect(fReview, state.review);
@@ -649,6 +650,29 @@ remain in the table above either way.">Failing tools in this window</h3>
     if (isNaN(d.getTime())) return iso;
     return d.toLocaleString();
   }
+  // `sx-window` has a STATIC option list, so a window outside it — from a
+  // saved view created through the API, or a hand-edited link — left
+  // `sel.value` at '' and `syncDropdownFromSelect` showing whatever was
+  // picked last, while every request used the custom window. Add the value
+  // as an option so the control states the window actually in force.
+  function ensureWindowOption(minutes) {
+    const v = String(minutes);
+    if ([...winSel.options].some(o => o.value === v)) return;
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = exactWindowLabel(minutes);
+    winSel.appendChild(o);
+  }
+
+  // `winLabel` buckets (anything up to 10080 reads "last 7d"), which is right
+  // for prose and wrong for a control that must name its own value.
+  function exactWindowLabel(minutes) {
+    const m = Number(minutes);
+    if (m % 1440 === 0) return 'Last ' + (m / 1440) + 'd';
+    if (m % 60 === 0) return 'Last ' + (m / 60) + 'h';
+    return 'Last ' + m + 'm';
+  }
+
   function winLabel(m) {
     if (m <= 1440) return 'last 24h';
     if (m <= 10080) return 'last 7d';
@@ -712,7 +736,22 @@ remain in the table above either way.">Failing tools in this window</h3>
       o.textContent = it.count == null ? label : label + ' (' + it.count + ')';
       sel.appendChild(o);
     });
-    if (current) sel.value = current;
+    if (current) {
+      if (![...sel.options].some(o => o.value === current)) {
+        // The applied filter is not in THIS window's vocabulary — a saved
+        // view or a shared link can name a user who has no sessions in the
+        // window, and the facets load after the filters are painted. Keep
+        // it as an option instead of letting `sel.value = current` fall
+        // through to '': the control would then read "Any" beside rows that
+        // are still filtered, which is the contradiction `setSelect` exists
+        // to prevent everywhere else on this page.
+        const o = document.createElement('option');
+        o.value = current;
+        o.textContent = (labels && labels[current]) || current;
+        sel.appendChild(o);
+      }
+      sel.value = current;
+    }
     syncFacetDropdown(sel);
   }
 
@@ -1691,6 +1730,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     VIEW_KEYS.forEach(k => { state[k] = (k in q) ? q[k] : VIEW_DEFAULTS[k]; });
     state.offset = 0;
     state.window = parseInt(state.window, 10) || VIEW_DEFAULTS.window;
+    ensureWindowOption(state.window);
     setSelect(winSel, String(state.window));
     setSelect(fUser, state.username);
     setSelect(fModel, state.model);
