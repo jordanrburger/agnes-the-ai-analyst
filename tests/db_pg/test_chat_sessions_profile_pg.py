@@ -1,7 +1,7 @@
 """A builder conversation belongs to the draft it builds, not to the rail.
 
-Postgres-only (migration 0137, A3 ratchet): the DuckDB app-state backend
-stores no marker and keeps its pre-0137 behaviour, which
+Postgres-only (migration 0140, A3 ratchet): the DuckDB app-state backend
+stores no marker and keeps its pre-0140 behaviour, which
 ``test_chat_sessions_contract.py`` pins from the other side — accept the
 marker, drop it, answer "not a builder session".
 
@@ -124,7 +124,7 @@ def test_an_archived_builder_conversation_is_not_resumed(repo):
 
 
 def test_the_newest_conversation_wins(repo):
-    """Two tabs on one draft, or a row predating 0137 that carries no marker
+    """Two tabs on one draft, or a row predating 0140 that carries no marker
     at all: the transcript the page shows is the most recent one."""
     _builder(repo, subject="agent-1")
     newer = _builder(repo, subject="agent-1")

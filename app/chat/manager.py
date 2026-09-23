@@ -1729,7 +1729,7 @@ class ChatManager:
             session_id=engine_session_id(self._config),
             # Persisted, unlike the spawn-time profile state below: this is
             # what keeps a builder conversation out of the rail and findable
-            # from the thing it builds, across a reload and a restart (0137).
+            # from the thing it builds, across a reload and a restart (0140).
             profile=profile,
             profile_subject_id=profile_subject_id,
         )

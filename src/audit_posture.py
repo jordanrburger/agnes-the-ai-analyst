@@ -73,6 +73,8 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
+    "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
     "POST /api/admin/register-table/precheck": "table_registry.register_precheck",
     "POST /api/admin/registry/rebuild": "rebuild_registry",
@@ -794,6 +796,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
@@ -1658,6 +1661,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
+    "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

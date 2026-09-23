@@ -59,7 +59,7 @@ def sends(monkeypatch):
         seen["file"].append(dict(row))
         return sender.SendResult(external_id="SUP-7")
 
-    def _c(comment):
+    def _c(comment, **_kw):
         seen["comment"].append(dict(comment))
         return sender.SendResult(external_id="120388")
 
@@ -202,7 +202,9 @@ def test_a_comment_on_an_unfiled_report_is_left_for_the_worker(state_backend, se
 
     comments: list = []
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult())  # filing keeps failing
-    monkeypatch.setattr(sender, "post_comment", lambda c: comments.append(c) or sender.SendResult(external_id="x"))
+    monkeypatch.setattr(
+        sender, "post_comment", lambda c, **_kw: comments.append(c) or sender.SendResult(external_id="x")
+    )
 
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
@@ -219,7 +221,7 @@ def test_a_raising_sender_leaves_the_comment_queued(state_backend, seeded_app_bo
     import app.services.support_sender as sender
 
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
-    monkeypatch.setattr(sender, "post_comment", lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
     row = _file(c, token)
@@ -285,13 +287,15 @@ def test_a_second_comment_does_not_overtake_an_unsent_first(state_backend, seede
     sent: list = []
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
     # The first comment's send fails transiently, so it stays unsent.
-    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult())
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: sender.SendResult())
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
     row = _file(c, token)
     first = _comment(c, row["id"], token, "first")
 
-    monkeypatch.setattr(sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="x"))
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm, **_kw: sent.append(cm["id"]) or sender.SendResult(external_id="x")
+    )
     _comment(c, row["id"], token, "second")
 
     assert sent == [], "the second must not reach support before the first"

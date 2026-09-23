@@ -547,7 +547,7 @@ async def list_sessions(
     # A builder asking for its own conversation, not a history read: a
     # profiled session is deliberately absent from every list below, so
     # without this the page had no way to find the transcript it opened
-    # last time and started a fresh session on every reload (0137).
+    # last time and started a fresh session on every reload (0140).
     if profile is not None or subject is not None:
         if not profile or not subject:
             raise HTTPException(

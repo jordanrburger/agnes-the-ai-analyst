@@ -96,7 +96,7 @@ class ChatSession(Base):
     # is only read as part of one user's list (idx_chat_sessions_user covers it).
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # 0137: which authoring builder this conversation belongs to, and what it
+    # 0140: which authoring builder this conversation belongs to, and what it
     # is building (today an `agents.id`). NULL for an ordinary conversation.
     # Un-indexed for the same reason as the columns above: every read of these
     # is already inside one user's rows, which idx_chat_sessions_user covers.

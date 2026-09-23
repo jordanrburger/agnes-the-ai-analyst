@@ -704,32 +704,54 @@ def test_a_minted_attachment_renders_as_an_image():
     assert images[0]["attrs"]["loading"] == "lazy"
 
 
-def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
-    """The serve route answers 404 for three states a reader cannot tell
-    apart — not fetched yet, fetch failed, too large to fetch at all — so the
-    fallback is the filename in plain text rather than a broken-image icon.
-
-    The handler is fired directly: there is no network in this harness, which
-    is the only reason this behaviour is reachable at all."""
+def _fail_attachment_load(times: int) -> dict:
+    """Render one minted attachment and fail its load `times` times, with the
+    retry timer run at once."""
     script = (
         DOM_SHIM
+        + "globalThis.setTimeout = function (fn) { fn(); return 0; };\n"
         + MARKDOWN_JS.read_text(encoding="utf-8")
         + "\nvar out = globalThis.AgnesIssueMarkdown.render("
         + json.dumps(f"![screenshot.png]({MINTED})")
         + ");\n"
         # Walk to the <img>, fire what the renderer registered, then serialize.
         + """
-        (function fire(node) {
+        function fire(node) {
           if (node.tagName === "IMG" && node.listeners && node.listeners.error) {
             node.listeners.error();
             return true;
           }
           return (node.childNodes || []).some(fire);
-        })(out);
+        }
+        for (var i = 0; i < """
+        + str(times)
+        + """; i++) fire(out);
         process.stdout.write(JSON.stringify(tree(out)));
         """
     )
-    tree_ = json.loads(_node_run(script))
+    return json.loads(_node_run(script))
+
+
+def test_a_first_failed_load_is_retried_not_given_up():
+    """A tracker reply's files are fetched after its push is answered, so a
+    thread refreshed live can show the picture before its bytes exist. The
+    first 404 retries with a query that defeats the cached answer."""
+    tree_ = _fail_attachment_load(times=1)
+    (img,) = elements(tree_, "img")
+    assert img["attrs"]["src"] == MINTED + "?retry=1"
+    assert "not available" not in text_of(tree_)
+
+
+def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
+    """The serve route answers 404 for three states a reader cannot tell
+    apart — not fetched yet, fetch failed, too large to fetch at all — so the
+    fallback is the filename in plain text rather than a broken-image icon.
+
+    The handler is fired directly: there is no network in this harness, which
+    is the only reason this behaviour is reachable at all. It fires once per
+    failed load, and the first few are retried (see the next test), so it is
+    fired until the retries run out."""
+    tree_ = _fail_attachment_load(times=6)
     assert elements(tree_, "img") == []
     assert text_of(tree_) == "screenshot.png (not available)"
     assert [e["attrs"].get("class") for e in walk(tree_) if e["tag"] == "span"] == [
@@ -915,9 +937,26 @@ def _render_comment(comment: dict) -> dict:
         + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
         + _object_source("COMMENT_FACETS")
         + _object_source("UNKNOWN_FACET")
+        # `INLINE_MEDIA_TYPES` and the two upload functions are pulled in
+        # because `renderComment` calls `renderUploads` — a card is its words
+        # AND the files attached to them. The strip's own behaviour is
+        # covered in tests/test_issue_comment_uploads_js.py; here it is a
+        # dependency, and leaving it out would fail every test in this file
+        # with a ReferenceError rather than an assertion.
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
         + "".join(
             _function_source(name)
-            for name in ("relTime", "el", "renderMarkdownInto", "badge", "commentFacet", "renderComment")
+            for name in (
+                "relTime",
+                "el",
+                "renderMarkdownInto",
+                "badge",
+                "commentFacet",
+                "uploadUrl",
+                "uploadNode",
+                "renderUploads",
+                "renderComment",
+            )
         )
         + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
         + json.dumps(comment)
@@ -964,19 +1003,22 @@ def test_the_comment_body_is_not_chosen_by_who_wrote_it():
 
 
 @pytest.mark.parametrize(
-    ("author_kind", "label", "side"),
+    ("author_kind", "label", "side", "tinted"),
     [
-        ("reporter", "Reporter", "iss-comment--left"),
-        ("admin", "Admin", "iss-comment--right"),
-        ("support", "Support", "iss-comment--right"),
+        ("reporter", "Reporter", "iss-comment--left", False),
+        ("admin", "Admin", "iss-comment--right", False),
+        # The instance's own admin shares support's side, so the tint is what
+        # tells the desk from them.
+        ("support", "Support", "iss-comment--right", True),
         # An unrecognised kind is neutral, on the answering side. Reading it
         # as the reporter is the one mistake that must never happen by
         # accident: it renders somebody else's words as though the reporter
-        # wrote them, in the reporter's own thread.
-        ("something_new", "Other", "iss-comment--right"),
+        # wrote them, in the reporter's own thread. Untinted, because the
+        # tint claims the words are ours.
+        ("something_new", "Other", "iss-comment--right", False),
     ],
 )
-def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str):
+def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str, tinted: bool):
     """Three parties share a thread, not two. `admin` is an administrator of
     THIS instance, who on a customer-run instance is the customer's own staff;
     `support` answers on the support tracker. Badging both **Admin** named a
@@ -992,9 +1034,29 @@ def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str
             "body": "any news?",
         }
     )
-    assert side in (card.get("attrs") or {}).get("class", "")
+    classes = (card.get("attrs") or {}).get("class", "").split()
+    assert side in classes
+    assert ("iss-comment--support" in classes) is tinted
     badges = [e for e in walk(card) if "badge" in (e.get("attrs") or {}).get("class", "")]
     assert [text_of(b) for b in badges] == [label]
+
+
+def test_the_support_tint_is_a_token_pair_with_a_dark_override():
+    """The card is yellow by token, never by literal, and the pair is flipped
+    under dark: a near-white fill under the theme's near-white text is the
+    failure the design contract's light-only-tint guard exists for."""
+    css_dir = ROOT / "app" / "web" / "static" / "css"
+    rule = (css_dir / "issue_pages.css").read_text(encoding="utf-8")
+    rule = rule[rule.index(".iss-comment--support {") :]
+    rule = rule[: rule.index("}")]
+    assert "var(--ds-support-soft)" in rule and "var(--ds-support-line)" in rule
+    assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", rule), "a literal colour does not survive a theme flip"
+    tokens = (css_dir / "design-tokens.css").read_text(encoding="utf-8")
+    # -soft and -line derive from -ink against the theme's own surface, so a
+    # dark -ink is what flips the pair.
+    dark = [b for b in tokens.split(':root[data-theme="dark"] {')[1:] if "--ds-support-ink:" in b.split("\n}")[0]]
+    assert dark, "--ds-support-ink has no dark-theme value"
+    assert "var(--ds-support-ink)" in tokens and "var(--ds-surface)" in tokens
 
 
 def test_the_report_body_renders_through_the_same_renderer():

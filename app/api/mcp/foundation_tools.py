@@ -3402,6 +3402,7 @@ def register_foundation_tools(
         description: str = "",
         category: str = "",
         video_url: str = "",
+        access: str = "",
     ) -> dict:
         """Edit the metadata of an owned Flea Market entity (owner or admin).
 
@@ -3417,6 +3418,19 @@ def register_foundation_tools(
             description: New description (empty = unchanged).
             category:    New category, case-insensitive (empty = unchanged).
             video_url:   New demo-video URL (empty = unchanged).
+            access:      ``"private"`` or ``"everyone"`` (empty = unchanged).
+                         private→everyone re-enters guardrail review and lands
+                         on ``pending``, never straight to ``approved``;
+                         everyone→private is a plain, review-free visibility
+                         flip. Refused on an archived entity, and refused when
+                         privatizing an organization-published entity (change
+                         publisher attribution back to the owner first).
+                         MUST be passed alone — not combined with
+                         description/category/video_url (or, on the CLI/REST
+                         form, a bundle/photo replacement) in the same call.
+                         Call this tool a second time for the other fields;
+                         combining them errors with
+                         ``access_change_must_be_standalone``.
 
         Returns the updated entity ``{"id", "version", …}``.
         """
@@ -3427,10 +3441,18 @@ def register_foundation_tools(
             data["category"] = category
         if video_url:
             data["video_url"] = video_url
+        if access:
+            data["access"] = access
         if not data:
             return {
                 "error": "nothing_to_update",
-                "hint": "Pass at least one of description / category / video_url.",
+                "hint": "Pass at least one of description / category / video_url / access.",
+            }
+        if access and len(data) > 1:
+            return {
+                "error": "access_change_must_be_standalone",
+                "hint": "access must be the only field changed in this call — "
+                "call store_update again for description/category/video_url.",
             }
         async with httpx.AsyncClient() as c:
             r = await c.put(

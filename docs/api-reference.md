@@ -1339,10 +1339,19 @@ exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
 
+`PUT`/`DELETE …/{username}/{session_file}/annotation` carry the one thing on
+the page a person writes rather than a machine: tags, a note, a review state
+and a good/bad call, with who/when. The PUT is **partial** — only the fields
+in the body are written, and `null` clears a field where leaving it out
+leaves it alone — so rating a session never drops somebody else's tags.
+Postgres-only (`session_annotations`, 0138); a DuckDB instance answers the
+typed `501`.
+
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
 - /api/admin/sessions/list
 - /api/admin/sessions/search
+- /api/admin/sessions/{username}/{session_file}/annotation
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 
@@ -3158,7 +3167,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}
 - /api/issues/{issue_id}/screenshot
 - /api/issues/{issue_id}/attachments/{attachment_id}
+- /api/issues/{issue_id}/uploads/{upload_id}
 - /api/issues/{issue_id}/comments
+- /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
@@ -3230,6 +3241,30 @@ and the thread says which by naming the file in the picture's place. Only
 allowlisted image types are served with their own media type and shown
 inline — everything else, `image/svg+xml` included, is handed back as
 `application/octet-stream` with a download disposition.
+
+`POST /api/issues/{issue_id}/comments/{comment_id}/uploads?filename=&media_type=`
+(reporter or admin, on a comment they wrote themselves) attaches one file to
+a comment that already exists. The body is the raw file and the
+`Content-Type` must be `application/octet-stream` — not
+`multipart/form-data`, and that is what stands in for a CSRF token: a
+cross-origin HTML form cannot set that type or send a raw binary body, so the
+request is preflighted rather than simple. The file's own type travels as the
+`media_type` query parameter, where it is data rather than a transport
+instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
+allowlist on the way in (a log or a zip is the commonest attachment after a
+screenshot), `413 upload_too_large` pointing at email for anything over.
+`GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
+one back with the same allowlist, headers and 404 posture as the inbound
+attachment route above. **A separate route segment from `/attachments/` on
+purpose**: the two read different tables, and an id minted here may equal a
+tracker's, so one route trying both would authorize a file with the other
+direction's rules.
+
+`POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
+(default `0`) saying how many uploads are coming on follow-up requests. It is
+what stops the outbound mirror sending the comment before its files exist —
+the same deferral, and the same deadline, as `expect_screenshot` on the
+report.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -5282,7 +5317,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args` | no |
 | `TOOL_CALL_END` | `result` | no |
-| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |
