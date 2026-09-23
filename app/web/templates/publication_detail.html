@@ -243,6 +243,8 @@
      panel — no cards inside the panel. */
   .pd-access { display: flex; flex-direction: column; gap: 20px; }
   .pd-access__block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .pd-contrib__list { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--ds-text-secondary); }
+  .pd-contrib__list strong { color: var(--ds-text); }
   /* `.pd-access` prefix: `.ds-card h3` (style-custom.css) outranks a lone class. */
   .pd-access .pd-access__title { margin: 0; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
   .pd-access__owner { margin: 0; font-size: 13.5px; color: var(--ds-text-primary); }
@@ -456,17 +458,28 @@
   </div>
 
   <div class="pd-access__rules">
+    {#- The three ways someone else can contribute, so the settings below
+        read against a clear picture (PO feedback: comments vs feedback vs
+        new versions were easy to confuse). -#}
+    <div class="pd-access__block pd-contrib">
+      <h3 class="pd-access__title">How others can contribute</h3>
+      <ul class="pd-contrib__list">
+        <li><strong>Comment</strong> — a short note on a selected passage, for people reading the page.</li>
+        <li><strong>Feedback</strong> — one whole Markdown reply for you (or your assistant) to work into the next version; the document itself does not change.</li>
+        <li><strong>Propose a version</strong> — a complete new text that waits until someone with Manage accepts it.</li>
+      </ul>
+    </div>
     <div class="pd-access__block">
       <h3 class="pd-access__title">Comments &amp; feedback</h3>
       {% if _edit_rules %}
-      {{ ds.drawer_select(id='pd-access-comments', label='Who may comment', selected=pub.comments_mode, options=[
+      {{ ds.drawer_select(id='pd-access-comments', label='Who may comment and send feedback', selected=pub.comments_mode, options=[
            {'value': 'anyone', 'label': _comment_labels['anyone']},
            {'value': 'shared', 'label': _comment_labels['shared']},
            {'value': 'off', 'label': _comment_labels['off']}]) }}
       {% else %}
       <p class="pd-access__value">{{ _comment_labels.get(pub.comments_mode, pub.comments_mode) }}</p>
       {% endif %}
-      <p class="pd-note">Feedback follows the same setting. People with Manage and invited guests can always comment.</p>
+      <p class="pd-note">This one setting covers both comments and feedback. People with Manage and invited guests can always comment.</p>
     </div>
     <div class="pd-access__block">
       <h3 class="pd-access__title">New versions from others</h3>

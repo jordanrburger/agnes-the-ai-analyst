@@ -175,7 +175,7 @@ versions, change settings and moderate) — and three plain choices:
 | Control | Choices (stored value) |
 |---|---|
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the groups above* (`instance` + `instance_audience=shared`) |
-| Comments & feedback | *Everyone who can open it (including invited guests)* (`anyone`) · *Only groups with Contribute or Manage* (`shared`) · *Off* (`off`). Feedback follows the same setting; managers and invited guests can always comment. |
+| Comments & feedback | *Everyone who can open it (including invited guests)* (`anyone`) · *Only groups with Contribute or Manage* (`shared`) · *Off* (`off`). One setting covers comments and feedback ("Who may comment and send feedback"); managers and invited guests can always comment. |
 | New versions from others | *Only managers publish* (`off`) · *Anyone who can open it may propose (you review)* (`anyone`) · *Only groups with Contribute may propose (you review)* (`shared`). A proposal waits for a manager to promote it. |
 
 The owner (or an Admin) edits all of it; a manager edits the two rules;

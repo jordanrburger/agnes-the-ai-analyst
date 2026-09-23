@@ -1135,7 +1135,7 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert 'name="pd-access-reach" value="groups"' in text
     assert 'name="pd-access-reach" value="everyone" checked' in text
     # Comments & feedback / New versions from others, plain labels.
-    assert "Comments &amp; feedback" in text and "Feedback follows the same setting." in text
+    assert "Comments &amp; feedback" in text and "This one setting covers both comments and feedback." in text and "How others can contribute" in text
     assert "Everyone who can open it" in text
     assert "Only groups with Contribute or Manage" in text
     assert "New versions from others" in text

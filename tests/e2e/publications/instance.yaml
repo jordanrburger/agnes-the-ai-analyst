@@ -9,7 +9,7 @@
 config_version: 1
 
 instance:
-  name: "Agnes Publications E2E"
+  name: "Agnes (local demo)"
   subtitle: "End-to-end test instance for the Publications feature"
   copyright: "E2E"
   brand: "Agnes"
