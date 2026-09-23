@@ -66,10 +66,13 @@ DATABASE_URL=postgresql://... python scripts/facts_fragmentation_report.py
 python scripts/facts_fragmentation_report.py --dsn postgresql://... --json report.json --redact
 ```
 
-It is safe against a live instance: the session is opened with
-`default_transaction_read_only`, so a bug in the tool cannot write to the
-graph. Exit code `0` means the audit ran, `2` means it could not (no DSN,
-unreachable database, or an instance with no fact graph).
+It is safe against a live instance in two senses. The connection is opened
+with `default_transaction_read_only`, so a bug in the tool cannot write to
+the graph; and it runs at `REPEATABLE READ`, so the whole audit sees one
+snapshot rather than letting an ingest or a merge landing mid-run produce a
+report that describes two different graphs. Exit code `0` means the audit
+ran, `2` means it could not — no DSN, unreachable database, an instance with
+no fact graph, or an unwritable `--json` path.
 
 **`--redact` before sharing.** The sampled names are real client, person and
 engagement names. `--redact` replaces each with a short keyed digest —
@@ -86,9 +89,11 @@ says so and names how many blocks; raise `--max-block` to close the gap.
 
 ## Similarity tiers
 
-`--tiers` selects which rules may join a cluster, strongest first. All are
-on by default, which makes the headline an honest upper bound rather than a
-flattering one.
+`--tiers` selects which rules may join a cluster. All are on by default,
+which makes the headline an honest upper bound rather than a flattering one.
+The order you pass them in is ignored: which rule wins a given pair is a
+property of the rules (the strongest that fires), not of the flag, and the
+`surplus by tier` breakdown always follows the built-in trust order below.
 
 | Tier | Fires on | Trust |
 |---|---|---|

@@ -472,3 +472,54 @@ def test_the_stored_alias_type_is_authoritative_over_the_key_prefix(pg_env):
     org = report["by_type"]["organization"]
     assert org["clusters"] == 1
     assert org["redundant_facts"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Devin third pass on #2752 — findings 1 and 2.
+# ---------------------------------------------------------------------------
+
+
+def test_the_audit_reads_one_consistent_snapshot(pg_env):
+    """The audit runs several statements and is pointed at LIVE instances.
+
+    Under the default READ COMMITTED each statement gets a fresh snapshot,
+    so a concurrent ingest or merge between them yields a report that mixes
+    two graph states — old alias ownership against new counts and evidence.
+    """
+    from scripts.facts_fragmentation_report import read_only_engine
+
+    engine = read_only_engine(pg_env.url.render_as_string(hide_password=False))
+    with engine.connect() as conn:
+        level = conn.execute(sa.text("SHOW transaction_isolation")).scalar()
+    assert level == "repeatable read"
+
+
+def test_two_types_sharing_a_natural_key_do_not_corrupt_each_other(pg_env):
+    """`fact_aliases` is keyed on `(type, natural_key)`, so the same natural
+    key can legitimately exist under two types. Indexing alias -> fact by
+    the natural key alone silently kept one arbitrary row, and the other
+    type's whole report then resolved against the wrong fact.
+
+    Built so EITHER row winning the collision is detectable: `client` has
+    two of its three aliases on one fact (surplus 1) while `organization`
+    has all three on separate facts (surplus 2), so whichever type loses
+    the collision reports the other's shape.
+    """
+    with pg_env.begin() as conn:
+        # client: cA carries two aliases, cB one -> 2 facts, surplus 1.
+        _seed_fact(conn, fact_id="cA", type="client", natural_key="client:acme-corp")
+        conn.execute(
+            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES ('cA', 'client', :nk)"),
+            {"nk": "client:acme-inc"},
+        )
+        _seed_fact(conn, fact_id="cB", type="client", natural_key="client:acme-corporation")
+        # organization: the same two natural keys, but on separate facts,
+        # plus a third -> 3 facts, surplus 2.
+        _seed_fact(conn, fact_id="oA", type="organization", natural_key="client:acme-corp")
+        _seed_fact(conn, fact_id="oB", type="organization", natural_key="client:acme-inc")
+        _seed_fact(conn, fact_id="oC", type="organization", natural_key="organization:acme-corporation")
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    assert report["by_type"]["client"]["redundant_facts"] == 1
+    assert report["by_type"]["organization"]["redundant_facts"] == 2

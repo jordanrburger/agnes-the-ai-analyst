@@ -101,8 +101,46 @@ def read_only_engine(dsn: str) -> sa.Engine:
     connection's first transaction is already open and still writable —
     the exact shape that makes a "read-only" claim quietly untrue. Passing
     it as a libpq startup option applies it before any transaction exists.
+
+    REPEATABLE READ because the audit is several statements pointed at a
+    LIVE instance. Under the default READ COMMITTED each statement takes a
+    fresh snapshot, so an ingest or a merge landing mid-audit produces one
+    report describing two different graphs — old alias ownership scored
+    against new counts and new evidence. Every read here runs in the single
+    transaction SQLAlchemy opens on first use, so one snapshot covers it.
     """
-    return sa.create_engine(dsn, connect_args={"options": "-c default_transaction_read_only=on"})
+    return sa.create_engine(
+        dsn,
+        isolation_level="REPEATABLE READ",
+        connect_args={"options": "-c default_transaction_read_only=on"},
+    )
+
+
+#: `--tiers` picks WHICH rules may join a cluster. It does not set their
+#: precedence: `classify` returns the strongest rule that fires, which is a
+#: property of the rules themselves, and the cumulative breakdown always
+#: follows the built-in trust order.
+_TIERS_HELP = (
+    "comma-separated similarity tiers to SELECT, from "
+    f"{','.join(TIERS)} (default: all). The order you pass them in is ignored — "
+    "results always follow the built-in strongest-first trust order."
+)
+
+
+def write_json(path: str, payload: dict) -> str | None:
+    """Write the report, returning a concise problem description or ``None``.
+
+    The command's contract is "exit 2 with a clean message" whenever it
+    cannot produce its output, and a missing parent directory, a denied
+    permission or a full filesystem used to escape the audit's exception
+    boundary entirely — traceback, exit 1, after the console report had
+    already printed.
+    """
+    try:
+        Path(path).write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    except (OSError, TypeError, ValueError) as exc:
+        return f"could not write {path}: {exc}"
+    return None
 
 
 def _redactor(enabled: bool, salt: bytes = b""):
@@ -213,12 +251,20 @@ def _names_by_type(alias_rows) -> dict[str, list[Name]]:
 def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
     loaded = _load(conn)
     alias_rows = loaded.aliases
-    fact_by_key = {row["natural_key"]: row["fact_id"] for row in alias_rows}
+    # Scoped PER TYPE, because `fact_aliases` is keyed on
+    # `(type, natural_key)` — the same natural key can legitimately exist
+    # under two types, and a single natural-key-indexed map silently kept
+    # one arbitrary row, leaving the other type's whole report resolving
+    # against the wrong fact.
+    fact_by_key_for: dict[str, dict[str, str]] = {}
+    for row in alias_rows:
+        fact_by_key_for.setdefault(row["type"], {})[row["natural_key"]] = row["fact_id"]
     grouped = _names_by_type(alias_rows)
     current_rule = _current_rule()
 
     per_type: dict[str, dict] = {}
     for type_, names in sorted(grouped.items()):
+        fact_by_key = fact_by_key_for.get(type_, {})
         pairs, skipped = candidate_pairs(names, max_block=max_block, report_skipped=True)
         clusters = cluster(names, pairs, tiers=tiers)
         summary = fact_level_summary(clusters, fact_by_key, total_facts=loaded.fact_counts.get(type_, len(names)))
@@ -372,11 +418,7 @@ def render(report: dict, *, redact: bool, salt: bytes = b"") -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dsn", default=os.environ.get("DATABASE_URL"), help="Postgres DSN (default: $DATABASE_URL)")
-    ap.add_argument(
-        "--tiers",
-        default=",".join(TIERS),
-        help=f"comma-separated similarity tiers, strongest first (default: all of {','.join(TIERS)})",
-    )
+    ap.add_argument("--tiers", default=",".join(TIERS), help=_TIERS_HELP)
     ap.add_argument("--sample", type=int, default=8, help="clusters to print per type (default: %(default)s)")
     ap.add_argument("--max-block", type=int, default=DEFAULT_MAX_BLOCK, help="skip blocks larger than this")
     ap.add_argument("--json", dest="json_out", help="also write the full report as JSON to this path")
@@ -420,7 +462,10 @@ def main(argv: list[str] | None = None) -> int:
     print(render(report, redact=args.redact, salt=salt))
     if args.json_out:
         payload = redact_report(report, salt=salt) if args.redact else report
-        Path(args.json_out).write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        problem = write_json(args.json_out, payload)
+        if problem is not None:
+            print(f"error: {problem}", file=sys.stderr)
+            return 2
         print(f"wrote {args.json_out}" + (" (redacted)" if args.redact else ""))
     return 0
 

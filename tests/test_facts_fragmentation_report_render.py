@@ -166,3 +166,43 @@ def test_render_states_that_missed_now_is_a_lower_bound():
     """
     out = render(_REPORT, redact=False)
     assert "LOWER bound" in out
+
+
+# ---------------------------------------------------------------------------
+# Devin third pass on #2752 — findings 3 and 4.
+# ---------------------------------------------------------------------------
+
+
+def test_an_unwritable_json_path_fails_cleanly(tmp_path):
+    """The command contract is "exit 2 with a concise error" for anything
+    that stops the audit producing its output. A missing parent directory,
+    denied permission or a full disk used to escape the handler and print a
+    traceback with exit 1.
+    """
+    from scripts.facts_fragmentation_report import write_json
+
+    problem = write_json(str(tmp_path / "no-such-dir" / "report.json"), {"a": 1})
+    assert problem is not None
+    assert "report.json" in problem
+
+
+def test_a_writable_json_path_reports_no_problem(tmp_path):
+    from scripts.facts_fragmentation_report import write_json
+
+    target = tmp_path / "report.json"
+    assert write_json(str(target), {"a": 1}) is None
+    assert json.loads(target.read_text())["a"] == 1
+
+
+def test_tiers_help_says_it_selects_rather_than_reorders():
+    """`--tiers` takes a list, and a reader could reasonably expect the
+    order to set precedence. It does not: `classify` returns the strongest
+    rule that fires, which is a property of the rules, not of the flag, and
+    the cumulative breakdown always follows the built-in trust order. The
+    help has to say so rather than leave it to be discovered.
+    """
+    from scripts.facts_fragmentation_report import _TIERS_HELP
+
+    assert "select" in _TIERS_HELP.lower()
+    assert "order" in _TIERS_HELP.lower()
+    assert "ignored" in _TIERS_HELP.lower()
