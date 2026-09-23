@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -1050,7 +1052,8 @@ class IssueReportsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"""
-                    SELECT u.id, u.comment_id, u.issue_id, u.filename, u.media_type, u.attempts
+                    SELECT u.id, u.comment_id, u.issue_id, u.filename, u.media_type, u.attempts,
+                           r.external_key AS issue_key
                       FROM issue_comment_uploads u
                       JOIN issue_comments c ON c.id = u.comment_id
                       JOIN issue_reports r ON r.id = u.issue_id
@@ -1094,17 +1097,65 @@ class IssueReportsPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
-    def mark_upload_external(self, upload_id: str, *, external_attachment_id: str) -> None:
+    def mark_upload_external(
+        self, upload_id: str, *, external_attachment_id: str, issue_key: str | None = None
+    ) -> bool:
         """Record the id the tracker gave a file. The row leaves the queue.
 
         ``attempts`` is reset for the reason ``mark_attachment_stored`` gives:
         it paces retries, and a delivered file has nothing left to pace.
+
+        **Guarded on the ticket the request went to** when ``issue_key`` is
+        given: the id belongs to that ticket, and if the report was unlinked
+        while the request was in flight it is no longer the report's. Writing
+        it then would undo the unlink's re-arm and have the re-filed comment
+        name an attachment the new ticket does not hold. Returns whether the
+        id was recorded; a refused write leaves the file queued.
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_uploads SET external_attachment_id = :ext, attempts = 0 WHERE id = :id"),
-                {"id": upload_id, "ext": external_attachment_id},
+        where = "id = :id"
+        params: dict[str, Any] = {"id": upload_id, "ext": external_attachment_id}
+        if issue_key is not None:
+            where += (
+                " AND EXISTS (SELECT 1 FROM issue_reports r"
+                " WHERE r.id = issue_comment_uploads.issue_id AND r.external_key = :key)"
             )
+            params["key"] = issue_key
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        f"UPDATE issue_comment_uploads SET external_attachment_id = :ext, attempts = 0 WHERE {where}"
+                    ),
+                    params,
+                ).rowcount
+            )
+
+    @contextmanager
+    def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:
+        """Hold the right to deliver one comment, across every process.
+
+        Yields whether the claim was won; never waits for it. Two deliveries
+        of one comment — the upload trigger and a worker tick — would each
+        read the comment's files, and the receiver keeps whichever payload it
+        receives first for that comment id and replays it to the other. Each
+        would then record its OWN file list against a thread that holds only
+        one of them. The loser defers: the winner is sending it.
+
+        A session-scoped advisory lock, the shape ``src/db_pg.py``'s leases
+        use, and committed straight after taking it for the reason given
+        there (no snapshot pinned for the length of the delivery). It dies with
+        the connection, so a crashed delivery never leaves a comment claimed.
+        """
+        with self._engine.connect() as conn:
+            key = {"k": f"issue-comment-delivery:{comment_id}"}
+            won = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
+            conn.commit()
+            try:
+                yield won
+            finally:
+                if won:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    conn.commit()
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.

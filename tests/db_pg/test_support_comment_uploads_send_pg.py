@@ -789,3 +789,88 @@ def test_unlinking_re_arms_a_file_that_crossed_to_the_old_ticket(
     assert rearmed["external_attachment_id"] is None and rearmed["external_error"] is None
     assert rearmed["attempts"] == 0
     assert _uploads(sent["id"])[0]["external_attachment_id"] == "555", "a sent comment's file is untouched"
+
+
+# ---------------------------------------------------------------------------
+# One delivery of a comment at a time, across every process
+# ---------------------------------------------------------------------------
+
+
+class TestOneDeliveryAtATime:
+    """The upload trigger and a worker tick can both reach one comment. The
+    receiver keeps the FIRST payload it is sent for a comment id and replays
+    it to the second, so two deliveries that read different file sets would
+    each record their own set against a thread that holds only one of them."""
+
+    def test_a_second_claim_on_the_same_comment_is_refused(self, state_backend, seeded_app_both, configured):
+        _pg_only(state_backend)
+        repo = _repo()
+        with repo.claim_comment_delivery("isc_claimed") as first:
+            assert first is True
+            with repo.claim_comment_delivery("isc_claimed") as second:
+                assert second is False, "a second process must not deliver it concurrently"
+            with repo.claim_comment_delivery("isc_other") as unrelated:
+                assert unrelated is True, "the claim is per comment"
+        with repo.claim_comment_delivery("isc_claimed") as again:
+            assert again is True, "released on exit"
+
+    def test_a_comment_being_delivered_elsewhere_is_left_to_that_delivery(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        monkeypatch.setattr(wire.sender, "post_comment", lambda cm, **_kw: wire.sender.SendResult())
+        comment = _comment(c, tok, row["id"], expect=0)
+        _make_uploads_due()
+        wire2 = _Wire(monkeypatch)
+
+        with _repo().claim_comment_delivery(comment["id"]):
+            assert wire2.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert wire2.order == [], "nothing sent while another delivery holds it"
+
+    def test_the_row_is_read_again_once_the_claim_is_held(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A caller's row can be a moment old: the delivery that held the
+        claim before it may have just sent the comment."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=0)
+        stale = {**_comment_row(comment["id"]), "external_comment_id": None}
+        wire.order.clear()
+
+        assert wire.sender.deliver_comment(stale) is True
+        assert wire.order == [], "already sent; nothing goes twice"
+
+
+def test_a_send_that_finishes_after_an_unlink_does_not_restore_the_old_id(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """The id a file comes back with belongs to the ticket the request went
+    to. If the report was unlinked while the request was in flight, that is
+    no longer the report's ticket: recording it would have the re-filed
+    comment name an attachment the new ticket does not hold."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+    comment = _comment(c, tok, row["id"], expect=1)
+    _upload(c, tok, row["id"], comment["id"])
+    _make_uploads_due()
+
+    def _unlinked_mid_flight(upload):
+        _repo().clear_external_link(row["id"])
+        _repo().mark_external_filed(row["id"], external_key="SUP-8")
+        return wire.sender.SendResult(external_id="555")
+
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", _unlinked_mid_flight)
+    wire.sender.send_pending_uploads()
+
+    (up,) = _uploads(comment["id"])
+    assert up["external_attachment_id"] is None, "the old ticket's id must not be recorded"
+    assert [u["id"] for u in _repo().list_pending_uploads(limit=10)] == [up["id"]], "still queued for SUP-8"

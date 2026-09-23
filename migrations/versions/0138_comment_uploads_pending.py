@@ -33,13 +33,26 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.create_index(
-        "idx_issue_comment_uploads_pending",
-        "issue_comment_uploads",
-        ["next_attempt_at", "created_at"],
-        postgresql_where=sa.text("external_attachment_id IS NULL AND external_error IS NULL"),
-    )
+    # CONCURRENTLY, the note ``0137`` left for this step: the table already
+    # holds customer files on an instance running step 2, and a plain
+    # ``CREATE INDEX`` would block every upload while it builds. Postgres
+    # refuses CONCURRENTLY inside a transaction, hence the autocommit block.
+    with op.get_context().autocommit_block():
+        op.create_index(
+            "idx_issue_comment_uploads_pending",
+            "issue_comment_uploads",
+            ["next_attempt_at", "created_at"],
+            postgresql_where=sa.text("external_attachment_id IS NULL AND external_error IS NULL"),
+            postgresql_concurrently=True,
+            if_not_exists=True,
+        )
 
 
 def downgrade() -> None:
-    op.drop_index("idx_issue_comment_uploads_pending", table_name="issue_comment_uploads")
+    with op.get_context().autocommit_block():
+        op.drop_index(
+            "idx_issue_comment_uploads_pending",
+            table_name="issue_comment_uploads",
+            postgresql_concurrently=True,
+            if_exists=True,
+        )

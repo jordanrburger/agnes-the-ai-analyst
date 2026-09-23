@@ -17,6 +17,7 @@ misconfiguration and not this report's fault — stays in the queue.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import UTC, datetime
 
@@ -621,6 +622,13 @@ class TestACommentWaitsForItsUploads:
 
             def oldest_pending_comment_id(self, issue_id):
                 return None
+
+            @contextlib.contextmanager
+            def claim_comment_delivery(self, comment_id):
+                yield True
+
+            def get_comment(self, comment_id):
+                return {"id": comment_id, "external_comment_id": None, "external_error": None}
 
             def list_comment_uploads(self, comment_id):
                 # Step 3's phase 1 reads the files it owes; none are rows

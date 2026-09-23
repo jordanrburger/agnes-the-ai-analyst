@@ -919,7 +919,16 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
     attempts = int(upload.get("attempts") or 0)
     result = post_comment_attachment(upload)
     if result.ok and result.external_id:
-        repo.mark_upload_external(str(upload["id"]), external_attachment_id=result.external_id)
+        if not repo.mark_upload_external(
+            str(upload["id"]), external_attachment_id=result.external_id, issue_key=upload.get("issue_key")
+        ):
+            # The report moved to another ticket while this was in flight;
+            # the id is the old ticket's. Left queued for the new one, and not
+            # counted as a failure of the file.
+            logger.warning(
+                "support upload %s crossed to a ticket the report no longer points at; left queued", upload["id"]
+            )
+            return SendResult(attempted=False), attempts
     elif result.permanent_error:
         repo.mark_upload_external_error(str(upload["id"]), error=result.permanent_error)
     elif result.attempted:
@@ -939,7 +948,9 @@ def _near_deadline(deadline: float | None) -> bool:
     return deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS
 
 
-def _send_comment_files(comment: dict[str, Any], repo: Any, *, deadline: float | None) -> list[str] | None:
+def _send_comment_files(
+    comment: dict[str, Any], repo: Any, *, deadline: float | None, issue_key: str | None = None
+) -> list[str] | None:
     """Phase 1: make sure the tracker holds every file this comment is owed.
 
     Returns the tracker ids to name on the comment, or ``None`` to defer it.
@@ -982,7 +993,7 @@ def _send_comment_files(comment: dict[str, Any], repo: Any, *, deadline: float |
         if attempted_any and _near_deadline(deadline):
             return None
         attempted_any = True
-        result, attempts = _send_upload(upload, repo)
+        result, attempts = _send_upload({**upload, "issue_key": issue_key}, repo)
         if result.ok and result.external_id:
             sent.append(str(result.external_id))
         elif result.permanent_error:
@@ -1087,6 +1098,33 @@ def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) 
         # one place that cannot be bypassed by a new caller.
         return False
     repo = _repo()
+    # **One delivery of a comment at a time, across every process.** The
+    # upload trigger and a worker tick can both get here; the receiver keeps
+    # the first payload it is sent for this comment and replays it to the
+    # second, so two deliveries reading different file sets would each record
+    # their own set against a thread that holds one. The loser defers, and the
+    # winner re-reads the markers the previous holder may have just written.
+    with repo.claim_comment_delivery(str(comment["id"])) as claimed:
+        if not claimed:
+            logger.info("comment %s is being delivered elsewhere; leaving it to that delivery", comment["id"])
+            return False
+        fresh = repo.get_comment(str(comment["id"]))
+        if fresh is None:
+            return False
+        comment = {
+            **comment,
+            "external_comment_id": fresh.get("external_comment_id"),
+            "external_error": fresh.get("external_error"),
+        }
+        if comment["external_comment_id"]:
+            return True
+        if comment["external_error"]:
+            return False
+        return _deliver_claimed_comment(comment, repo, deadline=deadline)
+
+
+def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: float | None) -> bool:
+    """:func:`_deliver_comment` past its claim: the send itself."""
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
         return False
@@ -1125,7 +1163,7 @@ def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) 
     # its files names nothing, and a file sent after it is invisible. Past
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
-    named = _send_comment_files(comment, repo, deadline=deadline)
+    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=str(issue["external_key"]))
     if named is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
