@@ -865,6 +865,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent.run_outcome.record": AuditEvent(
+        "agent.run_outcome.record",
+        "mutation",
+        "What became of an agent run's work (a pull request merged, closed, reverted) was reported "
+        "for session analysis and the run's outcome.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -1700,9 +1706,7 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
-    "issue.comment_upload": AuditEvent(
-        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
-    ),
+    "issue.comment_upload": AuditEvent("issue.comment_upload", "mutation", "A file was attached to an issue comment"),
     "issue.comment_upload_delete": AuditEvent(
         "issue.comment_upload_delete",
         "mutation",

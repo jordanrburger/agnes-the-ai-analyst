@@ -255,6 +255,40 @@ class AgentRunsPgRepository:
             return False
         return self.close_run(row["id"], status, **kwargs)
 
+    def merge_outcome(self, id: str, patch: dict[str, Any]) -> bool:
+        """Add ``patch``'s top-level keys to the run's ``outcome_json``.
+
+        The external-outcome endpoint's write (``{"external_outcome": ...}``,
+        autonomous-coding-agents design §G): it lands days after the run
+        closed and must not erase what the run itself recorded, so this is
+        a JSONB ``||`` merge in one statement rather than a read-modify-write
+        (two concurrent reports would otherwise lose one). A later patch of
+        the same key replaces it — the latest outcome is the current one.
+
+        Deliberately NOT guarded on status: unlike ``close_run`` this is not a
+        lifecycle transition, and reporting what became of the work is only
+        meaningful once the run is over. A prior outcome that is not a JSON
+        object (a structured-output array) is kept under ``"value"`` rather
+        than dropped. Returns whether a row was updated.
+        """
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_runs SET outcome_json = CAST(
+                      (CASE
+                         WHEN outcome_json IS NULL THEN '{}'::jsonb
+                         WHEN jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' THEN CAST(outcome_json AS JSONB)
+                         ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
+                       END) || CAST(:patch AS JSONB)
+                      AS JSON)
+                    WHERE id = :id
+                    """
+                ),
+                {"id": id, "patch": json.dumps(patch)},
+            )
+        return bool(res.rowcount)
+
     def acknowledge(self, id: str, user_id: str) -> bool:
         """Mark that a human has seen this run's question or failure."""
         with self._engine.begin() as conn:

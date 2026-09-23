@@ -559,12 +559,13 @@ class SessionFacetsPgRepository:
             ),
             # A contradiction is the row disagreeing with ITSELF: the verdict
             # says one thing while the sentiment and satisfaction the same
-            # extraction produced say the other. Explicit user feedback is
-            # not a contradiction — reconciliation Rule 1 is SUPPOSED to
-            # override the model there, and counting that as a defect would
-            # flag the feature working correctly.
+            # extraction produced say the other. Explicit user feedback and
+            # an external outcome are not contradictions — reconciliation
+            # Rules 1-2 are SUPPOSED to override the model there, and
+            # counting that as a defect would flag the feature working
+            # correctly.
             "contradiction": sa.and_(
-                table.c.success_signal_source != "explicit_feedback",
+                table.c.success_signal_source.notin_(("explicit_feedback", "external_outcome")),
                 sa.or_(
                     sa.and_(
                         table.c.task_succeeded.is_(True),

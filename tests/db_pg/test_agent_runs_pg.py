@@ -329,3 +329,30 @@ class TestListing:
         assert repo.delete_for_agent("ag_1") == 2
         assert repo.get("run_1") is None
         assert repo.get("run_keep") is not None
+
+
+class TestMergingAnOutcome:
+    """``merge_outcome`` — the external-outcome endpoint's write
+    (autonomous-coding-agents design §G). It adds keys to ``outcome_json``;
+    it never replaces what the run itself recorded."""
+
+    def test_merge_keeps_the_runs_own_outcome(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome={"pr": 12})
+        assert repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 12, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_later_merge_replaces_the_same_key(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "reverted"}})
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "reverted"}}
+
+    def test_a_non_object_outcome_is_kept_under_value(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome=["a", "b"])  # type: ignore[arg-type]
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "custom"}})
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a", "b"], "external_outcome": {"kind": "custom"}}
+
+    def test_an_unknown_run_is_a_no_op(self, repo):
+        assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False

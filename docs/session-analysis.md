@@ -189,7 +189,7 @@ Two things invalidate the whole cache, not just one conversation:
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Five ordered rules run in
+The LLM's own verdict is not the last word. Six ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -201,25 +201,42 @@ to the rule that produced it rather than being a black box:
    fires for it). This outranks everything else, including a recorded
    error, because a run can log an error, recover, and still leave the user
    satisfied — the user is the authority on that outcome, not any inferred
-   signal.
-2. **`recorded_error`** — the platform *recorded* an error for this run
+   signal. Only rows with `source='user'` count here; when several people
+   rated one conversation, any thumbs-down wins (the pessimistic read).
+2. **`external_outcome`** — what became of the work *after* the
+   conversation: a `chat_message_feedback` row with
+   `source='external_outcome'`, filed by
+   `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` (MCP
+   `agent_run_report_outcome`, CLI `agnes agent run outcome`) on the agent
+   run's last turn under `user_id='external:<kind>'` — its pull request
+   merged (`success`), closed unmerged or reverted (`failure`), reopened, or
+   a `custom` outcome. That is fact about whether the work landed, so it
+   outranks every signal read off the conversation itself, a recovered
+   error included — but never a person's own thumb (Rule 1). Several
+   outcomes on one conversation are a timeline, not a vote: the **latest**
+   wins (merged, then reverted, is a failure; merged again after a reopen is
+   a success). A failure is `behavioral` (the work was wrong, not the
+   machinery), carrying the model's own `failure_type` when it gave one,
+   else `quality_issue`. The analyst corpus has no agent runs and always
+   contributes `None`.
+3. **`recorded_error`** — the platform *recorded* an error for this run
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-3. **`abrupt_termination`** — the conversation ended on a tool result with
+4. **`abrupt_termination`** — the conversation ended on a tool result with
    no assistant reply after it. This fires for the analyst corpus, where a
    session can genuinely end mid-tool-call. It does not fire for the chat
    corpus — `role="tool"` never occurs there, because a tool result rides
    inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 2 instead
+   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
    (an incomplete streamed run surfaces as a recorded `error_types` entry;
    see `app/worker/kinds_session_facets.py::record_from_conversation`).
-4. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-5. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -334,8 +351,9 @@ Both routes require admin (`Depends(require_admin)`).
 
 ## Late feedback
 
-A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation
-— but it lands in `chat_message_feedback`, which moves neither
+A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation,
+and an external outcome (Rule 2) usually arrives days after the run — but both
+land in `chat_message_feedback`, which moves neither
 `chat_sessions.last_message_at` nor `conversation_end`. A conversation
 extracted at 10:05 and thumbed-down at 11:00 therefore satisfies *neither*
 revisit mechanism on its own: the chat driver's keyset walk has already
@@ -349,8 +367,9 @@ problem). It runs after the main walk on every tick — including a tick whose
 walk found nothing, which is the steady state and precisely when a late thumb
 has no other way of being noticed.
 
-**It makes no LLM call.** Rule 1 returns before rules 2–5 are reached, so a
-rated conversation derives its entire verdict from the rating plus, on the
+**It makes no LLM call.** Rules 1–2 return before rules 3–6 are reached, so
+a rated (or outcome-reported) conversation derives its entire verdict from the
+rating plus, on the
 negative branch, the model's `failure_type` and `failure_detail` — both
 already stored on the row. The transcript has not changed; only the feedback
 has. So the sweep reconciles **in place**, rewriting only the six reconciled
@@ -369,10 +388,11 @@ Four details worth knowing:
   successful row still labelled `capability_gap` contradicts itself), so an
   up-then-down flip would otherwise have nothing left to carry forward.
   Rows predating 0136 carry NULL and fall back to the reconciled fields,
-  trusted only when `success_signal_source` is `llm_verdict` or
-  `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
-  type (`rate_limit_error`, `abrupt_termination`), and feeding that back
-  through Rule 1 would store the self-contradictory `rate_limit_error` /
+  trusted only when `success_signal_source` is `llm_verdict`,
+  `explicit_feedback` or `external_outcome` — a row decided by Rule 3 or
+  Rule 4 stores a *derived* type (`rate_limit_error`,
+  `abrupt_termination`), and feeding that back through Rule 1 or 2 would
+  store the self-contradictory `rate_limit_error` /
   `behavioral` pairing.
 - **Every scanned conversation is reconciled, including one the same tick just
   extracted.** Skipping those reads as an obvious saving — their record

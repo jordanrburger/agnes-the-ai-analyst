@@ -1613,9 +1613,7 @@ class TestAdminSessionsSmoke:
     def test_sessions_saved_views_list(self, seeded_app_both):
         """PG answers with the caller's views; the frozen DuckDB backend
         refuses with a typed 501 rather than a crash."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/sessions/views", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 501), r.text
         if r.status_code == 501:
             assert r.json()["error"] == "requires_postgres_backend"
@@ -2772,9 +2770,7 @@ class TestIssueReportsSmoke:
         """
         s = seeded_app_both
         if s["backend"] != "pg":
-            _assert_issue_501(
-                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
-            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s)))
             return
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
@@ -2792,9 +2788,7 @@ class TestIssueReportsSmoke:
         octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
         if s["backend"] != "pg":
             _assert_issue_501(
-                s["client"].post(
-                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
-                )
+                s["client"].post("/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet)
             )
             _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
             _assert_issue_501(s["client"].delete("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
@@ -4754,6 +4748,7 @@ class TestAgentRunsSmoke:
         "GET /api/v1/agents/{slug}/runs",
         "GET /api/v1/agents/{slug}/runs/{run_id}",
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
+        "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
     }
 
@@ -4878,6 +4873,30 @@ class TestAgentRunsSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
 
+    def test_reporting_an_outcome_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        """`POST …/outcome` (autonomous-coding-agents §G). The full RBAC /
+        idempotency contract lives in `tests/db_pg/test_agent_run_outcome_pg.py`;
+        this is the both-backends smoke: a typed 501 on DuckDB, and on PG a run
+        with no session is the documented 409 rather than a crash."""
+        env = seeded_app_both
+        agent_id = self._seed_agent(env)
+        body = {"result": "success", "kind": "pr_merged"}
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agents/run-smoke/runs/run_x/outcome", json=body, headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_smoke_outcome", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="api", prompt="x"
+        )
+        r = env["client"].post(
+            "/api/v1/agents/run-smoke/runs/run_smoke_outcome/outcome", json=body, headers=self._headers(env)
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "run_has_no_session"
+
 
 class TestAgentPromptBindingSmoke:
     """Admin binding of an agent's system prompt to an IWT repo file
@@ -4905,9 +4924,7 @@ class TestAgentPromptBindingSmoke:
         from src.repositories import agents_repo
 
         agent_id = str(_uuid.uuid4())
-        agents_repo().create(
-            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
-        )
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke")
         return agent_id
 
     @staticmethod
@@ -4924,9 +4941,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_get_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].get(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4944,9 +4959,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_delete_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].delete(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].delete(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4961,9 +4974,7 @@ class TestAgentPromptBindingSmoke:
         """On DuckDB this must 501 rather than answer 200 with every agent in
         editor mode — a card full of Bind buttons for a feature that cannot
         work is worse than one that says why it is unavailable."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"

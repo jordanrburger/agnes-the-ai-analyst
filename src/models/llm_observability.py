@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -110,9 +111,17 @@ class ChatMessageFeedback(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: ``'user'`` — a person's thumb — or ``'external_outcome'`` — what became
+    #: of an agent run's work, written by the agent-runs outcome endpoint with
+    #: ``user_id='external:<kind>'`` (migration 0149). Session analysis
+    #: reconciles the two on different rungs.
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'user'"))
+    #: The outcome's reference (e.g. the pull request URL); NULL for a thumb.
+    external_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("turn_id", "user_id", name="uq_chat_message_feedback_turn_user"),
+        CheckConstraint("source IN ('user', 'external_outcome')", name="ck_chat_message_feedback_source"),
         Index("idx_chat_message_feedback_session", "session_id"),
         Index("idx_chat_message_feedback_created", "created_at"),
     )

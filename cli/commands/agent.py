@@ -22,6 +22,9 @@ Each subcommand maps 1:1 to one HTTP endpoint:
   - ``scope set``  -> ``PUT  /api/v1/agents/{id}/scope``
   - ``token``      -> ``POST /api/v1/agents/{id}/tokens``
   - ``delete``     -> ``DELETE /api/v1/agents/{id}``
+  - ``run show``   -> ``GET  /api/v1/agents/{slug}/runs/{run_id}`` (the bare
+                       ``run <slug> <run_id>`` spelling routes here too)
+  - ``run outcome`` -> ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``
   - ``ask``        -> ``POST /api/v1/agents/{slug}/responses`` (runtime
                        surface takes the slug directly, not the id), then
                        polls ``GET /api/v1/jobs/{id}`` on a `202` until the
@@ -51,6 +54,7 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+from typer.core import TyperGroup
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.error_render import render_error
@@ -545,7 +549,34 @@ def agent_runs(
         typer.echo("(more — raise --limit to see further back)")
 
 
-@agent_app.command("run")
+class _RunGroup(TyperGroup):
+    """Route a bare ``agnes agent run <slug> <run_id>`` to ``run show``.
+
+    ``agnes agent run`` shipped as a single command (show one run) before it
+    grew ``outcome``; Click cannot resolve a group that has both a positional
+    callback and named subcommands, so — the same trick as
+    ``cli/commands/chat.py::_FilesGroup`` — an unrecognized first token is
+    treated as a slug for ``show``. An agent literally named ``show`` or
+    ``outcome`` is still reachable as ``agnes agent run show <slug> …``.
+    """
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+run_app = typer.Typer(cls=_RunGroup, help="Show one agent run, or report what became of its work")
+agent_app.add_typer(run_app, name="run")
+
+# Mirrors `app/api/agent_runtime.py::RUN_OUTCOME_KINDS` (pinned by
+# tests/test_cli_agent_run_outcome.py) — the CLI has no import-time
+# dependency on the FastAPI router.
+_RUN_OUTCOME_KINDS = ("pr_merged", "pr_closed", "reverted", "reopened", "custom")
+_RUN_OUTCOME_RESULTS = ("success", "failure")
+
+
+@run_app.command("show")
 def agent_run_show(
     slug: str = typer.Argument(..., help="Agent slug"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
@@ -591,6 +622,50 @@ def agent_run_show(
         typer.echo("")
         typer.echo("prompt:")
         typer.echo(f"  {body.get('prompt')}")
+
+
+@run_app.command("outcome")
+def agent_run_outcome(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    result: str = typer.Option(..., "--result", help="success | failure"),
+    kind: str = typer.Option(..., "--kind", help=" | ".join(_RUN_OUTCOME_KINDS)),
+    url: Optional[str] = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
+    note: Optional[str] = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Report what became of a run's work — its PR merged, closed, reverted.
+
+    Filed as feedback on the run's last turn (session analysis ranks it right
+    after a person's own thumbs-up/down) and merged into the run's outcome.
+    Owner only; reporting the same --kind again updates it.
+
+    Maps to `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+    """
+    if result not in _RUN_OUTCOME_RESULTS:
+        typer.echo(f"--result must be one of: {', '.join(_RUN_OUTCOME_RESULTS)}", err=True)
+        raise typer.Exit(2)
+    if kind not in _RUN_OUTCOME_KINDS:
+        typer.echo(f"--kind must be one of: {', '.join(_RUN_OUTCOME_KINDS)}", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"result": result, "kind": kind}
+    if url:
+        payload["url"] = url
+    if note:
+        payload["note"] = note
+    resp = api_post(f"/api/v1/agents/{slug}/runs/{run_id}/outcome", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    ext = (body.get("outcome") or {}).get("external_outcome") or {}
+    typer.echo(
+        f"Recorded {ext.get('kind', kind)} ({ext.get('result', result)}) for run {body.get('id', run_id)}"
+        + (f" on turn {body['turn_id']}" if body.get("turn_id") else "")
+        + "."
+    )
 
 
 def _render_ask_answer(body: dict, as_json: bool) -> None:

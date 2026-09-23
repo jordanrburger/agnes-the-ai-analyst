@@ -58,6 +58,7 @@ SENTIMENTS = ("positive", "neutral", "negative", "frustrated")
 #: a surprising verdict is always traceable to the rule that produced it.
 SUCCESS_SIGNAL_SOURCES = (
     "explicit_feedback",
+    "external_outcome",
     "recorded_error",
     "abrupt_termination",
     "long_engaged",
@@ -130,11 +131,21 @@ class ConversationRecord:
     last_run_status: str | None
     error_types: tuple[str, ...]
     #: -1 / +1 from ``chat_message_feedback``; None when the user said nothing.
-    #: The analyst corpus has no equivalent and always passes None.
+    #: Human rows only (``source='user'``) — an external outcome is a
+    #: different signal with its own rung. The analyst corpus has no
+    #: equivalent and always passes None.
     explicit_feedback_rating: int | None
     total_tokens: int | None
     total_cost: float | None
     primary_model: str | None
+    #: -1 / +1 from the LATEST ``chat_message_feedback`` row with
+    #: ``source='external_outcome'`` — what happened to the work after the
+    #: conversation (a pull request merged, closed, reverted), reported by
+    #: ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``. Latest wins, not
+    #: pessimistic: outcomes are a timeline (merged, then reverted, is a
+    #: failure; reopened and merged again is a success). Defaults to None so
+    #: a driver without the signal — the analyst corpus — need not know it.
+    external_outcome_rating: int | None = None
 
     @property
     def has_error(self) -> bool:
