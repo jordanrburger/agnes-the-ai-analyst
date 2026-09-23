@@ -156,3 +156,13 @@ def test_an_empty_tier_list_is_rejected(capsys):
     fragmentation at all — a failed audit that looks like a clean one."""
     assert main(["--dsn", "postgresql://unused", "--tiers", ""]) == 2
     assert "tier" in capsys.readouterr().err
+
+
+def test_render_states_that_missed_now_is_a_lower_bound():
+    """The baseline models the ingest RULES, not the whole ingest path
+    (the per-fact candidate cap and minting order are not reconstructible
+    from a snapshot). Saying so keeps the number honest in the direction
+    that understates the case for building a resolver.
+    """
+    out = render(_REPORT, redact=False)
+    assert "LOWER bound" in out

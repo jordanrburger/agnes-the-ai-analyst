@@ -44,6 +44,14 @@ spanning two *different* facts counts as reached — ingest proposes an edge,
 and there is no self-edge, so a match between two aliases of one
 already-merged fact cannot connect the fact still adrift.
 
+`missed-now` models the ingest **rules**, not the whole ingest path. Two
+things it cannot reconstruct from a snapshot: a fact matching more than
+`_MAX_DUPLICATE_CANDIDATES_PER_FACT` existing aliases has its whole group
+skipped rather than proposed, and the scan runs only when a fact is minted,
+against the pool as it stood at that moment. Both mean ingest proposes *less*
+than the rules alone suggest, so `missed-now` is a lower bound — it
+understates the gap a new resolver would close rather than overstating it.
+
 Aliases that already point at the **same** fact are not counted. That is
 the shape a completed `merge_facts` leaves behind, and counting it would
 make the graph look worse every time somebody repaired it.

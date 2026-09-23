@@ -429,3 +429,46 @@ def test_audit_surfaces_blocks_it_skipped(pg_env):
 
     assert report["totals"]["skipped_blocks"] >= 1
     assert report["by_type"]["client"]["skipped_blocks"]
+
+
+# ---------------------------------------------------------------------------
+# Devin second pass on #2752 — findings 1 and 4.
+# ---------------------------------------------------------------------------
+
+
+def test_a_proven_collection_split_is_reported_even_when_another_fact_is_unevidenced(pg_env):
+    """Unknown evidence and a proven split are independent facts about a
+    cluster. Treating them as exclusive hid a demonstrable tenant-crossing
+    merge behind one unevidenced sibling.
+    """
+    with pg_env.begin() as conn:
+        _seed_fact(conn, fact_id="f1", type="client", natural_key="client:acme-corp")
+        _seed_fact(conn, fact_id="f2", type="client", natural_key="client:acme-corporation")
+        _seed_fact(conn, fact_id="f3", type="client", natural_key="client:acme-inc")
+        _seed_claim(conn, fact_id="f1", corpus_id="col_a")
+        _seed_claim(conn, fact_id="f2", corpus_id="col_b")
+        # f3 carries no evidence at all.
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    client = report["by_type"]["client"]
+    assert client["clusters"] == 1
+    assert client["unknown_evidence_clusters"] == 1
+    assert client["cross_collection_clusters"] == 1, "col_a vs col_b is disjoint and proven"
+
+
+def test_the_stored_alias_type_is_authoritative_over_the_key_prefix(pg_env):
+    """`_resolve_alias` writes `declared_type or prefix_type`, so an alias
+    row's type can disagree with its own node-id prefix. Grouping by the
+    stored type is not enough if the comparison then re-derives the type
+    from the prefix and refuses the pair.
+    """
+    with pg_env.begin() as conn:
+        _seed_fact(conn, fact_id="f1", type="organization", natural_key="client:acme")
+        _seed_fact(conn, fact_id="f2", type="organization", natural_key="organization:acme-corp")
+    with pg_env.connect() as conn:
+        report = _audit(conn)
+
+    org = report["by_type"]["organization"]
+    assert org["clusters"] == 1
+    assert org["redundant_facts"] == 1

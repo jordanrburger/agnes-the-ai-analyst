@@ -416,3 +416,61 @@ def test_redundant_facts_can_never_exceed_the_graph():
     summary = fact_level_summary(clusters, fact_by_key, total_facts=3)
     assert summary["redundant_facts"] <= summary["facts"]
     assert summary["fragmentation_rate"] <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# Devin second pass on #2752 — findings 2-4.
+# ---------------------------------------------------------------------------
+
+
+def test_case_and_punctuation_variants_are_candidates_not_rejections():
+    """Two DIFFERENT natural keys that normalize the same are the most
+    certain duplicates the audit can find, not a self-comparison.
+
+    `fact_aliases` is keyed on `(type, natural_key)`, so both rows can exist
+    on different facts; resolution is exact natural-key equality, so nothing
+    merges them. Rejecting the pair dropped the strongest case there is.
+    """
+    a, b = _names("client:ACME Corp", "client:acme-corp")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "exact_core"
+    assert _emitted_pairs([a, b]) == {("client:ACME Corp", "client:acme-corp")}
+
+
+def test_an_alias_is_never_compared_with_itself():
+    (a,) = _names("client:acme-corp")
+    assert classify(a, a) is None
+
+
+def test_token_order_variants_do_not_earn_the_strongest_tier():
+    """`exact_core` means "the same name once generic tokens are dropped",
+    and it is the tier an auto-merge would ever be argued from. A
+    permutation is a weaker signal than an identical sequence — two real,
+    different companies can share a word bag — so it belongs in `fuzzy`.
+    """
+    a, b = _names("client:first-national-bank", "client:national-first-bank")
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "fuzzy"
+
+
+def test_the_motivating_case_still_lands_in_exact_core():
+    # Guard against over-tightening the rule above.
+    a, b = _names("client:acme-corp", "client:acme-corporation")
+    assert classify(a, b)[0] == "exact_core"
+
+
+def test_an_authoritative_type_overrides_the_key_prefix():
+    """`fact_aliases.type` is authoritative — `_resolve_alias` writes
+    `declared_type or prefix_type`, so a producer's declared type can
+    disagree with the node id's prefix. Comparison must use the stored type
+    or two aliases of one type refuse to be compared.
+    """
+    a = normalize("client:acme", type="organization")
+    b = normalize("organization:acme-corp", type="organization")
+    assert a is not None and b is not None
+    assert a.type == b.type == "organization"
+    result = classify(a, b)
+    assert result is not None
+    assert result[0] == "exact_core"

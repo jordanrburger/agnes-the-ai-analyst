@@ -143,10 +143,16 @@ class Name:
         return "".join(t[0] for t in self.tokens if t)
 
 
-def normalize(natural_key: str, *, generic: frozenset = GENERIC_TOKENS) -> Name | None:
+def normalize(natural_key: str, *, type: str | None = None, generic: frozenset = GENERIC_TOKENS) -> Name | None:
     """Parse a ``<type>:<slug>`` natural key into a :class:`Name`, or
     ``None`` when it is not one (the same malformed-node-id shape
     ``_resolve_alias`` itemizes rather than trusting).
+
+    ``type`` overrides the key prefix and should be passed whenever the
+    caller holds the authoritative value. ``fact_aliases.type`` IS that
+    value — ``_resolve_alias`` stores ``declared_type or prefix_type``, so a
+    producer's declared type can disagree with the node id's own prefix, and
+    comparing on the prefix would refuse to compare two aliases of one type.
 
     The comparison ``core`` is the token tuple with ``generic`` tokens
     removed — unless that would empty it, in which case the full tuple
@@ -155,16 +161,17 @@ def normalize(natural_key: str, *, generic: frozenset = GENERIC_TOKENS) -> Name 
     """
     if not natural_key or ":" not in natural_key:
         return None
-    type_, _, slug = natural_key.partition(":")
-    if not type_ or not slug:
+    prefix, _, slug = natural_key.partition(":")
+    if not prefix or not slug:
         return None
+    resolved_type = type or prefix
     tokens = tuple(t for t in _TOKEN_SPLIT.split(slug.lower()) if t)
     if not tokens:
         return None
     core = tuple(t for t in tokens if t not in generic)
     if not core:
         core = tokens
-    return Name(natural_key=natural_key, type=type_, slug=slug, tokens=tokens, core=core)
+    return Name(natural_key=natural_key, type=resolved_type, slug=slug, tokens=tokens, core=core)
 
 
 def _edit_distance_at_most(a: str, b: str, max_d: int) -> int | None:
@@ -196,12 +203,21 @@ def classify(a: Name, b: Name) -> tuple[str, str] | None:
     ``None``. Never decides identity — see the module docstring."""
     if a.type != b.type:
         return None
-    if a.natural_key == b.natural_key or a.normalized == b.normalized:
+    # Only an identical natural key is the SAME alias row. Two different
+    # keys that merely normalize alike (`client:ACME Corp` /
+    # `client:acme-corp`) are the most certain duplicates in the graph, and
+    # rejecting them dropped exactly the case this audit exists to count.
+    if a.natural_key == b.natural_key:
         return None
 
     core_a, core_b = a.core_set, b.core_set
 
-    if core_a and core_a == core_b:
+    # Sequence, not set: `exact_core` is the tier an auto-merge would ever
+    # be argued from, and a permutation (`first-national-bank` /
+    # `national-first-bank`) is a weaker signal than an identical sequence.
+    # `core_set` still drives the order-insensitive subset/fuzzy rules below,
+    # so a permutation is still a candidate — at `fuzzy`, where it belongs.
+    if a.core and a.core == b.core:
         return ("exact_core", "same name once generic/legal tokens are dropped")
 
     shortest = min(len(a.normalized), len(b.normalized))

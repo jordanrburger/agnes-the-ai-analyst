@@ -19,7 +19,14 @@ problem on real data. It answers three questions:
 2. **How much does today's mechanism already catch?** The ingest path
    already proposes `possible_duplicate_of` edges from two narrow rules.
    This counts the clusters those rules do NOT reach, which is the only
-   part a new resolver would have to earn.
+   part a new resolver would have to earn. It models the RULES only, not
+   the whole ingest path: a fact matching more than
+   `_MAX_DUPLICATE_CANDIDATES_PER_FACT` existing aliases has its entire
+   group skipped, and the scan runs only at the moment a fact is minted,
+   against the pool as it stood then. Neither is reconstructible from a
+   snapshot of the graph, so `missed-now` is a LOWER bound on what ingest
+   actually fails to propose — it understates the case for building a
+   resolver rather than overstating it.
 3. **How dangerous would auto-merging be?** A cluster whose facts are
    evidenced by DISJOINT collections is one where a wrong merge joins two
    tenants' data — under this codebase's access model a confidentiality
@@ -190,7 +197,10 @@ def _names_by_type(alias_rows) -> dict[str, list[Name]]:
     grouped: dict[str, list[Name]] = defaultdict(list)
     malformed = 0
     for row in alias_rows:
-        name = normalize(row["natural_key"])
+        # `fact_aliases.type` is authoritative: `_resolve_alias` stores
+        # `declared_type or prefix_type`, so the node id's prefix can
+        # disagree with it and must not drive the comparison.
+        name = normalize(row["natural_key"], type=row["type"])
         if name is None:
             malformed += 1
             continue
@@ -244,8 +254,10 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
             sets = [collections.get(fid, frozenset()) for fid in entry["fact_ids"]]
             if any(not s_ for s_ in sets):
                 unknown += 1
-                continue
-            if any(not (a & b) for i, a in enumerate(sets) for b in sets[i + 1 :]):
+            # Independent of the above: one unevidenced sibling must not hide
+            # a split the KNOWN facts already prove.
+            known = [s_ for s_ in sets if s_]
+            if any(not (a & b) for i, a in enumerate(known) for b in known[i + 1 :]):
                 cross += 1
 
         by_tier: dict[str, int] = {}
@@ -339,6 +351,9 @@ def render(report: dict, *, redact: bool, salt: bytes = b"") -> str:
     lines.append("cross-coll  = clusters whose facts are evidenced by DISJOINT collections")
     lines.append("              (a wrong merge there joins two tenants' data — never auto-merge these)")
     lines.append("missed-now  = clusters today's two ingest rules would never propose")
+    lines.append("              (a LOWER bound: ingest also skips a fact matching more than")
+    lines.append("               _MAX_DUPLICATE_CANDIDATES_PER_FACT existing aliases, and only")
+    lines.append("               scans facts at the moment they are minted)")
     lines.append("")
 
     for type_, row in report["by_type"].items():
