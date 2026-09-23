@@ -24,7 +24,6 @@ from typing import Any
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
-from cli.deprecation import deprecated_group_notice
 from cli.query_hints import publication_not_found_hint
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
@@ -1236,54 +1235,6 @@ def webhook_test(
     raise typer.Exit(1)
 
 
-# ---------------------------------------------------------------------------
-# `agnes publish …` — DEPRECATED alias of `agnes artifact …`
-# ---------------------------------------------------------------------------
-# Same shape as `cli/commands/admin_semantic_model.py`: a dedicated Typer
-# (never the same instance registered under two names — a shared instance
-# cannot print a notice that names which spelling was actually typed),
-# hidden commands that delegate to the SAME functions above, so this alias
-# can never drift from what it forwards to.
-
-publish_app = typer.Typer(help="(deprecated alias of `agnes artifact`)")
-publish_app.callback()(deprecated_group_notice("publish", "artifact"))
-
-for _name, _fn in (
-    ("create", create),
-    ("update", update),
-    ("delete-version", delete_version),
-    ("head", head),
-    ("list", list_publications),
-    ("show", show),
-    ("versions", versions),
-    ("diff", diff),
-    ("comments", comments),
-    ("comment", comment),
-    ("comment-status", comment_status),
-    ("share", share),
-    ("visibility", visibility),
-    ("password", password),
-    ("rotate-link", rotate_link),
-    ("trash", trash),
-    ("restore", restore),
-    ("purge", purge),
-    ("data", data),
-    ("data-settings", data_settings),
-    ("reads", reads),
-):
-    publish_app.command(_name, hidden=True)(_fn)
-
-_publish_webhook_app = typer.Typer(hidden=True)
-for _name, _fn in (
-    ("list", webhook_list),
-    ("add", webhook_add),
-    ("remove", webhook_remove),
-    ("test", webhook_test),
-):
-    _publish_webhook_app.command(_name)(_fn)
-publish_app.add_typer(_publish_webhook_app, name="webhook", hidden=True)
-
-
 # Readers' watches — their own module (cli/commands/artifact_watch.py).
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -1294,4 +1245,4 @@ artifact_app.add_typer(_watch_app, name="watch")
 webhook_app.command("test-url")(_webhook_test_url)
 
 
-__all__ = ["artifact_app", "publish_app"]
+__all__ = ["artifact_app"]

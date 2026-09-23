@@ -41,8 +41,7 @@ def _import_mod():
 
 def test_artifact_tools_registered():
     """Step 1 of the plan's Task 10 — every tool named in spec §15 is registered
-    under its current `artifact_*` name, plus the deprecated `publication_*`
-    alias for each (2026-09-22 rename)."""
+    under its `artifact_*` name."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
     for name in (
@@ -70,23 +69,11 @@ def test_artifact_tools_registered():
         "design_system_get",
         "admin_artifacts_gc",
         "admin_artifacts_audience",
-        "publication_create",
-        "publication_update",
-        "publication_get",
-        "publication_list",
-        "publication_versions",
-        "publication_diff",
-        "publication_comments",
-        "publication_comment",
-        "publication_share",
-        "admin_publications_gc",
     ):
         assert name in FOUNDATION_TOOL_NAMES
     for gone in (
         "artifact_propose",
         "artifact_promote",
-        "publication_propose",
-        "publication_promote",
         "artifact_feedback_send",
         "artifact_feedback_list",
         "artifact_feedback_get",

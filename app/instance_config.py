@@ -2903,47 +2903,13 @@ _PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {
 
 
 def _artifacts_section(*path: str, default=None):
-    """``artifacts.<path>`` if set, else the deprecated ``publications.<path>``
-    alias (2026-09-22 rename — see :func:`warn_publications_config_alias`)."""
-    value = get_value("artifacts", *path, default=None)
-    if value is not None:
-        return value
-    return get_value("publications", *path, default=default)
+    """``artifacts.<path>`` from instance.yaml."""
+    return get_value("artifacts", *path, default=default)
 
 
 def _artifacts_env(name: str) -> str | None:
-    """``AGNES_ARTIFACTS_<name>`` if set, else the deprecated
-    ``AGNES_PUBLICATIONS_<name>`` alias."""
-    return os.environ.get(f"AGNES_ARTIFACTS_{name}") or os.environ.get(f"AGNES_PUBLICATIONS_{name}")
-
-
-def warn_publications_config_alias() -> bool:
-    """Warn once, at startup, when an instance still configures Artifacts
-    under the old ``publications:``/``AGNES_PUBLICATIONS_*`` names.
-
-    Both keep working — see ``_artifacts_section``/``_artifacts_env`` — so
-    this is purely informational, same shape as
-    :func:`warn_retired_sharepoint_flags`. Returns whether it warned, so a
-    caller (and the test) can assert on the result instead of scraping the
-    log.
-    """
-    using_old_yaml = (
-        get_value("artifacts", default=None) is None and get_value("publications", default=None) is not None
-    )
-    using_old_env = any(
-        os.environ.get(f"AGNES_ARTIFACTS_{name}") is None and os.environ.get(f"AGNES_PUBLICATIONS_{name}") is not None
-        for name in ("ENABLED", "HOST", "EXTERNAL_ACCESS")
-    )
-    if not (using_old_yaml or using_old_env):
-        return False
-    logger.warning(
-        "The Publications feature was renamed Artifacts (2026-09-22). "
-        "This instance still configures it under the deprecated "
-        "`publications:` config block / `AGNES_PUBLICATIONS_*` env vars — "
-        "both keep working, but rename to `artifacts:` / `AGNES_ARTIFACTS_*` "
-        "when convenient."
-    )
-    return True
+    """``AGNES_ARTIFACTS_<name>`` from the environment."""
+    return os.environ.get(f"AGNES_ARTIFACTS_{name}")
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -2956,8 +2922,7 @@ def _positive_int(value: Any, default: int) -> int:
 
 
 def publications_config() -> dict:
-    """``artifacts:`` block (alias ``publications:``) — the Artifacts
-    feature (spec 2026-09-15, renamed from Publications 2026-09-22).
+    """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
 
     ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
     reader hostname (REQUIRED when enabled, see ``validate_publications``).

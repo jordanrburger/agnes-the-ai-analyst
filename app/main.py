@@ -3192,7 +3192,6 @@ def create_app() -> FastAPI:
             get_guardrails_enabled,
             get_guardrails_llm_provider_ready,
             warn_retired_sharepoint_flags,
-            warn_publications_config_alias,
         )
 
         # One line per retired SharePoint switch still set in this instance's
@@ -3200,11 +3199,6 @@ def create_app() -> FastAPI:
         # `sharepoint.enabled`, so without this an upgrade turns the connector
         # off silently — see warn_retired_sharepoint_flags.
         warn_retired_sharepoint_flags()
-
-        # One-time note that Publications was renamed Artifacts (2026-09-22)
-        # — `publications:`/`AGNES_PUBLICATIONS_*` still work, this is purely
-        # informational. See warn_publications_config_alias.
-        warn_publications_config_alias()
 
         if get_guardrails_enabled() and not get_guardrails_llm_provider_ready():
             logger.warning("=" * 60)

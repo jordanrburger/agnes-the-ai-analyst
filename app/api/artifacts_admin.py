@@ -140,12 +140,7 @@ def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(requ
     with _overlay_write_lock:
         reset_cache()
         before = _load_current_instance_yaml()
-        # An instance still configured under the deprecated `publications:`
-        # block keeps it: `publications_config` reads `artifacts:` INSTEAD of
-        # `publications:` once one exists, so writing a lone
-        # `artifacts.summaries` leaf there would hide the reader host and
-        # bucket that block holds.
-        section = "publications" if "artifacts" not in before and "publications" in before else "artifacts"
+        section = "artifacts"
         _write_overlay_sections(config_path, {section: {"summaries": {"llm_enabled": body.llm_enabled}}})
         reset_cache()
         after = _load_current_instance_yaml()

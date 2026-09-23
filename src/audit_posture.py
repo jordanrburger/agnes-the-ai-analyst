@@ -1785,7 +1785,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/watches": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
     # this is specifically the readership panel, not the document.
-    "GET /api/artifacts/{publication_id}/reads": "artifact.read",
+    "GET /api/artifacts/{publication_id}/reads": "artifact.reads.read",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{publication_id}/webhooks": "exempt:ui_support",
@@ -2328,14 +2328,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
-    # Artifacts (spec 2026-09-15, plan Task 10; renamed from Publications
-    # 2026-09-22, action strings frozen) -- same posture as the underlying
-    # REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE above,
-    # "-- app.api.artifacts / ... -- (spec 2026-09-15, plan Task 6)"
-    # sections). The `publication_*`/
-    # `admin_publications_gc` rows below are deprecated tool-name aliases of
-    # the `artifact_*`/`admin_artifacts_gc` rows above them -- same handler,
-    # same action, kept so an existing caller of the old name still audits.
+    # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
+    # underlying REST routes each tool self-calls (HTTP_POSTURE /
+    # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,
+    # plan Task 6)" sections).
     "artifact_create": "publication.create",
     "artifact_update": "publication.version.submit",
     "artifact_get": "publication.read",
@@ -2360,7 +2356,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_data": "publication.read",
     "artifact_data_settings": "publication.data_settings.update",
     "artifact_refresh": "publication.data.refresh",
-    "artifact_reads": "artifact.read",
+    "artifact_reads": "artifact.reads.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
@@ -2405,16 +2401,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_add": "artifact.watch.create",
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
-    "publication_create": "publication.create",
-    "publication_update": "publication.version.submit",
-    "publication_get": "publication.read",
-    "publication_list": "publication.read",
-    "publication_versions": "publication.read",
-    "publication_diff": "publication.read",
-    "publication_comments": "publication.read",
-    "publication_comment": "publication.comment.create",
-    "publication_share": "publication.share.update",
-    "admin_publications_gc": "publication.gc",
     "issue_unlink_external": "issue.external_unlinked",
 }
 

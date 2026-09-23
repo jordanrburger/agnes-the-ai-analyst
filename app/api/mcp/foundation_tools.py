@@ -902,19 +902,6 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_add",
     "artifact_watch_list",
     "artifact_watch_remove",
-    # Deprecated aliases of the twelve `artifact_*`/`admin_artifacts_gc`
-    # names above — same handlers, kept registered so an existing agent
-    # calling the old `publication_*` name is not broken by the rename.
-    "publication_create",
-    "publication_update",
-    "publication_get",
-    "publication_list",
-    "publication_versions",
-    "publication_diff",
-    "publication_comments",
-    "publication_comment",
-    "publication_share",
-    "admin_publications_gc",
 )
 
 
@@ -8291,119 +8278,6 @@ def register_foundation_tools(
             f"/api/admin/artifacts/{publication_id}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
         )
-
-    # -----------------------------------------------------------------
-    # Deprecated aliases of the `artifact_*`/`admin_artifacts_gc` tools
-    # above (naming-only rename, 2026-09-22) — each is a thin delegate to
-    # its replacement so an agent still calling the old `publication_*`
-    # name keeps working, with a `_deprecated` note in the response
-    # pointing at the new name. New integrations should call the
-    # `artifact_*` tools directly; these aliases may be removed in a
-    # future release.
-    # -----------------------------------------------------------------
-    def _mark_deprecated(result: dict, new_name: str) -> dict:
-        result["_deprecated"] = f"renamed to {new_name!r}; call that tool instead"
-        return result
-
-    @tool(read_only=False, title="Create Publication (Deprecated)")
-    async def publication_create(
-        html: str | None = None,
-        markdown: str | None = None,
-        markdown_source: str | None = None,
-        title: str | None = None,
-        visibility: Literal["instance", "public"] | None = None,
-        design_system: str | None = None,
-    ) -> dict:
-        """Deprecated alias of ``artifact_create`` — same behavior, same arguments."""
-        result = await artifact_create(
-            html=html,
-            markdown=markdown,
-            markdown_source=markdown_source,
-            title=title,
-            visibility=visibility,
-            design_system=design_system,
-        )
-        return _mark_deprecated(result, "artifact_create")
-
-    @tool(read_only=False, title="Update Publication (Deprecated)")
-    async def publication_update(
-        publication_id: str,
-        base_version: int,
-        html: str | None = None,
-        markdown: str | None = None,
-        markdown_source: str | None = None,
-        title: str | None = None,
-        note: str | None = None,
-    ) -> dict:
-        """Deprecated alias of ``artifact_update`` — same behavior, same arguments."""
-        result = await artifact_update(
-            publication_id,
-            base_version,
-            html=html,
-            markdown=markdown,
-            markdown_source=markdown_source,
-            title=title,
-            note=note,
-        )
-        return _mark_deprecated(result, "artifact_update")
-
-    @tool(read_only=True, title="Get Publication (Deprecated)")
-    async def publication_get(publication_id: str) -> dict:
-        """Deprecated alias of ``artifact_get`` — same behavior, same arguments."""
-        result = await artifact_get(publication_id)
-        return _mark_deprecated(result, "artifact_get")
-
-    @tool(read_only=True, title="List Publications (Deprecated)")
-    async def publication_list(status: Literal["draft", "final", "trashed"] | None = None, limit: int = 50) -> dict:
-        """Deprecated alias of ``artifact_list`` — same behavior, same arguments."""
-        result = await artifact_list(status=status, limit=limit)
-        return _mark_deprecated(result, "artifact_list")
-
-    @tool(read_only=True, title="List Publication Versions (Deprecated)")
-    async def publication_versions(publication_id: str) -> dict:
-        """Deprecated alias of ``artifact_versions`` — same behavior, same arguments."""
-        result = await artifact_versions(publication_id)
-        return _mark_deprecated(result, "artifact_versions")
-
-    @tool(read_only=True, title="Get Publication Diff (Deprecated)")
-    async def publication_diff(
-        publication_id: str, a: int, b: int, format: Literal["unified", "json", "html"] = "unified"
-    ) -> dict:
-        """Deprecated alias of ``artifact_diff`` — same behavior, same arguments."""
-        result = await artifact_diff(publication_id, a, b, format=format)
-        return _mark_deprecated(result, "artifact_diff")
-
-    @tool(read_only=True, title="List Publication Comments (Deprecated)")
-    async def publication_comments(publication_id: str, version: int | None = None) -> dict:
-        """Deprecated alias of ``artifact_comments`` — same behavior, same arguments."""
-        result = await artifact_comments(publication_id, version=version)
-        return _mark_deprecated(result, "artifact_comments")
-
-    @tool(read_only=False, title="Add Publication Comment (Deprecated)")
-    async def publication_comment(
-        publication_id: str, version: int, quote: str, body: str, prefix: str = "", suffix: str = ""
-    ) -> dict:
-        """Deprecated alias of ``artifact_comment`` (a passage comment) — same behavior, same arguments."""
-        result = await artifact_comment(
-            publication_id, body, quote=quote, version=version, prefix=prefix, suffix=suffix
-        )
-        return _mark_deprecated(result, "artifact_comment")
-
-    @tool(read_only=False, idempotent=True, title="Update Publication Sharing (Deprecated)")
-    async def publication_share(
-        publication_id: str,
-        group_id: str,
-        level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] = "read",
-    ) -> dict:
-        """Deprecated alias of ``artifact_share`` — same behavior, same arguments."""
-        result = await artifact_share(publication_id, group_id, level=level)
-        return _mark_deprecated(result, "artifact_share")
-
-    @tool(read_only=False, idempotent=True, title="Run Publications Garbage Collection (Deprecated)")
-    async def admin_publications_gc() -> dict:
-        """Deprecated alias of ``admin_artifacts_gc`` — same behavior, no arguments."""
-        result = await admin_artifacts_gc()
-        return _mark_deprecated(result, "admin_artifacts_gc")
 
     @tool(read_only=True)
     async def tool_docs(tool_name: str) -> dict:

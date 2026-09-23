@@ -602,15 +602,6 @@ def test_admin_artifacts_audience_refuses_groups_and_clear_together(runner, api)
     assert result.exit_code == 2
 
 
-def test_publish_alias_prints_deprecation_notice(runner, api, tmp_path):
-    md = tmp_path / "r.md"
-    md.write_text("# R")
-    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://hub/p1"}))
-    result = runner.invoke(app, ["publish", "create", "--markdown", str(md)])
-    assert result.exit_code == 0, result.output
-    assert "agnes publish create` is now `agnes artifact create`" in result.output
-
-
 # ---------------------------------------------------------------------------
 # design-system
 # ---------------------------------------------------------------------------

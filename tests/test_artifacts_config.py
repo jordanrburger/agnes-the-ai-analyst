@@ -1,11 +1,10 @@
 """Config resolvers for the Artifacts feature (spec
-docs/superpowers/specs/2026-09-15-publications-design.md, §16-17;
-renamed from Publications 2026-09-22): ``publications_config``,
+docs/superpowers/specs/2026-09-15-publications-design.md, §16-17):
+``publications_config``,
 ``publications_object_store_config`` and ``publications_limits``. Same
 env-overrides-yaml shape as every other resolver in
 ``app/instance_config.py`` (see ``distribution_object_store_config`` for
-the pattern this mirrors), plus the `artifacts:`/`publications:` alias
-resolution at the bottom of the file."""
+the pattern this mirrors)."""
 
 import pytest
 
@@ -120,7 +119,7 @@ def test_limits_defaults(monkeypatch):
     assert lim["max_comments_per_hour"] == 100 and lim["design_systems"]["max_components"] == 100
 
 
-# ── artifacts/publications rename alias (2026-09-22) ────────────────────────
+# ── env var names ─────────────────────────────────────────────────────────
 
 
 def test_artifacts_env_var_is_read_as_primary_name(monkeypatch):
@@ -130,61 +129,3 @@ def test_artifacts_env_var_is_read_as_primary_name(monkeypatch):
     cfg = ic.publications_config()
     assert cfg["enabled"] is True
     assert cfg["host"] == "hub.example.com"
-
-
-def test_publications_env_var_still_works_as_alias(monkeypatch):
-    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: default)
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.example.com")
-    cfg = ic.publications_config()
-    assert cfg["enabled"] is True
-    assert cfg["host"] == "hub.example.com"
-
-
-def test_artifacts_env_var_wins_over_publications_alias(monkeypatch):
-    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: default)
-    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "new.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "old.example.com")
-    cfg = ic.publications_config()
-    assert cfg["host"] == "new.example.com"
-
-
-def test_yaml_publications_block_still_works_as_alias(monkeypatch):
-    def fake_get_value(*keys, default=None):
-        if keys == ("artifacts",):
-            return None
-        if keys == ("publications",):
-            return {"enabled": True, "host": "hub.example.com"}
-        return default
-
-    monkeypatch.setattr(ic, "get_value", fake_get_value)
-    cfg = ic.publications_config()
-    assert cfg["enabled"] is True
-    assert cfg["host"] == "hub.example.com"
-
-
-def test_warn_publications_config_alias_fires_on_old_yaml(monkeypatch):
-    def fake_get_value(*keys, default=None):
-        if keys == ("artifacts",):
-            return None
-        if keys == ("publications",):
-            return {"enabled": True}
-        return default
-
-    monkeypatch.setattr(ic, "get_value", fake_get_value)
-    assert ic.warn_publications_config_alias() is True
-
-
-def test_warn_publications_config_alias_silent_on_new_names(monkeypatch):
-    def fake_get_value(*keys, default=None):
-        if keys == ("artifacts",):
-            return {"enabled": True}
-        return default
-
-    monkeypatch.setattr(ic, "get_value", fake_get_value)
-    assert ic.warn_publications_config_alias() is False
-
-
-def test_warn_publications_config_alias_silent_when_nothing_configured(monkeypatch):
-    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: default)
-    assert ic.warn_publications_config_alias() is False

@@ -694,14 +694,10 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
-            # Artifacts (spec 2026-09-15, plan Task 10; renamed from
-            # Publications 2026-09-22) — self-contained HTML/Markdown
-            # documents at a stable reader-host link. Triple-surface with
-            # /api/artifacts* + /api/design-systems* + `agnes artifact …` /
-            # `agnes design-system …` (Task 9). The `publication_*` /
-            # `admin_publications_gc` names below are deprecated aliases of
-            # the `artifact_*` / `admin_artifacts_gc` tools, kept registered
-            # so an existing caller of the old name is not broken.
+            # Artifacts (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link.
+            # Triple-surface with /api/artifacts* + /api/design-systems* +
+            # `agnes artifact …` / `agnes design-system …` (Task 9).
             "artifact_create",
             "artifact_update",
             "artifact_get",
@@ -758,16 +754,6 @@ class TestToolRegistration:
             "artifact_watch_add",
             "artifact_watch_list",
             "artifact_watch_remove",
-            "publication_create",
-            "publication_update",
-            "publication_get",
-            "publication_list",
-            "publication_versions",
-            "publication_diff",
-            "publication_comments",
-            "publication_comment",
-            "publication_share",
-            "admin_publications_gc",
         }
 
     def test_no_client_only_tools(self):

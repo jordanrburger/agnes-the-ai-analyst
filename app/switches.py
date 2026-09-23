@@ -388,11 +388,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        # Renamed from "publications" (2026-09-22) — `publications.*` /
-        # `AGNES_PUBLICATIONS_*` keep working as a deprecated alias, resolved
-        # by `app.instance_config.publications_config` /
-        # `_artifacts_section` / `_artifacts_env`, not by this registry
-        # entry (which only drives the admin inventory display).
         name="artifacts",
         config_keys=("artifacts", "enabled"),
         env_var="AGNES_ARTIFACTS_ENABLED",

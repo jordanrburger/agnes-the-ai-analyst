@@ -1740,15 +1740,6 @@ CATALOG: dict[str, AuditEvent] = {
     "publication.version.submit": AuditEvent(
         "publication.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
-    # No live writer since migration 0130 retired proposed versions (only
-    # Editors publish; everyone else comments). Kept per the append-only
-    # contract: rows written under these names are still in audit_log.
-    "publication.version.promote": AuditEvent(
-        "publication.version.promote", "mutation", "A proposed version was promoted to live."
-    ),
-    "publication.version.reject": AuditEvent(
-        "publication.version.reject", "mutation", "A proposed version was rejected."
-    ),
     "publication.version.delete": AuditEvent("publication.version.delete", "mutation", "A version was deleted."),
     "publication.head.pin": AuditEvent(
         "publication.head.pin",
@@ -1785,23 +1776,7 @@ CATALOG: dict[str, AuditEvent] = {
     "publication.comment.reply": AuditEvent(
         "publication.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
-    # No live writer since migration 0130 (statuses replaced resolve) —
-    # read-side alias to "publication.comment.status" below.
-    "publication.comment.resolve": AuditEvent(
-        "publication.comment.resolve", "mutation", "A comment thread was resolved (or reopened)."
-    ),
     "publication.comment.delete": AuditEvent("publication.comment.delete", "mutation", "A comment thread was deleted."),
-    # No live writer since migration 0130 removed guest invitations
-    # (external sharing is a public link). Kept for historical rows.
-    "publication.invitation.create": AuditEvent(
-        "publication.invitation.create", "mutation", "A guest invitation was created for a publication."
-    ),
-    "publication.invitation.update": AuditEvent(
-        "publication.invitation.update", "mutation", "A guest invitation's settings (e.g. may_propose) changed."
-    ),
-    "publication.invitation.revoke": AuditEvent(
-        "publication.invitation.revoke", "mutation", "A guest invitation was revoked."
-    ),
     "publication.share.update": AuditEvent(
         "publication.share.update",
         "mutation",
@@ -1835,12 +1810,6 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
-    # No live writer since migration 0130 removed guest invitations.
-    "publication.guest_session": AuditEvent(
-        "publication.guest_session",
-        "auth",
-        "A browser exchanged an artifact guest invitation for a guest session cookie on the publications host.",
-    ),
     "publication.unlock": AuditEvent(
         "publication.unlock",
         "auth",
@@ -1855,8 +1824,8 @@ CATALOG: dict[str, AuditEvent] = {
     # Wave 2 Task 5 (spec §3): named "artifact." rather than "publication."
     # because these are the new product-facing surface — see the migration
     # 0123 docstring for why the two prefixes coexist.
-    "artifact.read": AuditEvent(
-        "artifact.read", "read", "A manager read an artifact's readership summary and recent reads."
+    "artifact.reads.read": AuditEvent(
+        "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
     ),
     "artifact.webhook.create": AuditEvent(
         "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."
@@ -1871,16 +1840,6 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
-    ),
-    # No live writer since migration 0130 folded feedback into document
-    # comments — read-side aliases to the comment actions.
-    "artifact.feedback.submit": AuditEvent(
-        "artifact.feedback.submit", "mutation", "A reader or guest sent Markdown feedback on an artifact version."
-    ),
-    "artifact.feedback.status": AuditEvent(
-        "artifact.feedback.status",
-        "mutation",
-        "Artifact feedback was marked addressed, dismissed, withdrawn by its author, or reopened.",
     ),
     # Readers' watches (src/artifacts/watches.py): a user's own delivery
     # channels and the artifacts routed into them. The owner never sees them.
@@ -1984,11 +1943,6 @@ CATALOG: dict[str, AuditEvent] = {
 # ---------------------------------------------------------------------------
 LEGACY_ALIASES: dict[str, str] = {
     "co_session_fork": "chat.copresence.invite",
-    # Migration 0130: feedback became document comments, resolve became a
-    # status. Old rows classify as the actions that replaced them.
-    "publication.comment.resolve": "publication.comment.status",
-    "artifact.feedback.submit": "publication.comment.create",
-    "artifact.feedback.status": "publication.comment.status",
 }
 
 

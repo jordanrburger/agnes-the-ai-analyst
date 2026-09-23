@@ -93,21 +93,6 @@ def test_the_rest_of_the_artifacts_block_is_not_writable_here(env):
     assert r.status_code == 400
 
 
-def test_a_legacy_publications_block_keeps_the_leaf(env):
-    """Writing a lone `artifacts:` block would shadow a `publications:`
-    block's reader host and bucket — the leaf goes where the config lives."""
-    app, tmp, _audit = env
-    (tmp / "state" / "instance.yaml").write_text(yaml.dump({"publications": {"host": "hub.example.com"}}))
-    from app.instance_config import reset_cache
-
-    reset_cache()
-    r = app["client"].put(_URL, json={"llm_enabled": True}, headers=_auth(app["admin_token"]))
-    assert r.status_code == 200
-    overlay = yaml.safe_load((tmp / "state" / "instance.yaml").read_text())
-    assert "artifacts" not in overlay
-    assert overlay["publications"] == {"host": "hub.example.com", "summaries": {"llm_enabled": True}}
-
-
 def test_an_env_pinned_switch_is_read_only(env, monkeypatch):
     app, _tmp, audit = env
     monkeypatch.setenv("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "1")
