@@ -1,15 +1,89 @@
 ### Added
-- **Artifacts.** Publish a self-contained HTML or Markdown document from chat, the Library, the CLI (`agnes artifact`) or an agent (MCP `artifact_*` tools) to a stable link on a dedicated host (`artifacts.host`), with numbered versions, proposals and promotion, inline comments anchored to text, guest invitations, passwords, link rotation, draft/final, trash/restore/purge, Markdown export and versioned design systems. Blobs live in an S3-compatible bucket (`artifacts.object_store.*`, GCS supported), metadata in Postgres (PG-only). Off by default (`artifacts.enabled`); see `docs/artifacts.md`.
-- Data layer: `artifacts`, `artifact_versions`, comments, grants, invitations, counters, the blob-deletion outbox and design systems, one Postgres migration (`0148_artifacts`), PG-only per the A3 ratchet.
-- Service layer: one `ArtifactsService` owns every state transition (create/version/promote/reject/pin head, trash/restore/purge, sharing, comments, invitations, design systems) so the REST API, the reader host, the CLI and MCP tools all enforce the same rules and quotas.
-- REST API: `/api/artifacts*`, `/api/artifact-comments*` and `/api/design-systems*` on the main origin, gated per the read/contribute/manage authorization matrix, with a `404` existence non-leak for an artifact the caller cannot see.
-- Reader host: a second, host-routed surface (`artifacts.host`) serving `/p/{share_id}` and friends under a sandboxed CSP that gives every artifact an opaque origin, a one-time session handoff (no main-origin session cookie ever reaches the reader host), password unlock, guest invitations, and a trusted review page with server-side anchor verification for inline comments.
-- Background jobs: three GC job kinds (`artifacts-blob-delete`, `artifacts-reserved-expire`, `artifacts-reconcile`) drain the blob-deletion outbox, expire abandoned uploads and reconcile the bucket against metadata; the scheduler runs them daily, and an admin can trigger the same sweep on demand.
-- CLI: `agnes artifact` (create/update/propose/promote/reject/list/show/versions/diff/comments/share/visibility/password/rotate-link/trash/restore/purge/invite), `agnes design-system`, and `agnes admin artifacts` (usage/transfer/gc).
-- MCP: fourteen `artifact_*` / `design_system_*` / `admin_artifacts_gc` foundation tools, plus a bundled `artifact-publisher` skill in the built-in marketplace so agents know the publish-and-review workflow out of the box.
-- Web UI: an `/artifacts` list page, an artifact detail page and a design-systems card gallery, all built from the same design-system components as the Library — the artifact page renders through the shared resource-detail scaffold (editorial header, panels, facts rail), the list rows carry the Library's sharing badge, and the New-artifact dialog uses the design system's tab strip, drop zone and selects instead of raw browser controls. Plus a "Publish" action on chat and Library files. The Library's own uploaded-file "Artifacts" section is renamed "Files" to avoid clashing with this feature.
-- Fixed: the Publish dialogs in chat and on a Library file offered design systems by slug, which `ArtifactsService` refuses — a design system must be pinned as `<id>@<version>` — so choosing one failed. Both now offer the same versioned reference the New-artifact dialog does, and skip a design system that has no version yet.
-- Sharing an Artifact with groups: a **Share** button on the artifact page opens the same dialog the Library uses, with a per-group level (read / contribute / manage), and a "Shared with" block lists who holds what. Owner or Admin only.
-- Starter design systems: ten ready-made bundles ship under `docs/examples/design-systems/`, and an Admin can install them in one click from `/artifacts/design-systems` (`POST /api/admin/design-systems/import-examples`, idempotent by slug) so the New-artifact dialog offers real design systems on a fresh instance.
-- Configuration: an `artifacts:` block in `config/instance.yaml.example`, an `artifacts` switch (env `AGNES_ARTIFACTS_*`), and a startup guard that refuses to boot a misconfigured (or DuckDB-backed) instance with `artifacts.enabled=true` rather than serving a broken reader host.
-- Infrastructure: the Terraform `customer-instance` module provisions a per-instance GCS bucket (versioned, 30-day soft delete), an HMAC key pair and its Secret Manager secrets (wired through the existing `runtime_secret_env` mechanism), and scoped bucket IAM, gated behind `artifacts_enabled`.
+- **Artifacts.** Publish a self-contained HTML or Markdown document from chat,
+  a Library file, the CLI (`agnes artifact`) or an agent (MCP `artifact_*`
+  tools) to a stable link on a dedicated reader host (`artifacts.host`), with
+  numbered versions, a pinnable head, draft/final lifecycle, trash/restore/
+  purge, link rotation, Markdown export and versioned design systems. Blobs
+  live in an S3-compatible bucket (`artifacts.object_store.*`, GCS supported),
+  metadata in Postgres (Postgres-only). Off by default (`artifacts.enabled`);
+  a startup guard refuses to boot a misconfigured or DuckDB-backed instance
+  with the feature on. See `docs/artifacts.md`.
+- **Roles and sharing.** An owner shares an artifact with groups as *Reader*
+  (reads), *Commenter* (reads and comments) or *Editor* (publishes versions,
+  changes settings, moderates comments); the owner and Admins are Editors.
+  Who can open the link is one of: a public link, everyone signed in, or only
+  the shared groups. External sharing is a public link with an optional
+  password — a password protects public links only (`409
+  password_requires_public_link` otherwise), and owners, Editors and Admins
+  skip it on their own link. `external_access: deny` turns public links off.
+  Only Editors publish versions.
+- **Comments.** One comment model with two kinds: a *passage comment*
+  anchored to a quote on the review page, and a *document comment* — Markdown
+  up to 200 KB about the whole version, what an assistant typically sends.
+  Every comment is open, addressed (in vN) or dismissed, set by an Editor; its
+  author may withdraw it. Two switches decide who may comment (anyone who can
+  open it, or only Commenters and Editors) and who sees comments (everyone, or
+  each person their own while Editors see all). Available on the review page,
+  the artifact's *Comments* panel, REST (`/api/artifacts/{id}/comments*`,
+  reader host `/p/{share_id}/comments*`), `agnes artifact comment|comments|
+  comment-status` and MCP `artifact_comment*`.
+- **Reader host.** A second, host-routed surface serving `/p/{share_id}` under
+  a sandboxed CSP that gives every artifact an opaque origin, with a one-time
+  session handoff (no main-origin cookie ever reaches it), password unlock, a
+  review page with server-side anchor verification, a reader menu (with *Sign
+  out of the reader host*) and its own "Nothing to read here" page. A reader
+  session opened while an Admin is viewing Agnes as another user follows that
+  view-as and is read-only.
+- **Web UI.** An `/artifacts` list with *Mine*, *Shared with me* (grouped by
+  the group it reached you through), *All I can see* and, for Admins, *All on
+  instance*; server-side search over title, owner, summary, keywords and your
+  tags; filters, sorting and paging; a Trash view with Restore; opens and
+  readers per row; and, when a view is empty, a landing page of six everyday
+  uses with ready-to-copy prompts. The artifact page has *People & access*,
+  a *Who sees what* card (reach, and whose access fetches live numbers, with
+  a warning when sharing exceeds it), versions with a compare modal (line
+  diff with changed blocks highlighted and a side-by-side rendered view from
+  single-use embed codes, `POST /api/artifacts/{id}/embed-codes`), Comments,
+  Data, Access analytics, Notifications and Lifecycle — every section folds to
+  a one-line status, with *Expand all / Collapse all*, and long lists page. A
+  design-systems gallery, and a *Publish* action on chat and Library files.
+  The Library's uploaded-file "Artifacts" section is renamed "Files".
+- **Summaries, keywords and personal tags.** Each version may carry a one-to-
+  two-sentence summary and up to 20 keywords, shown in the list and used for
+  search; its author or an Editor can edit it or press *Generate with AI* for
+  a suggestion from the instance's server-side model (`POST
+  /api/artifacts/{id}/versions/{n}/summary/suggest`, `agnes artifact summary
+  --suggest`, MCP `artifact_suggest_summary`). With
+  `artifacts.summaries.llm_enabled` — switchable in `/admin/server-config` →
+  *Artifact summaries* — a version published without a summary gets one from
+  the `artifacts-summarize` worker job, recorded in the LLM cost ledger.
+  Private per-user tags work as folders on `/artifacts` (`agnes artifact
+  tag|tags`, MCP `artifact_tag`).
+- **Agents understand artifacts.** Every command and single-artifact MCP tool
+  accepts an artifact id, share id, reader link or page URL (`GET
+  /api/artifacts/by-share/{share_id}`). Served documents carry a short "For AI
+  assistants" note; the reader host serves `/context`, `/llms.txt`, `/skill`
+  and `/agent`, and a caller who cannot read an artifact gets instructions
+  (Markdown for an assistant, a sign-in page for a browser) instead of a bare
+  error. The built-in `artifact-publisher` plugin (publisher, live-data and
+  collaboration skills plus an `artifacts-assistant` subagent) is granted to
+  Everyone as required.
+- **CLI and MCP parity.** Everything the UI does is available as `agnes
+  artifact …`, `agnes design-system …` and `agnes admin artifacts
+  usage|transfer|gc|audience`, and as the `artifact_*`, `design_system_*` and
+  `admin_artifacts_*` MCP tools; only the rendered side-by-side comparison is
+  browser-only (`agnes artifact diff` gives the text diff).
+- **Starter design systems.** Ten bundles ship under
+  `docs/examples/design-systems/`; an Admin installs them in one click
+  (`POST /api/admin/design-systems/import-examples`, idempotent by slug).
+- **Operations.** Three garbage-collection job kinds
+  (`artifacts-blob-delete`, `artifacts-reserved-expire`,
+  `artifacts-reconcile`) run daily and on demand; the Terraform
+  `customer-instance` module provisions a per-instance bucket, HMAC key and
+  scoped IAM behind `artifacts_enabled`.
+
+### Internal
+- Postgres-only data layer under the A3 ratchet: Alembic revisions
+  `0148_artifacts` through `0156_artifact_comments_unified`, one
+  `ArtifactsService` owning every state transition so REST, the reader host,
+  the CLI and MCP enforce the same rules and quotas.
