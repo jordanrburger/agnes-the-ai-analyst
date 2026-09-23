@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
@@ -535,12 +536,18 @@ class SessionFacetsPgRepository:
     #: which therefore returned the WHOLE corpus.
     UNCLASSIFIED = "__unclassified__"
 
-    def _flag_conditions(self) -> dict[str, Any]:
+    @classmethod
+    def _flag_conditions(cls) -> dict[str, Any]:
         """Every Stage-1 quality check, defined ONCE.
 
-        `audit` counts these and `_facet_filters` selects by them. Two copies
-        would let the number on a card and the rows behind it drift apart,
-        which is the one thing a drill-through must never do.
+        `audit` counts these, `_facet_filters` selects by them, and the
+        sessions browser's review queue asks the same question from another
+        table through `any_flag_sql()` below. Two copies would let the number
+        on a card and the rows behind it drift apart, which is the one thing
+        a drill-through must never do.
+
+        A classmethod because that third caller has no repository instance —
+        and needs none: every threshold here is a class attribute.
         """
         table = SessionFacet.__table__
         no_category = sa.or_(
@@ -551,7 +558,7 @@ class SessionFacetsPgRepository:
         return {
             "low_confidence": sa.and_(
                 table.c.task_success_confidence.isnot(None),
-                table.c.task_success_confidence < self.LOW_CONFIDENCE_BELOW,
+                table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
             ),
             # A contradiction is the row disagreeing with ITSELF: the verdict
             # says one thing while the sentiment and satisfaction the same
@@ -566,7 +573,7 @@ class SessionFacetsPgRepository:
                         table.c.task_succeeded.is_(True),
                         sa.or_(
                             table.c.user_sentiment.in_(("negative", "frustrated")),
-                            table.c.estimated_satisfaction <= self.DISSATISFIED_AT_OR_BELOW,
+                            table.c.estimated_satisfaction <= cls.DISSATISFIED_AT_OR_BELOW,
                         ),
                     ),
                     # Symmetric with the branch above: EITHER opposing signal
@@ -579,7 +586,7 @@ class SessionFacetsPgRepository:
                         table.c.task_succeeded.is_(False),
                         sa.or_(
                             table.c.user_sentiment == "positive",
-                            table.c.estimated_satisfaction >= self.SATISFIED_AT_OR_ABOVE,
+                            table.c.estimated_satisfaction >= cls.SATISFIED_AT_OR_ABOVE,
                         ),
                     ),
                 ),
@@ -863,6 +870,31 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
+
+def any_flag_sql() -> str:
+    """"This conversation deserves a second look", as PostgreSQL text.
+
+    The sessions browser's review queue lives in another repository over
+    another table (`usage_session_summary`), and that query is built as SQL
+    strings rather than SQLAlchemy Core — so the only way for it to ask this
+    question WITHOUT restating the thresholds is to compile the conditions
+    that already exist here. Restating them is what the `_flag_conditions`
+    docstring forbids: the queue and the audit page would then disagree about
+    which conversations are flagged, and nothing would say which was right.
+
+    Literal binds are safe and necessary: every value inlined is a numeric
+    threshold or a vocabulary constant from this module — no caller input
+    reaches it — and a parameterized fragment cannot be embedded in another
+    repository's hand-built statement without colliding with its parameter
+    names.
+    """
+    condition = sa.or_(*SessionFacetsPgRepository._flag_conditions().values())
+    return str(
+        condition.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
     def iter_text_facets(self):
         """``(source, thread_id, task_label, task_summary)`` for every analysed row.
 

@@ -97,6 +97,7 @@ from src.models.semantic import DataPackageSemanticModel, SemanticModel, Semanti
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
+from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import (
     SessionFacetEmbedding,
@@ -223,6 +224,7 @@ __all__ = [
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
+    "SessionAnnotation",
     "SessionFacet",
     "SessionFacetEmbedding",
     "SessionProcessorState",

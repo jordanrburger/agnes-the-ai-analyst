@@ -168,7 +168,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".
     "session_facets": ["source", "thread_id"],
-    # Session-analysis clustering (0138_session_topics). Like session_facets
+    # human annotations on a session (0138) — PG-only with no DuckDB source;
+    # keyed by the listing's own session_file, not "id".
+    "session_annotations": ["session_file"],
+    # Session-analysis clustering (0139_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],

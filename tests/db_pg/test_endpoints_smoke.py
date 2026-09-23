@@ -1573,6 +1573,8 @@ class TestAdminSessionsSmoke:
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/sessions/facets",
         "GET /api/admin/sessions/search",
+        "PUT /api/admin/sessions/{username}/{session_file}/annotation",
+        "DELETE /api/admin/sessions/{username}/{session_file}/annotation",
     }
 
     def test_sessions_list(self, seeded_app_both):
@@ -1586,6 +1588,24 @@ class TestAdminSessionsSmoke:
     def test_sessions_facets(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/sessions/facets", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_sessions_annotation_write(self, seeded_app_both):
+        """PG stores it; the frozen DuckDB backend refuses with a typed 501
+        rather than a crash — both are a clean answer, neither is a 500."""
+        r = seeded_app_both["client"].put(
+            "/api/admin/sessions/d/s.jsonl/annotation",
+            headers=_admin_headers(seeded_app_both),
+            json={"rating": "good"},
+        )
+        assert r.status_code in (200, 501), r.text
+        if r.status_code == 501:
+            assert r.json()["error"] == "requires_postgres_backend"
+
+    def test_sessions_annotation_delete(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/api/admin/sessions/d/s.jsonl/annotation", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code in (204, 501), r.text
 
     def test_sessions_search(self, seeded_app_both):
         r = seeded_app_both["client"].get(

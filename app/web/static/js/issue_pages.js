@@ -379,48 +379,90 @@
 
   // ── List ──────────────────────────────────────────────────────────────
 
-  function loadList() {
+  //: The rendered fields of the rows last painted. A refresh bringing the
+  //: same back only re-reads the relative times, so a selection in the table
+  //: survives the tick.
+  var listSignature = null;
+
+  // `quiet` is the live refresh: the table stays up while it fetches, and a
+  // failed refresh says nothing, because the rows on screen are still the
+  // last good answer and a toast every 30 seconds on a flaky connection is
+  // noise. It stands down while a loud load's spinner is up: taking a
+  // generation would drop that answer, and failing quietly would leave the
+  // spinner over nothing.
+  function loadList(quiet) {
     var loading = document.getElementById("iss-loading");
+    if (quiet && !loading.hidden) return;
     var empty = document.getElementById("iss-empty");
     var wrap = document.getElementById("iss-table-wrap");
     var tbody = document.getElementById("iss-tbody");
-    loading.hidden = false;
-    empty.hidden = true;
-    wrap.hidden = true;
+    if (!quiet) {
+      // The table is about to be hidden, so nothing on screen matches any
+      // signature any more. Kept, a failed load followed by a quiet refresh
+      // bringing back the same rows took the no-repaint shortcut and left
+      // the table hidden (Devin review, #2748).
+      listSignature = null;
+      loading.hidden = false;
+      empty.hidden = true;
+      wrap.hidden = true;
+    }
     var url = LIST_URL + "?status=" + encodeURIComponent(state.status) + "&limit=200";
     var generation = ++listGeneration;
     getJson(url).then(function (res) {
       if (generation !== listGeneration) return;
       loading.hidden = true;
       if (res.status !== 200) {
+        if (quiet) return;
         toast("warn", detailMessage(res.body, "Couldn't load reports."));
         empty.hidden = false;
         return;
       }
       var rows = (res.body && res.body.data) || [];
-      tbody.textContent = "";
-      if (!rows.length) {
-        empty.hidden = false;
+      var signature = rows.map(rowSignature).join("\n");
+      if (quiet && signature === listSignature) {
+        refreshTimes(tbody);
         return;
       }
+      listSignature = signature;
+      // A repaint must not take keyboard focus off the row the reader is on.
+      var active = document.activeElement;
+      var focusedId = active && active.parentNode === tbody ? active.getAttribute("data-id") : null;
+      tbody.textContent = "";
+      empty.hidden = rows.length > 0;
+      wrap.hidden = !rows.length;
       rows.forEach(function (row) {
-        tbody.appendChild(renderRow(row));
+        var tr = tbody.appendChild(renderRow(row));
+        if (row.id === focusedId) tr.focus();
       });
-      wrap.hidden = false;
     }).catch(function () {
       // `getJson` turns a malformed BODY into {status, body: null} but lets a
       // transport failure reject. Without this the spinner outlived the
       // failure and the page stayed blank until a reload (#2402).
-      if (generation !== listGeneration) return;
+      if (generation !== listGeneration || quiet) return;
       loading.hidden = true;
       empty.hidden = false;
       toast("warn", "Couldn't load reports — check your connection.");
     });
   }
 
+  // What `renderRow` paints, and nothing else: a push that only refreshes
+  // metadata moves `updated_at` and must not rebuild the table.
+  function rowSignature(row) {
+    return [
+      row.id, issueRef(row), row.title, row.created_by_email || row.created_by, categoryLabel(row),
+      row.status, row.external_error, row.last_activity_at, row.created_at,
+    ].join("\u0001");
+  }
+
+  function refreshTimes(tbody) {
+    var cells = tbody.querySelectorAll("td[data-iso]");
+    for (var i = 0; i < cells.length; i++) cells[i].textContent = relTime(cells[i].getAttribute("data-iso"));
+  }
+
   function renderRow(row) {
     var tr = el("tr", { attrs: { tabindex: "0", role: "button", "data-id": row.id } });
     tr.appendChild(el("td", { text: issueRef(row) }));
+    tr.appendChild(el("td", { className: "iss-title-cell", text: row.title || "" }));
     if (IS_ADMIN) {
       tr.appendChild(el("td", { className: "iss-reporter-cell", text: row.created_by_email || row.created_by || "—" }));
     }
@@ -447,13 +489,12 @@
       statusTd.appendChild(parked);
     }
     tr.appendChild(statusTd);
-    // `data-field` rather than a positional index: "mine" and "admin" don't
-    // share a column count (the Reporter column only exists in admin mode),
-    // so a fixed cell index is exactly the kind of thing that quietly points
-    // at the wrong column the next time either table's shape changes.
-    tr.appendChild(el("td", { text: String(row.comment_count || 0), attrs: { "data-field": "replies" } }));
-    tr.appendChild(el("td", { text: relTime(row.last_activity_at || row.created_at) }));
-    tr.appendChild(el("td", { className: "iss-title-cell", text: row.title || "" }));
+    // Updated is `last_activity_at`: a comment and a status move both bump it
+    // (issue_reports_pg.py) and the list is ordered on it, while a push that
+    // only refreshes metadata leaves it alone. `updated_at` would move on
+    // that push too and read as activity nobody can find in the thread.
+    tr.appendChild(timeCell(row.last_activity_at || row.created_at, "updated"));
+    tr.appendChild(timeCell(row.created_at, "created"));
     tr.addEventListener("click", function () {
       openDetail(row.id);
     });
@@ -464,6 +505,15 @@
       }
     });
     return tr;
+  }
+
+  // `data-field` rather than a positional index: "mine" and "admin" don't
+  // share a column count (the Reporter column only exists in admin mode), so
+  // a fixed cell index is exactly the kind of thing that quietly points at
+  // the wrong column the next time either table's shape changes. The absolute
+  // time rides as the title, because "3d ago" is not something to quote.
+  function timeCell(iso, field) {
+    return el("td", { text: relTime(iso), attrs: { "data-field": field, "data-iso": iso || "", title: absTime(iso) } });
   }
 
   // ── Detail drawer ────────────────────────────────────────────────────
@@ -481,6 +531,10 @@
 
   function openDetail(id) {
     currentDetailId = id;
+    // The previous report's row, until this one answers. Left in place, a
+    // live refresh during a slow or failed open merged this report's fields
+    // onto that one and painted its comments into that thread.
+    currentDetailRow = null;
     // The address bar must never name a DIFFERENT report than the drawer is
     // now about. Writing `id` here instead would advertise something no
     // server has confirmed (that is why the write lives in the success
@@ -554,11 +608,10 @@
       // to a drawer that then failed to load. Same order as chat.js, which
       // writes `?session=` from the conversation rather than from the click.
       syncReportUrl(res.body && res.body.id ? res.body.id : id);
-      // Re-pin to the canonical id for the same reason: `bumpReplyCount`
-      // matches a row's `data-id`, which is always the `iss_` id, so left as
-      // the raw ref a comment posted from a `?report=42` link silently failed
-      // to update the Replies cell. Safe here — the generation guard above
-      // has already dropped any response that no longer owns the drawer.
+      // Re-pin to the canonical id for the same reason: every write and every
+      // live refresh addresses `currentDetailId`, and one report should be
+      // fetched under one name. Safe here — the generation guard above has
+      // already dropped any response that no longer owns the drawer.
       if (res.body && res.body.id) currentDetailId = res.body.id;
       currentDetailRow = res.body;
       renderDetail(currentDetailRow);
@@ -583,7 +636,10 @@
     syncReportUrl(null);
   }
 
-  function renderDetail(row) {
+  // Everything above the report body: what a live refresh repaints when the
+  // report's own state moves, without touching the body, the thread or the
+  // reply box underneath it.
+  function renderHeader(row) {
     document.getElementById("iss-detail-title").textContent = issueRef(row) + " " + (row.title || "");
     // The title names the tracker's key once there is one, and `repo.get()`
     // now resolves that key as well as a number and an `iss_…` id — so it IS
@@ -607,6 +663,10 @@
       var reporter = document.getElementById("iss-detail-reporter");
       reporter.textContent = "Reported by " + (row.created_by_email || row.created_by || "—");
     }
+  }
+
+  function renderDetail(row) {
+    renderHeader(row);
 
     // The report body is the reporter's own words in the same thread as their
     // comments, written in the same dialect, so it renders the same way. The
@@ -807,6 +867,63 @@
     });
   }
 
+  // The card on screen for comment `id`, or null. Compared by property rather
+  // than built into a selector: the id is server-generated, but there is no
+  // reason to trust that at the DOM layer.
+  function commentCard(id) {
+    var cards = document.querySelectorAll("#iss-comments .iss-comment");
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute("data-comment-id") === id) return cards[i];
+    }
+    return null;
+  }
+
+  // Put the comments not already on screen into the thread, and record them
+  // on `currentDetailRow`. Cards already there are never rebuilt: one may be
+  // receiving its uploads, and rebuilding it would orphan them. Returns the
+  // last card added, or null when every comment was already shown.
+  //
+  // **By `created_at`, not arrival.** The server orders the thread by the
+  // tracker's timestamp, and a reply the hourly sweep delivers late belongs
+  // above whatever the reporter posted in between. Appending it would show
+  // one order now and another on reload.
+  function appendComments(comments) {
+    var box = document.getElementById("iss-comments");
+    var known = {};
+    ((currentDetailRow && currentDetailRow.comments) || []).forEach(function (c) {
+      known[c.id] = true;
+    });
+    var last = null;
+    comments.forEach(function (c) {
+      if (known[c.id]) return;
+      known[c.id] = true;
+      var empty = box.querySelector(".iss-comments-empty");
+      if (empty) empty.remove();
+      var card = renderComment(c);
+      box.insertBefore(card, firstCardAfter(box, c));
+      last = card;
+      if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([c]);
+    });
+    if (last) rescanTableCues();
+    return last;
+  }
+
+  // The first card that sorts after `c`, or null for the end of the thread.
+  // `(created_at, id)`, the order `list_comments` returns, so two comments
+  // stamped the same second land where a reload would put them.
+  function firstCardAfter(box, c) {
+    var at = Date.parse(c.created_at);
+    if (isNaN(at)) return null;
+    var cards = box.children;
+    for (var i = 0; i < cards.length; i++) {
+      var other = Date.parse(cards[i].getAttribute("data-created-at"));
+      if (other > at || (other === at && (cards[i].getAttribute("data-comment-id") || "") > (c.id || ""))) {
+        return cards[i];
+      }
+    }
+    return null;
+  }
+
   // **One table, read once, for both the badge and the side of the thread.**
   //
   // Three parties share a thread, not two. `reporter` filed the report.
@@ -816,9 +933,10 @@
   // **Admin** over words the reporter's own colleagues did not write, naming
   // a role on an instance that person has no account on.
   //
-  // A table rather than two conditionals, because the badge and the alignment
-  // are the same question asked twice and a fourth kind must not need an edit
-  // in two places.
+  // A table rather than conditionals, because the badge, the alignment and
+  // the tint are one question asked three times and a fourth kind must not
+  // need an edit in three places. The tint is support's alone: it is what
+  // tells the desk from this instance's own admin on the same side.
   //
   // **An unknown kind is "Other", on the right.** The page used to read
   // anything that was not `admin` as the reporter, which is the one mistake
@@ -829,7 +947,7 @@
   var COMMENT_FACETS = {
     reporter: { label: "Reporter", side: "left" },
     admin: { label: "Admin", side: "right" },
-    support: { label: "Support", side: "right" },
+    support: { label: "Support", side: "right", tone: "support" },
   };
 
   var UNKNOWN_FACET = {
@@ -849,7 +967,12 @@
 
   function renderComment(c) {
     var facet = commentFacet(c.author_kind);
-    var card = el("div", { className: "iss-comment iss-comment--" + facet.side });
+    var card = el("div", {
+      className: "iss-comment iss-comment--" + facet.side + (facet.tone ? " iss-comment--" + facet.tone : ""),
+      // What a live refresh keys on: which comment this is, and where in the
+      // thread a late one goes.
+      attrs: { "data-comment-id": c.id || "", "data-created-at": c.created_at || "" },
+    });
     var meta = el("div", { className: "iss-comment-meta" });
     // `author_display_name` FIRST: a comment synced from an external
     // tracker has no local identity at all, so both fallbacks below are
@@ -939,8 +1062,8 @@
 
   // ── Actions ───────────────────────────────────────────────────────────
 
-  // Apply a mutation's row to the drawer only if it is NOT OLDER than what is
-  // already on screen.
+  // Apply a newer row of the OPEN report to the drawer: a mutation's answer
+  // or a live refresh. Only if it is NOT OLDER than what is already on screen.
   //
   // `detailGeneration` answers "is this still the same report?", and both
   // actions on a parked report share one value of it — by design, they ARE the
@@ -957,14 +1080,38 @@
   // arrived first, neither of which start-order tracking would get right.
   // Missing on either side, the row is applied: a fence is not worth a blank
   // drawer.
+  //
+  // **Repainted in place, never through `renderDetail`.** That is for a
+  // drawer moving to another report: it empties the reply box and rebuilds
+  // every card, which on the same report wiped a reply being typed and
+  // orphaned the cards uploads were landing in. Here each part repaints only
+  // when the fields it shows moved, and a panel's input clears with it: a
+  // resolve moves `status`, so the note box empties, as it should.
   function applyMutationRow(row) {
-    var seen = currentDetailRow && currentDetailRow.updated_at;
+    var prev = currentDetailRow || {};
+    var seen = prev.updated_at;
     if (seen && row && row.updated_at && Date.parse(row.updated_at) < Date.parse(seen)) return false;
-    // `row` is `repo.get()`'s shape (no `comments` key) — merge onto what is
-    // already rendered rather than replacing it, or the thread on screen
-    // vanishes.
-    currentDetailRow = Object.assign({}, currentDetailRow, row);
-    renderDetail(currentDetailRow);
+    // `row` may be `repo.get()`'s shape (no `comments` key). The thread is
+    // what is on screen, and `appendComments` adds what is new to it.
+    currentDetailRow = Object.assign({}, prev, row, { comments: prev.comments || [] });
+    var next = currentDetailRow;
+    appendComments(row.comments || []);
+    if (
+      prev.updated_at !== next.updated_at ||
+      prev.last_activity_at !== next.last_activity_at ||
+      prev.status !== next.status
+    ) {
+      renderHeader(next);
+      renderContext(next);
+    }
+    if (prev.screenshot_path !== next.screenshot_path) renderScreenshot(next);
+    if (
+      IS_ADMIN &&
+      (prev.status !== next.status || prev.external_key !== next.external_key || prev.external_error !== next.external_error)
+    ) {
+      renderExternal(next);
+      renderResolve(next);
+    }
     return true;
   }
 
@@ -1259,13 +1406,11 @@
           return;
         }
         setCommentValue("");
-        var empty = document.querySelector("#iss-comments .iss-comments-empty");
-        if (empty) empty.remove();
-        var card = renderComment(res.body);
-        document.getElementById("iss-comments").appendChild(card);
-        rescanTableCues();
-        if (currentDetailRow) currentDetailRow.comments = (currentDetailRow.comments || []).concat([res.body]);
-        bumpReplyCount(issueId);
+        // A live refresh can land between the commit and this 201 and put the
+        // comment on screen first. That card is the one the files go into.
+        var card = appendComments([res.body]) || commentCard(res.body.id);
+        // The list's Updated cell moved with this comment.
+        loadList(true);
         // The files go up AFTER the comment exists, one at a time, each
         // putting itself into the card as it lands. Not awaited: the comment
         // is stored and on screen, and holding the box disabled through five
@@ -1281,20 +1426,6 @@
         if (generation !== detailGeneration) return;
         toast("warn", "Couldn't post the comment.");
       });
-  }
-
-  function bumpReplyCount(id) {
-    // Matched by the `data-id` property (never built into a CSS selector —
-    // an id is always server-generated, but there is no reason to trust
-    // that at the DOM layer too) and the replies cell's own `data-field`,
-    // not a column index that differs between "mine" and "admin".
-    var rows = document.querySelectorAll("#iss-tbody tr");
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i].dataset.id !== id) continue;
-      var cell = rows[i].querySelector('[data-field="replies"]');
-      if (cell) cell.textContent = String((parseInt(cell.textContent, 10) || 0) + 1);
-      return;
-    }
   }
 
   function submitResolve() {
@@ -1394,6 +1525,47 @@
         toast("warn", "Couldn't clear the external link.");
       });
   }
+
+  // ── Live refresh ──────────────────────────────────────────────────────
+  //
+  // Support's replies and status moves arrive by the inbound push, straight to
+  // the database, and nothing told an open page. Polling while the tab is
+  // visible is the whole mechanism: the drawer every 10 seconds, the list
+  // every third tick. Two refreshes in the air at once are harmless, since
+  // the opening check, the `updated_at` fence and the comment ids each drop
+  // what is stale or already shown.
+  var REFRESH_MS = 10000;
+  var LIST_EVERY = 3;
+  var refreshTicks = 0;
+
+  function refreshDetail() {
+    if (!currentDetailId || !currentDetailRow) return;
+    // Pinned like every drawer action, for the same reason (#2402).
+    var id = currentDetailId;
+    var opening = detailGeneration;
+    getJson("/api/issues/" + encodeURIComponent(id))
+      .then(function (res) {
+        if (opening !== detailGeneration || res.status !== 200 || !res.body) return;
+        applyMutationRow(res.body);
+      })
+      .catch(function () {
+        // Quiet: the drawer still shows the last good answer.
+      });
+  }
+
+  function refresh(withList) {
+    if (document.hidden) return;
+    refreshDetail();
+    if (withList) loadList(true);
+  }
+
+  setInterval(function () {
+    refresh(++refreshTicks % LIST_EVERY === 0);
+  }, REFRESH_MS);
+  // Back on the tab is when a reader expects the page to have caught up.
+  document.addEventListener("visibilitychange", function () {
+    refresh(true);
+  });
 
   // ── Wiring ────────────────────────────────────────────────────────────
 

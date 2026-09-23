@@ -189,4 +189,5 @@
 0135_issue_comment_support_kind
 0136_session_facets_llm_failure
 0137_issue_comment_uploads
-0138_session_topics
+0138_session_annotations
+0139_session_topics
