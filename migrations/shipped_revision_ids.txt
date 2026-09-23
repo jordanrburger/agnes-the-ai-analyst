@@ -197,3 +197,4 @@
 0143_issue_removed_ids
 0144_session_saved_views
 0146_agent_tool_approvals
+0147_agent_triggers

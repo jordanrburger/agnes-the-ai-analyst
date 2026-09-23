@@ -1,0 +1,516 @@
+"""Inbound agent triggers on Postgres — management CRUD + the public fire route.
+
+Spec: docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md §C.
+
+`agent_triggers` / `agent_trigger_deliveries` are Postgres-only (A3 ratchet),
+so every route behaviour lives here; the signature/filter/template core is
+pinned DB-free in `tests/test_agent_triggers_core.py`.
+
+What an operator would notice if it broke:
+
+- a delivery that is not signed with the trigger's secret never starts a run;
+- the same delivery redelivered starts ONE run, not two;
+- a noisy upstream is capped per trigger;
+- the run is the agent OWNER's, recorded as `trigger_kind="webhook"`;
+- the secret is shown exactly once and is never listed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from cryptography.fernet import Fernet
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def trig_env(tmp_path, monkeypatch, pg_engine_with_schema):
+    """PG-backed app with an owner, an unrelated user, and one agent.
+
+    Per-test ``create_app()`` because the Postgres backend must be selected
+    through ``AGNES_DB_URL`` before the app is constructed — the same reason
+    as ``db_pg/test_agent_ask_run_bridge_pg.py::pg_bridge_env`` (both are in
+    ``tests/test_shared_app_contract.py``'s ``ALLOWED``).
+    """
+    pg_engine = pg_engine_with_schema
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
+    for sub in ("extracts", "analytics", "state", "notifications"):
+        (tmp_path / sub).mkdir(parents=True, exist_ok=True)
+
+    from src import db_pg
+
+    db_pg.dispose()
+
+    from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
+
+    _seed_pg_system_groups(pg_engine)
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import agents_repo, users_repo
+
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
+    users_repo().create(id="other1", email="other@test.com", name="Other")
+    agents_repo().create(id="ag_coder", owner_user_id="owner1", name="Coder", slug="coder")
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from tests.db_pg._parity_sweep_util import _reregister_requires_pg_handler
+
+    app = create_app()
+    _reregister_requires_pg_handler(app)
+    return {
+        "client": TestClient(app),
+        "owner": _auth(create_access_token("owner1", "owner@test.com")),
+        "other": _auth(create_access_token("other1", "other@test.com")),
+        "engine": pg_engine,
+    }
+
+
+_TEMPLATE = "Work on {{ payload.ticket }} ({{ event }})"
+
+
+def _create(env, **overrides):
+    body = {"name": "tickets", "verifier": "agnes", "prompt_template": _TEMPLATE}
+    body.update(overrides)
+    return env["client"].post("/api/v1/agents/coder/triggers", json=body, headers=env["owner"])
+
+
+def _created(env, **overrides) -> dict:
+    r = _create(env, **overrides)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _agnes_fire(env, trig, body_obj=None, *, secret=None, delivery="d-1", event="ticket.created", ts=None, raw=None):
+    body = raw if raw is not None else json.dumps(body_obj if body_obj is not None else {"ticket": "T-1"}).encode()
+    ts = int(time.time()) if ts is None else ts
+    secret = secret or trig["secret"]
+    sig = hmac.new(secret.encode(), f"{ts}".encode() + b"." + body, hashlib.sha256).hexdigest()
+    headers = {
+        "X-Agnes-Signature": f"sha256={sig}",
+        "X-Agnes-Timestamp": str(ts),
+        "X-Agnes-Event": event,
+        "X-Agnes-Delivery": delivery,
+        "Content-Type": "application/json",
+    }
+    return env["client"].post(f"/api/v1/triggers/{trig['id']}/fire", content=body, headers=headers)
+
+
+def _jobs(env):
+    import sqlalchemy as sa
+
+    with env["engine"].connect() as conn:
+        rows = conn.execute(sa.text("SELECT kind, payload_json, idempotency_key FROM jobs ORDER BY created_at")).all()
+    out = []
+    for kind, payload, key in rows:
+        out.append({"kind": kind, "payload": payload if isinstance(payload, dict) else json.loads(payload), "key": key})
+    return [j for j in out if j["kind"] == "agent_response"]
+
+
+def _audit_actions(env, prefix="agent_trigger."):
+    import sqlalchemy as sa
+
+    with env["engine"].connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT action, params, result FROM audit_log WHERE action LIKE :p ORDER BY timestamp"),
+            {"p": prefix + "%"},
+        ).all()
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Management
+# ---------------------------------------------------------------------------
+
+
+class TestManagement:
+    def test_create_returns_the_secret_once_and_a_fire_url(self, trig_env):
+        env = trig_env
+        body = _created(env)
+        assert len(body["secret"]) == 64
+        assert body["fire_url"].endswith(f"/api/v1/triggers/{body['id']}/fire")
+        assert body["verifier"] == "agnes"
+        assert body["event_filter"] == []
+        assert body["enabled"] is True
+        assert body["rate_limit_per_hour"] == 60
+
+        listed = env["client"].get("/api/v1/agents/coder/triggers", headers=env["owner"])
+        assert listed.status_code == 200, listed.text
+        rows = listed.json()["data"]
+        assert [r["id"] for r in rows] == [body["id"]]
+        assert "secret" not in rows[0] and "secret_enc" not in rows[0]
+        assert rows[0]["fire_url"] == body["fire_url"]
+
+    def test_the_secret_is_stored_encrypted_not_in_clear(self, trig_env):
+        import sqlalchemy as sa
+
+        env = trig_env
+        body = _created(env)
+        with env["engine"].connect() as conn:
+            stored = conn.execute(
+                sa.text("SELECT secret_enc FROM agent_triggers WHERE id = :i"), {"i": body["id"]}
+            ).scalar()
+        assert body["secret"].encode() not in bytes(stored)
+
+    def test_create_audits_without_the_secret(self, trig_env):
+        env = trig_env
+        body = _created(env)
+        rows = _audit_actions(env, "agent_trigger.create")
+        assert len(rows) == 1
+        assert body["secret"] not in json.dumps(rows[0][1])
+
+    @pytest.mark.parametrize(
+        "overrides,code",
+        [
+            ({"verifier": "gitlab"}, "invalid_verifier"),
+            ({"prompt_template": "{{ payload.__class__ }}"}, "invalid_prompt_template"),
+            ({"prompt_template": "{% if %}"}, "invalid_prompt_template"),
+            ({"name": "has space"}, "invalid_name"),
+            ({"event_filter": [1]}, "invalid_event_filter"),
+            ({"rate_limit_per_hour": 0}, "invalid_rate_limit"),
+            ({"secret": "supplied-but-agnes-mints-its-own"}, "secret_not_allowed"),
+            ({"verifier": "github", "secret": "short"}, "invalid_secret"),
+        ],
+    )
+    def test_invalid_input_is_a_422(self, trig_env, overrides, code):
+        r = _create(trig_env, **overrides)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == code
+
+    def test_a_duplicate_name_is_a_409(self, trig_env):
+        _created(trig_env)
+        r = _create(trig_env)
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "trigger_name_taken"
+
+    def test_another_users_agent_is_a_404(self, trig_env):
+        env = trig_env
+        r = env["client"].post(
+            "/api/v1/agents/coder/triggers",
+            json={"name": "x", "verifier": "agnes", "prompt_template": "hi"},
+            headers=env["other"],
+        )
+        assert r.status_code == 404
+        assert env["client"].get("/api/v1/agents/coder/triggers", headers=env["other"]).status_code == 404
+
+    def test_patch_updates_fields(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].patch(
+            f"/api/v1/agents/coder/triggers/{t['id']}",
+            json={"enabled": False, "event_filter": ["ticket"], "rate_limit_per_hour": 5},
+            headers=env["owner"],
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is False
+        assert r.json()["event_filter"] == ["ticket"]
+        assert r.json()["rate_limit_per_hour"] == 5
+        assert "secret" not in r.json()
+
+    def test_patch_rejects_an_unsafe_template(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].patch(
+            f"/api/v1/agents/coder/triggers/{t['id']}",
+            json={"prompt_template": "{{ payload.__init__ }}"},
+            headers=env["owner"],
+        )
+        assert r.status_code == 422
+
+    def test_rotate_invalidates_the_old_secret(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].post(f"/api/v1/agents/coder/triggers/{t['id']}/rotate-secret", headers=env["owner"])
+        assert r.status_code == 200, r.text
+        new_secret = r.json()["secret"]
+        assert new_secret != t["secret"]
+
+        assert _agnes_fire(env, t, delivery="old").status_code == 401
+        assert _agnes_fire(env, {**t, "secret": new_secret}, delivery="new").status_code == 202
+
+    def test_delete_removes_the_trigger(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].delete(f"/api/v1/agents/coder/triggers/{t['id']}", headers=env["owner"])
+        assert r.status_code == 204
+        assert _agnes_fire(env, t).status_code == 404
+        r = env["client"].delete(f"/api/v1/agents/coder/triggers/{t['id']}", headers=env["owner"])
+        assert r.status_code == 404
+
+    def test_a_user_pat_cannot_create(self, trig_env):
+        from app.auth.jwt import create_access_token
+
+        env = trig_env
+        # A PAT-shaped token (typ=pat) is refused by require_session_token.
+        pat = create_access_token("owner1", "owner@test.com", token_id="tok_x", typ="pat")
+        r = env["client"].post(
+            "/api/v1/agents/coder/triggers",
+            json={"name": "x", "verifier": "agnes", "prompt_template": "hi"},
+            headers=_auth(pat),
+        )
+        assert r.status_code in (401, 403)
+
+    def test_deleting_the_agent_removes_its_triggers(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        env = trig_env
+        t = _created(env)
+        r = env["client"].delete("/api/v1/agents/ag_coder", headers=env["owner"])
+        assert r.status_code == 204, r.text
+        assert agent_triggers_repo().get(t["id"]) is None
+
+
+# ---------------------------------------------------------------------------
+# Fire
+# ---------------------------------------------------------------------------
+
+
+class TestFire:
+    def test_an_accepted_delivery_enqueues_one_run_as_the_owner(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, {"ticket": "T-42"}, delivery="d-42")
+        assert r.status_code == 202, r.text
+        assert r.json()["status"] == "accepted"
+        run_id = r.json()["run_id"]
+        assert run_id
+
+        jobs = _jobs(env)
+        assert len(jobs) == 1
+        p = jobs[0]["payload"]
+        assert p["owner_user_id"] == "owner1"
+        assert p["owner_email"] == "owner@test.com"
+        assert p["agent_id"] == "ag_coder"
+        assert p["mode"] == "fresh"
+        assert "T-42" in p["prompt"]
+        assert "<untrusted_external_content>T-42</untrusted_external_content>" in p["prompt"]
+        assert p["metadata"] == {
+            "trigger": "agent_trigger",
+            "trigger_id": t["id"],
+            "delivery_id": "d-42",
+            "event": "ticket.created",
+        }
+        assert jobs[0]["key"] == f"agent-trigger:{t['id']}:d-42"
+
+        from src.repositories import agent_runs_repo
+
+        run = agent_runs_repo().get(run_id)
+        assert run["trigger_kind"] == "webhook"
+        assert run["trigger_ref"] == t["id"]
+        assert run["owner_user_id"] == "owner1"
+
+        actions = [a for a, _p, _r in _audit_actions(env, "agent_trigger.fire")]
+        assert actions == ["agent_trigger.fire"]
+
+        listed = env["client"].get("/api/v1/agents/coder/triggers", headers=env["owner"]).json()["data"][0]
+        assert listed["last_status"] == "accepted"
+        assert listed["last_fired_at"]
+
+    def test_a_duplicate_delivery_starts_no_second_run(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        first = _agnes_fire(env, t, delivery="dup")
+        second = _agnes_fire(env, t, delivery="dup")
+        assert first.status_code == 202 and second.status_code == 202
+        assert second.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
+        assert len(_jobs(env)) == 1
+
+    def test_a_bad_signature_is_401_and_audited(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, secret="not-the-right-secret-at-all")
+        assert r.status_code == 401
+        assert r.json()["detail"]["code"] == "bad_signature"
+        assert _jobs(env) == []
+        rows = _audit_actions(env, "agent_trigger.rejected")
+        assert len(rows) == 1
+        assert rows[0][2] == "denied"
+
+    def test_a_stale_timestamp_is_refused(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, ts=int(time.time()) - 3600)
+        assert r.status_code == 401
+        assert r.json()["detail"]["code"] == "stale_timestamp"
+        assert _jobs(env) == []
+
+    def test_an_oversized_body_is_413(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        raw = b'{"x": "' + b"a" * (1024 * 1024 + 10) + b'"}'
+        r = _agnes_fire(env, t, raw=raw)
+        assert r.status_code == 413
+        assert _jobs(env) == []
+
+    def test_a_filtered_out_event_is_ignored(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.updated"])
+        r = _agnes_fire(env, t, event="ticket.created")
+        assert r.status_code == 202
+        assert r.json() == {"status": "ignored"}
+        assert _jobs(env) == []
+        # A matching event on the same trigger still runs.
+        assert _agnes_fire(env, t, event="ticket.updated", delivery="d-2").json()["status"] == "accepted"
+
+    def test_the_rate_limit_is_per_trigger(self, trig_env):
+        env = trig_env
+        t = _created(env, rate_limit_per_hour=1)
+        other = _created(env, name="other-trigger")
+        assert _agnes_fire(env, t, delivery="a").status_code == 202
+        r = _agnes_fire(env, t, delivery="b")
+        assert r.status_code == 429
+        assert r.json()["detail"]["code"] == "rate_limited"
+        # A second trigger has its own budget.
+        assert _agnes_fire(env, other, delivery="a").status_code == 202
+        assert len(_jobs(env)) == 2
+
+    def test_a_rate_limited_delivery_can_be_redelivered_later(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        env = trig_env
+        t = _created(env, rate_limit_per_hour=1)
+        assert _agnes_fire(env, t, delivery="a").status_code == 202
+        assert _agnes_fire(env, t, delivery="b").status_code == 429
+        # Lift the cap: the refused delivery is NOT a duplicate on retry.
+        agent_triggers_repo().update(t["id"], rate_limit_per_hour=10)
+        assert _agnes_fire(env, t, delivery="b").json()["status"] == "accepted"
+
+    def test_the_flag_off_is_a_404(self, trig_env, monkeypatch):
+        env = trig_env
+        t = _created(env)
+        monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "0")
+        r = _agnes_fire(env, t)
+        assert r.status_code == 404
+        assert _jobs(env) == []
+
+    def test_a_disabled_trigger_is_a_404(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        env["client"].patch(f"/api/v1/agents/coder/triggers/{t['id']}", json={"enabled": False}, headers=env["owner"])
+        assert _agnes_fire(env, t).status_code == 404
+
+    def test_an_unknown_trigger_is_a_404(self, trig_env):
+        env = trig_env
+        r = _agnes_fire(env, {"id": "nope", "secret": "x" * 32})
+        assert r.status_code == 404
+
+    def test_a_soft_deleted_agent_stops_firing(self, trig_env):
+        from src.repositories import agents_repo
+
+        env = trig_env
+        t = _created(env)
+        agents_repo().soft_delete("ag_coder")
+        assert _agnes_fire(env, t).status_code == 404
+
+    def test_the_fire_route_needs_no_session(self, trig_env):
+        # _agnes_fire sends no Authorization header at all.
+        env = trig_env
+        t = _created(env)
+        assert _agnes_fire(env, t).status_code == 202
+
+    def test_github_with_a_supplied_secret(self, trig_env):
+        env = trig_env
+        supplied = "a-github-webhook-secret-typed-by-admin"
+        t = _created(env, verifier="github", secret=supplied, event_filter=["issue_comment"])
+        assert t["secret"] == supplied
+        body = json.dumps({"action": "created", "ticket": "gh"}).encode()
+        sig = hmac.new(supplied.encode(), body, hashlib.sha256).hexdigest()
+        r = env["client"].post(
+            f"/api/v1/triggers/{t['id']}/fire",
+            content=body,
+            headers={
+                "X-Hub-Signature-256": f"sha256={sig}",
+                "X-GitHub-Event": "issue_comment",
+                "X-GitHub-Delivery": "gh-guid-1",
+            },
+        )
+        assert r.status_code == 202, r.text
+        assert r.json()["status"] == "accepted"
+        assert _jobs(env)[0]["payload"]["metadata"]["event"] == "issue_comment.created"
+
+    def test_linear_verifier(self, trig_env):
+        env = trig_env
+        supplied = "lin_wh_0123456789abcdefghijklmnop"
+        t = _created(env, verifier="linear", secret=supplied)
+        body = json.dumps(
+            {"type": "Comment", "action": "create", "webhookTimestamp": int(time.time() * 1000), "ticket": "L"}
+        ).encode()
+        sig = hmac.new(supplied.encode(), body, hashlib.sha256).hexdigest()
+        r = env["client"].post(
+            f"/api/v1/triggers/{t['id']}/fire",
+            content=body,
+            headers={"Linear-Signature": sig, "Linear-Delivery": "ln-1"},
+        )
+        assert r.status_code == 202, r.text
+
+    def test_deliveries_list_the_history(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.created"])
+        _agnes_fire(env, t, delivery="one")
+        _agnes_fire(env, t, delivery="two", event="other")
+        r = env["client"].get(f"/api/v1/agents/coder/triggers/{t['id']}/deliveries", headers=env["owner"])
+        assert r.status_code == 200, r.text
+        by_id = {d["delivery_id"]: d for d in r.json()["data"]}
+        assert by_id["one"]["status"] == "accepted" and by_id["one"]["run_id"]
+        assert by_id["two"]["status"] == "ignored" and by_id["two"]["run_id"] is None
+
+    def test_old_deliveries_are_pruned(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        env = trig_env
+        t = _created(env)
+        repo = agent_triggers_repo()
+        old = datetime.now(UTC) - timedelta(days=31)
+        assert repo.claim_delivery(t["id"], "ancient", status="accepted", run_id="r0", received_at=old)
+        _agnes_fire(env, t, delivery="fresh")
+        ids = {d["delivery_id"] for d in repo.list_deliveries(t["id"])}
+        assert ids == {"fresh"}
+
+
+# ---------------------------------------------------------------------------
+# Repository
+# ---------------------------------------------------------------------------
+
+
+class TestRepository:
+    def test_claim_is_first_writer_wins_for_accepted(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        assert repo.claim_delivery(t["id"], "d", status="accepted", run_id="r1") is True
+        assert repo.claim_delivery(t["id"], "d", status="accepted", run_id="r2") is False
+        assert repo.get_delivery(t["id"], "d")["run_id"] == "r1"
+
+    def test_a_non_accepted_delivery_can_be_reclaimed(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        assert repo.claim_delivery(t["id"], "d", status="rate_limited") is True
+        assert repo.claim_delivery(t["id"], "d", status="accepted", run_id="r1") is True
+        assert repo.get_delivery(t["id"], "d")["status"] == "accepted"
+
+    def test_count_accepted_since(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        now = datetime.now(UTC)
+        repo.claim_delivery(t["id"], "a", status="accepted", run_id="r", received_at=now)
+        repo.claim_delivery(t["id"], "b", status="ignored", received_at=now)
+        repo.claim_delivery(t["id"], "c", status="accepted", run_id="r", received_at=now - timedelta(hours=2))
+        assert repo.count_accepted_since(t["id"], now - timedelta(hours=1)) == 1

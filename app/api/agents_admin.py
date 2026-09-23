@@ -48,6 +48,7 @@ from src.repositories import (
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
@@ -1001,6 +1002,14 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
 
     try:
         agent_tool_approvals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # Inbound triggers die with the agent too: a live fire URL on a deleted
+    # agent is an entry point nobody can see any more. Same one-condition
+    # tolerance as agent_runs above — Postgres-only table.
+    try:
+        agent_triggers_repo().delete_for_agent(agent_id)
     except RequiresPostgresBackend:
         pass
 

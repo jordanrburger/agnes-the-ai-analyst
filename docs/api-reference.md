@@ -5492,6 +5492,46 @@ CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` tak
 - /api/v1/agents/{slug}/schedules/{schedule_id}
 - /api/v1/agents/run-due
 
+### `/api/v1/agents/{slug}/triggers` and `/api/v1/triggers/{trigger_id}/fire` — inbound webhook triggers
+
+Design doc: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §C. A trigger lets an external system start one unattended run of an agent by POSTing a signed webhook. Postgres-only (A3): on the DuckDB app-state backend every management route answers `501 {"error": "requires_postgres_backend"}`. Guide with GitHub and Linear setup: `docs/agents.md` → *Inbound triggers*.
+
+Trigger row shape: `{id, agent_id, name, verifier, event_filter, prompt_template, enabled, rate_limit_per_hour, last_fired_at, last_status, created_at, updated_at, created_by, fire_url}` — never the secret.
+
+Management — owner only (another owner's agent is `404 agent_not_found`); every write needs an interactive session token (`require_session_token` refuses every PAT flavor), the two `GET`s also accept a user PAT:
+
+`GET /api/v1/agents/{slug}/triggers` — `200 {data: [<trigger>], has_more, next_cursor}`.
+
+`POST /api/v1/agents/{slug}/triggers` — `{name, verifier: "agnes"|"github"|"linear", prompt_template, event_filter?: [str] = [], rate_limit_per_hour?: int = 60, enabled?: bool = true, secret?: str}` → `201` `<trigger>` plus `secret` — **shown exactly once**. `secret` may be supplied only for `github`/`linear` (where the provider generates or the admin types it, 16–512 chars); otherwise Agnes generates 32 random bytes (hex). The secret is stored encrypted with the instance vault key. `prompt_template` is a Jinja2 template rendered in a sandbox with `payload` (the parsed JSON body), `event`, `delivery_id` and `trigger` (the trigger name); every interpolated value is wrapped in `<untrusted_external_content>…</untrusted_external_content>` and the rendered prompt is capped at 32 KiB. An `event_filter` entry matches an event exactly, or — without a `.` — every action of that type (`Comment` matches `Comment.create`); `[]` accepts all. `422 {"code": ...}` for `invalid_name`, `invalid_verifier`, `invalid_prompt_template` (syntax error, or an underscore attribute such as `__class__`), `invalid_event_filter`, `invalid_rate_limit` (1–10000), `secret_not_allowed`, `invalid_secret`; `400 trigger_limit` (20 per agent); `409 trigger_name_taken`; `409 vault_key_not_configured`.
+
+`PATCH /api/v1/agents/{slug}/triggers/{trigger_id}` — any subset of `{name, prompt_template, event_filter, rate_limit_per_hour, enabled}` → `200` `<trigger>`. Same validation. `404 trigger_not_found`.
+
+`DELETE /api/v1/agents/{slug}/triggers/{trigger_id}` — `204`; the fire URL answers `404` from then on.
+
+`POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret` — optional body `{secret?}` (github/linear only) → `200` `<trigger>` plus the new `secret`, shown once. The old secret stops verifying at once.
+
+`GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries?limit=50` (1–200) — `200 {data: [{delivery_id, received_at, status, run_id}], ...}`, newest first. `status` is `accepted`, `ignored`, `rate_limited`, `render_failed` or `failed`. Kept 30 days.
+
+Public fire route — **no session auth**; admission is the signature. Gated by `agents.inbound_triggers.enabled` (default `false`, env `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`):
+
+`POST /api/v1/triggers/{trigger_id}/fire` — raw body ≤ 1 MiB. Checks, in order: feature flag, trigger exists and is enabled (else `404 trigger_not_found` — the same answer while the flag is off), body size (`413 payload_too_large`), signature (`401 bad_signature`), timestamp window (`401 stale_timestamp`), JSON (`400 invalid_payload`), event filter (`202 {"status": "ignored"}`), dedupe on `(trigger, delivery id)` (`202 {"status": "duplicate", "run_id"}`), per-trigger hourly limit (`429 rate_limited`), prompt render (`422 prompt_render_failed`), enqueue (`503 enqueue_failed`) → `202 {"status": "accepted", "run_id"}`. Never returns the agent's answer; the owner reads the run via `GET /api/v1/agents/{slug}/runs/{run_id}`. Signatures (HMAC-SHA256, hex, constant-time):
+
+| `verifier` | signature header | signed message | replay window | delivery id | event |
+|---|---|---|---|---|---|
+| `agnes` | `X-Agnes-Signature: sha256=<hex>` | `"{X-Agnes-Timestamp}." + raw body` | `X-Agnes-Timestamp` (unix seconds) ±300 s | `X-Agnes-Delivery`, else sha256 of the body | `X-Agnes-Event` |
+| `github` | `X-Hub-Signature-256: sha256=<hex>` | raw body | — (dedupe on the delivery id) | `X-GitHub-Delivery` | `X-GitHub-Event` + `.` + body `action` (`issue_comment.created`) |
+| `linear` | `Linear-Signature: <hex>` | raw body | body `webhookTimestamp` (ms) ±300 s | `Linear-Delivery` | body `type` + `.` + `action` (`Comment.create`) |
+
+An accepted delivery enqueues `agent_response` as the agent's OWNER (`metadata: {trigger: "agent_trigger", trigger_id, delivery_id, event}`, `idempotency_key = "agent-trigger:<trigger_id>:<delivery_id>"`) and opens an `agent_runs` row with `trigger_kind: "webhook"`, `trigger_ref: <trigger_id>`. Audit: `agent_trigger.create|update|delete|rotate_secret` (owner) and `agent_trigger.fire|rejected` (system, with the client IP) — ids, verifier, event and delivery id only, never the payload, prompt or secret.
+
+CLI: `agnes agent trigger list|create|delete|rotate|deliveries <slug> ...` (`create` takes `--name`, `--verifier`, `--prompt-template` or `--prompt-file`, repeatable `--event`, `--rate-limit`, `--disabled`; a provider-generated secret is read with `--secret-stdin`, never from argv). No MCP tool by design — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_TRIGGERS_REASON`.
+
+- /api/v1/agents/{slug}/triggers
+- /api/v1/agents/{slug}/triggers/{trigger_id}
+- /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret
+- /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries
+- /api/v1/triggers/{trigger_id}/fire
+
 ### `/api/v1/agents/{slug}/runs` and `/api/v1/agent-runs/attention` — agent run history
 
 One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md`). Before this, a scheduled run's only record was `agent_schedules.last_status` — a *dispatch* status overwritten on every tick — while the outcome sat unjoined across `jobs.payload_json["result"]`, the resulting `chat_sessions` row and `llm_usage`. The row is opened at DISPATCH (so a queued run is visible, not a gap) and closed by the worker at the single terminal seam every `agent_response` outcome funnels through; a synchronous `/responses` turn closes its own run, since the worker never sees it. A turn taken in CHAT against an agent-bound session (`trigger_kind=chat`) is recorded too, from the manager's own turn seam (`app/chat/agent_run_chat.py`) — one row per TURN, opened `running` when the message reaches the sandbox and closed with the same usage and cost figures the turn's span and its `usage_turns` row carry. Until #2594 that path wrote nothing, so `/runs` was blind to the surface most people use: `/usage` counted a web-chat turn's tokens while `/runs` said the agent had never run. The `api` surface is deliberately excluded there — that IS the `/responses` path, which opens its own row. Two things about a chat run turn on whether the agent's OWNER is the one chatting, because a run row is readable by everyone who may run the agent while a chat session is readable only by its participants. **The message text is stored only when the owner is chatting**; for a grantee of a shared agent, `prompt` is a fixed withheld marker and no `summary` is written, so a private conversation is never published to their colleagues through `/runs` — the outcome, tokens, cost and `session_id` are all still there, and the transcript stays one click away for whoever the SESSION lets in. **A run that ends badly is acknowledged as it closes only when the owner was the one watching**, so it does not badge them for an error they just saw; a grantee's failed turn stays unacknowledged and does reach the owner's attention feed, because the owner saw nothing — which is exactly what `needs_attention` means was missing. `agent_schedules.last_status`/`last_job_id` are kept, demoted to a cache of the newest run.

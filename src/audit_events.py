@@ -879,6 +879,34 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
     ),
+    # Inbound agent triggers (autonomous-coding-agents design §C). Params
+    # carry ids, verifier kind, event type and delivery id — never the
+    # payload, the rendered prompt, or the secret.
+    "agent_trigger.create": AuditEvent(
+        "agent_trigger.create",
+        "mutation",
+        "An owner created an inbound webhook trigger on an agent (its signing secret was shown once).",
+    ),
+    "agent_trigger.update": AuditEvent(
+        "agent_trigger.update", "mutation", "An owner changed an inbound agent trigger's settings."
+    ),
+    "agent_trigger.delete": AuditEvent("agent_trigger.delete", "mutation", "An owner deleted an inbound agent trigger."),
+    "agent_trigger.rotate_secret": AuditEvent(
+        "agent_trigger.rotate_secret",
+        "mutation",
+        "An owner replaced an inbound agent trigger's signing secret; the old secret stops verifying at once.",
+    ),
+    "agent_trigger.fire": AuditEvent(
+        "agent_trigger.fire",
+        "system",
+        "A signed inbound delivery was accepted and enqueued an unattended agent run as the agent's owner.",
+    ),
+    "agent_trigger.rejected": AuditEvent(
+        "agent_trigger.rejected",
+        "system",
+        "An inbound agent-trigger delivery was refused (bad signature, stale timestamp, unreadable secret, "
+        "or the trigger's hourly rate limit).",
+    ),
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
