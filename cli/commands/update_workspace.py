@@ -167,13 +167,13 @@ def update_workspace(
     # ------------------------------------------------------------------
     # Re-assert Agnes-owned settings (hooks / statusLine / managed slash
     # commands) UNCONDITIONALLY — even when the template itself had nothing
-    # to change (Devin Review on this PR: the early `nothing_to_do` return
-    # used to skip this entirely, so a workspace whose hooks were stripped
-    # or never installed by some OTHER means — a corrupted settings.json, a
-    # workspace that predates hook installation — stayed broken forever if
-    # its template content already happened to match, since re-running the
-    # advertised repair command never reached this code at all). A prior
-    # `apply_update` call (when there WAS something to do) may have just
+    # to change. Skipping this on the `nothing_to_do` path would leave a
+    # workspace whose hooks were stripped or never installed by some OTHER
+    # means — a corrupted settings.json, a workspace that predates hook
+    # installation — broken forever whenever its template content already
+    # happens to match, since re-running the advertised repair command would
+    # never reach this code at all. A prior `apply_update` call (when there
+    # WAS something to do) may have just
     # overwritten `.claude/settings.json` with the template's own version
     # (backing up the analyst's copy first, per the 3-way diff) — that
     # template version does not carry Agnes's `Bash(agnes:*)` allow-rules or

@@ -23,7 +23,17 @@
   under the NEW url's metadata while serving old content from a different
   repo. Now verified before fetching (mirrors the same hardening
   `src/marketplace.py`'s sync already carries): a mismatch raises instead of
-  proceeding.
+  proceeding, with any credential a legacy remote URL might still carry
+  stripped from that error before it can reach `last_error` or an audit
+  record.
+- **A resync could leave a stray file at a reserved path behind forever, or
+  500 with no recorded error on a hostile symlink.** `reset --hard` only
+  reconciles tracked paths against the new commit, so an untracked file
+  already sitting in the clone (however it got there) survived every
+  subsequent resync unnoticed — a resync now also runs `git clean -fd`.
+  Separately, a commit tracking a symlink whose target resolves outside the
+  validation sandbox now surfaces as the same typed rejection every other
+  unsafe path produces, rather than an unhandled extraction error.
 - **`agnes update-workspace` no longer regresses Agnes's own hooks and CLI
   allow-rules.** Re-applying the template (`apply_update`) can overwrite
   `.claude/settings.json` with the template repo's own version — which,

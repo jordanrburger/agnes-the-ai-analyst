@@ -378,6 +378,69 @@ def test_sync_template_repoints_to_new_url_and_fetches_it(clean_env, fake_remote
     assert (target / "workspace" / "CLAUDE.md").read_text(encoding="utf-8") == "# Second Repo\n"
 
 
+def test_sync_template_resync_cleans_untracked_reserved_file(clean_env, fake_remote):
+    """`reset --hard` alone only reconciles TRACKED paths against the new
+    commit — an untracked file already sitting in `target` (however it got
+    there) survives a plain reset untouched, and the staging validation
+    never sees it either, since that only ever inspects the CANDIDATE
+    COMMIT's tracked content, never `target`'s own working-tree state. A
+    resync must also `git clean` so a stray untracked file at a reserved (or
+    any other) path can never silently outlive it.
+    """
+    from src.initial_workspace import sync_template
+
+    sync_template(url=fake_remote["url"], branch="main")
+    target = clean_env / "initial-workspace"
+
+    # A stray untracked reserved file, independent of anything sync_template
+    # itself ever wrote — simulating "however it got there".
+    stray = target / "workspace" / ".claude" / "init-complete"
+    stray.parent.mkdir(parents=True, exist_ok=True)
+    stray.write_text("stray, untracked", encoding="utf-8")
+    assert stray.exists()
+
+    # A second, unrelated but perfectly valid commit upstream.
+    work = fake_remote["work"]
+    (work / "workspace" / "docs").mkdir(exist_ok=True)
+    (work / "workspace" / "docs" / "note.md").write_text("note\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "unrelated valid change", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    sync_template(url=fake_remote["url"], branch="main")
+
+    assert not stray.exists()
+    assert (target / "workspace" / "docs" / "note.md").exists()
+
+
+def test_sync_template_rejects_escaping_symlink_with_typed_error(clean_env, fake_remote):
+    """A RESYNC (not a first-ever clone — that path checks out via plain
+    `git clone` and never touches `_extract_commit_tree`/tarfile at all,
+    so it doesn't exercise this) to a commit tracking a symlink whose
+    target resolves OUTSIDE the archive extraction destination makes
+    tarfile's own security filter raise DURING extraction — before
+    `validate_template_tree`'s tree-walk ever gets a chance to reject that
+    same symlink itself with the normal typed error (it also rejects
+    symlinks, but never sees this one: extraction never completes). Must
+    still surface as `TemplateValidationError` — the same thing every other
+    rejection reason in this module produces, and the one thing the API
+    layer knows how to turn into a clean 400 + persisted `last_error` —
+    never an unhandled tarfile exception.
+    """
+    from src.initial_workspace import TemplateValidationError, sync_template
+
+    sync_template(url=fake_remote["url"], branch="main")  # establish a resync-eligible checkout
+
+    work = fake_remote["work"]
+    (work / "workspace" / "escape").symlink_to("../../../../../outside")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "escaping symlink", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    with pytest.raises(TemplateValidationError):
+        sync_template(url=fake_remote["url"], branch="main")
+
+
 def test_sync_template_refuses_fetch_when_origin_scrub_silently_failed(clean_env, fake_remote, monkeypatch):
     """`_scrub_credentialed_remote`'s `remote set-url` is best-effort — its own
     docstring lists a stale `.git/config.lock`, a read-only config, or a

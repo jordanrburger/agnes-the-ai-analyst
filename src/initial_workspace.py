@@ -37,7 +37,7 @@ from pathlib import Path
 import duckdb
 
 from app.utils import get_initial_workspace_dir
-from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote
+from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote, _strip_userinfo
 
 logger = logging.getLogger(__name__)
 
@@ -224,9 +224,21 @@ def sync_template(
                     _run_git(clone_args, url=url, token=token)
                     validate_template_tree(staging)
                     sha = _run_git(["rev-parse", "HEAD"], cwd=staging).stdout.strip()
+                    # Two renames, not rmtree-then-move: a plain `os.rename`
+                    # is atomic on the same filesystem (guaranteed here —
+                    # `staging` and this `old` path both live under `tmp`,
+                    # itself created under `target.parent`), so the window
+                    # where `target` doesn't exist at all shrinks from
+                    # "however long rmtree takes to walk and remove every
+                    # file" to the gap between two renames with no directory
+                    # content removal in between it.
+                    old_target = None
                     if target.exists():
-                        shutil.rmtree(target)
-                    shutil.move(str(staging), str(target))
+                        old_target = Path(tmp) / "old"
+                        os.rename(target, old_target)
+                    os.rename(staging, target)
+                    if old_target is not None:
+                        shutil.rmtree(old_target, ignore_errors=True)
             else:
                 # F-2 upgrade path: clean a credentialed remote written by a
                 # pre-fix Agnes before doing anything else with this checkout.
@@ -234,22 +246,27 @@ def sync_template(
                 # `remote set-url` above is best-effort (a stale
                 # `.git/config.lock`, a read-only config, a missing `origin`
                 # can all silently no-op it) — confirm it actually landed
-                # before fetching. Mirrors `src/marketplace.py::_sync_spec`,
-                # hardened there the same way after a prior Devin Review
-                # (#1180): everything below fetches from `origin`, so an
-                # unverified assumption here means the sync can report
-                # success against the PREVIOUS repository under the NEW
-                # url's metadata — e.g. an admin re-pointing the template at
-                # a different repo, syncing, and silently still getting the
-                # old one. `config --get`, not `remote get-url` — the latter
-                # expands `insteadOf` rewrites and would false-positive on a
+                # before fetching, mirroring the same hardening
+                # `src/marketplace.py::_sync_spec` already carries: everything
+                # below fetches from `origin`, so an unverified assumption
+                # here means the sync can report success against the
+                # PREVIOUS repository under the NEW url's metadata — e.g. an
+                # admin re-pointing the template at a different repo,
+                # syncing, and silently still getting the old one.
+                # `config --get`, not `remote get-url` — the latter expands
+                # `insteadOf` rewrites and would false-positive on a
                 # corporate-mirror host that rewrote what `set-url` stored.
+                # `_strip_userinfo`: a pre-F-2 legacy remote can still embed
+                # a credential in `current` at exactly this check (the whole
+                # reason it exists is that the scrub above may have silently
+                # failed to overwrite it) — that must never reach the
+                # persisted `last_error` this exception becomes.
                 current = _run_git(["config", "--get", "remote.origin.url"], cwd=target).stdout.strip()
                 if current != url:
                     raise RuntimeError(
-                        f"git {action} refused: origin is {current!r}, not the configured "
-                        f"{url!r} — could not re-point the checkout, so a fetch here would "
-                        "silently pull from the wrong remote"
+                        f"git {action} refused: origin is {_strip_userinfo(current)!r}, not the "
+                        f"configured {_strip_userinfo(url)!r} — could not re-point the checkout, "
+                        "so a fetch here would silently pull from the wrong remote"
                     )
                 ref = branch or "HEAD"
                 _run_git(["fetch", "--depth", "1", "origin", ref], cwd=target, url=url, token=token)
@@ -261,8 +278,17 @@ def sync_template(
                 with tempfile.TemporaryDirectory(prefix="agnes-iwt-validate-") as staging:
                     _extract_commit_tree(target, candidate_sha, Path(staging))
                     validate_template_tree(Path(staging))
-                # Only a validated commit ever gets checked out.
+                # Only a validated commit ever gets checked out. `clean -fd`
+                # alongside `reset --hard`: reset alone only reconciles
+                # TRACKED paths against the new commit and leaves any
+                # untracked file already sitting in `target` untouched — so
+                # without it, an untracked file at a reserved path (however
+                # it got there) would silently survive an otherwise-valid
+                # resync forever, never seen by the staging validation above
+                # (which only ever sees the CANDIDATE COMMIT's tracked
+                # content, not `target`'s own working-tree state).
                 _run_git(["reset", "--hard", candidate_sha], cwd=target)
+                _run_git(["clean", "-fd"], cwd=target)
                 sha = candidate_sha
         except subprocess.CalledProcessError as e:
             stderr = _redact(e.stderr or "", token).strip()
@@ -290,7 +316,15 @@ def _extract_commit_tree(repo: Path, sha: str, dest: Path) -> None:
     ever checked out. Raises ``subprocess.CalledProcessError`` /
     ``subprocess.TimeoutExpired`` on a git failure, same as ``_run_git``
     (this isn't ``_run_git`` itself: archive output is a binary tar stream,
-    and ``_run_git``'s ``subprocess.run`` always decodes as text).
+    and ``_run_git``'s ``subprocess.run`` always decodes as text). Raises
+    ``TemplateValidationError`` when the archive itself contains an entry
+    ``tarfile``'s own extraction-security filter refuses (an escaping
+    symlink/hardlink, an absolute path, a device/FIFO special file) — git
+    happily tracks a symlink pointing anywhere, including outside the repo,
+    so a hostile commit can reach this before ``validate_template_tree``
+    (which walks the EXTRACTED directory and would otherwise reject the very
+    same symlink itself) ever gets a chance to produce that same, expected,
+    typed error.
     """
     result = subprocess.run(
         ["git", "archive", "--format=tar", sha],
@@ -307,7 +341,14 @@ def _extract_commit_tree(repo: Path, sha: str, dest: Path) -> None:
         # attribute on every branch; the `extractall(filter=...)` keyword
         # itself is 3.12+ only.
         tf.extraction_filter = tarfile.data_filter
-        tf.extractall(dest)
+        try:
+            tf.extractall(dest)
+        except tarfile.FilterError as e:
+            # `data_filter` raises rather than skips on a refused entry — a
+            # bare escape here would surface as an unhandled 500 instead of
+            # the typed error every OTHER rejection reason in this module
+            # produces, and skip recording `last_error` entirely.
+            raise TemplateValidationError(f"template repository rejected: {e}") from None
 
 
 def list_template_files() -> list[str]:
