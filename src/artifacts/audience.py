@@ -107,11 +107,33 @@ def audience_covers(
     audience = users_repo().artifact_audience(str(identity))
     if audience is None:  # not marked usable for artifacts at all
         return False
-    allowed = {str(g) for g in audience}
-    reach = effective_audience(publication, grant_group_ids, visibility=visibility, instance_audience=instance_audience)
+    return not uncovered_groups(
+        publication, audience, grant_group_ids, visibility=visibility, instance_audience=instance_audience
+    )
+
+
+def uncovered_groups(
+    publication: dict,
+    allowed_group_ids: Iterable[str],
+    grant_group_ids: Iterable[str] | None = None,
+    *,
+    visibility: str | None = None,
+    instance_audience: str | None = None,
+) -> set[str]:
+    """The groups the artifact reaches that ``allowed_group_ids`` does not
+    cover — empty when the account may serve everyone the artifact reaches.
+
+    The one comparison :func:`audience_covers` enforces, exposed so the
+    detail page can NAME the groups whose data is blocked instead of
+    re-deriving the rule. An allowed list naming ``Everyone`` covers any
+    reach; the ``Everyone`` group itself appears in the result when the
+    artifact is instance-wide or public and the list does not name it.
+    """
+    allowed = {str(g) for g in allowed_group_ids}
     if everyone_group_id() in allowed:
-        return True
-    return reach <= allowed
+        return set()
+    reach = effective_audience(publication, grant_group_ids, visibility=visibility, instance_audience=instance_audience)
+    return reach - allowed
 
 
 def require_audience(publication: dict, *, status_code: int = 409) -> None:

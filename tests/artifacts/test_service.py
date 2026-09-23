@@ -555,6 +555,40 @@ def test_an_empty_password_is_refused_rather_than_treated_as_a_clear(svc):
     assert exc.value.code == "invalid_content"
 
 
+def test_a_password_is_refused_on_a_signed_in_only_artifact(svc):
+    """Passwords protect public links only: signed-in access is decided by
+    sharing, so a password there would be a lock nobody but the owner sees."""
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    with pytest.raises(PublicationError) as exc:
+        svc.set_password(actor=U1, publication_id=pub["id"], password="hunter2")
+    assert exc.value.code == "password_requires_public_link" and exc.value.status == 409
+    assert "public link" in exc.value.message
+
+
+def test_creating_a_signed_in_only_artifact_with_a_password_is_refused(svc):
+    with pytest.raises(PublicationError) as exc:
+        _create(svc, visibility="instance", instance_audience="shared", password="hunter2")
+    assert exc.value.code == "password_requires_public_link"
+
+
+def test_clearing_a_password_is_allowed_on_any_visibility(svc):
+    pub = _create(svc)
+    svc.set_password(actor=U1, publication_id=pub["id"], password="hunter2")
+    svc.set_visibility(actor=U1, publication_id=pub["id"], visibility="instance")
+    cleared = svc.set_password(actor=U1, publication_id=pub["id"], password=None)
+    assert cleared["has_password"] is False
+
+
+def test_a_stored_password_goes_inert_on_instance_and_returns_on_public(svc):
+    pub = _create(svc)
+    locked = svc.set_password(actor=U1, publication_id=pub["id"], password="hunter2")
+    assert locked["has_password"] is True and locked["password_active"] is True
+    inert = svc.set_visibility(actor=U1, publication_id=pub["id"], visibility="instance")
+    assert inert["has_password"] is True and inert["password_active"] is False
+    back = svc.set_visibility(actor=U1, publication_id=pub["id"], visibility="public")
+    assert back["password_active"] is True
+
+
 def test_rotate_link_burns_the_url_the_epoch_and_the_invitations(svc):
     pub = _create(svc)
     svc.set_password(actor=U1, publication_id=pub["id"], password="hunter2")

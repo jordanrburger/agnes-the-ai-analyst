@@ -64,6 +64,7 @@ from src.artifacts.errors import NotFound
 from src.artifacts.secrets import (
     DATA_TOKEN_TYPE,
     nonce_hash,
+    password_active,
     read_data_token,
     read_guest_cookie,
     read_unlock_cookie,
@@ -451,7 +452,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     # invited them is the one who decides whether to also pass the password on
     # — and the invitation flow has no place to type one.
     unlocked = True
-    if publication.get("password_hash") and need != "meta":
+    if password_active(publication) and need != "meta":
         if (
             at_least(credentials.level, "manage")
             or credentials.guest is not None
@@ -664,7 +665,7 @@ def public_snapshot_allowed(publication: dict) -> bool:
         and (publication.get("data_mode") or "none") == "shared"
         and publication.get("visibility") == "public"
         and publication.get("status") != "trashed"
-        and not publication.get("password_hash")
+        and not password_active(publication)
         and publications_config().get("external_access") != "deny"
     )
 

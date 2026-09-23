@@ -863,12 +863,13 @@
           summaryEl.appendChild(document.createTextNode("Data as of "));
           summaryEl.appendChild(timeEl(refreshed[0]));
         } else {
-          summaryEl.appendChild(document.createTextNode("Not refreshed yet"));
+          summaryEl.appendChild(document.createTextNode("Not refreshed yet — press Refresh now to fetch the first numbers."));
         }
         if (body.next_allowed_at) {
           summaryEl.appendChild(document.createTextNode(" · next refresh possible "));
           summaryEl.appendChild(timeEl(body.next_allowed_at));
-        } else if (body.can_refresh) {
+        } else if (body.can_refresh && refreshed.length) {
+          // Never refreshed: the "press Refresh now" sentence already says it.
           summaryEl.appendChild(document.createTextNode(" · a refresh is possible now"));
         }
         if (failed) summaryEl.appendChild(document.createTextNode(" · the last refresh of a query failed"));

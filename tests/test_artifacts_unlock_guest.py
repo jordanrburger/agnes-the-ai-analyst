@@ -321,3 +321,42 @@ def test_unlock_refuses_origin_null_even_with_a_valid_csrf_token(locked_client):
     assert response.status_code == 403  # rendered as the host's HTML error page for a browser
     assert unlock_cookie_name(SHARE) not in response.cookies
     assert locked_client.get(f"/p/{SHARE}").status_code == 401  # still locked
+
+
+# -- passwords protect public links only ---------------------------------------
+
+
+@pytest.fixture
+def signed_in_reader(shared_app, seeded_app, publications_on, reader_state):
+    from app.artifacts.reader_auth import VIEWER_COOKIE
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    reset_coordination_for_tests()
+    client = TestClient(shared_app, base_url=BASE_URL)
+    client.cookies.set(VIEWER_COOKIE, mint_viewer_cookie("analyst1", HOST), domain=HOST)
+    yield client
+    reset_coordination_for_tests()
+
+
+def test_a_stored_password_is_inert_on_a_signed_in_only_artifact(signed_in_reader, locked):
+    """Switching public -> instance keeps the hash but stops the gate:
+    signed-in access is decided by sharing, not by a second secret."""
+    locked.update(visibility="instance", instance_audience="everyone", owner_user_id="somebody-else")
+    assert signed_in_reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"}).status_code == 200
+    meta = signed_in_reader.get(f"/p/{SHARE}/meta", headers={"Accept": "application/json"})
+    assert meta.status_code == 200 and meta.json()["protected"] is False
+
+
+def test_the_same_password_gates_again_once_the_link_is_public(signed_in_reader, locked):
+    locked.update(visibility="public", owner_user_id="somebody-else")
+    response = signed_in_reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
+    assert response.status_code == 401 and response.json()["error"] == "password_required"
+
+
+def test_password_active_is_the_one_rule():
+    from src.artifacts.secrets import password_active
+
+    assert password_active({"password_hash": "h", "visibility": "public"}) is True
+    assert password_active({"password_hash": "h", "visibility": "instance"}) is False
+    assert password_active({"password_hash": None, "visibility": "public"}) is False

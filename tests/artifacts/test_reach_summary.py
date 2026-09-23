@@ -1,0 +1,218 @@
+"""The detail page's "Who sees what" card — its plain-language text in
+every reach x data combination (PO feedback, 2026-09-23).
+
+`compose_reach_summary` is pure: the route resolves names and the audience
+gap (through `src/artifacts/audience.py`, the rule that enforces it) and
+this only turns them into sentences. So the table below is the whole
+contract of what an owner is told.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.artifacts.reach_summary import compose_reach_summary
+
+INSTANCE = "Acme Analyst"
+
+REACH = {
+    "public": {"visibility": "public", "instance_audience": "shared", "shared_with": []},
+    "everyone": {"visibility": "instance", "instance_audience": "everyone", "shared_with": []},
+    "groups": {
+        "visibility": "instance",
+        "instance_audience": "shared",
+        "shared_with": [
+            {"name": "Finance", "level": "read", "is_everyone": False},
+            {"name": "Leadership", "level": "manage", "is_everyone": False},
+        ],
+    },
+    "private": {"visibility": "instance", "instance_audience": "shared", "shared_with": []},
+}
+
+DATA = {
+    "none": {"data_mode": "none"},
+    "shared_ok": {
+        "data_mode": "shared",
+        "account_name": "svc-finance",
+        "account_audience_names": ["Finance", "Leadership"],
+        "uncovered_names": [],
+    },
+    "shared_exceeded": {
+        "data_mode": "shared",
+        "account_name": "svc-finance",
+        "account_audience_names": ["Finance"],
+        "uncovered_names": ["Sales"],
+    },
+    "viewer": {"data_mode": "viewer"},
+}
+
+
+def _summary(reach: str, data: str, **over):
+    kwargs = {
+        "has_password": False,
+        "external_denied": False,
+        "instance_name": INSTANCE,
+        "viewer_level": "owner",
+        "viewer_is_owner": True,
+        "owner_label": "Alice",
+        "account_name": None,
+        "account_audience_names": None,
+        "account_serves_everyone": False,
+        "uncovered_names": [],
+        "public_snapshot": False,
+        **REACH[reach],
+        **DATA[data],
+    }
+    kwargs.update(over)
+    return compose_reach_summary(**kwargs)
+
+
+WHO = {
+    "public": "Anyone with the link",
+    "everyone": f"Everyone signed in to {INSTANCE}",
+    "groups": "Only people in: Finance, Leadership",
+    "private": "Only you",
+}
+LIVE = {
+    "none": "No live data.",
+    "shared_ok": (
+        "Same numbers for everyone, fetched as the technical account svc-finance. "
+        "That account may serve: Finance, Leadership."
+    ),
+    "shared_exceeded": (
+        "Same numbers for everyone, fetched as the technical account svc-finance. That account may serve: Finance."
+    ),
+    "viewer": "Each reader sees their own numbers, fetched with their own access.",
+}
+
+
+@pytest.mark.parametrize("reach", list(REACH))
+@pytest.mark.parametrize("data", list(DATA))
+def test_every_combination_names_who_and_whose_access(reach, data):
+    s = _summary(reach, data)
+    assert s["who"]["text"] == WHO[reach]
+    assert s["data"]["text"] == LIVE[data]
+    tones = {c["tone"] for c in s["checks"]}
+    if data == "shared_exceeded":
+        assert "danger" in tones and s["ok"] is False
+        danger = next(c["text"] for c in s["checks"] if c["tone"] == "danger")
+        assert danger.startswith("Sales can open this artifact but the account may not serve Sales")
+        assert "Narrow the sharing or ask an admin to widen the account's audience." in danger
+    elif reach == "public" and data in ("shared_ok", "viewer"):
+        # Anonymous readers have no identity to fetch numbers with.
+        assert tones == {"warn"} and s["ok"] is False
+        assert "Anonymous readers never see the numbers" in s["checks"][0]["text"]
+    else:
+        assert s["ok"] is True
+        assert [c["tone"] for c in s["checks"]] == ["ok"]
+        assert s["checks"][0]["text"].startswith("OK")
+
+
+def test_owner_and_managers_are_named():
+    assert _summary("groups", "none")["who"]["detail"] == "You own it; Leadership can manage."
+    other = _summary("groups", "none", viewer_is_owner=False, viewer_level="read")
+    assert other["who"]["detail"] == "Alice owns it; Leadership can manage."
+    assert _summary("private", "none", viewer_is_owner=False)["who"]["text"] == "Only Alice"
+
+
+def test_an_everyone_grant_reads_as_the_whole_instance():
+    s = _summary("groups", "none", shared_with=[{"name": "Everyone", "level": "read", "is_everyone": True}])
+    assert s["who"]["text"] == f"Everyone signed in to {INSTANCE}"
+
+
+def test_public_with_a_password_says_so_and_badges_the_owner():
+    s = _summary("public", "none", has_password=True)
+    assert s["who"]["text"] == "Anyone with the link — password required"
+    assert s["password_badge"] == "Password-protected — you skip it as owner/manager; others must enter it."
+    assert s["password_inert_note"] is None
+    reader = _summary("public", "none", has_password=True, viewer_level="read", viewer_is_owner=False)
+    assert reader["password_badge"] is None
+
+
+def test_a_stored_password_on_instance_is_called_out_as_inert():
+    s = _summary("groups", "none", has_password=True)
+    assert s["password_badge"] is None
+    assert "has no effect" in s["password_inert_note"]
+    assert "applies again if you switch back to a public link" in s["password_inert_note"]
+    assert "password" not in s["who"]["text"]
+
+
+def test_external_access_deny_collapses_public_to_signed_in():
+    s = _summary("public", "shared_ok", external_denied=True)
+    assert s["who"]["text"].startswith(f"Everyone signed in to {INSTANCE}")
+    assert s["ok"] is True  # nobody anonymous, so no anonymous warning
+
+
+def test_public_snapshot_softens_the_anonymous_warning():
+    s = _summary("public", "shared_ok", public_snapshot=True)
+    assert "last stored snapshot" in s["checks"][0]["text"]
+
+
+def test_shared_without_an_account_or_with_a_revoked_one_is_a_danger():
+    missing = _summary("groups", "shared_ok", account_name=None, account_audience_names=None)
+    assert missing["data"]["text"] == "Same numbers for everyone, but no technical account is chosen yet."
+    assert missing["checks"][0]["tone"] == "danger"
+    revoked = _summary("groups", "shared_ok", account_audience_names=None)
+    assert "no longer allowed to back artifacts" in revoked["data"]["text"]
+    assert revoked["checks"][0]["tone"] == "danger"
+
+
+def test_an_account_that_serves_everyone_says_so():
+    s = _summary("everyone", "shared_ok", account_serves_everyone=True)
+    assert s["data"]["text"].endswith("That account may serve everyone.")
+
+
+def test_a_plain_reader_is_not_shown_the_account_or_the_check():
+    s = _summary("groups", "shared_exceeded", viewer_level="read", viewer_is_owner=False)
+    assert s["data"]["text"] == "Same numbers for everyone, fetched with a technical account."
+    assert s["checks"] == [] and s["ok"] is None
+
+
+def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(monkeypatch):
+    """The gatherer resolves the gap with `uncovered_groups` — the same
+    comparison `audience_covers` enforces on every data call."""
+    from app.artifacts import reach_summary
+    from src.artifacts import audience
+
+    class _Users:
+        def get_by_id(self, user_id):
+            return {"id": user_id, "name": "svc-finance"}
+
+        def artifact_audience(self, user_id):
+            return ["g_fin"]
+
+    class _Groups:
+        def list_all(self):
+            return [{"id": "g_fin", "name": "Finance"}, {"id": "g_sales", "name": "Sales"}]
+
+    class _Svc:
+        def share_group_ids(self, publication_id):
+            return ["g_fin", "g_sales"]
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _Groups())
+    monkeypatch.setattr(audience, "everyone_group_id", lambda: "g_everyone")
+    monkeypatch.setattr("app.instance_config.publications_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: INSTANCE)
+
+    pub = {
+        "id": "pub_1",
+        "owner_user_id": "u1",
+        "visibility": "instance",
+        "instance_audience": "shared",
+        "password_hash": None,
+        "data_mode": "shared",
+        "data_identity_user_id": "svc1",
+    }
+    s = reach_summary.reach_summary_for(
+        pub,
+        svc=_Svc(),
+        viewer_id="u1",
+        level="owner",
+        owner_label="Alice",
+        shared_with=[{"name": "Finance", "level": "read"}, {"name": "Sales", "level": "read"}],
+        data_settings={"data_mode": "shared", "data_identity_user_id": "svc1"},
+    )
+    assert s["data"]["text"].endswith("That account may serve: Finance.")
+    assert s["ok"] is False
+    assert s["checks"][0]["text"].startswith("Sales can open this artifact but the account may not serve Sales")
