@@ -5162,7 +5162,13 @@ class GraphPgRepository:
         if subject_kind == "fact":
             probe_sql = "natural_keys @> CAST(:probe AS JSONB)"
             probe = json.dumps({"aliases": [natural_key_probe]})
-            live_table = "facts"
+            # `nodes`, never the `facts` compatibility VIEW: that view exists
+            # only to carry the OUTGOING image through a rolling recreate and
+            # is dropped a release later. This repository is the incoming
+            # image; reading its own compatibility view would work today and
+            # fail the moment the view goes, taking correction re-attachment
+            # — a legal-hold path — down with it.
+            live_table = "nodes"
         else:
             probe_sql = "natural_keys = CAST(:probe AS JSONB)"
             probe = json.dumps(natural_key_probe)

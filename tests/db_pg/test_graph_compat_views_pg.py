@@ -100,3 +100,110 @@ def test_a_write_through_the_old_name_lands_in_the_new_table(pg_engine_with_sche
         conn.execute(sa.text("INSERT INTO facts (id, type) VALUES ('f_lands','org')"))
     with pg_engine_with_schema.connect() as conn:
         assert conn.execute(sa.text("SELECT type FROM nodes WHERE id = 'f_lands'")).scalar() == "org"
+
+
+# ── the incoming image must not need its own compatibility views ───────────
+
+
+_COMPAT_VIEWS = (
+    "facts",
+    "fact_aliases",
+    "fact_alias_sources",
+    "fact_collection_stats",
+    "fact_collection_membership",
+    "fact_collection_type_counts",
+    "facts_ingest_runs",
+)
+
+
+def test_the_repository_works_with_every_compatibility_view_dropped(pg_engine_with_schema):
+    """The views carry the OUTGOING image through a rolling recreate. This
+    repository is the INCOMING image, so it must never read one.
+
+    Live review finding: `_reattach_correction` built its SQL with
+    `live_table = "facts"` — the view, not `nodes`. It worked, because the
+    view exists today, and would have failed the release the view is dropped,
+    taking correction re-attachment (a legal-hold path, spec §3) with it. A
+    grep cannot catch that class: `"facts"` is also a legitimate config key,
+    a response key and a SharePoint state kind elsewhere in this repo. So the
+    check is behavioural — drop every view and exercise the repository.
+    """
+    import sqlalchemy as sa
+
+    from src.repositories.graph_pg import GraphPgRepository
+
+    with pg_engine_with_schema.begin() as conn:
+        for view in _COMPAT_VIEWS:
+            conn.execute(sa.text(f"DROP VIEW IF EXISTS {view} CASCADE"))
+
+    repo = GraphPgRepository(pg_engine_with_schema)
+    caller = {"id": "compat_probe", "email": "compat_probe@test.com"}
+
+    # FK prerequisites for a claim, seeded directly (this test is about the
+    # views, not about the Collections write path).
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, name) VALUES ('u_compat','u@test.com','U') "
+                    "ON CONFLICT DO NOTHING")
+        )
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) "
+                    "VALUES ('col_compat','compat','Compat','u_compat') ON CONFLICT DO NOTHING")
+        )
+        conn.execute(
+            sa.text("INSERT INTO corpus_files (id, corpus_id, filename, sha256) "
+                    "VALUES ('cf_compat','col_compat','cf_compat.md','sha_compat') ON CONFLICT DO NOTHING")
+        )
+
+    node_id = repo.create_node(type="engagement", natural_key="engagement:compat-probe")
+    repo.add_claim(
+        fact_id=node_id,
+        corpus_file_id="cf_compat",
+        corpus_id="col_compat",
+        file_sha256="sha_compat",
+        quote="The compatibility probe exists.",
+    )
+
+    # Reads. A domain refusal (SubjectNotFound — this caller holds no grant)
+    # is a PASS: it proves the SQL ran. Only a MISSING RELATION fails, which
+    # is exactly "the repository read one of its own compatibility views".
+    def _touches_no_view(label, fn, *args, **kwargs):
+        import psycopg
+        import sqlalchemy as sa_exc
+
+        try:
+            fn(*args, **kwargs)
+        except sa_exc.exc.ProgrammingError as exc:  # pragma: no cover - the failure path
+            if isinstance(exc.orig, psycopg.errors.UndefinedTable):
+                raise AssertionError(
+                    f"{label} reads a compatibility view: {str(exc.orig).splitlines()[0]}"
+                ) from exc
+            raise
+        except Exception:
+            pass  # a domain-level refusal still proves the statement executed
+
+    _touches_no_view("search", repo.search, caller, type="engagement")
+    _touches_no_view("claims", repo.claims, caller, node_id)
+    _touches_no_view("count_visible_nodes_by_type", repo.count_visible_nodes_by_type, caller)
+    _touches_no_view("count_visible_edges_by_type", repo.count_visible_edges_by_type, caller)
+
+    # the path the finding was actually about
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id="f_gone_missing",
+        natural_keys={"aliases": ["engagement:compat-probe"]},
+        verdict="restricted",
+        reason="probe",
+        decided_by="tester",
+    )
+    with pg_engine_with_schema.begin() as conn:
+        reattached = repo._reattach_correction(
+            conn,
+            subject_kind="fact",
+            subject_id=node_id,
+            natural_key_probe="engagement:compat-probe",
+        )
+    assert reattached is not None, (
+        "correction re-attachment found nothing with the views dropped — it is reading a view"
+    )
+    assert reattached["verdict"] == "restricted"
