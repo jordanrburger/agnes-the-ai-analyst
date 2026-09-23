@@ -37,7 +37,7 @@
 | `web/playwright.config.ts` | Create. The deterministic rendering contract (viewport, reduced motion, locale, timezone), projects, reporters, output dirs. |
 | `web/gates/serve.sh` | Create. `start`/`stop`/`url` for the dev-mode `uvicorn` the gates run against; waits on `/api/health`. |
 | `web/gates/lib/manifest.ts` | Create. Loads `pages.json` and (optionally) `spa-routes.json`; typed accessors. |
-| `web/gates/lib/render.ts` | Create. `preparePage` (clock, masks), `settle`, `capture` (full-page PNG buffer), `assertAuthenticated`. |
+| `web/gates/lib/render.ts` | Create. `preparePage` (clock + masks, once per page — the clock can only be installed once), `settle`, `capture` (full-page PNG buffer), `assertAuthenticated`. |
 | `web/gates/lib/compare.ts` | Create. `comparePng` with size padding; returns `diffRatio` and the diff PNG. |
 | `web/gates/parity.spec.ts` | Create. Selftest mode (every page vs itself) and legacy mode (`<path>` vs `/_legacy<path>` for `spa: true` routes). |
 | `web/gates/lib/allowlist.ts` | Create. Allowlist load/save, key derivation, stale-entry detection, record mode. |
@@ -528,7 +528,7 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `preparePage(page, entry, manifest)`, `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry)`; optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>`, referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `preparePage(page, entry, manifest)` (idempotent per page: the clock is installed on the first call only), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry)`; optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>`, referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -593,8 +593,17 @@ import type { Manifest, PageEntry } from './manifest';
 
 const DEFAULT_SETTLE_MS = 300;
 
-/** Install the fixed clock and the mask stylesheet hook before navigation. */
+/** Pages already carrying the fixed clock and the mask hook. Playwright installs a clock into a
+ *  page ONCE — a second `page.clock.install` on the same page throws — and both `selftest` and
+ *  `legacy` render twice on one page, so `preparePage` must be a no-op the second time. */
+const prepared = new WeakSet<Page>();
+
+/** Install the fixed clock and the mask stylesheet hook before the FIRST navigation on a page;
+ *  a no-op on every later call for the same page (both renders of a comparison share one page,
+ *  and they share one `entry`, so the masks are the same too). */
 export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+  if (prepared.has(page)) return;
+  prepared.add(page);
   await page.clock.install({ time: GATE_CLOCK });
   const masks = [...manifest.globalMasks, ...entry.masks];
   if (masks.length > 0) {

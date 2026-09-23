@@ -88,7 +88,7 @@ Plan C ends with a measurement, not with a broader commitment. The pilot exists 
 |---|---|---|---|---|
 | 1 | Cost to the first route | Calendar days and PRs from the Task 3 branch to the Task 6 flip, plus review rounds until each PR is clean | `docs/frontend-spa.md` → *Pilot scorecard* (Task 7 creates the file) | Informational; it is the baseline for #2 |
 | 2 | Cost per typical page | Same units, measured on the **second** migrated page (the first page of *What comes after Plan C* item 1), when shell, client and gates already exist | Same scorecard | ≤ 1 agent-day including review, or the wave stops |
-| 3 | Quality: React vs. legacy | `@keboola/validate-ui` score (0–100, per axis: runtime health, a11y, visual brand) and the axe serious/critical count for `/admin/knowledge-digests` vs. `/_legacy/admin/knowledge-digests`, both rendered from the same `web/gates/serve.sh` instance. A one-off run for the gate; item 6 below makes it a CI job | Same scorecard, one column per twin | React ≥ legacy on every axis; a11y count not higher |
+| 3 | Quality: React vs. legacy | `@keboola/validate-ui` score (0–100, per axis: runtime health, a11y, visual brand) and the axe violation count (Plan B's WCAG 2.1 AA tag set, no impact filter) for `/admin/knowledge-digests` vs. `/_legacy/admin/knowledge-digests`, both rendered from the same `web/gates/serve.sh` instance. A one-off run for the gate; item 6 below makes it a CI job | Same scorecard, one column per twin | React ≥ legacy on every axis; a11y count not higher |
 | 4 | Agentic throughput | Per PR: review rounds until clean, findings from `/agnes-review` and from the PR's automated review, tests added. Compared with the median of the last 20 merged PRs that touched `app/web/` (`gh api`) | Same scorecard | Rounds and findings per PR not above the Jinja median; tests per page > 0 (the Jinja pages ship 0) |
 
 Two evaluations, not one:
@@ -442,7 +442,7 @@ git commit -m "feat(api): typed response models for knowledge digests"
 **Interfaces:**
 - Consumes (Plan A): `from app.branding import brand_spa_tokens_css, get_brand` — `brand_spa_tokens_css(brand) -> str` returns `""` when the brand carries no tokens.
 - Consumes (router.py): `_build_context(request, user=None, conn=_CONN_UNSET, **extra) -> dict` :948, `_get_or_mint_web_csrf(request) -> str` :8263, `_set_web_csrf_cookie(response, request, token) -> None` :8274, `templates` :152.
-- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `asset_tags`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
+- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `dev_server_origin`, `asset_tags`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
   `{"user": {"id": str|null, "email": str|null, "name": str|null, "is_admin": bool}, "csrf_token": str, "instance": {"name": str}, "route": str, "routes": [{"path": str, "spa": bool}, ...]}`.
 
 - [ ] **Step 1: Write `app/web/spa.py`**
@@ -471,6 +471,13 @@ Design constraints:
 - Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
   app/web/router.py, not here) so the parity gates have a reference rendering.
 - A missing bundle renders a visible ``role="alert"`` message, never a 500.
+- ``AGNES_SPA_DEV_SERVER`` is accepted only as a bare http(s) origin
+  (``dev_server_origin``). It is written into an inline ``<script>`` as a JSON
+  string literal (HTML entities do not decode inside ``<script>``, so HTML
+  escaping would protect nothing there) and into ``src`` attributes
+  HTML-escaped; a value with a quote, a path, a query, userinfo or a
+  non-http scheme is refused with a warning and the shell serves the built
+  bundle instead.
 """
 
 from __future__ import annotations
@@ -478,9 +485,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Final
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -555,22 +564,48 @@ def read_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_DEV_ORIGIN_NETLOC: Final = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$")
+
+
+def dev_server_origin(value: str) -> str | None:
+    """``scheme://host[:port]`` when ``value`` is exactly that, else ``None``.
+
+    Accepted: ``http``/``https``, a hostname or bracketed IPv6 literal, an optional port,
+    an optional trailing slash. Refused: any path, query, fragment, userinfo, or a
+    character outside that alphabet — the origin is interpolated into the SPA shell
+    and this is the whole allow-list.
+    """
+    parts = urlsplit(value.strip())
+    if parts.scheme not in ("http", "https") or not _DEV_ORIGIN_NETLOC.match(parts.netloc):
+        return None
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
-        base = str(escape(dev_server.rstrip("/"))) + SPA_PUBLIC_BASE
-        # The React refresh preamble must run before @vite/client (Vite's own rule).
-        return Markup(
-            "<script type=\"module\">"
-            f"import RefreshRuntime from '{base}@react-refresh';"
-            "RefreshRuntime.injectIntoGlobalHook(window);"
-            "window.$RefreshReg$ = () => {};"
-            "window.$RefreshSig$ = () => (type) => type;"
-            "window.__vite_plugin_react_preamble_installed__ = true;"
-            "</script>"
-            f'<script type="module" src="{base}@vite/client"></script>'
-            f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
-        )
+        origin = dev_server_origin(dev_server)
+        if origin is None:
+            log.warning("%s is not a plain http(s) origin; ignoring it and serving the built bundle", DEV_SERVER_ENV)
+        else:
+            base = origin + SPA_PUBLIC_BASE
+            # The React refresh preamble must run before @vite/client (Vite's own rule). The URL is a
+            # JS string literal, so it is emitted with json.dumps — HTML entities are NOT decoded
+            # inside <script>, so escape() would neither protect nor round-trip it there. The
+            # attribute values below are HTML-escaped, as attribute values should be.
+            return Markup(
+                '<script type="module">'
+                f"import RefreshRuntime from {json.dumps(base + '@react-refresh')};"
+                "RefreshRuntime.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$ = () => {};"
+                "window.$RefreshSig$ = () => (type) => type;"
+                "window.__vite_plugin_react_preamble_installed__ = true;"
+                "</script>"
+                f'<script type="module" src="{escape(base)}@vite/client"></script>'
+                f'<script type="module" src="{escape(base)}{SPA_ENTRY}"></script>'
+            )
     entry = (manifest or {}).get(SPA_ENTRY)
     if not entry:
         log.warning("SPA bundle missing: no %s in %s", SPA_ENTRY, MANIFEST_PATH)
@@ -756,6 +791,7 @@ The SPA route shares method + path with the legacy one, so the existing key cove
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -818,6 +854,35 @@ def test_asset_tags_dev_server_has_preamble_before_client() -> None:
     html = str(spa.asset_tags(None, dev_server="http://localhost:5173/"))
     assert html.index("@react-refresh") < html.index("@vite/client") < html.index("src/main.tsx")
     assert "http://localhost:5173/static/spa/@vite/client" in html
+    assert 'from "http://localhost:5173/static/spa/@react-refresh";' in html  # a JSON string literal, not '…'
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("https://dev.example.com:8443/", "https://dev.example.com:8443"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+        ("localhost:5173", None),  # no scheme
+        ("ftp://localhost:5173", None),
+        ("javascript:alert(1)", None),
+        ("http://localhost:5173/static?x=1", None),  # path/query: the shell owns the path
+        ("http://user:pw@localhost:5173", None),  # userinfo
+        ("http://localhost:5173'; alert(1); '", None),  # the quote that would end a naive literal
+        ("http://a<b:5173", None),
+    ],
+)
+def test_dev_server_origin(value: str, expected: str | None) -> None:
+    assert spa.dev_server_origin(value) == expected
+
+
+@pytest.mark.parametrize("bad", ["http://localhost:5173'; alert(1); '", "http://localhost:5173/x?y", "javascript:alert(1)"])
+def test_asset_tags_refuses_non_origin_dev_server(bad: str, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.web.spa"):
+        html = str(spa.asset_tags(None, dev_server=bad))
+    assert 'role="alert"' in html  # fell through to the (missing) manifest, nothing interpolated
+    assert "alert(1)" not in html and "/x?y" not in html
+    assert "AGNES_SPA_DEV_SERVER is not a plain http(s) origin" in caplog.text
 
 
 def test_asset_tags_missing_bundle_is_visible_alert() -> None:
@@ -1285,17 +1350,44 @@ createRoot(mount).render(
 import '@testing-library/jest-dom/vitest'
 ```
 
-- [ ] **Step 9: `web/src/spa-routes.test.ts` — the route list is well-formed**
+- [ ] **Step 9: `web/src/spa-routes.test.ts` — the route list is well-formed and owns the file routes**
 
 ```ts
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import manifest from '../spa-routes.json'
+
+/** Full paths of the generated file routes: the keys of `FileRoutesByFullPath` in routeTree.gen.ts.
+ *  Read as text rather than imported — importing the generated module would pull every route
+ *  component (and its CSS) into this unit test, and the interface is the plugin's stable output. */
+function generatedRoutePaths(): string[] {
+  const src = readFileSync(fileURLToPath(new URL('./routeTree.gen.ts', import.meta.url)), 'utf8')
+  const block = src.match(/interface FileRoutesByFullPath \{([\s\S]*?)\n\}/)
+  expect(block, 'routeTree.gen.ts has no FileRoutesByFullPath block — run pnpm --dir web build').not.toBeNull()
+  return [...block![1]!.matchAll(/^\s+'(\/[^']*)':/gm)].map((m) => m[1]!)
+}
 
 describe('web/spa-routes.json', () => {
   it('every path starts with / and is unique', () => {
     const paths = manifest.routes.map((r) => r.path)
     for (const p of paths) expect(p.startsWith('/')).toBe(true)
     expect(new Set(paths).size).toBe(paths.length)
+  })
+
+  // Route ownership (spec §5): the server-owned list and the generated client routes agree.
+  // A `spa: false` entry MAY lack a file route (the page is listed but not yet built — Task 4 and
+  // Task 5 both pass through that state); the other two directions are errors.
+  it('every generated file route has an entry in spa-routes.json', () => {
+    const listed = new Set(manifest.routes.map((r) => r.path))
+    const orphans = generatedRoutePaths().filter((p) => !listed.has(p))
+    expect(orphans, 'file route(s) under web/src/routes/ with no web/spa-routes.json entry').toEqual([])
+  })
+
+  it('every spa:true entry has a generated file route', () => {
+    const generated = new Set(generatedRoutePaths())
+    const unbuilt = manifest.routes.filter((r) => r.spa && !generated.has(r.path)).map((r) => r.path)
+    expect(unbuilt, 'spa:true path(s) the bundle cannot render — add the file route before flipping').toEqual([])
   })
 })
 ```

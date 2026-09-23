@@ -58,7 +58,8 @@ Success criteria, all machine-checked:
 
 1. Every migrated page passes the visual-parity gate against its legacy
    rendering at the reviewed tolerance for that page (Plan B) and the
-   accessibility gate (no serious/critical axe violations).
+   accessibility gate (no axe violation from the WCAG 2.1 AA tag set outside
+   the page's shrink-only allowlist, whatever axe's `impact` says).
 2. Every API route the SPA calls has a Pydantic `response_model`; the SPA's
    client is generated from the committed OpenAPI snapshot; the count of
    untyped routes can only shrink (Plan A ratchet).
@@ -206,10 +207,12 @@ Why it fits the gradual replacement, despite the concern that a
   no client-side ambiguity to resolve, so any router works; the question is
   which one gives the best type safety and the least custom glue.
 - The generated `routeTree.gen.ts` is a machine-readable list of client routes.
-  `web/src/spa-routes.test.ts` asserts the set of route paths equals the set in
-  `web/spa-routes.json`, so a route added on one side without the other fails
-  CI. React Router's config-object routes can be checked the same way, but only
-  after hand-maintaining a parallel list.
+  `web/src/spa-routes.test.ts` reads its `FileRoutesByFullPath` keys and asserts
+  two directions: every generated route has an entry in `web/spa-routes.json`,
+  and every `spa: true` entry has a generated route (a `spa: false` entry may
+  still lack one — listed, not yet built). A route added on one side without
+  the other fails CI. React Router's config-object routes can be checked the
+  same way, but only after hand-maintaining a parallel list.
 - Search-param and path-param typing (`validateSearch` with zod) removes a
   whole class of the tracker's "wrong field name" bugs on list/filter pages.
 - The company UI monorepo already uses TanStack Router in its boilerplate and
@@ -296,9 +299,11 @@ locally against `uvicorn` on `:8000`.
   registered only for paths listed in `web/spa-routes.json`) and `<path>` and
   compares with the per-page `maxDiffRatio` from `web/gates/pages.json`. The
   tolerance is a reviewed number in a reviewed file, never a flag.
-- **Accessibility** (`@axe-core/playwright`). Serious/critical violations fail;
-  a shrink-only allowlist `web/gates/a11y-allowlist.json` records today's debt
-  per page.
+- **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
+  wcag21aa`). Every violation in that tag set fails, regardless of axe's
+  `impact` — impact is recorded on each finding for triage, never used as a
+  filter (Plan B, Task 4 is the authoritative policy); a shrink-only allowlist
+  `web/gates/a11y-allowlist.json` records today's debt per page.
 - **Design-system validation** (`@keboola/validate-ui` scoring the served URL)
   runs advisory (`continue-on-error: true`) on every route in the manifest,
   Jinja and SPA alike — the legacy scores are the baseline a migrated page is
@@ -357,8 +362,10 @@ locally against `uvicorn` on `:8000`.
 - `config/brands/agnes-paper.json` is **generated** from `design-tokens.css`
   by `scripts/brand_from_tokens.py` and a test asserts the round trip, so the
   default brand cannot drift from today's look.
-- `app/branding.py` resolves the active brand (`instance.brand_file` →
-  `AGNES_BRAND_FILE` → bundled default), and emits two CSS blocks:
+- `app/branding.py` resolves the active brand (`AGNES_BRAND_FILE` env →
+  `instance.brand_file` → bundled default; the environment wins over
+  `instance.yaml` exactly as for every other knob in `docs/CONFIGURATION.md`,
+  and Plan A Task 3 implements this order), and emits two CSS blocks:
   `brand_css_overrides()` for legacy pages (`--ds-*`; the legacy `theme:` keys
   in `instance.yaml` keep winning, so existing operators see no change) and
   `brand_spa_tokens()` for the SPA root (§9). `shell` maps to `nav_style`

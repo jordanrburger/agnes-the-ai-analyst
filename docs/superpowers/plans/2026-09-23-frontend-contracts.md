@@ -1662,9 +1662,12 @@ def test_untyped_routes_extracts_success_json_schema_only(mod):
             "/api/d": {"delete": {"responses": {"204": {"description": "gone"}}}},
             "/home": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {}}}}}}},
             "/api/e": {"parameters": [], "put": {"responses": {"200": {"content": {"application/json": {"schema": {"type": "object"}}}}}}},
+            # 202 Accepted is a success response with a payload the client has to read (a job id) — in scope.
+            "/api/f": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {}}}}}}},
+            "/api/g": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/JobAccepted"}}}}}}},
         }
     }
-    assert mod.untyped_routes(spec) == ["GET /api/a", "PUT /api/e"]
+    assert mod.untyped_routes(spec) == ["GET /api/a", "POST /api/f", "PUT /api/e"]
 
 
 def test_snapshot_matches_openapi_snapshot(mod):
@@ -1708,7 +1711,8 @@ Key responsibilities:
 - Read the committed OpenAPI snapshot (tests/snapshots/openapi.json — never the
   live app, so the result is reproducible without building it) and print one
   ``METHOD /path`` line per /api/ operation whose first success response
-  (200 or 201) has an ``application/json`` schema that says nothing:
+  (200, 201 or 202 — an accepted-but-asynchronous payload is a client
+  contract too) has an ``application/json`` schema that says nothing:
   ``{}``, a bare ``{"type": "object"}`` with no ``properties`` and no typed
   ``additionalProperties``, or an array of such.
 - ``--write`` stores the list in tests/snapshots/untyped_api_routes.txt; the
@@ -1734,7 +1738,7 @@ OPENAPI_PATH = REPO_ROOT / "tests" / "snapshots" / "openapi.json"
 SNAPSHOT_PATH = REPO_ROOT / "tests" / "snapshots" / "untyped_api_routes.txt"
 
 _METHODS = ("get", "post", "put", "patch", "delete")
-_SUCCESS = ("200", "201")
+_SUCCESS = ("200", "201", "202")
 _TYPED_KEYS = ("$ref", "properties", "anyOf", "oneOf", "allOf", "enum")
 
 
