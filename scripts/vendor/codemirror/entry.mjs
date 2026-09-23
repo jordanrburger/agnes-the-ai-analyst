@@ -6,8 +6,8 @@
 //
 // Built by ./build.sh, which pins every version. See
 // app/web/static/vendor/LICENSES.md for the recipe and the checksum.
-export { EditorState, EditorSelection } from "@codemirror/state";
-export { EditorView, keymap, Decoration, ViewPlugin, placeholder } from "@codemirror/view";
+export { EditorState, EditorSelection, StateField } from "@codemirror/state";
+export { EditorView, keymap, Decoration, placeholder } from "@codemirror/view";
 export { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 export { syntaxTree, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 // `markdownLanguage` as well as `markdown`, because `markdown()` defaults to

@@ -567,6 +567,16 @@ _ISSUE_ATTACHMENT_REASON = (
 )
 
 
+_ISSUE_UPLOAD_REASON = (
+    "a file a reporter attached to their own comment: POST takes the raw bytes with an explicit "
+    "content type (which is what stands in for a CSRF token — see the route's docstring) and GET "
+    "streams them back for the browser to draw in the thread, so neither has a JSON analogue for "
+    "MCP. Nor is there anything for a CLI to do with it: the surface that picks the files is the "
+    "reply box, the id is minted by the POST, and the thread that carries them is already "
+    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON)"
+)
+
+
 _AUTHORING_SUGGESTIONS_REASON = (
     "Authoring-studio suggestion queue (v80) — web-form/admin-moderation flow. "
     "Non-admins submit a proposed create payload from the /admin/studio/{domain} "
@@ -1339,6 +1349,9 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
     "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,
+    # The engine-backed half of the same builder: parses the session reply the
+    # page already holds, writes nothing — web-page-only for the same reason.
+    "/api/agents/{agent_id}/builder/engine-reply": _AGENTS_BUILDER_TURN_REASON,
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
@@ -2450,6 +2463,8 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
     "/api/issues/{issue_id}/attachments/{attachment_id}": _ISSUE_ATTACHMENT_REASON,
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": _ISSUE_UPLOAD_REASON,
+    "/api/issues/{issue_id}/uploads/{upload_id}": _ISSUE_UPLOAD_REASON,
     # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
     # (`agnes admin conversations export`), MCP-exempt by design: it is a
     # bulk, admin-only pull of OTHER users' full conversation content (every

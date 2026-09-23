@@ -548,8 +548,10 @@
   </section>
 
   <!-- Feature flags — read-only inventory (#1022). A flag is editable in
-       the UI only if its config section is registered as editable (currently
-       guardrails and library); all others must be set via their env var or
+       the UI only if its config section is registered as editable
+       (`app/api/admin.py::_EDITABLE_SECTIONS` — roughly twenty sections,
+       both the static list and every switch-derived one); a flag whose
+       section is not in that set must be set via its env var or
        instance.yaml. This panel is display-only, fed by the `feature_flags`
        block in GET /api/admin/server-config. -->
   <section class="cfg-section" id="feature-flags-section">
@@ -560,9 +562,9 @@
           Every flag registered in <code>app/switches.py</code>,
           resolved <strong>env var &gt; instance.yaml &gt; default</strong>
           (see <code>docs/feature-flags.md</code>). Read-only summary — a flag
-          is editable in the UI only if its config section appears above
-          (currently <strong>guardrails</strong> and <strong>library</strong>);
-          others must be set via their env var or instance.yaml directly.
+          is editable in the UI only if its config section is one of the
+          roughly twenty editable sections above; a flag whose section is not
+          among them must be set via its env var or instance.yaml directly.
           <strong>Effect</strong> shows what a change to that flag actually
           does: <strong>live</strong> applies on save, <strong>restart</strong>
           needs the app bounced, <strong>deploy</strong> is set by the
@@ -666,7 +668,7 @@ const SECTION_META = {
   },
   features: {
     title: "Features",
-    help: "Stack membership mode — off (default): the subscribe model, required plus subscribed grants only; on: auto-membership, every granted resource lands in the stack immediately. The three *_enabled keys re-expose surfaces the admin cleanup hid, all off by default: news_enabled (the /admin/news editor, the /news reader and the /home \"What's new\" strip), knowledge_digests_enabled (the /admin/knowledge-digests page only — the API, CLI and scheduler job keep running either way), contribute_skill_enabled (the paste-a-SKILL.md publish page; the Library's skill builder is the supported path).",
+    help: "Stack membership mode — on (default since Wave 0, 2026-08): auto-membership, every granted resource lands in the stack immediately; off: the classic subscribe model, required plus subscribed grants only (always wins when explicitly set). The three *_enabled keys re-expose surfaces the admin cleanup hid, all off by default: news_enabled (the /admin/news editor, the /news reader and the /home \"What's new\" strip), knowledge_digests_enabled (the /admin/knowledge-digests page only — the API, CLI and scheduler job keep running either way), contribute_skill_enabled (the paste-a-SKILL.md publish page; the Library's skill builder is the supported path).",
   },
   access_policies: {
     title: "Access policies",
