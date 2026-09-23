@@ -1976,6 +1976,14 @@ extraction:
     # closed most first-attempt failures — which is exactly why this ships
     # off rather than on.)
     #
+    # A single connection can override this — see
+    # `config.extraction.facts.cache_user_turn` on the connection row,
+    # PATCH /api/admin/sharepoint/connections/{id}/extraction/facts-config
+    # or `agnes admin sharepoint facts-config --cache-user-turn` — which is
+    # the point: the break-even is PER CONNECTION, so a fleet mixing a
+    # 40%-retry connection with a 5% one would otherwise charge the second
+    # to pay for the first.
+    #
     # It is also forced off, whatever is set here, when `retry_mode: off`:
     # nothing can ever re-send the prefix, so the write would be paid on
     # every document and never read. That is arithmetic, not policy.

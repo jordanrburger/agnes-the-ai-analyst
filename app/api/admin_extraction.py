@@ -2154,6 +2154,13 @@ class FactsConfigPatch(BaseModel):
     #: `vertex` — harmless (accepted, stored, resolved, simply unused) on a
     #: connection pinned to (or inheriting) `anthropic`.
     vertex_region: Optional[str] = None
+    #: `cache_user_turn` follows the same PRESENT-in-body convention as
+    #: `transport`/`provider`/`vertex_region`: `true`/`false` sets the
+    #: override, an explicit `null` clears it, omitting it leaves it alone.
+    #: Per-connection because its break-even is — the 1.25x cache write is
+    #: paid per document and the 0.1x read only on a retried one, so it
+    #: pays exactly on a connection whose own retry rate clears 27.8%.
+    cache_user_turn: Optional[bool] = None
 
 
 @router.patch("/connections/{connection_id}/extraction/facts-config")
@@ -2215,6 +2222,7 @@ def patch_extraction_facts_config(
         resolve_provider,
         resolve_retry_mode,
         resolve_transport,
+        resolve_user_turn_cache,
         resolve_vertex_region,
     )
 
@@ -2235,6 +2243,7 @@ def patch_extraction_facts_config(
             status_code=422,
             detail=f"provider must be one of {sorted(_VALID_PROVIDERS)} or null (to clear the override)",
         )
+    cache_user_turn_given = "cache_user_turn" in body.model_fields_set
     vertex_region_given = "vertex_region" in body.model_fields_set
     if (
         vertex_region_given
@@ -2294,6 +2303,11 @@ def patch_extraction_facts_config(
             facts_cfg.pop("provider", None)
         else:
             facts_cfg["provider"] = body.provider
+    if cache_user_turn_given:
+        if body.cache_user_turn is None:
+            facts_cfg.pop("cache_user_turn", None)
+        else:
+            facts_cfg["cache_user_turn"] = bool(body.cache_user_turn)
     if vertex_region_given:
         if body.vertex_region is None:
             facts_cfg.pop("vertex_region", None)
@@ -2310,6 +2324,10 @@ def patch_extraction_facts_config(
     provider_value, provider_source = resolve_provider(updated)
     effective_provider, effective_provider_source = resolve_effective_provider(updated)
     vertex_region_value, vertex_region_source = resolve_vertex_region(updated)
+    # Resolved with the retry mode this same call just settled: the
+    # breakpoint is arithmetic-disabled under `retry_mode: off`, so the
+    # response must not advertise it as on.
+    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated)
 
     # More than the fallback middleware can say (it sees only path params
     # and the response status, never the body) — the VALUE an admin set or
@@ -2326,6 +2344,9 @@ def patch_extraction_facts_config(
             "transport": body.transport if transport_given else "(untouched)",
             "transport_resolved": transport_value,
             "transport_source": transport_source,
+            "cache_user_turn": body.cache_user_turn if cache_user_turn_given else "(untouched)",
+            "cache_user_turn_resolved": cache_user_turn_value,
+            "cache_user_turn_source": cache_user_turn_source,
             "provider": body.provider if provider_given else "(untouched)",
             "provider_resolved": provider_value,
             "provider_source": provider_source,
@@ -2347,6 +2368,7 @@ def patch_extraction_facts_config(
             "effective_source": effective_provider_source,
         },
         "vertex_region": {"value": vertex_region_value, "source": vertex_region_source},
+        "cache_user_turn": {"value": cache_user_turn_value, "source": cache_user_turn_source},
     }
 
 

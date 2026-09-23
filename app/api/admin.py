@@ -881,7 +881,21 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 # `docs/superpowers/specs/` for the flag-consolidation note. `extraction`
 # itself carries no switch of its own; it stays a `_STATIC_EDITABLE_SECTIONS`
 # entry purely for its remaining schedule/timeout_s/crawler/anonymization config.
-_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = ()
+#: Leaves of the `extraction` section whose EFFECTIVE value is decided by an
+#: environment variable rather than by `instance.yaml` + this endpoint's
+#: writable overlay. A save that touches one is refused (409
+#: `field_locked_by_deployment`) instead of being stored and then silently
+#: ignored at runtime — see `_validate_extraction_section` below.
+#:
+#: `extraction.facts.cache_user_turn` resolves through
+#: `app.instance_config.feature_enabled`, whose order is env > overlay >
+#: default, so a deployment setting AGNES_EXTRACTION_FACTS_CACHE_USER_TURN
+#: wins over anything saved here. It is the first entry because it is the
+#: first knob to be BOTH env-readable and editable here; its siblings are
+#: one or the other.
+_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),
+)
 
 _EXTRACTION_TIMEOUT_MIN = 60
 _EXTRACTION_TIMEOUT_MAX = 86400  # 24h

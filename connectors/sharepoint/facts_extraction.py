@@ -1422,8 +1422,23 @@ def _user_turn_cache_enabled() -> bool:
     )
 
 
-def resolve_user_turn_cache(retry_mode: str) -> Tuple[bool, str]:
-    """``(enabled, source)`` for a PASS's user-turn cache breakpoint.
+def resolve_user_turn_cache(retry_mode: str, connection: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+    """``(enabled, source)`` for a PASS's user-turn cache breakpoint — a
+    per-connection override first, the instance-level
+    :func:`_user_turn_cache_enabled` otherwise.
+
+    Per-connection because the break-even is per-connection: this lever
+    pays exactly when a connection's OWN retry rate clears 27.8%, and a
+    fleet mixes a 40%-retry connection with a 5% one. An instance-wide
+    setting would charge the second to pay for the first, which is the
+    opposite of the decision this knob exists to let an operator make.
+    The override lives at ``connection.config.extraction.facts.
+    cache_user_turn``, beside ``retry_mode`` / ``transport`` / ``provider``
+    / ``vertex_region`` (:func:`resolve_retry_mode`).
+
+    ``source`` is ``"connection"`` (the override won), ``"config"`` (the
+    instance setting won), ``"invalid"`` (a connection value was set but is
+    not a boolean — ignored and logged) or ``"retry_mode_off"``.
 
     Forced OFF, whatever the configuration says, when ``retry_mode`` is
     ``off``: the breakpoint's only payer is a corrective retry re-sending
@@ -1439,8 +1454,23 @@ def resolve_user_turn_cache(retry_mode: str) -> Tuple[bool, str]:
     the write would be certain and the read would not, which moves the
     break-even by an unknown amount rather than a measurable one.
     """
-    if not _user_turn_cache_enabled():
-        return False, "config"
+    source = "config"
+    enabled = _user_turn_cache_enabled()
+    if connection:
+        raw = (((connection.get("config") or {}).get("extraction") or {}).get("facts") or {}).get("cache_user_turn")
+        if raw is not None:
+            if isinstance(raw, bool):
+                enabled, source = raw, "connection"
+            else:
+                logger.warning(
+                    "facts extraction: connection %s config.extraction.facts.cache_user_turn=%r is not a "
+                    "boolean — falling back to the instance setting",
+                    connection.get("id"),
+                    raw,
+                )
+                source = "invalid"
+    if not enabled:
+        return False, source
     if retry_mode == "off":
         logger.info(
             "facts extraction: extraction.facts.cache_user_turn is on but retry_mode=off — "
@@ -1448,7 +1478,7 @@ def resolve_user_turn_cache(retry_mode: str) -> Tuple[bool, str]:
             "(it would pay a 1.25x cache write on every document and collect nothing)"
         )
         return False, "retry_mode_off"
-    return True, "config"
+    return True, source
 
 
 def _resolve_llm_cache() -> Any | None:
@@ -2269,25 +2299,41 @@ def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
 
 def chunks_within(chunk_texts: Sequence[str], sent_chars: int) -> List[str]:
     """The leading chunks that survive truncation of the joined text to
-    ``sent_chars`` characters.
+    ``sent_chars`` characters, with the chunk the cap lands inside
+    truncated to the part that was actually sent.
 
     A document's text is capped twice (``max_doc_chars``, then the token
     budget) before it is sent, but the chunk list is not — so measuring the
     overlap over every chunk would count duplication in a tail the model
-    never saw. Returns whole chunks only: a chunk the cap lands INSIDE is
-    excluded, which under-counts slightly rather than over-counts, the safe
-    direction for a number whose job is to decide whether a lever is worth
-    building.
+    never saw.
     """
     from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
 
     kept: List[str] = []
     used = 0
     for index, chunk in enumerate(chunk_texts):
-        used += len(chunk) if index == 0 else len(CHUNK_JOIN_SEPARATOR) + len(chunk)
-        if used > sent_chars:
-            break
-        kept.append(chunk)
+        lead = 0 if index == 0 else len(CHUNK_JOIN_SEPARATOR)
+        if used + lead + len(chunk) <= sent_chars:
+            used += lead + len(chunk)
+            kept.append(chunk)
+            continue
+        # The chunk the cap lands inside. Its HEAD is what was sent, and
+        # the head is precisely where its overlap with the previous chunk
+        # lives, so dropping it whole would systematically lose one real,
+        # genuinely-sent overlap on every truncated document. Keep the part
+        # that was sent.
+        #
+        # One residual: when the cap lands INSIDE that overlap, the kept
+        # head is a PREFIX of the overlap and no longer a suffix of the
+        # previous chunk, so `duplicated_overlap_chars`' suffix/prefix test
+        # cannot see it and those few characters go uncounted. Left that
+        # way on purpose — a substring search would count coincidental
+        # repeats as duplication, and this counter exists to size a lever,
+        # where under-counting is the safe direction.
+        head = chunk[: max(0, sent_chars - used - lead)]
+        if head:
+            kept.append(head)
+        break
     return kept
 
 
@@ -4823,7 +4869,7 @@ def run_facts_extraction(
     # depends on it — a pass that can never retry can never read the
     # cached prefix (see `resolve_user_turn_cache`).
     resolved_retry_mode = retry_mode if retry_mode in _VALID_RETRY_MODES else resolve_retry_mode(connection)[0]
-    cache_user_turn, cache_user_turn_source = resolve_user_turn_cache(resolved_retry_mode)
+    cache_user_turn, cache_user_turn_source = resolve_user_turn_cache(resolved_retry_mode, connection)
 
     if extractor is None:
         extractor = _Extractor(

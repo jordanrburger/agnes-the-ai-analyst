@@ -53,6 +53,9 @@ def _auth(token: str) -> dict:
 
 def _clear_extraction_env(monkeypatch):
     monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
+    # Registered in `_EXTRACTION_ENV_LOCKS`: left exported, it would make
+    # every `facts.cache_user_turn` save in this file answer 409.
+    monkeypatch.delenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", raising=False)
 
 
 def _client(seeded_app, monkeypatch):
@@ -288,7 +291,7 @@ def test_post_updates_stall_after_s_and_get_reflects_it(seeded_app, monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# Env-lock honesty — there are none left
+# Env-lock honesty — one deliberate lock, and nothing stale
 # ---------------------------------------------------------------------------
 
 
@@ -306,12 +309,17 @@ def test_no_extraction_field_is_env_locked(seeded_app, monkeypatch):
         assert not spec.get("env_locked"), f"extraction.{name} claims an env lock that no longer exists"
 
 
-def test_env_locks_registry_is_empty():
-    """Companion static pin: the lock table itself must be empty, so a
-    future lock is a deliberate addition here, not a leftover."""
+def test_env_locks_registry_holds_exactly_the_deliberate_locks():
+    """Companion static pin: the lock table's contents are spelled out
+    here, so a new lock is a deliberate edit in both places rather than a
+    leftover. It was empty until `facts.cache_user_turn` — the first knob
+    to be BOTH env-readable (`feature_enabled`, whose order is env >
+    overlay > default) and editable through this endpoint, which is exactly
+    the combination that lets a save be stored, echoed back, and then
+    ignored at runtime."""
     from app.api.admin import _EXTRACTION_ENV_LOCKS
 
-    assert _EXTRACTION_ENV_LOCKS == ()
+    assert _EXTRACTION_ENV_LOCKS == ((("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),)
 
 
 # ---------------------------------------------------------------------------
@@ -928,6 +936,38 @@ def test_run_knobs_are_known_fields_with_the_stages_own_defaults(seeded_app, mon
 
     assert facts["cache_user_turn"] == {**facts["cache_user_turn"], "kind": "bool", "default": False}
     assert DEFAULT_CACHE_USER_TURN is False
+
+
+def test_an_env_pinned_cache_user_turn_refuses_the_save_instead_of_ignoring_it(seeded_app, monkeypatch):
+    """`feature_enabled` resolves env > overlay > default, so a deployment
+    that pins AGNES_EXTRACTION_FACTS_CACHE_USER_TURN wins over anything
+    saved here. Without the env lock the admin would save `true`, GET would
+    echo `true`, and every pass would still resolve `false` — a setting
+    that lies. 409 `field_locked_by_deployment` instead."""
+    client, token = _client(seeded_app, monkeypatch)
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "0")
+    resp = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"extraction": {"facts": {"cache_user_turn": True}}}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["error"] == "field_locked_by_deployment"
+    assert detail["field"] == "facts.cache_user_turn"
+
+
+def test_an_unrelated_facts_save_is_unaffected_by_the_cache_env_lock(seeded_app, monkeypatch):
+    """The lock is per-leaf: pinning the cache knob must not freeze the
+    rest of the section."""
+    client, token = _client(seeded_app, monkeypatch)
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "0")
+    resp = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"extraction": {"facts": {"retry_mode": "always"}}}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200, resp.text
 
 
 def test_caps_match_the_stages_own_clamps():

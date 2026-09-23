@@ -1522,6 +1522,59 @@ class TestFactsConfig:
         _, kwargs = mock_patch.call_args
         assert kwargs["json"] == {"retry_mode": None}
 
+    def test_cache_user_turn_patches_the_connection(self):
+        """Cost-levers §6.1 — per-connection because the break-even is."""
+        body = {
+            "connection_id": "conn1",
+            "retry_mode": {"value": "on_gate_fail", "source": "instance"},
+            "cache_user_turn": {"value": True, "source": "connection"},
+        }
+        with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)) as mock_patch:
+            with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, {"config": {}})):
+                result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--cache-user-turn"])
+        assert result.exit_code == 0, result.output
+        assert "cache_user_turn: True" in result.output
+        _, kwargs = mock_patch.call_args
+        assert kwargs["json"]["cache_user_turn"] is True
+
+    def test_no_cache_user_turn_sends_false(self):
+        body = {"connection_id": "conn1", "cache_user_turn": {"value": False, "source": "connection"}}
+        with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)) as mock_patch:
+            with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, {"config": {}})):
+                result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--no-cache-user-turn"])
+        assert result.exit_code == 0, result.output
+        _, kwargs = mock_patch.call_args
+        assert kwargs["json"]["cache_user_turn"] is False
+
+    def test_clear_cache_user_turn_sends_null(self):
+        body = {"connection_id": "conn1", "cache_user_turn": {"value": False, "source": "config"}}
+        with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)) as mock_patch:
+            with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, {"config": {}})):
+                result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--clear-cache-user-turn"])
+        assert result.exit_code == 0, result.output
+        _, kwargs = mock_patch.call_args
+        assert kwargs["json"]["cache_user_turn"] is None
+
+    def test_cache_user_turn_alone_does_not_wipe_the_retry_override(self):
+        """The retry policy's omitted-means-cleared contract: a
+        cache-only call re-sends whatever override is already set."""
+        body = {"connection_id": "conn1", "cache_user_turn": {"value": True, "source": "connection"}}
+        current = {"config": {"extraction": {"facts": {"retry_mode": "always"}}}}
+        with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)) as mock_patch:
+            with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, current)):
+                result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--cache-user-turn"])
+        assert result.exit_code == 0, result.output
+        _, kwargs = mock_patch.call_args
+        assert kwargs["json"]["retry_mode"] == "always"
+
+    def test_cache_user_turn_and_clear_cache_user_turn_is_a_usage_error(self):
+        result = runner.invoke(
+            app,
+            ["admin", "sharepoint", "facts-config", "conn1", "--cache-user-turn", "--clear-cache-user-turn"],
+        )
+        assert result.exit_code == 1
+        assert "not both" in result.output
+
     def test_neither_flag_is_a_usage_error(self):
         result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1"])
         assert result.exit_code == 1

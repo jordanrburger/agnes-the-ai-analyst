@@ -1878,11 +1878,26 @@ def facts_config(
         help="Remove the vertex_region override — falls back to extraction.facts.vertex_region, then this "
         "instance's ai.vertex.region.",
     ),
+    cache_user_turn: Optional[bool] = typer.Option(
+        None,
+        "--cache-user-turn/--no-cache-user-turn",
+        help="Per-connection override for the user-turn prompt-cache breakpoint: bill the corrective retry's "
+        "re-send of the document as a cache read (0.1x) instead of fresh input (1.0x). The 1.25x cache WRITE "
+        "is paid on EVERY document and the read only on a RETRIED one, so this pays exactly when THIS "
+        "connection's retry rate clears 27.8% — read facts_retries / docs_extracted off its own run report "
+        "rather than turning it on by default. Forced off under retry_mode 'off'.",
+    ),
+    clear_cache_user_turn: bool = typer.Option(
+        False,
+        "--clear-cache-user-turn",
+        help="Remove the cache_user_turn override — falls back to extraction.facts.cache_user_turn.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set (or clear) this connection's own ``extraction.facts.retry_mode``,
-    ``extraction.facts.transport``, ``extraction.facts.provider`` and/or
-    ``extraction.facts.vertex_region``, overriding the instance-level
+    ``extraction.facts.transport``, ``extraction.facts.provider``,
+    ``extraction.facts.vertex_region`` and/or
+    ``extraction.facts.cache_user_turn``, overriding the instance-level
     defaults (cost-levers task, lever A) — a curated, high-stakes connection
     can keep the corrective retry ON and run sync (a dropped quote there is
     a lost citation, and its facts should land in minutes) while a
@@ -1915,20 +1930,29 @@ def facts_config(
     if clear_vertex_region and vertex_region is not None:
         typer.echo("Error: pass either --vertex-region or --clear-vertex-region, not both", err=True)
         raise typer.Exit(1)
+    if clear_cache_user_turn and cache_user_turn is not None:
+        typer.echo(
+            "Error: pass either --cache-user-turn/--no-cache-user-turn or --clear-cache-user-turn, not both",
+            err=True,
+        )
+        raise typer.Exit(1)
     touching_transport = clear_transport or transport is not None
     touching_provider = clear_provider or provider is not None
     touching_vertex_region = clear_vertex_region or vertex_region is not None
+    touching_cache_user_turn = clear_cache_user_turn or cache_user_turn is not None
     if (
         not clear
         and retry_mode is None
         and not touching_transport
         and not touching_provider
         and not touching_vertex_region
+        and not touching_cache_user_turn
     ):
         typer.echo(
             "Error: one of --retry-mode or --clear is required "
             "(or --transport / --clear-transport / --provider / --clear-provider / "
-            "--vertex-region / --clear-vertex-region)",
+            "--vertex-region / --clear-vertex-region / --cache-user-turn / "
+            "--clear-cache-user-turn)",
             err=True,
         )
         raise typer.Exit(1)
@@ -1949,7 +1973,11 @@ def facts_config(
     # transport/provider/vertex-region-only call re-sends the connection's
     # current retry override rather than wiping it.
     payload: dict = {"retry_mode": retry_mode}
-    if not clear and retry_mode is None and (touching_transport or touching_provider or touching_vertex_region):
+    if (
+        not clear
+        and retry_mode is None
+        and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
+    ):
         current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
         if current.status_code == 200:
             facts_now = (((current.json().get("config") or {}).get("extraction") or {}).get("facts")) or {}
@@ -1960,6 +1988,8 @@ def facts_config(
         payload["provider"] = None if clear_provider else provider
     if touching_vertex_region:
         payload["vertex_region"] = None if clear_vertex_region else vertex_region
+    if touching_cache_user_turn:
+        payload["cache_user_turn"] = None if clear_cache_user_turn else cache_user_turn
 
     resp = api_patch(
         f"/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config",
@@ -1985,6 +2015,9 @@ def facts_config(
     resolved_vr = body.get("vertex_region") or {}
     if resolved_vr:
         typer.echo(f"vertex_region: {resolved_vr.get('value')} (source: {resolved_vr.get('source')})")
+    resolved_cut = body.get("cache_user_turn") or {}
+    if resolved_cut:
+        typer.echo(f"cache_user_turn: {resolved_cut.get('value')} (source: {resolved_cut.get('source')})")
 
 
 @admin_sharepoint_app.command("crawl-config")

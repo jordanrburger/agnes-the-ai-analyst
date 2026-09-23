@@ -3517,6 +3517,7 @@ def test_the_user_turn_cache_is_off_by_default(monkeypatch):
     _config(monkeypatch, {})
     assert _user_turn_cache_enabled() is False
     assert resolve_user_turn_cache("on_gate_fail") == (False, "config")
+    assert resolve_user_turn_cache("on_gate_fail", None) == (False, "config")
 
 
 def test_the_user_turn_cache_can_be_turned_on(monkeypatch):
@@ -3669,10 +3670,98 @@ def test_chunks_within_keeps_only_whole_chunks_that_fit():
     chunks = ["a" * 10, "b" * 10, "c" * 10]
     joined = CHUNK_JOIN_SEPARATOR.join(chunks)
     assert chunks_within(chunks, len(joined)) == chunks
-    # One character short of the third chunk's end — it is excluded whole.
-    assert chunks_within(chunks, len(joined) - 1) == chunks[:2]
-    assert chunks_within(chunks, 5) == []
+    # One character short of the third chunk's end — the sent HEAD of that
+    # chunk is kept, because the head is where its overlap lives.
+    assert chunks_within(chunks, len(joined) - 1) == [*chunks[:2], "c" * 9]
+    assert chunks_within(chunks, 5) == ["aaaaa"]
+    assert chunks_within(chunks, 0) == []
 
 
 def test_chunks_within_is_empty_for_nothing_sent():
     assert chunks_within(["abc", "def"], 0) == []
+
+
+# ---------------------------------------------------------------------------
+# Per-connection override for the user-turn cache (Devin review on #2739).
+# The break-even is per-connection — a 40%-retry connection pays for itself
+# while a 5% one does not — so an instance-only switch would charge the
+# second to pay for the first.
+# ---------------------------------------------------------------------------
+
+
+def _conn(value, connection_id="conn-1"):
+    return {"id": connection_id, "config": {"extraction": {"facts": {"cache_user_turn": value}}}}
+
+
+def test_a_connection_can_turn_the_cache_on_while_the_instance_leaves_it_off(monkeypatch):
+    _config(monkeypatch, {})
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
+    # ...and its neighbours are untouched.
+    assert resolve_user_turn_cache("on_gate_fail", {"id": "conn-2", "config": {}}) == (False, "config")
+
+
+def test_a_connection_can_turn_the_cache_off_while_the_instance_leaves_it_on(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (False, "connection")
+
+
+def test_a_connection_with_no_override_falls_back_to_the_instance(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
+    assert resolve_user_turn_cache("on_gate_fail", {"id": "c", "config": {"extraction": {"facts": {}}}}) == (
+        True,
+        "config",
+    )
+
+
+def test_a_non_boolean_connection_override_is_ignored_and_logged(monkeypatch, caplog):
+    _config(monkeypatch, {})
+    with caplog.at_level(logging.WARNING):
+        enabled, source = resolve_user_turn_cache("on_gate_fail", _conn("yes"))
+    assert (enabled, source) == (False, "invalid")
+    assert "cache_user_turn" in caplog.text
+
+
+def test_retry_mode_off_still_wins_over_a_connection_override(monkeypatch):
+    """Arithmetic, not policy — it outranks every source of the value."""
+    _config(monkeypatch, {})
+    assert resolve_user_turn_cache("off", _conn(True)) == (False, "retry_mode_off")
+
+
+# ---------------------------------------------------------------------------
+# `chunks_within` keeps the sent HEAD of the chunk the cap lands inside —
+# that head is exactly where its overlap with the previous chunk lives, so
+# dropping it whole lost one real, genuinely-sent overlap per truncated
+# document (Devin review on #2739).
+# ---------------------------------------------------------------------------
+
+
+def test_the_overlap_at_a_truncation_boundary_is_still_counted():
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    overlap = "SHARED-TAIL"
+    first = "a" * 50 + overlap
+    second = overlap + "b" * 50
+    joined_first = len(first) + len(CHUNK_JOIN_SEPARATOR)
+    # Cap lands INSIDE the second chunk, just past its duplicated head.
+    sent = joined_first + len(overlap) + 5
+    kept = chunks_within([first, second], sent)
+    assert kept[0] == first
+    assert kept[1] == second[: len(overlap) + 5]
+    assert duplicated_overlap_chars(kept) == len(overlap)
+
+
+def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
+    """The documented residual. A head that is a PREFIX of the overlap is no
+    longer a SUFFIX of the previous chunk, so the suffix/prefix test cannot
+    see it. Left uncounted on purpose: a substring search would count
+    coincidental repeats, and under-counting is the safe direction for a
+    number whose job is to size a lever."""
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    overlap = "SHARED-TAIL"
+    first = "a" * 50 + overlap
+    second = overlap + "b" * 50
+    sent = len(first) + len(CHUNK_JOIN_SEPARATOR) + 4  # only 4 chars of the overlap made it
+    kept = chunks_within([first, second], sent)
+    assert kept[1] == overlap[:4]
+    assert duplicated_overlap_chars(kept) == 0
