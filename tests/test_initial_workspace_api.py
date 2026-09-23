@@ -20,7 +20,6 @@ from pathlib import Path
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Fake-remote helpers (mirror tests/test_marketplace.py)
 # ---------------------------------------------------------------------------
@@ -102,7 +101,7 @@ def clean_env(tmp_path: Path, monkeypatch):
     (data_dir / "initial-workspace").mkdir(exist_ok=True)
     monkeypatch.setenv("DATA_DIR", str(data_dir))
 
-    import src.db as db
+    from src import db
 
     if getattr(db, "_system_db_conn", None) is not None:
         try:
@@ -246,6 +245,58 @@ def test_sync_template_rejects_repo_with_reserved_path(clean_env, tmp_path):
         sync_template(url=_file_url(bare), branch="main")
 
 
+def test_sync_template_bad_first_clone_leaves_no_clone(clean_env, tmp_path):
+    """A rejected FIRST-EVER sync must not leave a half-validated clone on
+    disk — `is_configured()` only checks the URL, so a lingering invalid
+    clone would still be served by every `_iwt_snapshot()`-based reader
+    (`build_zip`, the chat/kai sandbox) even though no sync ever succeeded.
+    """
+    from src.initial_workspace import TemplateValidationError, get_initial_workspace_dir, sync_template
+
+    work = tmp_path / "src-work"
+    work.mkdir()
+    _git("init", "-b", "main", cwd=work)
+    (work / "CLAUDE.md").write_text("# at root, no workspace/ subdir\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "init", cwd=work)
+    bare = tmp_path / "remote.git"
+    _git("clone", "--bare", str(work), str(bare))
+
+    with pytest.raises(TemplateValidationError):
+        sync_template(url=_file_url(bare), branch="main")
+
+    assert not get_initial_workspace_dir().exists()
+
+
+def test_sync_template_bad_resync_restores_previous_good_commit(clean_env, fake_remote):
+    """A rejected RE-sync must roll the working tree back to the commit it
+    was serving before this attempt, so `build_zip` / the sandbox keep
+    serving the last-good content instead of the half-validated new one —
+    matching the unchanged `last_commit_sha` the admin still sees.
+    """
+    from src.initial_workspace import TemplateValidationError, build_zip, sync_template
+
+    good = sync_template(url=fake_remote["url"], branch="main")
+
+    # Push a commit upstream that Agnes must reject (reserved path).
+    work = fake_remote["work"]
+    (work / "workspace" / ".claude" / "init-complete").write_text("naughty", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-m", "add reserved path", cwd=work)
+    _git("push", "origin", "main", cwd=work)
+
+    with pytest.raises(TemplateValidationError):
+        sync_template(url=fake_remote["url"], branch="main")
+
+    target = clean_env / "initial-workspace"
+    # Working tree is back at the last-good commit, not the rejected one.
+    assert _git("rev-parse", "HEAD", cwd=target) == good["commit_sha"]
+    assert not (target / "workspace" / ".claude" / "init-complete").exists()
+    # Every consumer that reads straight off disk keeps working.
+    assert (target / "workspace" / "CLAUDE.md").read_text(encoding="utf-8") == "# Custom Workspace\n\nInternal rules.\n"
+    build_zip()  # must not raise
+
+
 def test_build_zip_excludes_root_files_and_git(clean_env, fake_remote):
     """Zip contains ONLY workspace/ contents, paths relative to workspace/.
     Root-level README.md from the repo must NOT be in the zip.
@@ -293,7 +344,7 @@ def test_persist_overlay_token_concurrent_writes(clean_env):
     marketplaces._persist_token had no lock. With the shared helper,
     the lock guarantees both keys land in the final file.
     """
-    from app.secrets import persist_overlay_token, _state_dir
+    from app.secrets import _state_dir, persist_overlay_token
 
     barrier = threading.Barrier(2)
     errors: list[Exception] = []
@@ -326,7 +377,7 @@ def test_persist_overlay_token_concurrent_writes(clean_env):
 
 def test_persist_overlay_token_clear_removes_key(clean_env):
     """value=None and value='' both remove the key."""
-    from app.secrets import persist_overlay_token, _state_dir
+    from app.secrets import _state_dir, persist_overlay_token
 
     persist_overlay_token("AGNES_TMP", "secret")
     assert "AGNES_TMP" in (_state_dir() / ".env_overlay").read_text()
@@ -349,6 +400,7 @@ def web_client(clean_env, monkeypatch, shared_app):
     monkeypatch.setenv("TESTING", "1")
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-min-32-characters!!")
     from fastapi.testclient import TestClient
+
     from src.db import close_system_db
 
     close_system_db()
@@ -361,9 +413,10 @@ def web_client(clean_env, monkeypatch, shared_app):
 def _make_admin(client, email="admin@example.com"):
     """Create an admin user and return their auth headers."""
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
-    from src.repositories.users import UserRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.users import UserRepository
 
     ph = PasswordHasher()
     conn = get_system_db()
@@ -389,6 +442,7 @@ def _make_admin(client, email="admin@example.com"):
 
 def _make_user(client, email="user@example.com"):
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 
@@ -460,6 +514,7 @@ def test_admin_post_https_validation(web_client):
 def test_admin_post_token_routes_to_env_overlay(web_client, monkeypatch):
     """Token in POST body lands in .env_overlay, env-var name in YAML."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -492,6 +547,7 @@ def test_admin_post_token_routes_to_env_overlay(web_client, monkeypatch):
 def test_admin_post_idempotent(web_client):
     """Two POSTs land one section (overwrite, no duplication)."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -511,6 +567,7 @@ def test_admin_post_idempotent(web_client):
 def test_admin_delete_removes_section_and_token(web_client):
     """DELETE wipes YAML section + .env_overlay key."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -533,6 +590,7 @@ def test_admin_sync_against_file_url(web_client, fake_remote, monkeypatch):
     """End-to-end: register file:// URL (bypass https check via DB), run sync,
     verify last_synced_at + last_commit_sha land in YAML."""
     import yaml
+
     from app.api.initial_workspace import _write_section
     from app.secrets import _state_dir
 
@@ -748,6 +806,7 @@ def test_analyst_applied_rejects_invalid_mode(web_client):
 def test_admin_post_sync_schedule_persisted_and_echoed(web_client):
     """A valid sync_schedule lands in the YAML overlay and is echoed in GET."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -788,6 +847,7 @@ def test_admin_post_sync_schedule_empty_clears(web_client):
     which get_value otherwise collapses to its default (#622 Slice 3 PR-B
     review). The API still echoes ``null`` externally: empty == disabled."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -818,6 +878,7 @@ def test_admin_post_omitting_sync_schedule_preserves_existing(web_client):
     the frontend now sends sync_schedule only when the admin changed it, so an
     unrelated edit arrives with the key absent and the schedule survives."""
     import yaml
+
     from app.secrets import _state_dir
 
     headers = _make_admin(web_client)
@@ -1003,10 +1064,9 @@ def test_dry_run_errors_on_token_placeholder_in_seed_template(monkeypatch):
     sync, so the dry-run flags it as an error — but only when the install
     prompt actually renders the seed file (git-bound, canonical path)."""
     import src.initial_workspace as iw
-
     from app.api import initial_workspace as api
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", lambda rel: ("echo {token} > ~/.agnes/token", "iwt"))
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1023,10 +1083,9 @@ def test_dry_run_warns_on_token_placeholder_when_prompt_in_editor_mode(monkeypat
     to a warning the operator can act on before flipping to git mode
     (the bind-git flip itself re-rejects `{token}`)."""
     import src.initial_workspace as iw
-
     from app.api import initial_workspace as api
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", lambda rel: ("echo {token} > ~/.agnes/token", "iwt"))
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1042,10 +1101,9 @@ def test_dry_run_warns_on_token_placeholder_in_bundled_fallback(monkeypatch):
     """A bundled-fallback hit is wheel content, not the operator's seed —
     warning only, even when the install prompt is git-bound."""
     import src.initial_workspace as iw
-
     from app.api import initial_workspace as api
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", lambda rel: ("echo {token} > ~/.agnes/token", "bundled"))
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1063,7 +1121,6 @@ def test_dry_run_errors_on_token_placeholder_in_non_canonical_bound_file(monkeyp
     too; a `{token}` hit there is the same hard error as the canonical
     git-bound case."""
     import src.initial_workspace as iw
-
     from app.api import initial_workspace as api
 
     def fake_resolve(rel):
@@ -1071,7 +1128,7 @@ def test_dry_run_errors_on_token_placeholder_in_non_canonical_bound_file(monkeyp
             return ("echo {token} > ~/.agnes/token", "iwt")
         return ("clean canonical template", "iwt")
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1088,7 +1145,6 @@ def test_dry_run_canonical_token_hit_downgrades_when_bound_elsewhere(monkeypatch
     never see the canonical file in that configuration, so it stays a
     warning-only probe."""
     import src.initial_workspace as iw
-
     from app.api import initial_workspace as api
 
     def fake_resolve(rel):
@@ -1096,7 +1152,7 @@ def test_dry_run_canonical_token_hit_downgrades_when_bound_elsewhere(monkeypatch
             return ("clean bound template", "iwt")
         return ("echo {token} > ~/.agnes/token", "iwt")
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1134,7 +1190,7 @@ def test_dry_run_warns_on_unwired_template_placeholder(monkeypatch):
             return ("Install via {install_cli_block} at {server_url}", "iwt")
         return None
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     summary = api._compute_render_dry_run()
     assert summary["ok"] is True
@@ -1147,7 +1203,7 @@ def test_dry_run_accepts_bundled_template(monkeypatch):
     """The shipped bundled template must pass its own dry-run clean."""
     from app.api import initial_workspace as api
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     summary = api._compute_render_dry_run()
     assert summary["ok"] is True
     assert not any("render literally" in w for w in summary["warnings"]), summary["warnings"]
@@ -1167,16 +1223,14 @@ def test_dry_run_scans_bound_template_for_unwired_placeholders(monkeypatch):
             return ("Clean default at {server_url}", "iwt")
         return None
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
         lambda: _FakePromptMetaRepo({"source_mode": "git", "git_path": "install-prompt/custom.md.tmpl"}),
     )
     summary = api._compute_render_dry_run()
-    assert any(
-        "{connector_tiles}" in w and "custom.md.tmpl" in w for w in summary["warnings"]
-    ), summary["warnings"]
+    assert any("{connector_tiles}" in w and "custom.md.tmpl" in w for w in summary["warnings"]), summary["warnings"]
 
 
 def test_dry_run_editor_mode_warning_is_qualified(monkeypatch):
@@ -1190,7 +1244,7 @@ def test_dry_run_editor_mode_warning_is_qualified(monkeypatch):
             return ("Install via {install_cli_block}", "iwt")
         return None
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     summary = api._compute_render_dry_run()
     hits = [w for w in summary["warnings"] if "{install_cli_block}" in w]
@@ -1208,7 +1262,7 @@ def test_dry_run_tight_jinja_variables_are_not_flagged(monkeypatch):
             return ("Rendered on {{today}} for {{instance.name}} at {server_url}", "iwt")
         return None
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     summary = api._compute_render_dry_run()
     assert not any("render literally" in w for w in summary["warnings"]), summary["warnings"]
@@ -1226,7 +1280,7 @@ def test_dry_run_bound_template_render_error_is_surfaced(monkeypatch):
             return ("Hello {{ user.email.upper.bogus() }} at {server_url}", "iwt")
         return None
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     monkeypatch.setattr(
         "src.repositories.welcome_template_repo",
@@ -1254,7 +1308,7 @@ def test_dry_run_meta_read_failure_skips_render_validation(monkeypatch):
     def boom():
         raise RuntimeError("db hiccup")
 
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", lambda: [])
+    monkeypatch.setattr("src.connectors_manifest.load_manifest", list)
     monkeypatch.setattr(iw, "resolve_seed_file", fake_resolve)
     monkeypatch.setattr("src.repositories.welcome_template_repo", boom)
     summary = api._compute_render_dry_run()

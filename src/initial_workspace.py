@@ -195,6 +195,15 @@ def sync_template(
         # Agnes before doing anything else with this checkout.
         if is_git:
             _scrub_credentialed_remote(target, url)
+        # Capture the last-known-good commit (if any) BEFORE mutating the
+        # working tree, so a validation failure below can restore it. Only
+        # meaningful on an "update" — a fresh "clone" has no prior state.
+        old_sha: Optional[str] = None
+        if is_git:
+            try:
+                old_sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip()
+            except subprocess.CalledProcessError:
+                old_sha = None
         try:
             if not is_git:
                 if target.exists():
@@ -216,11 +225,31 @@ def sync_template(
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"git {action} timed out after {GIT_TIMEOUT_SEC}s") from None
 
-        # Run the strict validator AFTER the working tree is settled.
-        # A failure here leaves the working dir on disk so the admin can
-        # inspect with `git -C ${DATA_DIR}/initial-workspace/ log` what
-        # got cloned — we don't auto-rollback.
-        validate_template_tree(target)
+        # Run the strict validator AFTER the working tree is settled. Every
+        # `_iwt_snapshot()`-based reader (`build_zip`, the kai/chat sandbox,
+        # `resolve_prompt`/`resolve_agent_prompt`) trusts that whatever is on
+        # disk under the configured URL already passed this check — sync
+        # promises "validate, then commit". A rejected commit must therefore
+        # leave nothing changed on disk, matching the `last_commit_sha` the
+        # admin still sees in the Sync-now response:
+        #   - on an UPDATE, reset the working tree back to the commit it was
+        #     at before this fetch, so serving continues uninterrupted on the
+        #     last-good content instead of the half-validated new commit;
+        #   - on a first-ever CLONE, there is no good state to restore — the
+        #     clone is removed entirely so `is_configured()` + a missing
+        #     directory correctly falls back to the bundled default tree
+        #     rather than serving an unvalidated one.
+        # The admin still sees the specific rejected path via the raised
+        # `TemplateValidationError` (surfaced in the Sync-now modal + audit
+        # log `last_error`); only the on-disk state is protected here.
+        try:
+            validate_template_tree(target)
+        except TemplateValidationError:
+            if old_sha:
+                _run_git(["reset", "--hard", old_sha], cwd=target)
+            else:
+                shutil.rmtree(target, ignore_errors=True)
+            raise
 
         files = list_template_files()
         logger.info(
@@ -730,8 +759,7 @@ def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
         # empty — leaving the agent with no profile at all.
         if not content.strip():
             logger.warning(
-                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — "
-                "falling back to the stored prompt",
+                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — falling back to the stored prompt",
                 agent_id,
                 rel_path,
             )
