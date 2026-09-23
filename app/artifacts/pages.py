@@ -597,7 +597,8 @@ def error_page(status_code: int, message: str = "", *, signed_in: bool = False) 
     rule, heading, text = _ERROR_COPY.get(
         status_code, ("error", "Something went wrong", "This request could not be completed.")
     )
-    detail = f'<p class="hint">{html.escape(message)}</p>' if message else ""
+    # A 404's own sentence ("no such artifact") only repeats the copy above.
+    detail = f'<p class="hint">{html.escape(message)}</p>' if message and status_code != 404 else ""
     sign_out = (
         '<p class="hint">Reading as a different person than you expected? '
         '<a href="/_signout">Sign out of this reader host</a> and open the link again.</p>'
