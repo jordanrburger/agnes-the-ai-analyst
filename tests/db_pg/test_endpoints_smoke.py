@@ -4309,6 +4309,14 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
     "PUT /api/artifacts/{publication_id}/tags",
+    # Artifact feedback + link resolution (wave 3) — PG-only; behaviour, the
+    # read gate, own-vs-all visibility, the audit rows and the DuckDB 501 are
+    # covered end to end by tests/db_pg/test_artifact_feedback_api_pg.py.
+    "GET /api/artifacts/by-share/{share_id}",
+    "GET /api/artifacts/{publication_id}/feedback",
+    "POST /api/artifacts/{publication_id}/feedback",
+    "GET /api/artifacts/{publication_id}/feedback/{feedback_id}",
+    "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}",
     # Data-apps ingress proxy (Task 8) — `GET /apps/{slug}` (redirect to the
     # trailing-slash form) is the only piece of this surface that still
     # appears in the OpenAPI schema: the catch-all proxy/wake/holding-page

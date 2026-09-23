@@ -770,6 +770,86 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactFeedbackCreate": {
+        "properties": {
+          "body": {
+            "description": "The feedback, as Markdown (max 200 KB).",
+            "maxLength": 204800,
+            "title": "Body",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version it is about; the head when omitted.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "ArtifactFeedbackCreate",
+        "type": "object"
+      },
+      "ArtifactFeedbackStatusUpdate": {
+        "properties": {
+          "addressed_in_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addressed In Version"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "addressed",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ArtifactFeedbackStatusUpdate",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -46425,6 +46505,73 @@
         ]
       }
     },
+    "/api/artifacts/by-share/{share_id}": {
+      "get": {
+        "description": "``{id, share_id, title, status, head_version, url}`` for the artifact\na reader link points at \u2014 only when the caller may read it.",
+        "operationId": "resolve_share_id_api_artifacts_by_share__share_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resolve Share Id Api Artifacts By Share  Share Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Share Id",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/tags": {
       "get": {
         "description": "The caller's own artifact tags with how many artifacts carry each.\n\nTags are private: this only ever returns the caller's labels. The\n``_service`` dependency runs first so a DuckDB-backed instance answers\nthe same typed ``501`` as every other artifacts route.",
@@ -47372,6 +47519,291 @@
           }
         },
         "summary": "Mint Embed Codes",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/feedback": {
+      "get": {
+        "description": "Owner/managers: every feedback plus ``counts``; anyone else: their own.\n``may_submit`` tells a reader's client whether sending is open to them.",
+        "operationId": "list_feedback_api_artifacts__publication_id__feedback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "addressed",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Feedback Api Artifacts  Publication Id  Feedback Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Feedback",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "submit_feedback_api_artifacts__publication_id__feedback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactFeedbackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Feedback Api Artifacts  Publication Id  Feedback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Feedback",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/feedback/{feedback_id}": {
+      "get": {
+        "operationId": "get_feedback_api_artifacts__publication_id__feedback__feedback_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Feedback Api Artifacts  Publication Id  Feedback  Feedback Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Feedback",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Owner/managers: ``addressed`` (with ``addressed_in_version``),\n``dismissed`` (optional ``note``) or back to ``open``. The author: only\n``dismissed`` on their own OPEN feedback \u2014 a withdrawal.",
+        "operationId": "set_feedback_status_api_artifacts__publication_id__feedback__feedback_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactFeedbackStatusUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Feedback Status Api Artifacts  Publication Id  Feedback  Feedback Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Feedback Status",
         "tags": [
           "artifacts"
         ]

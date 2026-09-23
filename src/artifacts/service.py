@@ -117,7 +117,18 @@ READ_WINDOW_SECONDS = 900
 
 #: The closed vocabulary of change-webhook events (spec §3). A webhook's
 #: ``events`` is a non-empty subset of this tuple.
-WEBHOOK_EVENTS = ("read", "version", "comment", "proposal")
+WEBHOOK_EVENTS = ("read", "version", "comment", "proposal", "feedback")
+
+#: Feedback (wave 3): one long Markdown contribution to one version. The
+#: body bound is in BYTES (UTF-8) — it is what the row costs — and is far
+#: above a comment's because consolidated notes on a whole document are the
+#: point. The title is a one-line label for a list, not a second body.
+MAX_FEEDBACK_BYTES = 200 * 1024
+MAX_FEEDBACK_TITLE_CHARS = 200
+FEEDBACK_STATUSES = ("open", "addressed", "dismissed")
+#: The note stamped on feedback its own author withdrew (recorded as
+#: ``dismissed`` — the owner's list keeps the history, nothing is deleted).
+WITHDRAWN_NOTE = "withdrawn by the author"
 
 #: Webhook row fields that never leave the service. ``secret_hash`` is not a
 #: verifier here — it IS the HMAC signing key (``sha256(secret)``, see
@@ -232,6 +243,14 @@ class PublicationsService:
 
             self._webhooks = artifact_webhooks_repo()
         return self._webhooks
+
+    @property
+    def feedback(self) -> Any:
+        if getattr(self, "_feedback", None) is None:
+            from src.repositories import artifact_feedback_repo
+
+            self._feedback = artifact_feedback_repo()
+        return self._feedback
 
     # ------------------------------------------------------------------
     # content
@@ -1138,6 +1157,208 @@ class PublicationsService:
         self._require_thread_authority(actor_or_guest, publication, thread)
         self.comments.delete_thread(thread_id)
         self.notify_changed(publication_id, "comment")
+
+    # ------------------------------------------------------------------
+    # feedback (wave 3): artifacts as the exchange point between agents
+    # ------------------------------------------------------------------
+    def submit_feedback(
+        self,
+        *,
+        actor_or_guest: Any,
+        publication_id: str,
+        body: str,
+        title: str | None = None,
+        version_number: int | None = None,
+    ) -> dict:
+        """Record one Markdown feedback on one version (the head by default).
+
+        Who may: exactly who may COMMENT (``may_comment`` — the artifact's
+        ``comments_mode`` applies unchanged, managers always, a guest whose
+        invitation is still open), on an artifact that is neither ``final``
+        nor trashed. It spends the same hourly comment counter, so feedback
+        is not a way around the comment rate limit.
+        """
+        publication = self._require(publication_id)
+        self._refuse_if_finalized(publication)
+        self._refuse_if_trashed(publication)
+        self._require_comment_authority(actor_or_guest, publication)
+        guest_id = self._guest_id(actor_or_guest)
+        invitation = self._guest_invitation(publication_id, guest_id) if guest_id else None
+        if guest_id and invitation is None:
+            raise InsufficientLevel("this guest invitation is no longer open")
+        text = self._check_feedback_body(body)
+        clean_title = self._check_feedback_title(title)
+        version = self._require_version(publication_id, version_number, servable=True)
+        user_id = None if guest_id else self._user_id(actor_or_guest, required=False)
+        if not user_id and not guest_id:
+            raise InsufficientLevel("sending feedback needs a signed-in reader or a guest invitation")
+        label = str((invitation or {}).get("name") or "guest") if guest_id else self._display_name(str(user_id))
+        self._charge_comment(publication_id, actor_or_guest)
+        row = self.feedback.create(
+            publication_id=publication_id,
+            version_number=version["number"],
+            body_markdown=text,
+            title=clean_title,
+            author_label=label,
+            author_user_id=user_id,
+            author_guest_id=guest_id,
+        )
+        self.notify_changed(publication_id, "feedback")
+        return row
+
+    def list_feedback(self, *, actor_or_guest: Any, publication_id: str, status: str | None = None) -> dict:
+        """``{"data": [...], "scope": "all"|"own", "counts"?}``.
+
+        An owner/manager sees every feedback on the artifact (plus the
+        per-status ``counts``); anyone else sees only their own — feedback is
+        addressed to the owner, not published to the other readers.
+        """
+        publication = self._require(publication_id)
+        if status is not None:
+            _one_of("status", status, FEEDBACK_STATUSES)
+        if self._may_manage_feedback(actor_or_guest, publication):
+            rows = self.feedback.list(publication_id, status=status)
+            return {"data": rows, "scope": "all", "counts": self.feedback.counts(publication_id)}
+        user_id, guest_id = self._feedback_author_key(actor_or_guest)
+        if not user_id and not guest_id:
+            return {"data": [], "scope": "own"}
+        rows = self.feedback.list(publication_id, status=status, author_user_id=user_id, author_guest_id=guest_id)
+        return {"data": rows, "scope": "own"}
+
+    def get_feedback(self, *, actor_or_guest: Any, publication_id: str, feedback_id: str) -> dict:
+        publication = self._require(publication_id)
+        row = self.feedback.get(publication_id, feedback_id)
+        if row is None or not (
+            self._may_manage_feedback(actor_or_guest, publication) or self._is_feedback_author(actor_or_guest, row)
+        ):
+            # Not found either way: someone else's feedback is not confirmed
+            # to exist.
+            raise NotFound("no such feedback")
+        return row
+
+    def set_feedback_status(
+        self,
+        *,
+        actor_or_guest: Any,
+        publication_id: str,
+        feedback_id: str,
+        status: str,
+        addressed_in_version: int | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Move feedback through its lifecycle.
+
+        - ``addressed`` (owner/manager): needs ``addressed_in_version``, a
+          LIVE version — the one that incorporated the feedback.
+        - ``dismissed`` (owner/manager, optional ``note``) — or the author
+          withdrawing their own OPEN feedback (stamped ``withdrawn by the
+          author`` unless they say more).
+        - ``open`` (owner/manager): reopen a decision made by mistake.
+
+        Allowed on a ``final`` or trashed artifact: deciding on feedback
+        tidies the record, it adds no content.
+        """
+        publication = self._require(publication_id)
+        _one_of("status", status, FEEDBACK_STATUSES)
+        self._check_note(note)
+        row = self.feedback.get(publication_id, feedback_id)
+        manager = self._may_manage_feedback(actor_or_guest, publication)
+        author = row is not None and self._is_feedback_author(actor_or_guest, row)
+        if row is None or not (manager or author):
+            raise NotFound("no such feedback")
+        expected: str | None = None
+        if not manager:
+            if status != "dismissed":
+                raise InsufficientLevel(
+                    "only the owner or a manager may mark feedback addressed or reopen it",
+                    hint="you may withdraw your own open feedback (status dismissed)",
+                )
+            if row["status"] != "open":
+                raise InvalidState("only open feedback can be withdrawn")
+            note = note or WITHDRAWN_NOTE
+            expected = "open"
+        number: int | None = None
+        if status == "addressed":
+            if addressed_in_version is None:
+                raise InvalidContent(
+                    "addressed_in_version is required", hint="send the version number that incorporated it"
+                )
+            version = self._require_version(publication_id, int(addressed_in_version), servable=True)
+            if version["state"] != "live":
+                raise InvalidState(f"v{version['number']} is not live", hint="promote it first")
+            number = int(version["number"])
+        updated = self.feedback.set_status(
+            publication_id,
+            feedback_id,
+            status=status,
+            addressed_in_version=number,
+            status_note=note if status != "open" else None,
+            expected_status=expected,
+        )
+        if updated is None:
+            raise InvalidState("this feedback changed meanwhile", hint="reload it and try again")
+        self.notify_changed(publication_id, "feedback")
+        return updated
+
+    def _may_manage_feedback(self, actor_or_guest: Any, publication: dict) -> bool:
+        from app.artifacts.access import at_least
+
+        if self._guest_id(actor_or_guest):
+            return False
+        return at_least(self._level(actor_or_guest, publication), "manage")
+
+    def _feedback_author_key(self, actor_or_guest: Any) -> tuple[str | None, str | None]:
+        guest_id = self._guest_id(actor_or_guest)
+        if guest_id:
+            return None, guest_id
+        return self._user_id(actor_or_guest, required=False), None
+
+    def _is_feedback_author(self, actor_or_guest: Any, row: dict) -> bool:
+        user_id, guest_id = self._feedback_author_key(actor_or_guest)
+        if guest_id:
+            return row.get("author_guest_id") == guest_id
+        return bool(user_id) and row.get("author_user_id") == user_id
+
+    @staticmethod
+    def _display_name(user_id: str) -> str:
+        """The author's name as it stands now, frozen onto the row. Never the
+        raw id (a reader-host list is read by link holders), and never a
+        failure: a lookup hiccup labels the row "a reader" rather than losing
+        the feedback."""
+        try:
+            from src.repositories import users_repo
+
+            row = users_repo().get_by_id(user_id) or {}
+        except Exception:  # noqa: BLE001 — a label must never fail a submit
+            log.warning("feedback: author name lookup failed for user=%s", user_id)
+            row = {}
+        return str(row.get("name") or row.get("email") or "a reader")[:200]
+
+    @staticmethod
+    def _check_feedback_body(body: Any) -> str:
+        if not isinstance(body, str) or not body.strip():
+            raise InvalidContent("the feedback body must be non-empty Markdown text")
+        if len(body.encode("utf-8")) > MAX_FEEDBACK_BYTES:
+            raise TooLarge(
+                f"the feedback body is over {MAX_FEEDBACK_BYTES // 1024} KB",
+                hint="consolidate it, or split it into two feedbacks",
+            )
+        if "\x00" in body:
+            raise InvalidContent("the feedback body must not contain NUL characters")
+        return body
+
+    @staticmethod
+    def _check_feedback_title(title: Any) -> str | None:
+        if title is None:
+            return None
+        if not isinstance(title, str):
+            raise InvalidContent("the title must be text")
+        clean = " ".join(title.split())
+        if not clean:
+            return None
+        if len(clean) > MAX_FEEDBACK_TITLE_CHARS:
+            raise InvalidContent(f"the title is over {MAX_FEEDBACK_TITLE_CHARS} characters")
+        return clean
 
     # ------------------------------------------------------------------
     # guests

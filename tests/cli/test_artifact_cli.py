@@ -440,7 +440,7 @@ def test_webhook_add(runner, api):
     result = runner.invoke(app, ["artifact", "webhook", "add", "p1", "--url", "https://receiver.example.com/hook"])
     assert result.exit_code == 0, result.output
     assert "s3cr3t" in result.output
-    assert api.calls[-1][2]["json"]["events"] == ["read", "version", "comment", "proposal"]
+    assert api.calls[-1][2]["json"]["events"] == ["read", "version", "comment", "proposal", "feedback"]
 
 
 def test_webhook_list(runner, api):
@@ -735,7 +735,9 @@ def test_tag_clear_replaces_with_empty_set(runner, api):
 def test_tag_needs_an_action(runner, api):
     result = runner.invoke(app, ["artifact", "tag", "p1"])
     assert result.exit_code == 2
-    assert not api.calls
+    # Only the read-only link lookup ran (the artifact argument accepts a
+    # share id too); nothing was written.
+    assert all(method == "GET" for method, _path, _kw in api.calls)
 
 
 def test_tag_on_unreadable_artifact_fails(runner, api):

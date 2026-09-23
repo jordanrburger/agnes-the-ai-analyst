@@ -85,6 +85,29 @@
   .pd-actions-cell { white-space: nowrap; }
   .pd-actions-cell .btn + .btn { margin-left: 6px; }
 
+  /* Feedback — one card per contribution: who, which version, status, the
+     first lines, and the full Markdown on expand. */
+  .pd-feedback__filter { margin-bottom: 10px; }
+  .pd-feedback__counts { align-self: center; font-size: 12.5px; color: var(--ds-text-muted); }
+  .pd-feedback__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .pd-feedback__item { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 10px 12px; background: var(--ds-surface-sunken); }
+  .pd-feedback__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+  .pd-feedback__title { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .pd-feedback__meta { color: var(--ds-text-muted); font-size: 12.5px; }
+  .pd-feedback__preview { margin: 6px 0 0; font-size: 13px; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
+  .pd-feedback__body { margin-top: 8px; font-size: 13.5px; line-height: 1.55; color: var(--ds-text-primary); overflow-wrap: anywhere; }
+  .pd-feedback__body[hidden] { display: none; }
+  .pd-feedback__body pre { overflow-x: auto; }
+  .pd-feedback__note { margin: 6px 0 0; font-size: 12.5px; color: var(--ds-text-muted); }
+  .pd-feedback__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .pd-feedback__actions .fbar-select select { min-width: 96px; }
+  .pd-feedback__send { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
+  .pd-feedback__send[hidden] { display: none; }
+  .pd-feedback__send .ds-drawer__field { margin: 0 0 10px; }
+  .pd-feedback__send textarea { width: 100%; min-height: 160px; font-family: var(--ds-font-mono); font-size: 12.5px; }
+  .pd-feedback__heading { margin: 0 0 8px; font-size: 14px; }
+  .pd-feedback__about { margin: 0; align-self: center; }
+
   /* "Shared with" — the rail's list of groups and their levels, under the
      Sharing badge that changes them. */
   .pd-shared { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -383,6 +406,46 @@
   {% endif %}
 {{ detail.section_close() }}
 
+{# ── Feedback (wave 3) ──────────────────────────────────────────────────
+   One long Markdown contribution per reviewer, about one version — not a
+   version, not an anchored comment. The owner/managers see all of it and
+   mark each one addressed in the version that incorporated it (or dismiss
+   it); anyone else sees their own. Filled by JS from `GET …/feedback`;
+   bodies render through AgnesIssueMarkdown (createElement only — feedback
+   is another person's text). The send box stays hidden until the API says
+   `may_submit`. #}
+{{ detail.section_open('Feedback', icon='chat') }}
+  <div id="pd-feedback" data-can-manage="{{ 'true' if can_manage else 'false' }}"
+       data-live-versions="{{ versions | selectattr('state', 'equalto', 'live') | map(attribute='number') | join(',') }}">
+    <p class="pd-note">{% if can_manage %}Readers and their assistants send feedback here instead of editing the
+      document. Incorporate it into a new version, then mark it addressed in that version.{% else %}Send the owner
+      one consolidated note about this version, in Markdown. Only the owner publishes new versions.{% endif %}</p>
+    <div class="pd-form-row pd-feedback__filter">
+      {{ ds.drawer_select(id='pd-feedback-status', label='Show', selected='open', options=[
+           {'value': 'open', 'label': 'Open'},
+           {'value': 'addressed', 'label': 'Addressed'},
+           {'value': 'dismissed', 'label': 'Dismissed'},
+           {'value': '', 'label': 'All'},
+         ]) }}
+      <span class="pd-feedback__counts" id="pd-feedback-counts"></span>
+    </div>
+    <p class="pd-err" id="pd-feedback-err" hidden></p>
+    <ul class="pd-feedback__list" id="pd-feedback-list"><li class="pd-note">Loading…</li></ul>
+    {% if pub.status not in ('final', 'trashed') %}
+    <div class="pd-feedback__send" id="pd-feedback-send" hidden>
+      <h4 class="pd-feedback__heading">Send feedback</h4>
+      {{ ds.drawer_field(id='pd-feedback-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
+      {{ ds.drawer_field(id='pd-feedback-body', label='Feedback (Markdown)', type='textarea',
+                         placeholder='What works, what to change — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
+      <div class="pd-form-row">
+        {{ ds.button('Send feedback', variant='primary', size='sm', id='pd-feedback-submit') }}
+        <span class="pd-note pd-feedback__about">About v{{ pub.head_version or '—' }} (the current head).</span>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+
 {% if pub.url %}
 {{ detail.section_open('Other links', icon='link') }}
   <div class="pd-links">
@@ -590,7 +653,7 @@
 {% if can_manage %}
 {{ detail.section_open('Webhooks', icon='link') }}
   <p class="pd-note">Notify an external URL when this Artifact changes — a new version,
-    a comment, a proposal, or a read.</p>
+    a comment, a proposal, feedback (sent or resolved), or a read.</p>
   <div class="pd-form-row">
     {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='pd-grow') }}
     {{ ds.button('Add webhook', variant='secondary', size='sm', id='pd-webhook-add') }}
@@ -600,6 +663,7 @@
     <label class="pd-event"><input type="checkbox" value="version" checked> New version</label>
     <label class="pd-event"><input type="checkbox" value="comment" checked> Comment</label>
     <label class="pd-event"><input type="checkbox" value="proposal" checked> Proposal</label>
+    <label class="pd-event"><input type="checkbox" value="feedback" checked> Feedback</label>
     <label class="pd-event"><input type="checkbox" value="read"> Read</label>
   </fieldset>
   <p class="pd-err" id="pd-webhook-err" hidden></p>
@@ -768,5 +832,8 @@
 {% endblock %}
 
 {% block scripts %}
+{# issue_markdown.js first: both are `defer`, so document order is execution
+   order — the Feedback panel renders bodies with window.AgnesIssueMarkdown. #}
+<script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/publications.js') }}" defer></script>
 {% endblock %}

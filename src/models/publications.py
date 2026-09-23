@@ -32,7 +32,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,7 +62,11 @@ READ_SOURCES: tuple[str, ...] = ("page", "raw", "review")
 
 #: The one webhook event wave 2 ships; the payload names the changed
 #: kinds and the receiver reads details back through the API.
-WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment", "proposal")
+WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment", "proposal", "feedback")
+
+#: Wave 3 feedback lifecycle. A submitter withdrawing their own open
+#: feedback lands on ``dismissed`` with a note; nothing is ever deleted.
+FEEDBACK_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
 
 
 class Publication(Base):
@@ -425,3 +429,49 @@ class ArtifactUserTag(Base):
     )
 
     __table_args__ = (Index("ix_artifact_user_tags_user_tag", "user_id", "tag"),)
+
+
+class ArtifactFeedback(Base):
+    """One document-level Markdown feedback on one version (migration ``0127``).
+
+    Not a version and not an anchored comment: a reader's (or a guest's)
+    consolidated notes, which the owner incorporates into a later version and
+    marks ``addressed`` in it. ``author_label`` freezes the author's display
+    name at submit time. Validation (body <= 200 KB, title <= 200 chars, who
+    may submit/see/resolve) lives in ``src/artifacts/service.py``; the table
+    guarantees only the status vocabulary, that someone wrote it, and that
+    ``addressed`` always names the version that addressed it.
+    """
+
+    __tablename__ = "artifact_feedback"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    publication_id: Mapped[str] = mapped_column(
+        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_label: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    body_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
+    addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_artifact_feedback_status"),
+        CheckConstraint(
+            "author_user_id IS NOT NULL OR author_guest_id IS NOT NULL", name="ck_artifact_feedback_author"
+        ),
+        CheckConstraint(
+            "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_artifact_feedback_addressed"
+        ),
+        Index("ix_artifact_feedback_pub_status_created", "publication_id", "status", "created_at"),
+    )

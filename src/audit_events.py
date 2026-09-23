@@ -1862,6 +1862,14 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),
+    "artifact.feedback.submit": AuditEvent(
+        "artifact.feedback.submit", "mutation", "A reader or guest sent Markdown feedback on an artifact version."
+    ),
+    "artifact.feedback.status": AuditEvent(
+        "artifact.feedback.status",
+        "mutation",
+        "Artifact feedback was marked addressed, dismissed, withdrawn by its author, or reopened.",
+    ),
     "artifact.version.summary.update": AuditEvent(
         "artifact.version.summary.update",
         "mutation",

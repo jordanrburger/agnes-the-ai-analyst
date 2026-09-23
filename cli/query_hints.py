@@ -125,8 +125,9 @@ def publication_not_found_hint(ref: str) -> str:
     pattern as `facts_not_found_hint` above.
     """
     return (
-        f"No publication {ref}. List yours with `agnes artifact list`; a share id "
-        "from a link is not the API id — ask the owner for the publication id."
+        f"No artifact {ref} that you can read. List yours with `agnes artifact list`; "
+        "an artifact id, its share id or the reader link all work — if it came from a "
+        "link, ask the owner to share it with you."
     )
 
 

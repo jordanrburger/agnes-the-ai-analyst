@@ -35,6 +35,15 @@ not just comment). Live data has its own companion skill —
 **artifact-live-data** — read it before wiring up a dashboard-style
 artifact; readership and webhooks are covered inline below.
 
+When the user hands you **someone else's artifact link** to review, or asks
+you to **work through the feedback** on their own artifact, read the
+companion skill **artifact-collaboration**: a reviewer sends ONE
+consolidated Markdown feedback (`artifact_feedback_send`), never a version;
+the owner lists open feedback, publishes the version that incorporates it
+and marks each one addressed in that version. Every `artifact_*` tool and
+`agnes artifact` command accepts the reader link itself wherever it takes an
+artifact id.
+
 ## Prefer the MCP tools; REST is the fallback
 
 If the MCP tools below are available in this session, use them — they
@@ -589,7 +598,7 @@ identified.
 
 Register up to 5 **change webhooks** per artifact
 (`artifact_webhook_add`/`agnes artifact webhook add ID --url … [--events
-read,version,comment,proposal]`) to have Agnes POST one `artifact.changed`
+read,version,comment,proposal,feedback]`) to have Agnes POST one `artifact.changed`
 event — `{event, artifact_id, url, kinds, ts, event_id}`, no content —
 whenever something happens; the receiver reads details back through the
 API. `event_id` is stable across delivery retries, so de-duplicate on it. The response's

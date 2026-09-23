@@ -3430,6 +3430,7 @@ separate surface — see `docs/artifacts.md`.
 
 - /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags and the head version's summary and keywords; literal substring), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title`, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{publication_id}` adds the same three `head_*` fields.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
+- /api/artifacts/by-share/{share_id} — `GET` the artifact behind a reader link (`https://<reader host>/p/{share_id}`): `{id, share_id, title, status, head_version, url}`, read-gated like `GET /api/artifacts/{id}` (`404 publication_not_found` for an unknown share id and for one the caller cannot read alike). What the CLI and MCP tools call to accept a link wherever they take an artifact id.
 - /api/artifacts/{publication_id}
 - /api/artifacts/{publication_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 publication_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{publication_id, tags}`.
 - /api/artifacts/{publication_id}/visibility
@@ -3448,6 +3449,8 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/comments/{thread_id}
 - /api/artifacts/{publication_id}/comments/{thread_id}/replies
 - /api/artifacts/{publication_id}/comments/{thread_id}/resolve
+- /api/artifacts/{publication_id}/feedback — Feedback (wave 3): one long Markdown contribution to one version. `POST {body, title?, version?}` (read level; open to whoever may comment — the artifact's `comments_mode`, managers always; `409 finalized` once final; body ≤200 KB → `413 too_large`, title ≤200 chars; spends the hourly comment counter → `429 quota_exceeded`; `version` defaults to the head) returns the row `201`. `GET [?status=open|addressed|dismissed]` returns `{data, scope, may_submit, counts?}`: owner/managers see every feedback (`scope: "all"`, per-status `counts`), anyone else only their own (`scope: "own"`). Each row: `id, publication_id, version_number, author_user_id|author_guest_id, author_label, title, body_markdown, status, addressed_in_version, status_note, created_at, updated_at, mine`. Fires the `feedback` webhook event.
+- /api/artifacts/{publication_id}/feedback/{feedback_id} — `GET` one (the author's own, or any for owner/managers; `404` otherwise). `PATCH {status, addressed_in_version?, note?}`: owner/managers set `addressed` (needs a LIVE `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN feedback (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. Fires the `feedback` webhook event.
 - /api/artifacts/{publication_id}/invitations
 - /api/artifacts/{publication_id}/invitations/{invitation_id} — `PATCH` (may_propose) and `DELETE` (revoke)
 - /api/artifacts/{publication_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`guest`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
@@ -3599,9 +3602,9 @@ one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
 `{summary: {readers, anonymous, last_read_at, by_version}, recent: [...]}`.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
-artifact) fires on a subset of `read`/`version`/`comment`/`proposal`
+artifact) fires on a subset of `read`/`version`/`comment`/`proposal`/`feedback`
 events — a version submitted or promoted, a comment or reply, a proposal,
-or a recorded read. `POST` validates the URL through the same
+feedback sent or resolved, or a recorded read. `POST` validates the URL through the same
 resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**;

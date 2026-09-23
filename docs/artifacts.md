@@ -515,7 +515,7 @@ nothing an owner/manager could not already infer from the artifact itself.
 Wave 2 (spec §3), manage-only, up to
 `publications.limits.max_webhooks_per_publication` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`proposal`) validates the
+non-empty subset of `read`/`version`/`comment`/`proposal`/`feedback`) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**;
@@ -526,7 +526,9 @@ Every successful change in a domain fires its event: `version` on a live
 publish, a promotion, a head change (pin or follow latest) and a live-version
 deletion; `proposal` on a new proposal and on its rejection or withdrawal;
 `comment` on a new thread, a reply, resolving or reopening a thread and
-deleting one; `read` on a recorded read. A refused change fires nothing.
+deleting one; `feedback` on new feedback and on every status change of one
+(addressed, dismissed, withdrawn, reopened); `read` on a recorded read. A
+refused change fires nothing.
 
 A subscribed event enqueues one `artifact-webhook-deliver` worker job per
 active webhook (best-effort — a fan-out hiccup never undoes the write that
@@ -563,6 +565,85 @@ reached, since that is the answer being asked for. A test never moves the
 failure counter, so it cannot push a webhook toward auto-deactivation, and it
 may be sent to a deactivated webhook to check whether the receiver is back.
 Audited as `artifact.webhook.test`.
+
+## Feedback
+
+Wave 3 — artifacts as the exchange point between agents. The owner iterates a
+document with their assistant and publishes versions; everyone else sends
+**feedback**: ONE long Markdown contribution about one version of the
+artifact. Feedback is not a version (only the owner or a manager publishes
+those) and not an inline comment (it is anchored to nothing — it is a
+reviewer's consolidated notes). The loop:
+
+1. The owner publishes v1 and sends a colleague the reader link.
+2. The colleague gives the link to their own assistant, discusses the
+   document, and the assistant sends back one feedback.
+3. A webhook subscribed to `feedback` notifies the owner's side; the owner's
+   assistant lists the open feedback, incorporates it into v2, and marks each
+   one **addressed in v2** (or dismisses it with a note).
+4. Repeat.
+
+**Who may send.** Exactly who may comment (`app.artifacts.access.may_comment`,
+the same predicate the comment routes use): the artifact's `comments_mode`
+applies unchanged (`anyone` — any reader; `shared` — contribute and up;
+`off` — nobody but managers), managers always may, and a guest whose
+invitation is still open may. Refused once the artifact is `final` or in the
+trash. Sending spends the same hourly counter as comments
+(`max_comments_per_hour`). Body up to 200 KB of Markdown (UTF-8 bytes), an
+optional title up to 200 characters, about the head version unless the
+caller names another servable version.
+
+**Who sees what.** The owner, managers and admins see every feedback on the
+artifact, with per-status counts; anyone else sees only their own. The
+author's display name is frozen onto the row at submit time
+(`author_label`), so the reader-host list never exposes a raw user or
+invitation id.
+
+**Status.** `open` → `addressed` (owner/manager, with `addressed_in_version`
+— a LIVE version, the one that incorporated it) or `dismissed`
+(owner/manager, optional note). The author may withdraw their own OPEN
+feedback, recorded as `dismissed` with the note "withdrawn by the author"
+(nothing is ever deleted). A manager may reopen a decision (`open`). Status
+changes are allowed on a `final` or trashed artifact — deciding tidies the
+record, it adds no content.
+
+**Surfaces.**
+
+| | Send | List | Show | Resolve |
+|---|---|---|---|---|
+| REST (main origin) | `POST /api/artifacts/{id}/feedback` | `GET /api/artifacts/{id}/feedback[?status=]` | `GET …/feedback/{feedback_id}` | `PATCH …/feedback/{feedback_id}` |
+| Reader host | `POST /p/{share_id}/feedback` | `GET /p/{share_id}/feedback` | — | — |
+| CLI | `agnes artifact feedback send <id\|link> --file notes.md [--title]` | `… feedback list <id\|link> [--status open] [--json]` | `… feedback show <id\|link> <fid>` | `… feedback resolve <id\|link> <fid> --addressed-in N \| --dismiss [--note] \| --reopen` |
+| MCP | `artifact_feedback_send` | `artifact_feedback_list` | `artifact_feedback_get` | `artifact_feedback_resolve` |
+| Web | *Send feedback* box on `/artifacts/{id}` | *Feedback* panel | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* |
+
+The reader-host routes let an assistant that holds only the link plus a
+personal access token (`Authorization: Bearer …`) or a guest invitation
+(`X-Publication-Guest`) take part without the main origin. An anonymous link
+holder gets an empty list and `may_submit: false`. The web panel renders
+bodies with `js/issue_markdown.js` (nodes built with `createElement`, never
+`innerHTML`), because feedback is another person's text.
+
+**Links work everywhere.** Every `agnes artifact …` command and every
+single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
+reader link (`https://<reader host>/p/<share_id>[/…]`) or the detail-page URL
+(`https://<agnes>/artifacts/<id>`). Parsing is `src/artifacts/refs.py`; a
+share id becomes the API id through `GET /api/artifacts/by-share/{share_id}`,
+read-gated exactly like `GET /api/artifacts/{id}` (a caller who cannot read
+the artifact gets the same `404` as for an unknown share id). A bare token
+could be either (ids and share ids have the same shape), so it is tried as a
+share id and used as the id when that lookup finds nothing.
+
+**Audit.** `artifact.feedback.submit` (feedback id, version, size — never the
+body or title) and `artifact.feedback.status` (feedback id, new status,
+version). Reading feedback is `publication.read`; the reader-host list is
+`exempt:noise` like the comment list.
+
+Storage: `artifact_feedback` (Alembic `0127_artifact_feedback`,
+Postgres-only; `src/repositories/artifact_feedback_pg.py`). The built-in
+**artifact-collaboration** skill teaches an assistant both sides of the loop,
+and the reader host's `/context` (`feedback` section) and `/llms.txt`
+describe it to any assistant holding only the link.
 
 ## Versions, proposals, review
 
@@ -701,6 +782,8 @@ and available over both transports (streamable HTTP and stdio):
 `artifact_versions`, `artifact_diff`, `artifact_comments`,
 `artifact_comment`, `artifact_share`, `artifact_data`, `artifact_refresh`,
 `artifact_data_settings`, `artifact_reads`, `artifact_webhook_add`, `artifact_tag`,
+`artifact_feedback_send`, `artifact_feedback_list`, `artifact_feedback_get`,
+`artifact_feedback_resolve`,
 `artifact_set_summary`, `design_system_list`, `design_system_get`, `admin_artifacts_gc`,
 `admin_artifacts_audience`.
 
@@ -712,7 +795,9 @@ readership summary; `artifact_webhook_add` registers a change webhook and
 returns its signing secret once; `admin_artifacts_audience` sets or clears
 a service account's live-data audience. `artifact_create`/`artifact_update`/
 `artifact_propose` also accept a `queries` argument for the `queries.json`
-bundle (see [Live data](#live-data)).
+bundle (see [Live data](#live-data)). The four `artifact_feedback_*` tools
+send, list, read and resolve [feedback](#feedback). Every tool that names
+one artifact accepts its id, its share id or the reader link.
 
 The former `publication_*` tool names and `admin_publications_gc` remain
 registered as deprecated aliases.
@@ -742,6 +827,13 @@ idempotently on every boot). Use it when the user wants to share a report,
 diagram or dashboard as a stable link, version it, invite comments, or apply
 a design system to it. The former `publication-publisher` slug remains
 registered as a deprecated alias.
+
+Two companion skills ship in the same plugin: **artifact-live-data**
+(authoring a `queries.json` bundle) and **artifact-collaboration** (the
+[feedback](#feedback) loop, both sides: the reviewer reads, discusses with
+their human and sends one consolidated feedback; the owner lists open
+feedback, publishes the version that incorporates it and marks each one
+addressed in that version).
 
 ### CLI cheat sheet
 
@@ -782,7 +874,12 @@ agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-
     [--cadence N] [--remote/--no-remote]
 agnes artifact reads <id>
 agnes artifact webhook list <id>
-agnes artifact webhook add <id> --url https://example.com/hook --events version,comment
+agnes artifact webhook add <id> --url https://example.com/hook --events version,comment,feedback
+
+agnes artifact feedback send <id|link> --file notes.md [--title "Round 1"] [--version N]
+agnes artifact feedback list <id|link> [--status open] [--json]
+agnes artifact feedback show <id|link> <feedback_id>
+agnes artifact feedback resolve <id|link> <feedback_id> --addressed-in N | --dismiss [--note "…"] | --reopen
 agnes artifact webhook remove <id> <webhook_id>
 
 agnes admin artifacts audience <service-account-id> --groups <a>,<b> | --clear
@@ -800,7 +897,8 @@ agnes admin artifacts gc
 ```
 
 (`agnes publish …` and `agnes admin publications …` remain as deprecated
-aliases over the same subcommands.)
+aliases over the same subcommands.) Wherever a command takes `<id>`, the
+share id or the reader link works too.
 
 Every subcommand is a thin 1:1 wrapper over the REST API (`cli/commands/
 artifact.py`, `cli/commands/design_system.py`, `cli/commands/
@@ -816,8 +914,10 @@ assistant can work out what it is holding and how to get in.
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
   `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
-  `agnes artifact` CLI), comments, guest proposals (with `queries`, validated
-  only) and live data (signed-in readers only). They link each other. Neither
+  `agnes artifact` CLI), comments, [feedback](#feedback) (how a reviewer's
+  assistant sends one consolidated Markdown feedback, and that versions are
+  owner-only), guest proposals (with `queries`, validated only) and live data
+  (signed-in readers only). They link each other. Neither
   is per-artifact, so neither can leak anything about one.
 - **Every content document explains itself.** The head document, `/v/{n}`
   and the review frame get, spliced into the RESPONSE right after `<head>`

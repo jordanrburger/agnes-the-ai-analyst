@@ -379,7 +379,11 @@ class TestArtifactShareTool:
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(side_effect=[_mock_resp(groups), _mock_resp(current_state)])
+            # The first GET is the tool's link resolution (``pub1`` is not a
+            # share id -> 404 -> used as the id), then the two the tool makes.
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({}, status=404), _mock_resp(groups), _mock_resp(current_state)]
+            )
             client.put = AsyncMock(return_value=_mock_resp(new_state))
             result = _run(mod.artifact_share("pub1", "Analysts", level="contribute"))
 
@@ -401,7 +405,11 @@ class TestArtifactShareTool:
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(side_effect=[_mock_resp(groups), _mock_resp(current_state)])
+            # The first GET is the tool's link resolution (``pub1`` is not a
+            # share id -> 404 -> used as the id), then the two the tool makes.
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({}, status=404), _mock_resp(groups), _mock_resp(current_state)]
+            )
             client.put = AsyncMock(return_value=_mock_resp({**current_state, "levels": {}}))
             _run(mod.artifact_share("pub1", "grp_1", level="read"))
 
@@ -640,7 +648,7 @@ class TestArtifactWebhookAddTool:
         posted = mock_post.call_args[1]["json"]
         assert posted == {
             "url": "https://receiver.example.com/hook",
-            "events": ["read", "version", "comment", "proposal"],
+            "events": ["read", "version", "comment", "proposal", "feedback"],
         }
 
     def test_never_returns_the_signing_key(self):
@@ -855,3 +863,107 @@ class TestArtifactSummaryTools:
             _run(mod.artifact_list(keyword="revenue"))
 
         assert mock_get.call_args[1]["params"]["keyword"] == "revenue"
+
+
+# ── feedback (wave 3) + link resolution ─────────────────────────────────────
+
+
+LINK = "https://hub.example.com/p/ShareTok_123"
+
+
+def test_feedback_tools_registered():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in (
+        "artifact_feedback_send",
+        "artifact_feedback_list",
+        "artifact_feedback_get",
+        "artifact_feedback_resolve",
+    ):
+        assert name in FOUNDATION_TOOL_NAMES
+
+
+class TestArtifactFeedbackTools:
+    def test_send_resolves_the_link_and_posts_one_markdown_body(self):
+        mod = _import_mod()
+        stored = {"id": "afb_1", "status": "open", "version_number": 2}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(return_value=_mock_resp({"id": "PubId_456", "share_id": "ShareTok_123"}))
+            client.post = AsyncMock(return_value=_mock_resp(stored, status=201))
+            result = _run(mod.artifact_feedback_send(LINK, "## Notes\n\nSharper.", title="Round 1", version=2))
+
+        assert result == stored
+        assert client.get.call_args[0][0].endswith("/api/artifacts/by-share/ShareTok_123")
+        assert client.post.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback")
+        assert client.post.call_args[1]["json"] == {"body": "## Notes\n\nSharper.", "title": "Round 1", "version": 2}
+
+    def test_list_passes_the_status_filter(self):
+        mod = _import_mod()
+        listed = {"data": [], "scope": "all", "counts": {"open": 0}}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(listed)])
+            result = _run(mod.artifact_feedback_list("PubId_456", status="open"))
+
+        assert result == listed
+        assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback")
+        assert client.get.call_args[1]["params"] == {"status": "open"}
+
+    def test_get_reads_one(self):
+        mod = _import_mod()
+        row = {"id": "afb_1", "body_markdown": "# Full"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(return_value=_mock_resp(row))
+            result = _run(mod.artifact_feedback_get("https://agnes.example.com/artifacts/PubId_456", "afb_1"))
+
+        # A detail-page URL names the id itself: no by-share lookup.
+        assert result == row and client.get.call_count == 1
+        assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback/afb_1")
+
+    def test_resolve_patches_addressed_in_version(self):
+        mod = _import_mod()
+        row = {"id": "afb_1", "status": "addressed", "addressed_in_version": 3}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(return_value=_mock_resp({}, status=404))
+            client.patch = AsyncMock(return_value=_mock_resp(row))
+            result = _run(mod.artifact_feedback_resolve("PubId_456", "afb_1", "addressed", addressed_in_version=3))
+
+        assert result == row
+        assert client.patch.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback/afb_1")
+        assert client.patch.call_args[1]["json"] == {"status": "addressed", "addressed_in_version": 3}
+
+    def test_a_link_nobody_can_read_raises_instead_of_guessing(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(return_value=_mock_resp({"detail": {"error": "publication_not_found"}}, status=404))
+            client.post = AsyncMock()
+            with pytest.raises(Exception):  # noqa: B017 — the HTTP error surfaces as-is
+                _run(mod.artifact_feedback_send(LINK, "x"))
+        client.post.assert_not_called()
+
+    def test_every_single_artifact_tool_accepts_a_link(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({"id": "PubId_456"}), _mock_resp({"data": [], "head_version": 1})]
+            )
+            _run(mod.artifact_versions(LINK))
+
+        assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/versions")

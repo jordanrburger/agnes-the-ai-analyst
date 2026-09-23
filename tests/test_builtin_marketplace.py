@@ -85,6 +85,9 @@ def test_builtin_plugin_skills_are_discoverable():
         # template" guard below).
         "agnes-analyst": ["agnes-analyst", "agnes-data-apps-handoff", "agnes-web-guide"],
         "agnes-operator": ["agnes-operator"],
+        # artifact-collaboration (wave 3) teaches both sides of the feedback
+        # loop; artifact-live-data and artifact-publisher predate it.
+        "artifact-publisher": ["artifact-collaboration", "artifact-live-data", "artifact-publisher"],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
